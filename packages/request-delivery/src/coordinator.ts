@@ -42,6 +42,7 @@ type RequestToPublish<TEnvelope> = {
   readonly envelope: TEnvelope;
   readonly inputHandles: readonly BlobHandleV1[];
   readonly takesOver?: RequestDeliveryTakeover;
+  readonly inputMessageKeys?: readonly string[];
 };
 
 type PublicationRecoveryOptions = {

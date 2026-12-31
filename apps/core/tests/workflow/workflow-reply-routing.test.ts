@@ -19,6 +19,7 @@ import { createTestResourceRegistry } from "../../../../packages/transcript/test
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 import { createRunAndWait } from "../../../../packages/workflow/tests/helpers/workflow-wait";
 import { ProductionPathDiscordAdapter } from "../surface/bridge/bus-agent-runner-test-support";
+import { withMessages } from "../../../../packages/surface-discord/tests/helpers/request-delivery";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -71,7 +72,7 @@ async function replyWait(deadlineAt: number | null = null) {
         bus,
         blobStore: await getTestBlobStore(),
         resourceRegistry: createTestResourceRegistry(),
-        requestDelivery: {
+        requestDelivery: withMessages({
           async prepareAndPublish({ envelope }) {
             routed.push(envelope.headers.request_id!.split(":").at(-1)!);
             return (
@@ -85,7 +86,7 @@ async function replyWait(deadlineAt: number | null = null) {
                   new DiscordRequestDeliveryFailed({ cause, message: "Publication failed" }),
               );
           },
-        },
+        }),
         subscriptionId: "reply-routing-router",
         config: parseCoreConfigV1ToUniversal({}),
         shouldSuppressAdapterEvent: async ({ evt }) =>

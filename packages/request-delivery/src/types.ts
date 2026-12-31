@@ -87,6 +87,16 @@ export type RequestDeliveryState =
   | { readonly state: "prepared" | "accepted" }
   | { readonly state: "terminal"; readonly outcome: RequestDeliveryTerminalOutcome };
 
+/** What became of a message of a user. A withdrawn one gets no request. */
+export type RequestDeliveryInputMessage =
+  | {
+      readonly kind: "request";
+      readonly requestDeliveryId: string;
+      readonly requestId: string;
+      readonly hasEnded: boolean;
+    }
+  | { readonly kind: "withdrawn" };
+
 export type RequestOutputLifecycle<TMetadata> = {
   readonly requestDeliveryId: string;
   readonly requestId: string;

@@ -9,8 +9,8 @@ import {
   createDiscordRequestDelivery,
   DiscordRequestPublishAndCleanupFailed,
   publishBusRequest,
-  type DiscordRequestDeliveryPort,
 } from "../src/discord-request-router/publish";
+import type { TestRequestDelivery } from "./helpers/request-delivery";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
@@ -31,6 +31,7 @@ describe("Discord request delivery", () => {
   ] as const)("answers $outcome when $owner is $status", async ({ status, owner, outcome }) => {
     const prepared = Result.ok({ status, record: { requestId: owner } }) as unknown as Prepared;
     const delivery = createDiscordRequestDelivery({
+      store: undefined as never,
       coordinator: { prepareAndPublish: async () => prepared },
       publisher: undefined as never,
     });
@@ -119,7 +120,7 @@ describe("Discord prepared request publication", () => {
       objectId: "b1_0123456789abcdef0123456789abcdef",
     };
     const delivered = Promise.withResolvers<void>();
-    const requestDelivery: DiscordRequestDeliveryPort = {
+    const requestDelivery: TestRequestDelivery = {
       async prepareAndPublish(input) {
         expect(input.requestDeliveryId).toBe(requestDeliveryId);
         expect(input.requestId).toBe("request-1");
@@ -179,7 +180,7 @@ describe("Discord prepared request publication", () => {
 
   it("returns a typed failure when the prepared envelope is invalid", async () => {
     let called = false;
-    const requestDelivery: DiscordRequestDeliveryPort = {
+    const requestDelivery: TestRequestDelivery = {
       async prepareAndPublish() {
         called = true;
         return Result.ok(undefined);

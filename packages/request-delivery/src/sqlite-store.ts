@@ -20,6 +20,7 @@ import {
   type PreparedRequestDelivery,
   type RequestDeliveryAcceptanceResult,
   type RequestDeliveryInputTarget,
+  type RequestDeliveryInputMessage,
   type RequestDeliveryPrepareResult,
   type RequestDeliveryPublication,
   type RequestDeliveryRecord,
@@ -369,6 +370,17 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS request_delivery_receipts_expiry_idx
         ON request_delivery_receipts(published_at, request_delivery_id);
+      CREATE TABLE IF NOT EXISTS request_delivery_input_messages (
+        message_key TEXT NOT NULL,
+        request_delivery_id TEXT,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (request_delivery_id) REFERENCES request_delivery_records(request_delivery_id)
+          ON DELETE CASCADE
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS request_delivery_input_messages_key_idx
+        ON request_delivery_input_messages(message_key);
+      CREATE INDEX IF NOT EXISTS request_delivery_input_messages_request_idx
+        ON request_delivery_input_messages(request_delivery_id, created_at);
     `);
   }
 
@@ -383,6 +395,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     readonly inputHandles: readonly BlobHandleV1[];
     readonly createdAt: number;
     readonly takesOver?: RequestDeliveryTakeover;
+    /** The messages that the request answers, without those that it only has as context. */
+    readonly inputMessageKeys?: readonly string[];
   }): ResultType<RequestDeliveryPrepareResult<TEnvelope>, RequestDeliveryStoreError> {
     if (!requiredString(input.requestDeliveryId) || !requiredString(input.requestId)) {
       return Result.err(
@@ -437,6 +451,9 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     ) VALUES (?, ?, 'prepared', ?, ?, ?)`,
           [input.requestDeliveryId, input.requestId, envelopeJson, handlesJson, input.createdAt],
         );
+        for (const key of input.inputMessageKeys ?? []) {
+          this.#insertInputMessage(key, input.requestDeliveryId, input.createdAt);
+        }
         const created = {
           status: "created",
           record: {
@@ -490,6 +507,67 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           .get(streamId);
         return row ? this.#decodeRow(row) : Result.ok(null);
       },
+    );
+  }
+
+  /** The newest request that answers the message. */
+  findInputMessage(
+    messageKey: string,
+  ): ResultType<RequestDeliveryInputMessage | null, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "find-input-message",
+      (): ResultType<RequestDeliveryInputMessage | null, RequestDeliveryStoreError> => {
+        const row = this.#database
+          .query<
+            { request_delivery_id: string | null; request_id: string | null; state: string | null },
+            [string]
+          >(
+            `SELECT message.request_delivery_id, record.request_id, record.state
+             FROM request_delivery_input_messages AS message
+             LEFT JOIN request_delivery_records AS record
+               ON record.request_delivery_id = message.request_delivery_id
+             WHERE message.message_key = ? ORDER BY message.rowid DESC LIMIT 1`,
+          )
+          .get(messageKey);
+        if (!row) return Result.ok(null);
+        if (row.request_delivery_id === null || row.request_id === null) {
+          return Result.ok({ kind: "withdrawn" });
+        }
+        return Result.ok({
+          kind: "request",
+          requestDeliveryId: row.request_delivery_id,
+          requestId: row.request_id,
+          hasEnded: row.state === "terminal",
+        });
+      },
+    );
+  }
+
+  /** Records that the message gets no request, for as long as the receipts are kept. */
+  withdrawInputMessage(input: {
+    readonly messageKey: string;
+    readonly withdrawnAt: number;
+  }): ResultType<void, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "withdraw-input-message",
+      (): ResultType<void, RequestDeliveryStoreError> => {
+        this.#insertInputMessage(input.messageKey, null, input.withdrawnAt);
+        return Result.ok(undefined);
+      },
+    );
+  }
+
+  #insertInputMessage(
+    messageKey: string,
+    requestDeliveryId: string | null,
+    createdAt: number,
+  ): void {
+    this.#database.run(
+      `INSERT INTO request_delivery_input_messages (message_key, request_delivery_id, created_at)
+       VALUES (?, ?, ?)`,
+      [messageKey, requestDeliveryId, createdAt],
     );
   }
 
@@ -1227,8 +1305,13 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     return transaction(
       this.#database,
       "delete-expired-receipts",
-      (): ResultType<number, RequestDeliveryStoreError> =>
-        Result.ok(
+      (): ResultType<number, RequestDeliveryStoreError> => {
+        this.#database.run(
+          `DELETE FROM request_delivery_input_messages
+           WHERE request_delivery_id IS NULL AND created_at < ?`,
+          [input.publishedBefore],
+        );
+        return Result.ok(
           this.#database.run(
             `DELETE FROM request_delivery_receipts WHERE request_delivery_id IN (
                SELECT request_delivery_id FROM request_delivery_receipts
@@ -1237,7 +1320,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
              )`,
             [input.publishedBefore, 1_000],
           ).changes,
-        ),
+        );
+      },
     );
   }
 

@@ -1272,6 +1272,7 @@ export async function createCoreRuntime(
           });
           const durableBus = repeatPublications(engineBus, publications.signal);
           const discordRequestDelivery = createDiscordRequestDelivery({
+            store: activeRequestDeliveryStore,
             coordinator: requestDeliveryCoordinator,
             publisher: requestDeliveryPublisher,
           });

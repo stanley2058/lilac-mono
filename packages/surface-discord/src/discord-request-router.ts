@@ -249,6 +249,16 @@ function requestPublishRoutingError(
   });
 }
 
+function messageLookupRoutingError(
+  cause: DiscordRequestDeliveryFailed,
+): BusRequestRouterRoutingError {
+  return new BusRequestRouterRoutingError({
+    cause,
+    retryable: true,
+    message: "Could not look up the request of a message",
+  });
+}
+
 function discordRequestPublishFailureIsTemporary(error: DiscordRequestPublishError): boolean {
   if (error instanceof DiscordRequestDeliveryFailed) return true;
   if (error instanceof DiscordRequestPublishAndCleanupFailed) return true;
@@ -1438,6 +1448,9 @@ export async function startDiscordRequestRouter(
       messageId: event.messageId,
     });
     if (batchedMessageIds.has(event.messageId)) return;
+    const known = params.requestDelivery.findMessage(event);
+    if (known.isErr()) return Result.err(messageLookupRoutingError(known.error));
+    if (known.value) return;
 
     const evaluated = await evaluateAdapterSuppression(event);
     if (evaluated.isErr()) {
@@ -1826,13 +1839,18 @@ export async function startDiscordRequestRouter(
   async function publishInsteadOfWaiting(
     sessionId: string,
     requestId: string,
-    publish: () => Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>>,
+    publish: (
+      waitingMessageIds: readonly string[],
+    ) => Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>>,
   ): Promise<ResultType<DiscordRequestPublication, BusRequestRouterRoutingError>> {
     const waiting = [...flushingBatches, ...buffers.values()].filter(
       (batch) => batch.sessionId === sessionId,
     );
     for (const batch of waiting) flushingBatches.delete(batch);
     clearDebounceBuffer(sessionId);
+    const waitingMessageIds = waiting.flatMap(({ messages }) =>
+      messages.map(({ msgRef }) => msgRef.messageId),
+    );
 
     let contained: ReadonlySet<string> = new Set();
     const keepWaiting = (): void => {
@@ -1843,7 +1861,7 @@ export async function startDiscordRequestRouter(
         }
       }
     };
-    return publishAndClaimSession(sessionId, requestId, publish)
+    return publishAndClaimSession(sessionId, requestId, () => publish(waitingMessageIds))
       .then((published) =>
         published.map((publication) => {
           if (!publication.alreadyHandled) contained = new Set(publication.messageIds);
@@ -1937,6 +1955,7 @@ export async function startDiscordRequestRouter(
         requestId,
         endedRequestId,
         ingressMessages: [message],
+        waitingMessageIds: input.absorbedMessageRefs?.map(({ messageId }) => messageId),
         transformTriggerUserText: transformUserText,
         transformUserTextForMessageId: msgRef.messageId,
       });
@@ -2337,9 +2356,10 @@ export async function startDiscordRequestRouter(
         messageId: msgRef.messageId,
       });
 
-      return publishInsteadOfWaiting(sessionId, requestId, () =>
+      return publishInsteadOfWaiting(sessionId, requestId, (waitingMessageIds) =>
         publishActiveChannelPrompt({
           cfg,
+          waitingMessageIds,
           requestId,
           sessionId,
           triggerMsgRef: msgRef,
@@ -2361,9 +2381,10 @@ export async function startDiscordRequestRouter(
 
     if (continueCount !== undefined && !hasReplyTarget) {
       const requestId = randomRequestId();
-      return publishInsteadOfWaiting(sessionId, requestId, () =>
+      return publishInsteadOfWaiting(sessionId, requestId, (waitingMessageIds) =>
         publishActiveChannelPrompt({
           cfg,
+          waitingMessageIds,
           requestId,
           sessionId,
           triggerMsgRef: msgRef,
@@ -2419,17 +2440,12 @@ export async function startDiscordRequestRouter(
       | "transformUserText"
     >,
   ) {
-    const published = await publishSingleMessage({
+    return publishSingleMessage({
       ...input,
       cfg,
       queue: "prompt",
       requestId: bufferedPromptRequestIdForActiveRequest(activeRequestId),
       raw: { bufferedForActiveRequestId: activeRequestId },
-    });
-    return published.map((publication) => {
-      // A second copy of its event could otherwise join a later batch, which has another delivery ID.
-      rememberBatchedMessage(input.msgRef.messageId);
-      return publication;
     });
   }
 
@@ -2683,8 +2699,8 @@ export async function startDiscordRequestRouter(
     if (superseded()) return;
     await published.match({
       ok: async ({ alreadyHandled, messageIds }) => {
-        b.messages = b.messages.filter(
-          ({ msgRef }) => !alreadyHandled && !messageIds.includes(msgRef.messageId),
+        b.messages = b.messages.filter(({ msgRef }) =>
+          alreadyHandled ? !hasRequest(msgRef) : !messageIds.includes(msgRef.messageId),
         );
         await publishBatchBehindActiveRequest(requestId, b);
       },
@@ -2702,6 +2718,10 @@ export async function startDiscordRequestRouter(
     }
     const newest = messages.toSorted(compareBufferedMessages).at(-1);
     await reportUnansweredMessage(error, newest?.msgRef);
+  }
+
+  function hasRequest(message: MsgRef): boolean {
+    return params.requestDelivery.findMessage(message).unwrapOr(null) !== null;
   }
 
   /** The session got a request while the messages waited, or the prompt of the batch has no room for them. */

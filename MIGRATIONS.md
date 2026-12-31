@@ -189,6 +189,13 @@ active runs finish.
 The delivery ID of a Discord message now comes from the message, and was random before. An event that Core
 handled but did not acknowledge before an upgrade or a rollback can start a second request for its message.
 
+### Messages of a Discord request
+
+`request-delivery.db` has a new table, `request_delivery_input_messages`. It records which Discord messages each
+request answers, and which ones a user withdrew before they had a request. Core creates it at startup and deletes
+its rows with the request, or after seven days for a withdrawn message. Requests from before the upgrade have no
+rows. An older build ignores the table.
+
 ### Text that looks like a data URL
 
 Core now accepts a `cmd.request` message in which a text starts with `data:` and has a comma. It refuses

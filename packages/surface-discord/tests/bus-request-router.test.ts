@@ -40,6 +40,7 @@ import {
   type StartDiscordRequestRouterInput,
 } from "../src/discord-request-router";
 import { parseTestRouterConfig, type RouterConfigOverride } from "./helpers/router-config";
+import { withMessages, type TestRequestDelivery } from "./helpers/request-delivery";
 import {
   resolvePreviousMessageText,
   resolveRepliedToMessageText,
@@ -52,7 +53,6 @@ import * as requestPublish from "../src/discord-request-router/publish";
 import {
   DiscordRequestDeliveryFailed,
   publishSingleMessage,
-  type DiscordRequestDeliveryPort,
 } from "../src/discord-request-router/publish";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import {
@@ -105,9 +105,8 @@ type TestDiscordRequestRouterInput = Omit<
   StartDiscordRequestRouterInput,
   "blobStore" | "resourceRegistry" | "requestDelivery" | "config"
 > &
-  Partial<
-    Pick<StartDiscordRequestRouterInput, "blobStore" | "resourceRegistry" | "requestDelivery">
-  > & {
+  Partial<Pick<StartDiscordRequestRouterInput, "blobStore" | "resourceRegistry">> & {
+    requestDelivery?: TestRequestDelivery;
     config?: CoreConfig | RouterConfigOverride;
   };
 
@@ -127,23 +126,25 @@ async function startDiscordRequestRouter(input: TestDiscordRequestRouterInput) {
     config: normalizeTestRouterConfig(input.config),
     blobStore: input.blobStore ?? (await getTestBlobStore()),
     resourceRegistry: input.resourceRegistry ?? createTestResourceRegistry(),
-    requestDelivery: input.requestDelivery ?? {
-      async prepareAndPublish({ envelope }) {
-        return (
-          await input.bus.publish(lilacEventTypes.CmdRequestMessage, envelope.data, {
-            headers: envelope.headers,
-          })
-        )
-          .map(() => undefined)
-          .mapError(
-            (cause) =>
-              new DiscordRequestDeliveryFailed({
-                cause,
-                message: "Test request publication failed",
-              }),
-          );
+    requestDelivery: withMessages(
+      input.requestDelivery ?? {
+        async prepareAndPublish({ envelope }) {
+          return (
+            await input.bus.publish(lilacEventTypes.CmdRequestMessage, envelope.data, {
+              headers: envelope.headers,
+            })
+          )
+            .map(() => undefined)
+            .mapError(
+              (cause) =>
+                new DiscordRequestDeliveryFailed({
+                  cause,
+                  message: "Test request publication failed",
+                }),
+            );
+        },
       },
-    },
+    ),
   });
 }
 
@@ -4251,8 +4252,8 @@ describe("messages that wait for their debounce", () => {
 
 /** Keeps the first request of each delivery ID, as the request delivery store does. */
 function rememberingDelivery(repeat: "record" | "conflict" = "record") {
-  const requests: Parameters<DiscordRequestDeliveryPort["prepareAndPublish"]>[0][] = [];
-  const port: DiscordRequestDeliveryPort = {
+  const requests: Parameters<TestRequestDelivery["prepareAndPublish"]>[0][] = [];
+  const port: TestRequestDelivery = {
     prepareAndPublish: async (input) => {
       if (!requests.some((known) => known.requestDeliveryId === input.requestDeliveryId)) {
         requests.push(input);
@@ -4307,6 +4308,35 @@ describe("a message whose event is handled twice", () => {
       "discord:chan:m2",
     ]);
     await stop();
+  });
+
+  it.each([
+    ["was in a batch", {}],
+    ["was sent behind a running request", { mentionsBot: true }],
+  ])("gets no other request from the next router when it %s", async (_, first) => {
+    const requests: string[][] = [];
+    const requestDelivery = withMessages({
+      prepareAndPublish: async ({ inputMessageKeys = [] }) => {
+        requests.push([...inputMessageKeys]);
+        return Result.ok(undefined);
+      },
+    });
+    const options = {
+      messages,
+      requestDelivery,
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    };
+    const earlier = await startRouting(options);
+    await earlier.publishMessage("m1", first);
+    await earlier.publishMessage("m2");
+    await earlier.router.stop();
+    const next = await startRouting(options);
+
+    await next.publishMessage("m1", first);
+    await next.publishMessage("m2");
+    await next.router.stop();
+
+    expect(requests.flat()).toEqual(["discord:chan:m1", "discord:chan:m2"]);
   });
 
   it("joins a running request once", async () => {

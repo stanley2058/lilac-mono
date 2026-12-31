@@ -50,9 +50,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
   // the engine then takes the runner for gone.
   "resumed-run-loses-its-result",
-  // In an active channel a prompt has what the chat says at that time: also messages that have a request already or
-  // have answered a workflow, and messages whose events the router still has to read and then makes another request of.
-  "answered-message-is-routed-again",
   // A cancel from the menu of a message finds only requests. A message that the router still keeps, because it waits
   // for more or is about to make the request, gets its request all the same, although the user was told otherwise. The
   // relay can read the cancel after that request has begun. Then the run goes on, but its answer never gets to the chat.
@@ -529,32 +526,6 @@ export function isSaidTwice(state: CoreState, result: string, expected: string):
     return value.split("\n\n").every((begun) => last.startsWith(begun)) ? last : value;
   });
   return once === expected;
-}
-
-/**
- * Whether an earlier life of Core has made a request with one of the messages, or one of the two requests is for all
- * that the channel had last.
- */
-export function isRoutedAgain(
-  { requests, isActive }: CoreState,
-  earlier: Request,
-  names: readonly string[],
-): boolean {
-  if (!KNOWN_FAULTS.has("answered-message-is-routed-again") || !isActive) return false;
-  if (earlier.inputs.length > 1 || names.length > 1) return true;
-  return [...requests.values()].some(
-    ({ inputs, recorder }) => !recorder?.alive && inputs.some((name) => names.includes(name)),
-  );
-}
-
-/** Whether the request is for all that the channel had last, with this message of a workflow among it. */
-export function isRoutedWithOthers(
-  { isActive }: CoreState,
-  { inputs, queue }: Request,
-  name: string,
-): boolean {
-  if (!KNOWN_FAULTS.has("answered-message-is-routed-again") || !isActive) return false;
-  return queue === "prompt" && inputs.length > 1 && inputs.at(-1) !== name;
 }
 
 /** Whether an earlier Core accepted something for the request besides the message that its ID names. */

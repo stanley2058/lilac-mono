@@ -1458,6 +1458,47 @@ describe("durable request delivery", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  test("knows which request answers a message for as long as it keeps the request", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const requestDeliveryId = crypto.randomUUID();
+    const requestId = "batch";
+    store
+      .prepare({
+        requestDeliveryId,
+        requestId,
+        envelope: envelope({ requestDeliveryId, requestId }),
+        inputHandles: [],
+        inputMessageKeys: ["m1", "m2"],
+        createdAt: 1,
+      })
+      .unwrap();
+    store.withdrawInputMessage({ messageKey: "m3", withdrawnAt: 1 }).unwrap();
+
+    expect(store.findInputMessage("m2").unwrap()).toEqual({
+      kind: "request",
+      requestDeliveryId,
+      requestId,
+      hasEnded: false,
+    });
+    expect(store.findInputMessage("m3").unwrap()).toEqual({ kind: "withdrawn" });
+    expect(store.findInputMessage("m4").unwrap()).toBeNull();
+
+    const delivery = coordinator({ store, blobStore: blobs, now: () => 3 });
+    store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }).unwrap();
+    await delivery.terminalize({
+      requestDeliveryId,
+      outcome: { kind: "completed" },
+      transportCommitRequired: false,
+    });
+    expect(store.findInputMessage("m1").unwrap()).toMatchObject({ requestId, hasEnded: true });
+
+    (await delivery.maintain({ now: 4 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })).unwrap();
+    expect(store.findInputMessage("m1").unwrap()).toBeNull();
+    expect(store.findInputMessage("m3").unwrap()).toBeNull();
+    await close(store, blobs);
+  });
+
   test("publishes nothing when an ended request is sent again after maintenance", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

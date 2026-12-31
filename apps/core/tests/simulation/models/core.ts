@@ -210,14 +210,16 @@ export async function startSimulatedCore(input: {
             : {}),
           shouldSuppressAdapterEvent: async ({ evt }) =>
             core.suppression.shouldSuppressRouterForWorkflowReply({ store: workflows, event: evt }),
-          requestDelivery: {
-            async prepareAndPublish(request) {
-              publications.set(request.requestDeliveryId, input.chat.named(request.requestId));
-              return core.publish
-                .createDiscordRequestDelivery({ coordinator, publisher })
-                .prepareAndPublish(request);
+          requestDelivery: core.publish.createDiscordRequestDelivery({
+            store: base.store,
+            publisher,
+            coordinator: {
+              prepareAndPublish(request, by) {
+                publications.set(request.requestDeliveryId, input.chat.named(request.requestId));
+                return coordinator.prepareAndPublish(request, by);
+              },
             },
-          },
+          }),
           logger: routerLogger,
         }),
         (router) => core.order.stop.retainResidualRouter(pipeline, router),

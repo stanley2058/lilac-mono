@@ -1,5 +1,4 @@
 import { USER } from "../../models/chat";
-import { isRoutedWithOthers } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 
 /** The channel and the user that every workflow waits for. */
@@ -45,7 +44,6 @@ export function replyChecks(
   const requireOneOwner = (name: string): void => {
     const request = [...requests.values()].find(({ inputs }) => inputs.includes(name));
     if (!request) return;
-    if (isRoutedWithOthers(state, request, name)) return;
     complain(
       "message-has-one-owner",
       request.queue,

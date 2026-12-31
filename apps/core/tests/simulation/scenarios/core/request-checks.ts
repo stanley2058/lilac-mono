@@ -1,6 +1,6 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
-import { isCancelledByMistake, isRoutedAgain, ranAgain } from "./known-faults";
+import { isCancelledByMistake, ranAgain } from "./known-faults";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -31,7 +31,17 @@ export function requestChecks(state: CoreState): Check {
     });
     const named = texts.map((parts) => parts.flatMap(namesIn));
     const start = data.corePrimaryLineage?.currentCanonicalStart ?? 0;
-    const inputs = named.slice(start).flat();
+    const answered = state.records
+      .read<{ key: string }>(
+        `SELECT message_key AS key FROM request_delivery_input_messages WHERE request_delivery_id = ?`,
+        row.id,
+      )
+      .map(({ key }) => {
+        const [, channel = "", message = ""] = key.split(":");
+        return `${state.chat.named(channel)}/${state.chat.named(message)}`;
+      });
+    // A prompt can have messages of other requests between its own.
+    const inputs = answered.length > 0 ? answered : named.slice(start).flat();
     for (const name of named.flat()) routed.add(name);
     const outcomeOf = (id: string, request: Request): Outcome | undefined => {
       const last = current.get(id)?.outcome;
@@ -52,7 +62,7 @@ export function requestChecks(state: CoreState): Check {
       ([id, other]) =>
         other.inputs.some((name) => inputs.includes(name)) && !isHandedOver(id, other),
     )?.[1];
-    if (earlier && !isRoutedAgain(state, earlier, inputs)) {
+    if (earlier) {
       simulation.violation({
         invariant: "message-is-routed-once",
         operation: `${earlier.queue} and ${data.queue}`,

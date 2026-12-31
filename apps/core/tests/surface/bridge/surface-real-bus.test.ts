@@ -78,7 +78,7 @@ async function observe<T extends LilacTopic>(f: Fixture, topic: T, count: number
   };
 }
 
-function deliveryPort(f: Fixture): DiscordRequestDeliveryPort {
+function deliveryPort(f: Fixture): Pick<DiscordRequestDeliveryPort, "prepareAndPublish"> {
   return {
     async prepareAndPublish(input) {
       return (await f.coordinator.prepareAndPublish(input, f.publisher))

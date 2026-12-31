@@ -72,6 +72,7 @@ import {
   claudeRun,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
+import { withMessages } from "../../../../../packages/surface-discord/tests/helpers/request-delivery";
 
 useTestBlobStore();
 
@@ -683,7 +684,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
         bus,
         blobStore: requestBlobStore,
         resourceRegistry: createTestResourceRegistry(),
-        requestDelivery: {
+        requestDelivery: withMessages({
           async prepareAndPublish({ envelope }) {
             return (
               await bus.publish(lilacEventTypes.CmdRequestMessage, envelope.data, {
@@ -699,7 +700,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
                   }),
               );
           },
-        },
+        }),
         subscriptionId: "production-primary-auto-inject-router",
         config,
         transcriptStore: store,
