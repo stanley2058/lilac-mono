@@ -843,6 +843,59 @@ describe("WorkflowEngine", () => {
     expect(store.getRun("run-1").unwrap()?.result).toBe("continued");
   });
 
+  it("gives the agents that already run their places before it starts others", async () => {
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store, "run-1", { maxTotalAgents: 5, maxOutputBytes: 200_000 });
+    const source = workflowSource(
+      "agent",
+      `const options = { profile: "explore" };
+    await Promise.all([
+      agent("a", options).then(() => agent("waits", options)),
+      agent("b", options).then(() => agent("runs 1", options)),
+      agent("runs 2", options),
+    ]);
+    return "done";`,
+    );
+    const loadSnapshot = async () => source;
+    const dispatched = (): string[] =>
+      store
+        .listOperations("run-1")
+        .unwrap()
+        .filter(({ state }) => state === "dispatched")
+        .map(({ input }) => (input as { prompt: string }).prompt)
+        .toSorted();
+    const first = harness.engine({
+      subscriptionId: "places-first",
+      loadSnapshot,
+      dispatchAgentRequest: async ({ prompt, signal }) => {
+        if (prompt.startsWith("runs")) return await cancelledOnAbort(signal, "stopped");
+        // The chain of "b" goes on first, so its next agent is in front of the one that waits.
+        if (prompt === "a") await waitFor(() => dispatched().includes("runs 2"));
+        // To load a large answer takes longer, so the replay asks for "waits" before it asks for "runs 1".
+        const output = prompt === "b" ? "b".repeat(150_000) : prompt;
+        return { state: "resolved", output, detail: null, usage: null };
+      },
+    });
+    await first.start();
+    await waitFor(() => dispatched().join() === "runs 1,runs 2");
+    await first.stop();
+    store.releaseClaimsOfEndedProcess();
+
+    const started: string[] = [];
+    const second = harness.engine({
+      subscriptionId: "places-second",
+      loadSnapshot,
+      dispatchAgentRequest: async ({ prompt }) => {
+        started.push(prompt);
+        if (prompt.startsWith("runs")) await waitFor(() => started.length >= 2);
+        return { state: "resolved", output: prompt, detail: null, usage: null };
+      },
+    });
+    await second.start();
+    await waitFor(() => store.getRun("run-1").unwrap()?.state === "succeeded");
+    expect(started.at(-1)).toBe("waits");
+  });
   it("fails operations that exceed configured output limits", async () => {
     await using harness = openWorkflowHarness();
     const { store } = harness;

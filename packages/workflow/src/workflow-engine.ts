@@ -1063,7 +1063,9 @@ export class WorkflowEngine {
         );
     if (compilation.isErr()) return Result.err(compilation.error);
     const compiled = compilation.value;
-    const semaphore = new Semaphore(revision.resources.agents.maxConcurrent);
+    const dispatched = captureStoreCall(() => this.input.store.listDispatchedAgents(run.runId));
+    if (dispatched.isErr()) return Result.err(dispatched.error);
+    const semaphore = new Semaphore(revision.resources.agents.maxConcurrent, dispatched.value);
     return await captureWorkflowExternal(() =>
       Promise.resolve(
         startWorkflowSandbox({
@@ -1297,8 +1299,9 @@ export class WorkflowEngine {
         return await this.waitDurably(run, revision, existing, decodedCall, signal);
       }
       if (decodedCall.kind === "agent") {
-        return await semaphore.use(() =>
-          this.dispatchAgentSafely(run, revision, existing, decodedCall.input, signal, true),
+        return await semaphore.use(
+          () => this.dispatchAgentSafely(run, revision, existing, decodedCall.input, signal, true),
+          id,
         );
       }
       return await this.completeStructuralOperation(run, revision, existing);
@@ -2127,6 +2130,9 @@ export class WorkflowEngine {
     signal: AbortSignal,
     reconcile: boolean,
   ): Promise<WorkflowExecutionResult<JsonValue>> {
+    if (signal.aborted) {
+      return Result.err(workflowExecutionFailure("Workflow operation was interrupted"));
+    }
     const dispatched = await this.dispatchAgent(run, revision, operation, input, signal, reconcile);
     const dispatchError = dispatched.match({ ok: () => null, err: (error) => error });
     if (!dispatchError || dispatchError.temporary || this.stopping || signal.aborted)

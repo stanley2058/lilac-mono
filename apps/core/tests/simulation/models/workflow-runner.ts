@@ -87,7 +87,7 @@ export class WorkflowRunner {
   }
 
   #accept(headers: Headers, prompt: string, raw: RunnerRaw, model: string | undefined): void {
-    const { ledger, generation } = this.input;
+    const { ledger } = this.input;
     const { runId, operationId, dispatchEpoch } = raw.workflow;
     if (ledger.accepted.has(dispatchEpoch)) return;
     const { profile, reasoning } = raw.subagent;
@@ -99,7 +99,6 @@ export class WorkflowRunner {
       operationId,
       dispatchEpoch,
       asked: { profile, model, reasoning },
-      acceptedBy: generation,
       cancelled: false,
     };
     ledger.accepted.set(dispatchEpoch, work);

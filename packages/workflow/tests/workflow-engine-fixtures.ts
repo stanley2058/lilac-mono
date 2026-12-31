@@ -244,6 +244,7 @@ export function createApprovedRun(
   options: {
     args?: Record<string, boolean>;
     maxOutputBytes?: number;
+    maxTotalAgents?: number;
     completionTarget?: WorkflowCompletionTarget;
     progressTarget?: WorkflowRun["progressTarget"];
     canonicalWorkspaceRoot?: string;
@@ -254,6 +255,7 @@ export function createApprovedRun(
   const {
     args = {},
     maxOutputBytes = 10000,
+    maxTotalAgents = 4,
     completionTarget = { kind: "detached" },
     progressTarget = null,
     canonicalWorkspaceRoot = process.cwd(),
@@ -266,7 +268,7 @@ export function createApprovedRun(
     properties: { timeout: { type: "boolean" } },
   };
   const resources = normalizeWorkflowResourcePolicy({
-    agents: { maxConcurrent: 2, maxTotal: 4 },
+    agents: { maxConcurrent: 2, maxTotal: maxTotalAgents },
     maxNestingDepth: 4,
     operationIdleTimeoutMs,
     waits: ["reply", "sleep"],

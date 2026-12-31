@@ -25,8 +25,6 @@ export type AcceptedWork = {
   readonly dispatchEpoch: string;
   /** What the request asks for besides its prompt. */
   readonly asked: unknown;
-  /** The life of Core that accepted it. A later one continues it. */
-  readonly acceptedBy: Generation;
   cancelled: boolean;
 };
 

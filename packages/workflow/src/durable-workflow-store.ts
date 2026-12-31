@@ -1795,6 +1795,17 @@ export class DurableWorkflowStore {
     });
   }
 
+  /** The operations of agents that an earlier launch has started and whose end it did not see. */
+  listDispatchedAgents(runId: string): string[] {
+    return this.db
+      .query<{ operation_id: string }, [string]>(
+        `SELECT operation_id FROM workflow_operations
+         WHERE run_id = ? AND kind = 'agent' AND state IN ('dispatched', 'running')`,
+      )
+      .all(runId)
+      .map((row) => row.operation_id);
+  }
+
   getManualReconciliationDetail(runId: string): string | null {
     const run = this.db
       .query<{ terminal_detail: string }, [string, string]>(

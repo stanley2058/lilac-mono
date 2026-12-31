@@ -3,7 +3,6 @@ import type { AgentLedger, WorkingAgent } from "../../models/workflow-agents";
 import type { SandboxFaults } from "../../models/workflow-sandbox-faults";
 import type { WorkflowProduction } from "../../production";
 import type { Hearing } from "./hearing";
-import { KNOWN_FAULTS } from "./known-faults";
 import { agentLimits, markOf, StepFailed, type Plan } from "./plans";
 import { unfinished, type TriggerRules } from "./schedule";
 import { isOpen, TERMINAL, type RunRow, type StepRow, type WorkflowTables } from "./tables";
@@ -44,7 +43,6 @@ export class RunRules {
   readonly #states = new Map<string, { readonly state: string; readonly since: number }>();
   /** The times between which a run was not running, although it had begun. */
   readonly #breaks = new Map<string, Array<{ readonly from: number; to: number }>>();
-  readonly #excused = new Set<string>();
   #failedBySandbox = 0;
 
   constructor(private readonly input: Input) {}
@@ -306,18 +304,7 @@ export class RunRules {
     const { maxConcurrent } = agentLimits(this.input.plan);
     if (agents.length <= maxConcurrent) return;
     const name = this.nameOf(runId);
-    const continued = agents.filter(({ work, by }) => work.acceptedBy !== by).length;
-    const excused = continued > 0 && agents.length - continued <= maxConcurrent;
-    if (!excused || !KNOWN_FAULTS.has("restart-exceeds-agent-limit"))
-      this.#broken("agents-at-once", "semaphore", `${name} has ${agents.length} agents`);
-    this.#excuse("restart-exceeds-agent-limit", runId);
-  }
-
-  #excuse(fault: string, runId: string): void {
-    const line = `excuses ${fault} for ${this.nameOf(runId)}`;
-    if (this.#excused.has(line)) return;
-    this.#excused.add(line);
-    this.input.simulation.note(line);
+    this.#broken("agents-at-once", "semaphore", `${name} has ${agents.length} agents`);
   }
 
   #broken(invariant: string, operation: string, detail: string): never {
