@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setSystemTime } from "bun:test";
 import { Database } from "bun:sqlite";
 
 import fs from "node:fs/promises";
@@ -1709,6 +1709,56 @@ describe("SqliteTranscriptStore", () => {
 
     expect(ids()).toEqual(["older-build", "later-run", "first-run"]);
     expect(ids(true)).toEqual(["older-build", "first-run"]);
+  });
+
+  it("lists the messages that a request had at an earlier time", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const linkAt = (at: number, messageId: string) => {
+      setSystemTime(at);
+      linkDiscordOutputs(store, "request", "chan", messageId);
+    };
+    linkAt(1_000, "preview");
+    linkAt(3_000, "answer");
+    store.unlinkSurfaceMessage(discordRef("chan", "preview")).unwrap();
+    setSystemTime();
+    const ids = (linkedAt?: number) =>
+      store
+        .listSurfaceMessagesForRequest({ requestId: "request", linkedAt })
+        .map((ref) => ref.messageId);
+
+    expect(ids(500)).toEqual([]);
+    expect(ids(2_000)).toEqual(["preview"]);
+    expect(ids(4_000)).toEqual(["answer"]);
+    expect(ids()).toEqual(["answer"]);
+  });
+
+  it("keeps when a prompt was put together, also in a file from before the column", async () => {
+    await using temp = await temporaryTranscripts();
+    const created = temp.openStore();
+    saveTranscript(created, "older-build", "chan", assistantReply("answer")).unwrap();
+    created.close();
+    temp.runRaw("ALTER TABLE request_transcripts DROP COLUMN prompt_composed_ts");
+
+    const store = temp.openStore();
+    const save = (promptComposedTs?: number) =>
+      store
+        .saveRequestTranscript({
+          requestId: "request",
+          sessionId: "chan",
+          requestClient: "discord",
+          messages: assistantReply("answer"),
+          promptComposedTs,
+        })
+        .unwrap();
+    const composedAt = (requestId: string) =>
+      store.getRequestTranscript({ requestId }).unwrap()?.promptComposedTs;
+
+    save(5);
+    expect(composedAt("request")).toBe(5);
+    save();
+    expect(composedAt("request")).toBeUndefined();
+    expect(composedAt("older-build")).toBeUndefined();
   });
 
   it("returns the failure of an owned blob that SQLite refuses", async () => {

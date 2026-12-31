@@ -329,6 +329,8 @@ export type TranscriptSnapshot = {
   canonicalHashVersion?: typeof CORE_TRANSCRIPT_DIGEST_VERSION;
   transcriptDigest?: string;
   loadedCatalogIds?: string[];
+  /** When the prompt of the request was put together. Unknown for a row of an older version. */
+  promptComposedTs?: number;
 };
 
 export type CoreOwnedBlobReference = {
@@ -771,6 +773,7 @@ export type TranscriptStore = {
     stableNamedRequestClient?: AdapterPlatform;
     corePrimaryLineage?: CoreLineageManifestV2;
     loadedCatalogIds?: readonly string[];
+    promptComposedTs?: number;
   }): ResultType<void, TranscriptStoreWriteError>;
 
   reconcileNativeTranscriptReferences?(input: {
@@ -980,7 +983,12 @@ export type TranscriptStore = {
     attemptIndex: number;
   }): ResultType<boolean, CoreClaudeAttemptMutationError>;
 
-  listSurfaceMessagesForRequest?(input: { requestId: string; firstRunOnly?: boolean }): MsgRef[];
+  listSurfaceMessagesForRequest?(input: {
+    requestId: string;
+    firstRunOnly?: boolean;
+    /** Lists the messages of that time, also those that were deleted since. */
+    linkedAt?: number;
+  }): MsgRef[];
 
   listRecentAgentWrites?(input?: {
     limit?: number;
@@ -1159,6 +1167,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     stableNamedRequestClient?: AdapterPlatform;
     corePrimaryLineage?: CoreLineageManifestV2;
     loadedCatalogIds?: readonly string[];
+    promptComposedTs?: number;
   }): ResultType<void, TranscriptStoreWriteError> {
     const now = Date.now();
     const preparedMessages = Result.gen(function* () {
@@ -1234,8 +1243,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         INSERT INTO request_transcripts (
           request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
           messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-          transcript_digest, loaded_catalog_ids_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(request_id) DO UPDATE SET
           session_id=excluded.session_id,
           request_client=excluded.request_client,
@@ -1247,7 +1256,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           provider_state_json=excluded.provider_state_json,
           stable_named_request_client=excluded.stable_named_request_client,
           transcript_digest=excluded.transcript_digest,
-          loaded_catalog_ids_json=excluded.loaded_catalog_ids_json;
+          loaded_catalog_ids_json=excluded.loaded_catalog_ids_json,
+          prompt_composed_ts=excluded.prompt_composed_ts;
         `,
             [
               input.requestId,
@@ -1263,6 +1273,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
               stableNamedRequestClient,
               transcriptDigest,
               loadedCatalogIdsJson,
+              input.promptComposedTs ?? null,
             ],
           );
           if (input.requestClient === "native") {
@@ -1303,7 +1314,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                     final_text, messages_json, context_meta_json, provider_state_json,
-                    stable_named_request_client, transcript_digest, loaded_catalog_ids_json
+                    stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
            FROM request_transcripts WHERE request_id = ?`,
           )
           .get(input.requestId);
@@ -2469,7 +2480,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           .query<PersistedTranscriptRow, [string]>(
             `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                   final_text, messages_json, context_meta_json, provider_state_json,
-                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json
+                  stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
            FROM request_transcripts WHERE request_id = ?`,
           )
           .get(requestId),
@@ -3388,7 +3399,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-               transcript_digest, loaded_catalog_ids_json
+               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
         FROM request_transcripts
         WHERE request_id = ?
         `,
@@ -3440,7 +3451,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
-               transcript_digest, loaded_catalog_ids_json
+               transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
         FROM request_transcripts
         WHERE session_id = ? AND request_id != ?
           AND (? IS NULL OR (updated_ts, created_ts, rowid) < (
@@ -3491,7 +3502,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         .query<PersistedTranscriptRow, [string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
-                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json
+                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
          FROM request_transcripts WHERE request_id = ?`,
         )
         .get(input.requestId),
@@ -3510,7 +3521,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         .query<PersistedTranscriptRow, [string, AdapterPlatform, string]>(
           `SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label,
                 final_text, messages_json, context_meta_json, provider_state_json,
-                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json
+                 stable_named_request_client, transcript_digest, loaded_catalog_ids_json, prompt_composed_ts
          FROM request_transcripts
          WHERE session_id = ? AND stable_named_request_client = ? AND request_id != ?
          ORDER BY updated_ts DESC, created_ts DESC, rowid DESC LIMIT 1`,
@@ -4187,17 +4198,26 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     );
   }
 
-  listSurfaceMessagesForRequest(input: { requestId: string; firstRunOnly?: boolean }): MsgRef[] {
+  listSurfaceMessagesForRequest(input: {
+    requestId: string;
+    firstRunOnly?: boolean;
+    linkedAt?: number;
+  }): MsgRef[] {
+    const linkedAt = input.linkedAt ?? null;
     const rows = this.db
-      .query<PersistedSurfaceMessageLinkRow, [string, number]>(
+      .query<
+        PersistedSurfaceMessageLinkRow,
+        [string, number, number | null, number | null, number | null]
+      >(
         `
         SELECT request_id, platform, channel_id, message_id
         FROM surface_message_to_request
-        WHERE request_id = ? AND deleted_ts IS NULL AND (? = 0 OR output_start IS NULL)
+        WHERE request_id = ? AND (? = 0 OR output_start IS NULL)
+          AND (deleted_ts IS NULL OR deleted_ts >= ?) AND (? IS NULL OR created_ts <= ?)
         ORDER BY created_ts ASC, rowid ASC
         `,
       )
-      .all(input.requestId, input.firstRunOnly ? 1 : 0);
+      .all(input.requestId, input.firstRunOnly ? 1 : 0, linkedAt, linkedAt, linkedAt);
 
     const refs: MsgRef[] = [];
     for (const row of rows) {

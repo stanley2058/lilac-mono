@@ -539,11 +539,13 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
         if (row.request_delivery_id === null || row.request_id === null) {
           return Result.ok({ kind: "withdrawn" });
         }
+        const missedRequestId = this.#selectMissedRequestId(messageKey);
         return Result.ok({
           kind: "request",
           requestDeliveryId: row.request_delivery_id,
           requestId: row.request_id,
           hasEnded: row.state === "terminal",
+          ...(missedRequestId === null ? {} : { missedRequestId }),
         });
       },
     );
@@ -575,6 +577,21 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
          WHERE message.message_key = ? ORDER BY message.rowid DESC LIMIT 1`,
       )
       .get(messageKey);
+  }
+
+  #selectMissedRequestId(messageKey: string): string | null {
+    const row = this.#database
+      .query<{ request_id: string }, [string]>(
+        `SELECT record.request_id
+         FROM request_delivery_input_messages AS message
+         JOIN request_delivery_records AS record
+           ON record.request_delivery_id = message.request_delivery_id
+         WHERE message.message_key = ?
+           AND json_extract(record.terminal_outcome_json, '$.code') = 'target-ended'
+         ORDER BY message.rowid DESC LIMIT 1`,
+      )
+      .get(messageKey);
+    return row?.request_id ?? null;
   }
 
   #isWithdrawn(messageKey: string): boolean {

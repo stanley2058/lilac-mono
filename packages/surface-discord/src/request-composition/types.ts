@@ -40,6 +40,7 @@ export type ComposeRecentChannelMessagesOpts = RequestCompositionDependencies & 
   /** The current input missed this request, so the history includes its turn even without a post. */
   endedRequestId?: string;
   findRequestId?: FindRequestId;
+  findMissedRequestId?: FindRequestId;
   currentMessageIds?: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   /** Force-included (mention/reply). */
@@ -71,6 +72,7 @@ export type ComposeRequestOpts = RequestCompositionDependencies & {
   /** The current input missed this request, so the history includes its turn even without a post. */
   endedRequestId?: string;
   findRequestId?: FindRequestId;
+  findMissedRequestId?: FindRequestId;
   currentMessageIds?: readonly string[];
   discordUserAliasById?: ReadonlyMap<string, string>;
   trigger: {

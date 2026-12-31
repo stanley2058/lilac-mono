@@ -420,8 +420,10 @@ export function migrateTranscriptSchema(
       adaptToolResultToHost(Result.err(storedSchemaTooOld("agent-transcripts.db")));
     }
 
-    if (!hasOutputStart(db))
+    if (!hasColumn(db, "surface_message_to_request", "output_start"))
       db.run("ALTER TABLE surface_message_to_request ADD COLUMN output_start TEXT");
+    if (!hasColumn(db, "request_transcripts", "prompt_composed_ts"))
+      db.run("ALTER TABLE request_transcripts ADD COLUMN prompt_composed_ts INTEGER");
     // Without these, SQLite scans each table for every transcript that retention deletes.
     db.run(`
       CREATE INDEX IF NOT EXISTS idx_core_lineage_request_alias_refs_referenced
@@ -490,14 +492,8 @@ function hasTranscriptTables(db: Database): boolean {
   );
 }
 
-function hasOutputStart(db: Database): boolean {
-  return (
-    db
-      .query(
-        "SELECT 1 FROM pragma_table_info('surface_message_to_request') WHERE name = 'output_start'",
-      )
-      .get() !== null
-  );
+function hasColumn(db: Database, table: string, column: string): boolean {
+  return db.query("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column) !== null;
 }
 
 function createTranscriptBaseline(db: Database): void {

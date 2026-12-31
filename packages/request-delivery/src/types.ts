@@ -95,6 +95,8 @@ export type RequestDeliveryInputMessage =
       readonly requestDeliveryId: string;
       readonly requestId: string;
       readonly hasEnded: boolean;
+      /** The message was for this request before, but came too late for it. */
+      readonly missedRequestId?: string;
     }
   | { readonly kind: "withdrawn" };
 

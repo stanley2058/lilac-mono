@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
@@ -60,6 +60,11 @@ const summary: StoredMessageV1 = {
   content: "<context-compaction>\nCondensed history.\n</context-compaction>",
 };
 
+function requestOf(requests: Record<number, number> = {}, messageId: string): string | null {
+  const found = Object.entries(requests).find(([minute]) => idAt(Number(minute)) === messageId);
+  return found ? requestAt(found[1]) : null;
+}
+
 class ChannelAdapter extends SurfaceAdapterStub {
   constructor(readonly messages: readonly SurfaceMessage[]) {
     super();
@@ -94,14 +99,20 @@ describe("each message is in a prompt once", () => {
   beforeEach(() => {
     transcripts = new TemporaryTranscriptStore();
   });
-  afterEach(() => transcripts[Symbol.dispose]());
+  afterEach(() => {
+    setSystemTime();
+    transcripts[Symbol.dispose]();
+  });
 
   function save(row: {
     request: number | string;
     answeredAt?: number;
     messages: StoredMessageV1[];
     isCompacted?: boolean;
+    composedAt?: number;
+    storedAt?: number;
   }): void {
+    if (row.storedAt !== undefined) setSystemTime(new Date(STARTED_AT + row.storedAt * 60_000));
     transcripts
       .saveRequestTranscript({
         requestClient: "discord",
@@ -112,6 +123,9 @@ describe("each message is in a prompt once", () => {
         ...(row.isCompacted
           ? { contextMeta: { type: "compaction" as const, formatVersion: 1 as const } }
           : {}),
+        ...(row.composedAt === undefined
+          ? {}
+          : { promptComposedTs: STARTED_AT + row.composedAt * 60_000 }),
       })
       .unwrap();
     if (row.answeredAt === undefined) return;
@@ -134,6 +148,8 @@ describe("each message is in a prompt once", () => {
       asReply?: boolean;
       /** The requests that the delivery store knows, by the minute of their messages. */
       requests?: Record<number, number>;
+      /** The requests that messages came too late for, by the minute of the messages. */
+      missed?: Record<number, number>;
     } = {},
   ): Promise<string[]> {
     const newest = messages.at(-1)!;
@@ -144,12 +160,8 @@ describe("each message is in a prompt once", () => {
       transcriptStore: transcripts,
       currentMessageIds: [newest.ref.messageId],
       ...(options.ended === undefined ? {} : { endedRequestId: requestAt(options.ended) }),
-      findRequestId: (messageId: string) => {
-        const found = Object.entries(options.requests ?? {}).find(
-          ([minute]) => idAt(Number(minute)) === messageId,
-        );
-        return found ? requestAt(found[1]) : null;
-      },
+      findRequestId: (messageId: string) => requestOf(options.requests, messageId),
+      findMissedRequestId: (messageId: string) => requestOf(options.missed, messageId),
     } as const;
     const adapter = new ChannelAdapter(messages);
     const composed = options.asReply
@@ -405,6 +417,87 @@ describe("each message is in a prompt once", () => {
     ])("does not repeat a message that joined %s", async (_, requests) => {
       expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
         ...summarized,
+        "ask-newest",
+      ]);
+    });
+  });
+
+  describe("when a run ended close to the start of one that summarized the conversation", () => {
+    // Message 2 was sent while the run of message 1 was at work.
+    const above = [
+      said(1, "ask-first"),
+      said(2, "ask-second"),
+      said(3, "say-first", "bot"),
+      said(5, "say-second", "bot"),
+      said(7, "ask-newest"),
+    ];
+    const below = [
+      said(1, "ask-first"),
+      said(2, "ask-second"),
+      said(5, "say-second", "bot"),
+      said(6, "say-first", "bot"),
+      said(7, "ask-newest"),
+    ];
+    const summarized = ["Condensed", "ask-second", "say-second"];
+    const saveBoth = (first: { storedAt: number; answeredAt: number }, composedAt?: number) => {
+      save({ request: 1, ...first, messages: [answer("say-first")] });
+      save({
+        request: 2,
+        answeredAt: 5,
+        storedAt: 5,
+        composedAt,
+        isCompacted: true,
+        messages: [summary, input(2, "ask-second"), answer("say-second")],
+      });
+    };
+
+    it("has the answer that was stored after the prompt of the summarizing run", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 2);
+      expect(await compose(above)).toEqual([...summarized, "say-first", "ask-newest"]);
+    });
+
+    it("does not repeat the answer that the prompt of the summarizing run had", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 4);
+      expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
+    });
+
+    it("takes the answer as summarized when an older version stored no time", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 3 });
+      expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
+    });
+
+    it("does not repeat the work that a message got with it because it missed that run", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 6 }, 4);
+      expect(await compose(below, { missed: { 2: 1 } })).toEqual([...summarized, "ask-newest"]);
+    });
+
+    it("has the late answer when the summarizing run did not get that work", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 6 }, 4);
+      expect(await compose(below)).toEqual([...summarized, "say-first", "ask-newest"]);
+    });
+
+    it.each([
+      { name: "does not repeat the work", linkedAt: 3, expected: [] },
+      { name: "has the late answer", linkedAt: 4.5, expected: ["say-first"] },
+    ])("$name when a deleted post was linked at $linkedAt", async ({ linkedAt, expected }) => {
+      const post = { platform: "discord", channelId: CHANNEL, messageId: idAt(1.5) } as const;
+      saveBoth({ storedAt: 3, answeredAt: 6 }, 4);
+      setSystemTime(new Date(STARTED_AT + linkedAt * 60_000));
+      transcripts.linkSurfaceMessagesToRequest({
+        requestId: requestAt(1),
+        created: [post],
+        last: post,
+      });
+      setSystemTime(new Date(STARTED_AT + 6 * 60_000));
+      transcripts.unlinkSurfaceMessage(post).unwrap();
+      expect(await compose(below)).toEqual([...summarized, ...expected, "ask-newest"]);
+    });
+
+    it("has the late answer when it was stored after the prompt of the summarizing run", async () => {
+      saveBoth({ storedAt: 4.5, answeredAt: 6 }, 4);
+      expect(await compose(below, { missed: { 2: 1 } })).toEqual([
+        ...summarized,
+        "say-first",
         "ask-newest",
       ]);
     });

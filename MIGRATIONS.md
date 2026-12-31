@@ -40,14 +40,14 @@ producers stopped. There is no automatic downgrade. Never remove migration marke
 binary to open current data. Drain active runs, workflows, and jobs first: older strict decoders can
 reject newer checkpoints, events, and records even when the schema version matches.
 
-| Store | Current version | Older builds |
-| --- | --- | --- |
-| Workflow database | 30 | Reject it |
-| `agent-transcripts.db` | 15 | Reject it, unless they support schema 15 |
-| `native-surface.db` | 8 | Reject it |
-| Agent-run journal in `request-delivery.db` | 2 | Recreate the journal and restart active runs from their accepted messages |
-| Computer-use gateway SQLite | 1 | Have no gateway store |
-| Conversation-memory index | `conversation_index_v3` marker | Need the derived index rebuilt |
+| Store                                      | Current version                | Older builds                                                              |
+| ------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------- |
+| Workflow database                          | 30                             | Reject it                                                                 |
+| `agent-transcripts.db`                     | 15                             | Reject it, unless they support schema 15                                  |
+| `native-surface.db`                        | 8                              | Reject it                                                                 |
+| Agent-run journal in `request-delivery.db` | 2                              | Recreate the journal and restart active runs from their accepted messages |
+| Computer-use gateway SQLite                | 1                              | Have no gateway store                                                     |
+| Conversation-memory index                  | `conversation_index_v3` marker | Need the derived index rebuilt                                            |
 
 Recovery is at least once. A restart can repeat model calls, tool calls, external effects, or terminal
 output.
@@ -89,17 +89,17 @@ docker compose -f compose.yaml -f bridge.yaml run --rm --no-deps --service-ports
 Only for the retry in step 3, insert `-e LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1` before
 the final `lilac` in the run command. Omit the bridge override when starting current Core.
 
-| Store | Oldest supported version | If the data is older |
-| --- | --- | --- |
-| `agent-transcripts.db` | Schema 15 | Core does not start |
-| Workflow database | Schema 26 | Core does not start |
-| `native-surface.db` | Every version | Core upgrades it at startup, as before |
-| Agent-run journal in `request-delivery.db` | Schema 2 | Core does not start |
-| Questions in `request-delivery.db` | `platform` accepts `native`, and `mode` exists | Core does not start |
-| `background-jobs.db` | `platform` accepts `github` and `unknown` | Core does not start |
-| `discord-search.db` | `attachments_hash`, and the attachment cache columns `blob_ref_version` to `blob_cached_at`, exist | Core does not start |
-| Conversation-memory index | `conversation_index_v3` marker with `discord_rebuild_pending` | Core rebuilds it, as before |
-| Redis `evt.adapter` stream | No `workflow-waits` consumer group | Core does not trim the stream past that group |
+| Store                                      | Oldest supported version                                                                           | If the data is older                          |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `agent-transcripts.db`                     | Schema 15                                                                                          | Core does not start                           |
+| Workflow database                          | Schema 26                                                                                          | Core does not start                           |
+| `native-surface.db`                        | Every version                                                                                      | Core upgrades it at startup, as before        |
+| Agent-run journal in `request-delivery.db` | Schema 2                                                                                           | Core does not start                           |
+| Questions in `request-delivery.db`         | `platform` accepts `native`, and `mode` exists                                                     | Core does not start                           |
+| `background-jobs.db`                       | `platform` accepts `github` and `unknown`                                                          | Core does not start                           |
+| `discord-search.db`                        | `attachments_hash`, and the attachment cache columns `blob_ref_version` to `blob_cached_at`, exist | Core does not start                           |
+| Conversation-memory index                  | `conversation_index_v3` marker with `discord_rebuild_pending`                                      | Core rebuilds it, as before                   |
+| Redis `evt.adapter` stream                 | No `workflow-waits` consumer group                                                                 | Core does not trim the stream past that group |
 
 When Core refuses a file, it keeps the data in it. The message names the file and that release. For a workflow
 database below schema 26, it names the offline blob migration instead. Do not delete the file to get past the
@@ -287,6 +287,14 @@ request posted a message, so that a reply event that arrives late cannot replace
 adds the column at startup. The schema version stays 15, so older builds that support schema 15 can still open the
 file. Links that an older build writes have no value there, so Core treats their messages as those of the first
 run, as before.
+
+### When the prompt of a run was put together
+
+`request_transcripts` in `agent-transcripts.db` has a new column, `prompt_composed_ts`: the time in milliseconds at
+which the prompt of the run was put together. When a run has summarized the conversation, the time tells which answers
+the summary cannot have, so they stay in later prompts. Core adds the column at startup. The schema version stays 15,
+and older builds that support schema 15 ignore the column. Rows that an older build writes have no value there, so
+Core takes the answers above such a summary as part of it, as before.
 
 ### Tool server, login and review hardening
 

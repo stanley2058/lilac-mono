@@ -195,6 +195,7 @@ describe("the row of a run that did not finish", () => {
       await harness.runner.waitForIdle();
       const row = transcripts.store.getRequestTranscript(request).unwrap();
       expect(kindsOf(row?.messages)).toEqual([...stored]);
+      expect(row?.promptComposedTs).toBe(accepted.createdAt);
     },
   );
 });

@@ -2000,7 +2000,12 @@ export async function startBusAgentRunner(params: {
               else if (requestClient !== "unknown") params.jobs?.holdWakes(sessionId);
             }
             const entry: Enqueued = {
-              ...(acceptedRecord ? { requestDeliveryId: acceptedRecord.requestDeliveryId } : {}),
+              ...(acceptedRecord
+                ? {
+                    requestDeliveryId: acceptedRecord.requestDeliveryId,
+                    promptComposedTs: acceptedRecord.createdAt,
+                  }
+                : {}),
               requestId,
               sessionId,
               requestClient,
@@ -4296,6 +4301,7 @@ export async function startBusAgentRunner(params: {
             finalText,
             modelLabel: resolvedModelLabel,
             loadedCatalogIds: toolAuthority.snapshot(),
+            promptComposedTs: next.promptComposedTs,
             ...(runProfile === "primary"
               ? {
                   providerState: resolveCorePrimaryTranscriptProviderState({
@@ -7449,6 +7455,7 @@ export async function startBusAgentRunner(params: {
                   modelLabel: resolvedModelLabel,
                   contextMeta: checkpointMeta,
                   loadedCatalogIds: toolAuthority.snapshot(),
+                  promptComposedTs: next.promptComposedTs,
                   ...(providerState && !coreNamedClaudeRuntime && !canPublishCorePrimaryClaude
                     ? { providerState }
                     : {}),
@@ -9131,6 +9138,7 @@ export async function startBusAgentRunner(params: {
     });
     const entry: Enqueued = {
       requestDeliveryId: record.requestDeliveryId,
+      promptComposedTs: record.createdAt,
       requestId: work.requestId,
       sessionId: work.sessionId,
       requestClient: work.requestClient,

@@ -689,6 +689,7 @@ async function composeSelectedDiscordChain(input: {
   leftOutMessageIds?: readonly string[];
   endedRequestId?: string;
   findRequestId?: FindRequestId;
+  findMissedRequestId?: FindRequestId;
 }): Promise<
   ResultType<
     {
@@ -742,6 +743,13 @@ async function composeSelectedDiscordChain(input: {
     findRequestId: (messageId) =>
       discordSkippedReply(input.transcriptStore, input.sessionId, messageId)?.requestId ??
       input.findRequestId?.(messageId),
+    promptEvidence: {
+      findMissedRequestId: input.findMissedRequestId,
+      listPosts: (requestId, linkedAt) =>
+        input.transcriptStore
+          ?.listSurfaceMessagesForRequest?.({ requestId, linkedAt })
+          .map(({ messageId }) => messageId) ?? [],
+    },
     getMessageId: (message) => message.messageId,
   });
   const lastTurn = endedTurn && !holdsEarlierConversation(endedTurn) ? endedTurn : null;
@@ -1895,6 +1903,7 @@ export async function composeRequestMessages(
     resolvedProjections: layered.projections,
     endedRequestId: opts.endedRequestId,
     findRequestId: opts.findRequestId,
+    findMissedRequestId: opts.findMissedRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,
@@ -2030,6 +2039,7 @@ export async function composeRecentChannelMessages(
           leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
           endedRequestId: opts.endedRequestId,
           findRequestId: opts.findRequestId,
+          findMissedRequestId: opts.findMissedRequestId,
         });
         return composed.map((value) => ({
           messages: value.messages,
@@ -2252,6 +2262,7 @@ export async function composeRecentChannelMessages(
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
     endedRequestId: opts.endedRequestId,
     findRequestId: opts.findRequestId,
+    findMissedRequestId: opts.findMissedRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,

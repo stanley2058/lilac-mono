@@ -146,6 +146,7 @@ export type PersistedTranscriptRow = {
   readonly stable_named_request_client: string | null;
   readonly transcript_digest: string | null;
   readonly loaded_catalog_ids_json: string | null;
+  readonly prompt_composed_ts: number | null;
 };
 
 export type DecodedTranscriptRow = {
@@ -163,6 +164,7 @@ export type DecodedTranscriptRow = {
   readonly canonicalHashVersion: typeof CORE_TRANSCRIPT_DIGEST_VERSION;
   readonly transcriptDigest: string;
   readonly loadedCatalogIds?: string[];
+  readonly promptComposedTs?: number;
 };
 
 export type PersistedCoreSurfaceProjectionRow = {
@@ -440,6 +442,7 @@ const transcriptRowSchema = z.object({
   stable_named_request_client: adapterPlatformSchema.nullable(),
   transcript_digest: z.string().nullable(),
   loaded_catalog_ids_json: z.string().nullable(),
+  prompt_composed_ts: nonNegativeIntegerSchema.nullable(),
 });
 const coreSurfaceProjectionRowSchema = z.object({
   request_client: adapterPlatformSchema,
@@ -1790,6 +1793,9 @@ export function decodeTranscriptRow(
           ...(loadedCatalogIds.value === undefined
             ? {}
             : { loadedCatalogIds: loadedCatalogIds.value }),
+          ...(rowSchema.data.prompt_composed_ts === null
+            ? {}
+            : { promptComposedTs: rowSchema.data.prompt_composed_ts }),
         },
         provenance: aggregateProvenance(version, [
           messages,

@@ -1102,7 +1102,7 @@ export async function startDiscordRequestRouter(
       messageCache: params.messageCache,
       ingressMessages: [input.ingressMessage],
       currentRequestId: input.requestId ?? requestId,
-      findRequestId: requestFinder(params.requestDelivery, input.sessionId),
+      ...requestFinder(params.requestDelivery, input.sessionId),
       currentMessageIds: [input.msgRef.messageId],
       discordUserAliasById,
       triggerMsgRef: input.msgRef,

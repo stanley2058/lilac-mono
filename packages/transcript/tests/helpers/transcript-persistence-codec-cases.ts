@@ -78,6 +78,7 @@ const fixtureTranscriptRow = {
   stable_named_request_client: null,
   transcript_digest: fixtureDigest,
   loaded_catalog_ids_json: null,
+  prompt_composed_ts: null,
 } as const satisfies PersistedTranscriptRow;
 
 const fixtureRecentAgentWriteRow = {

@@ -1320,6 +1320,33 @@ describe("durable accepted runner recovery", () => {
     expect(removed).toContain(waitingId);
   });
 
+  it("stores when the prompt of the request was put together", async () => {
+    using delivery = openRequestDelivery();
+    using transcripts = new TemporaryTranscriptStore();
+    const request = {
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "github:prompt-composed:request",
+      sessionId: "prompt-composed",
+    };
+    prepareGithubRequest(delivery.store, {
+      ...request,
+      messages: [{ role: "user", content: "what is the answer?" }],
+    });
+    const { createdAt } = delivery.store.load(request.requestDeliveryId).unwrap();
+    await using harness = await startScriptedRunner({
+      requestDelivery: delivery.requestDelivery,
+      transcriptStore: transcripts,
+      doStream: async () => level1TextStep("the answer"),
+    });
+    const lifecycle = await harness.observe(request.requestId);
+    await harness.publish({ ...request, text: "what is the answer?" });
+    expect(await lifecycle.terminal).toBe("resolved");
+    await harness.runner.waitForIdle();
+
+    const saved = transcripts.getRequestTranscript(request).unwrap();
+    expect(saved?.promptComposedTs).toBe(createdAt);
+  });
+
   it("marks the terminal journal head before a blocked live-parent cleanup", async () => {
     const order: string[] = [];
     const cleanupStarted = Promise.withResolvers<void>();
@@ -3059,6 +3086,7 @@ describe("restart after a finished answer", () => {
     expect(resumed.saved?.messages).toEqual(checkpoint.messages);
     expect(JSON.stringify(resumed.saved?.messages[0])).toContain("## Summary");
     expect(resumed.saved?.contextMeta?.type).toBe("compaction");
+    expect(resumed.saved?.promptComposedTs).toBe(1);
   });
 
   it("saves the work from before the restart when the lineage does not say where it began", async () => {

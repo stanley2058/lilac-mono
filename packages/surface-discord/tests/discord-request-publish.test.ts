@@ -9,6 +9,7 @@ import {
   createDiscordRequestDelivery,
   DiscordRequestPublishAndCleanupFailed,
   publishBusRequest,
+  requestFinder,
 } from "../src/discord-request-router/publish";
 import type { TestRequestDelivery } from "./helpers/request-delivery";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
@@ -42,6 +43,26 @@ describe("Discord request delivery", () => {
       inputHandles: [],
     });
     expect(answered.unwrap()).toBe(outcome);
+  });
+});
+
+describe("requestFinder", () => {
+  it.each(["ended", "queued:ended"])("finds the request behind a missed %s", (missedRequestId) => {
+    const finder = requestFinder(
+      {
+        findMessage: () =>
+          Result.ok({
+            kind: "request",
+            requestDeliveryId: "delivery",
+            requestId: "asked-again",
+            hasEnded: false,
+            missedRequestId,
+          }),
+      },
+      "channel",
+    );
+    expect(finder.findRequestId("message")).toBe("asked-again");
+    expect(finder.findMissedRequestId("message")).toBe("ended");
   });
 });
 

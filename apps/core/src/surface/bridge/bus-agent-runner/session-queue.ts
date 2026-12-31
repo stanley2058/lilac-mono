@@ -66,6 +66,8 @@ export type AgentRunnerRetainedRequestDelivery = {
 export type Enqueued = {
   nativeHistoryProviderState?: HistoryProviderState;
   requestDeliveryId?: string;
+  /** The delivery is recorded as soon as its prompt is put together. */
+  promptComposedTs?: number;
   requestId: string;
   sessionId: string;
   requestClient: AdapterPlatform;

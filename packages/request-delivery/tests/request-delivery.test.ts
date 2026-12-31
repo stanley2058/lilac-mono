@@ -1458,6 +1458,42 @@ describe("durable request delivery", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  test("knows which request a message came too late for", async () => {
+    const store = createStore();
+    const blobs = await memoryBlobStore();
+    const prepare = (
+      requestId: string,
+      takesOver?: Parameters<typeof store.prepare>[0]["takesOver"],
+    ): string => {
+      const requestDeliveryId = crypto.randomUUID();
+      store
+        .prepare({
+          requestDeliveryId,
+          requestId,
+          envelope: envelope({ requestDeliveryId, requestId }),
+          inputHandles: [],
+          inputMessageKeys: ["m1"],
+          takesOver,
+          createdAt: 1,
+        })
+        .unwrap();
+      return requestDeliveryId;
+    };
+    const missed = prepare("ended");
+    await coordinator({ store, blobStore: blobs }).handleDelivery(missed);
+    expect(store.findInputMessage("m1").unwrap()).not.toHaveProperty("missedRequestId");
+
+    prepare("asked-again", {
+      requestDeliveryId: missed,
+      outcome: { kind: "abandoned", code: "target-ended" },
+    });
+    expect(store.findInputMessage("m1").unwrap()).toMatchObject({
+      requestId: "asked-again",
+      missedRequestId: "ended",
+    });
+    await close(store, blobs);
+  });
+
   test("knows which request answers a message for as long as it keeps the request", async () => {
     const store = createStore();
     const blobs = await memoryBlobStore();

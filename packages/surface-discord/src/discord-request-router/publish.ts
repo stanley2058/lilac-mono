@@ -30,7 +30,10 @@ import {
   type RequestDeliveryTakeover,
   type SqliteRequestDeliveryStore,
 } from "@stanley2058/lilac-request-delivery";
-import { formatDiscordMessageRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import {
+  formatDiscordMessageRequestId,
+  parseRequestId,
+} from "@stanley2058/lilac-surface-contracts/request-ids";
 import { discordInputMessageIds } from "../discord-input";
 import {
   composeRecentChannelMessages,
@@ -39,6 +42,7 @@ import {
   type RequestCompositionError,
   type RequestCompositionResult,
 } from "../request-composition";
+import type { FindRequestId } from "../request-composition/checkpoint-selection";
 import {
   buildDiscordUserAliasById,
   previewText,
@@ -169,15 +173,28 @@ type DiscordRequestCompositionDependencies = {
   readonly requestDelivery: Pick<DiscordRequestDeliveryPort, "prepareAndPublish" | "findMessage">;
 };
 
+type RequestOfMessage = Extract<RequestDeliveryInputMessage, { kind: "request" }>;
+
 export function requestFinder(
   requestDelivery: Pick<DiscordRequestDeliveryPort, "findMessage">,
   channelId: string,
-): (messageId: string) => string | null | undefined {
-  return (messageId) =>
+): { findRequestId: FindRequestId; findMissedRequestId: FindRequestId } {
+  const find = (
+    messageId: string,
+    read: (request: RequestOfMessage) => string | undefined,
+  ): string | null | undefined =>
     requestDelivery.findMessage({ channelId, messageId }).match({
-      ok: (found) => (found?.kind === "request" ? found.requestId : null),
+      ok: (found) => (found?.kind === "request" ? (read(found) ?? null) : null),
       err: () => undefined,
     });
+  return {
+    findRequestId: (messageId) => find(messageId, ({ requestId }) => requestId),
+    findMissedRequestId: (messageId) =>
+      find(messageId, ({ missedRequestId }) => {
+        const parsed = missedRequestId === undefined ? null : parseRequestId(missedRequestId);
+        return parsed?.kind === "queued" ? parsed.requestId : missedRequestId;
+      }),
+  };
 }
 
 type DiscordRequestPublishParams<Input> = {
@@ -431,7 +448,7 @@ export async function publishComposedRequest(
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
     endedRequestId: params.input.endedRequestId,
-    findRequestId: requestFinder(params.requestDelivery, params.input.sessionId),
+    ...requestFinder(params.requestDelivery, params.input.sessionId),
     currentMessageIds,
     discordUserAliasById,
     transformUserText: params.input.transformTriggerUserText,
@@ -496,7 +513,7 @@ export async function publishActiveChannelPrompt(
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
     endedRequestId: params.input.endedRequestId,
-    findRequestId: requestFinder(params.requestDelivery, params.input.sessionId),
+    ...requestFinder(params.requestDelivery, params.input.sessionId),
     currentMessageIds,
     discordUserAliasById,
     transformUserText: params.input.transformTriggerUserText,
