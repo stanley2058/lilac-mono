@@ -28,6 +28,14 @@ function partMarker(key: string): string {
   return `<!-- lilac:part ${key} -->`;
 }
 const PART_KEY_MAX_CHARS = 36;
+/** Redis keeps the output of a request for a day, so no answer is posted again later than that. */
+const UNRECORDED_LOOKUP_MS = 25 * 60 * 60 * 1_000;
+
+function textOfComment(body: string | undefined): string | undefined {
+  if (!body?.startsWith(COMMENT_MARKER)) return undefined;
+  const text = body.slice(COMMENT_MARKER.length).trimStart();
+  return text.replace(/^<!-- lilac:part [^>]* -->/u, "").trim();
+}
 
 const FENCE_LINE_MAX_CHARS = 1_000;
 
@@ -102,6 +110,8 @@ export class GithubOutputStream implements SurfaceOutputStream {
       replyTo?: MsgRef;
       retryClock?: RetryClock;
       messages?: AnswerMessages;
+      mayBePosted?: boolean;
+      isOfOtherRequest?: (msgRef: MsgRef) => boolean;
     },
   ) {
     this.messages = opts?.messages ?? new AnswerMessages();
@@ -157,14 +167,30 @@ export class GithubOutputStream implements SurfaceOutputStream {
     });
   }
 
+  private refOf(id: number): MsgRef {
+    return {
+      platform: "github",
+      channelId: this.sessionRef.channelId,
+      messageId: String(id),
+    };
+  }
+
+  /** Whether a comment without a record is this part of the answer. */
+  private isUnrecordedPart(comment: { readonly id: number; readonly body?: string }, text: string) {
+    if (!this.opts?.mayBePosted || textOfComment(comment.body) !== text.trim()) return false;
+    const ref = this.refOf(comment.id);
+    const isUsed = this.messages.list().some((message) => message.ref?.messageId === ref.messageId);
+    return !isUsed && !this.opts.isOfOtherRequest?.(ref);
+  }
+
   private async findPostedComment(
-    partId: string,
+    isIt: (comment: { readonly id: number; readonly body?: string }) => boolean,
     sinceMs: number,
   ): Promise<SurfaceOperationResult<{ readonly id: number } | undefined>> {
     for (let page = 1; ; page += 1) {
       const listed = await this.api.listCommentsSince(sinceMs, page, this.retries.fork());
       if (listed.isErr()) return Result.err(listed.error);
-      const posted = listed.value.find((comment) => comment.body?.includes(partId));
+      const posted = listed.value.find(isIt);
       const isLastPage = listed.value.length < COMMENT_LOOKUP_PAGE_SIZE;
       if (posted || isLastPage || this.retries.cancelled) return Result.ok(posted);
     }
@@ -176,15 +202,21 @@ export class GithubOutputStream implements SurfaceOutputStream {
     text: string,
   ): Promise<SurfaceOperationResult<{ readonly id: number }>> {
     // An earlier start of Core can have ended before it heard of the comment.
-    let mayExist = this.messages.find(part) !== undefined;
+    const mayBePosted = this.opts?.mayBePosted === true;
+    let mayExist = mayBePosted || this.messages.find(part) !== undefined;
     const { key, createdAt } = this.messages.claim(part);
     const partId = partMarker(key);
-    const sinceMs = createdAt - COMMENT_LOOKUP_CLOCK_SKEW_MS;
+    const lookupMs = mayBePosted ? UNRECORDED_LOOKUP_MS : COMMENT_LOOKUP_CLOCK_SKEW_MS;
+    const sinceMs = createdAt - lookupMs;
     return await retryTemporary(
       this.retries,
       async () => {
         const posted = mayExist
-          ? await this.findPostedComment(partId, sinceMs)
+          ? await this.findPostedComment(
+              (comment) =>
+                comment.body?.includes(partId) === true || this.isUnrecordedPart(comment, text),
+              sinceMs,
+            )
           : Result.ok(undefined);
         if (posted.isErr()) return Result.err(posted.error);
         if (posted.value) return Result.ok(posted.value);
@@ -222,11 +254,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
       }
       const res = await this.postComment(part, chunk);
       if (res.isErr()) return Result.err(res.error);
-      const ref: MsgRef = {
-        platform: "github",
-        channelId: this.sessionRef.channelId,
-        messageId: String(res.value.id),
-      };
+      const ref = this.refOf(res.value.id);
       this.messages.created(this.messages.claim(part).key, ref);
       this.created.push(ref);
     }

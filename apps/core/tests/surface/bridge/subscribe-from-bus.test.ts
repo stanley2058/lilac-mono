@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result } from "better-result";
 import { Logger } from "@stanley2058/simple-module-logger";
 
+import { AnswerStoreFailed } from "@stanley2058/lilac-request-delivery/answer-store";
 import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
 import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tests/helpers/migrated-transcript-db";
 import {
@@ -1148,6 +1149,46 @@ describe("bridgeBusToAdapter", () => {
       await answer.redeliverRequestEvent(0);
       expect(later.starts).toEqual([]);
       await laterBridge.stop();
+    });
+
+    it("tells the output when an earlier relay can have posted the answer", async () => {
+      const isInDoubt = (adapter: FakeAdapter) => adapter.starts.at(-1)!.opts?.mayBePosted;
+      const { answers, beginRun, setDelivery } = createTestAnswers();
+      const fresh = await startRelay("discord:chan:fresh", { answers });
+      setDelivery("discord:chan:fresh", "accepted");
+      await fresh.publishReply(beginRun({ requestId: "discord:chan:fresh", sessionId }));
+      expect(isInDoubt(fresh.adapter)).toBe(false);
+      await fresh.bridge.stop();
+
+      const answer = await startStoredAnswer("discord:chan:in_doubt");
+      await answer.bridge.stop();
+
+      const restarted = new FakeAdapter();
+      const restartedBridge = await answer.startBridge(restarted);
+      await answer.redeliverRequestEvent(0);
+      expect(isInDoubt(restarted)).toBe(true);
+      await restartedBridge.stop();
+      await answer.publishUnread("Done.");
+
+      const { restarted: ended, restartedBridge: endedBridge } = await answer.restartEnded();
+      await ended.untilFinished();
+      expect(isInDoubt(ended)).toBe(true);
+      await endedBridge.stop();
+    });
+
+    it("tells the output when the store cannot say what an earlier relay has posted", async () => {
+      const { answers, beginRun } = createTestAnswers();
+      const { run, firstRun } = beginRun({ requestId: "discord:chan:unread", sessionId });
+      using _failed = spyOn(answers, "get").mockImplementation(() =>
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk I/O error" })),
+      );
+      const { adapter, bridge, publishReply } = await startRelay("discord:chan:unread", {
+        answers,
+      });
+      await publishReply({ run, firstRun });
+
+      expect(adapter.lastStart?.opts?.mayBePosted).toBe(true);
+      await bridge.stop();
     });
 
     it.each([

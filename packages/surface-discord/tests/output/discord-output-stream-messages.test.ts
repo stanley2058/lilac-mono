@@ -16,15 +16,20 @@ import {
 type Failures = Parameters<typeof createFakeDiscordClient>[0];
 
 /** Outputs of one answer. Each is what a start of Core, or a message that steers the run, begins. */
-function answer(outputMode: "inline" | "preview", failures: NonNullable<Failures> = {}) {
+function answer(
+  outputMode: "inline" | "preview",
+  failures: NonNullable<Failures> = {},
+  finalStyle: "plain" | "embed" = "plain",
+) {
   const discord = createFakeDiscordClient(failures);
   let messages = new AnswerMessages();
+  let mayBePosted = false;
   const output = (lane = 0, replyTo?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode,
-      outputPreviewModeFinalStyle: "plain",
+      outputPreviewModeFinalStyle: finalStyle,
       retryClock: instantClock(),
-      opts: { messages, lane, replyTo, requestId: "discord:chan:request" },
+      opts: { messages, mayBePosted, lane, replyTo, requestId: "discord:chan:request" },
     });
   const shown = () =>
     discord.createdMessageIds
@@ -44,6 +49,11 @@ function answer(outputMode: "inline" | "preview", failures: NonNullable<Failures
     output,
     shown,
     recheckDelayMs: () => messages.recheckDelayMs(),
+    /** A later start of Core finds nothing in the store, and knows only that. */
+    restartWithoutRecords: () => {
+      messages = new AnswerMessages();
+      mayBePosted = true;
+    },
     /** Leaves what a later start of Core finds in the store. */
     restart: ({ afterMs = 0 } = {}) => {
       messages = new AnswerMessages(
@@ -170,9 +180,9 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect(shown()).toEqual(["Done."]);
     });
 
-    it("finds it below the message it replies to when the clock of Core was ahead", async () => {
+    it("finds it below the message it replies to when many others came since", async () => {
       const { failures, output, shown } = await afterAnOutage("preview");
-      failures.isListedAfter = (messageId) => messageId === "m_question";
+      failures.behindOthers = true;
 
       const out = output(0, { platform: "discord", channelId: "chan", messageId: "m_question" });
       await show(out, text("Done."));
@@ -207,6 +217,133 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect(shown()).toHaveLength(2);
       expect(shown()[0]).toStartWith("Other");
       expect(shown()[1]).toBe("Done.");
+    });
+  });
+
+  describe("when no record of the answer is left", () => {
+    const question: MsgRef = { platform: "discord", channelId: "chan", messageId: "m_question" };
+    const long = `${"first ".repeat(300)}\n\n${"second ".repeat(280)}`;
+
+    async function finish(out: DiscordOutputStream, value: string) {
+      await show(out, text(value));
+      (await out.push({ type: "attachment.add", attachment: makeAttachment(1) })).unwrap();
+      return await out.finish();
+    }
+
+    it("reads nothing for an answer that no earlier start has begun", async () => {
+      const { channelReads, output } = answer("preview");
+      (await finish(output(0, question), long)).unwrap();
+      expect(channelReads).toEqual([]);
+    });
+
+    it.each(["plain", "embed"] as const)("keeps a posted %s reply", async (finalStyle) => {
+      const started = answer("preview", {}, finalStyle);
+      (await finish(started.output(0, question), long)).unwrap();
+      const shown = started.shown();
+      const created = started.createdMessageIds.length;
+
+      started.restartWithoutRecords();
+      const again = started.output(0, question);
+      (await finish(again, long)).unwrap();
+
+      expect(started.shown()).toEqual(shown);
+      expect(started.createdMessageIds.length - created).toBe(1);
+      expect(started.recheckDelayMs()).toBeNull();
+    });
+
+    it("posts only the parts that are missing", async () => {
+      const failures: NonNullable<Failures> = {
+        failReplyAt: 1,
+        replyFailure: Object.assign(new Error("refused"), { status: 403, code: 50_013 }),
+      };
+      const started = answer("preview", failures);
+      expect((await finish(started.output(0, question), long)).isErr()).toBe(true);
+
+      started.restartWithoutRecords();
+      (await finish(started.output(0, question), long)).unwrap();
+
+      expect(started.shown()).toHaveLength(2);
+      expect(started.shown()[0]).toStartWith("first");
+      expect(started.shown()[1]).toStartWith("second");
+    });
+
+    it("deletes an inline answer before it shows the same one", async () => {
+      const started = answer("inline");
+      const first = started.output(0, question);
+      await show(first, text("Done."));
+      (await first.finish()).unwrap();
+
+      started.restartWithoutRecords();
+      const again = started.output(0, question);
+      await show(again, text("Done."));
+      (await again.finish()).unwrap();
+
+      expect(started.shown()).toEqual(["Done."]);
+    });
+
+    it.each(["inline", "preview"] as const)("keeps one %s message of a cancel", async (mode) => {
+      const started = answer(mode);
+      for (const _start of [1, 2]) {
+        const out = started.output(0, question);
+        await show(out, text("Half"));
+        (await out.abort("cancel")).unwrap();
+        started.restartWithoutRecords();
+      }
+      expect(started.shown()).toEqual(["Half"]);
+    });
+
+    it("deletes the live message of the start before", async () => {
+      const started = answer("preview");
+      await show(started.output(0, question), text("Half"));
+
+      started.restartWithoutRecords();
+      const again = started.output(1, question);
+      (await finish(again, "Done.")).unwrap();
+
+      expect(started.shown()).toEqual(["Done."]);
+    });
+
+    it("looks again when Discord does not answer once", async () => {
+      const failures: NonNullable<Failures> = {};
+      const started = answer("preview", failures);
+      (await finish(started.output(0, question), "Done.")).unwrap();
+
+      started.restartWithoutRecords();
+      const again = started.output(0, question);
+      failures.messageFetchFailures = [1, 2].map(() =>
+        Object.assign(new Error("unavailable"), { status: 503 }),
+      );
+      (await finish(again, "Done.")).unwrap();
+
+      expect(started.shown()).toEqual(["Done."]);
+    });
+
+    it("does not take the same text of another request or below another message", async () => {
+      const started = answer("preview");
+      const other: MsgRef = { ...question, messageId: "m_other" };
+      (await finish(started.output(0, other), "Done.")).unwrap();
+      const foreign = createTestOutput(started.client, {
+        outputMode: "preview",
+        outputPreviewModeFinalStyle: "plain",
+        opts: { requestId: "discord:chan:foreign", replyTo: question },
+      });
+      (await finish(foreign, "Done.")).unwrap();
+      const foreignIds = started.createdMessageIds.slice();
+      expect(started.shown()).toHaveLength(2);
+
+      const again = createTestOutput(started.client, {
+        outputMode: "preview",
+        outputPreviewModeFinalStyle: "plain",
+        opts: {
+          requestId: "discord:chan:request",
+          replyTo: question,
+          mayBePosted: true,
+          isOfOtherRequest: ({ messageId }) => foreignIds.includes(messageId),
+        },
+      });
+      (await finish(again, "Done.")).unwrap();
+
+      expect(started.shown()).toEqual(["Done.", "Done.", "Done."]);
     });
   });
 

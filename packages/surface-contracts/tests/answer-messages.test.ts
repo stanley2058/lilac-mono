@@ -50,3 +50,22 @@ it("discards a message without a record, unless it can be one whose creation is 
     { part: null, ref: refOf("m_2") },
   ]);
 });
+
+it("gives a part the message that already shows it", () => {
+  const removed: string[] = [];
+  const messages = new AnswerMessages([], {
+    save: () => {},
+    remove: ({ ref }) => void removed.push(ref?.messageId ?? "unheard"),
+  });
+  messages.discardUnrecorded([refOf("m_1")]);
+  messages.claim("final:0");
+
+  messages.take("final:0", refOf("m_1"));
+  messages.take(null, refOf("m_2"));
+
+  expect(messages.list()).toMatchObject([
+    { part: "final:0", ref: refOf("m_1") },
+    { part: null, ref: refOf("m_2") },
+  ]);
+  expect(removed).toEqual(["unheard"]);
+});

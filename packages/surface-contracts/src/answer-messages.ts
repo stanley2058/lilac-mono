@@ -55,6 +55,14 @@ export class AnswerMessages {
     this.#save({ key: newKey(), part, createdAt: Date.now(), ref });
   }
 
+  /** Gives a part the message that already shows it, also one that was going to be discarded. */
+  take(part: string | null, ref: MsgRef): void {
+    const unheard = part === null ? undefined : this.find(part);
+    if (unheard) this.removed(unheard.key);
+    const known = this.list().find((message) => message.ref?.messageId === ref.messageId);
+    this.#save({ ...(known ?? { key: newKey(), createdAt: Date.now(), ref }), part });
+  }
+
   /**
    * Discards the messages that the storage has no record of. One whose creation is recorded without its outcome can be
    * any of them, so then all stay.

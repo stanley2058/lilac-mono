@@ -2,6 +2,8 @@ import { Collection, type ActionRowBuilder, type ButtonBuilder, type Client } fr
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import { DiscordOutputStream } from "../../src/output/discord-output-stream";
 
+const BOT_ID = "bot";
+
 export function createFakeDiscordClient(opts?: {
   failEdit?: boolean;
   editFailure?: unknown;
@@ -16,8 +18,8 @@ export function createFakeDiscordClient(opts?: {
   failResumeFetch?: boolean;
   /** The next message fetches fail with these errors, in order. */
   messageFetchFailures?: Error[];
-  /** Whether the messages of the channel come after this one. */
-  isListedAfter?: (messageId: string) => boolean;
+  /** So many messages of others are newer that the newest page has only these. */
+  behindOthers?: boolean;
   onEdit?: (options: unknown) => void;
   guildPremiumTier?: number;
 }): {
@@ -28,6 +30,8 @@ export function createFakeDiscordClient(opts?: {
   forgetNonces(): void;
   sendAttempts: unknown[];
   replyAttemptOptions: unknown[];
+  /** After which message each read of the channel looked, or null for the newest ones. */
+  channelReads: (string | null)[];
   operations: Array<{
     kind: "send" | "reply" | "edit";
     messageId: string;
@@ -45,7 +49,11 @@ export function createFakeDiscordClient(opts?: {
   type FakeMessage = {
     readonly id: string;
     readonly channelId: string;
-    readonly attachments: Map<string, { id: string }>;
+    readonly attachments: Map<string, { id: string; name?: string }>;
+    readonly author: { readonly id: string };
+    readonly reference: { readonly messageId: string } | null;
+    content: string;
+    embeds: readonly { readonly description: string }[];
     components: readonly object[];
     edit(options: unknown): Promise<FakeMessage>;
     reply(options: unknown): Promise<FakeMessage>;
@@ -62,6 +70,7 @@ export function createFakeDiscordClient(opts?: {
   let replyAttempts = 0;
   const sendAttempts: unknown[] = [];
   const replyAttemptOptions: unknown[] = [];
+  const channelReads: (string | null)[] = [];
   const channelId = "chan";
 
   const fileCountFromOptions = (options: unknown): number => {
@@ -85,12 +94,23 @@ export function createFakeDiscordClient(opts?: {
     return keep;
   };
 
-  const appendNewAttachments = (message: FakeMessage, count: number): void => {
-    for (let i = 0; i < count; i++) {
+  const appendNewAttachments = (message: FakeMessage, options: unknown): void => {
+    const names = uploadedFileNames(options);
+    for (let i = 0; i < fileCountFromOptions(options); i++) {
       const id = `att_${nextAttachmentId++}`;
-      message.attachments.set(id, { id });
+      message.attachments.set(id, { id, name: names[i] });
     }
   };
+
+  const showOptions = (message: FakeMessage, options: unknown): void => {
+    const { content, embeds } = options as { content?: string | null; embeds?: readonly unknown[] };
+    if (content !== undefined) message.content = content ?? "";
+    if (!embeds) return;
+    message.embeds = embedDescriptionsFromOptions(options).map((description) => ({ description }));
+  };
+
+  const replyTargetOf = (options: unknown): string | undefined =>
+    (options as { reply?: { messageReference?: string } } | undefined)?.reply?.messageReference;
 
   const applyEditAttachments = (message: FakeMessage, options: unknown): void => {
     const keep = keepAttachmentIdsFromOptions(options);
@@ -106,8 +126,7 @@ export function createFakeDiscordClient(opts?: {
       }
     }
 
-    const newFileCount = fileCountFromOptions(options);
-    appendNewAttachments(message, newFileCount);
+    appendNewAttachments(message, options);
   };
 
   const componentsFromOptions = (options: unknown): readonly object[] | undefined => {
@@ -128,12 +147,17 @@ export function createFakeDiscordClient(opts?: {
     const id = `m_${nextMessageId++}`;
     createdMessageIds.push(id);
 
-    const attachments = new Map<string, { id: string }>();
+    const attachments = new Map<string, { id: string; name?: string }>();
+    const repliesTo = params?.parentId ?? replyTargetOf(params?.options);
 
     const message: FakeMessage = {
       id,
       channelId,
       attachments,
+      author: { id: BOT_ID },
+      reference: repliesTo ? { messageId: repliesTo } : null,
+      content: "",
+      embeds: [],
       components: componentsFromOptions(params?.options ?? {}) ?? [],
       edit: async (options) => {
         operations.push({ kind: "edit", messageId: id, options });
@@ -144,6 +168,7 @@ export function createFakeDiscordClient(opts?: {
           throw new Error("edit failed");
         }
         applyEditAttachments(message, options);
+        showOptions(message, options);
         message.components = componentsFromOptions(options) ?? message.components;
         return message;
       },
@@ -169,7 +194,8 @@ export function createFakeDiscordClient(opts?: {
         parentId: params.parentId,
         options: params.options,
       });
-      appendNewAttachments(message, fileCountFromOptions(params.options));
+      appendNewAttachments(message, params.options);
+      showOptions(message, params.options);
     }
 
     messages.set(id, message);
@@ -195,13 +221,19 @@ export function createFakeDiscordClient(opts?: {
       return message;
     },
     messages: {
-      fetch: async (messageId: string | { readonly after: string; readonly limit: number }) => {
+      fetch: async (messageId: string | { readonly after?: string; readonly limit: number }) => {
         const failure = opts?.messageFetchFailures?.shift();
         if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
         if (typeof messageId !== "string") {
-          const isListed = opts?.isListedAfter?.(messageId.after) ?? true;
-          return new Collection(isListed ? messages : []);
+          channelReads.push(messageId.after ?? null);
+          if (!opts?.behindOthers || messageId.after) return new Collection(messages);
+          return new Collection(
+            Array.from({ length: 100 }, (_, index) => {
+              const other = { id: `other_${index}`, author: { id: "other" } };
+              return [other.id, other];
+            }),
+          );
         }
         return messages.get(messageId) ?? null;
       },
@@ -209,6 +241,7 @@ export function createFakeDiscordClient(opts?: {
   };
 
   const client = {
+    user: { id: BOT_ID },
     channels: {
       fetch: async (id: string) => (id === channelId ? channel : null),
     },
@@ -221,6 +254,7 @@ export function createFakeDiscordClient(opts?: {
     forgetNonces: () => messagesByNonce.clear(),
     sendAttempts,
     replyAttemptOptions,
+    channelReads,
     operations,
   };
 }

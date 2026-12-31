@@ -426,3 +426,35 @@ it("goes on after a crash without posting a part again", async () => {
   expect(comments).toHaveLength(3);
   expect(finished.unwrap().created.map(({ messageId }) => messageId)).toEqual(["1", "2", "3"]);
 });
+
+it("finds the comments of an answer that no record has, and posts only the missing one", async () => {
+  const text = "x".repeat(100_000);
+  const comments: string[] = [];
+  const posted: Array<{ id: number; body: string }> = [];
+  const finish = async (otherIds: readonly string[] = []) => {
+    const stream = new GithubOutputStream(
+      { platform: "github", channelId: "owner/repo#1" },
+      createApi(comments, {
+        createComment: async (body) => {
+          comments.push(body);
+          posted.push({ id: comments.length, body });
+          return Result.ok({ id: comments.length });
+        },
+        listCommentsSince: async () => Result.ok(posted),
+      }),
+      {
+        messages: new AnswerMessages(),
+        mayBePosted: true,
+        isOfOtherRequest: ({ messageId }) => otherIds.includes(messageId),
+        retryClock: instantClock(),
+      },
+    );
+    await stream.push({ type: "text.set", text });
+    return (await stream.finish()).unwrap().created.map(({ messageId }) => messageId);
+  };
+  expect(await finish()).toEqual(["1", "2"]);
+
+  posted.pop();
+  expect(await finish()).toEqual(["1", "3"]);
+  expect(await finish(["1"])).toEqual(["4", "3"]);
+});

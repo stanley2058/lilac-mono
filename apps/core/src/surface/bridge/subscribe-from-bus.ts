@@ -469,6 +469,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   // A request has one relay, also when its reply event is repeated or a later run goes on with its answer.
   const relayedByRequestId = new Map<string, { at: number; run: number | undefined }>();
   const startingRelays = new Map<string, Promise<void>>();
+  const readUnsettled = params.answers?.listUnsettled(platform);
+  const isUnsettledUnread = readUnsettled?.match({ ok: () => false, err: () => true }) ?? false;
+  const unsettled = answerValueOr(readUnsettled, [], logger);
+  const unsettledIds = new Set(unsettled.map(({ requestId }) => requestId));
+  /** Whether an earlier start of Core has begun the answer. */
+  const wasBegunBefore = (requestId: string): boolean =>
+    isUnsettledUnread || unsettledIds.has(requestId);
   const continuationTimers = new Map<string, () => void>();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
@@ -1078,7 +1085,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
     const store = input.run === undefined ? undefined : params.answers;
-    const stored = answerValueOr(store?.get(requestId), null, logger, requestId);
+    const read = store?.get(requestId);
+    const isUnread = read?.match({ ok: () => false, err: () => true }) ?? false;
+    const stored = answerValueOr(read, null, logger, requestId);
+    const goesOn = Math.max(stored?.run ?? 0, input.run ?? 0) > (input.firstRun ?? 0);
+    /** Then an earlier relay can have posted a message without a record of it. */
+    const mayBePosted =
+      params.answers !== undefined &&
+      (read === undefined ||
+        isUnread ||
+        goesOn ||
+        stored?.ended === true ||
+        relayedByRequestId.has(requestId) ||
+        wasBegunBefore(requestId));
     const unlinkOutputRef = (ref: MsgRef): void => {
       const unlinked = params.transcriptStore?.unlinkSurfaceMessage?.({
         platform: ref.platform,
@@ -1226,6 +1245,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (!stopped) void publishOutputCreated(msgRef);
     };
 
+    const isOfOtherRequest = (ref: MsgRef): boolean => {
+      const linked = params.transcriptStore?.getTranscriptBySurfaceMessage(ref);
+      const transcript = linked?.unwrapOr(null);
+      return transcript != null && transcript.requestId !== requestId;
+    };
+
     const buildStartOpts = (
       overrideReplyTo: MsgRef | undefined,
       token: number,
@@ -1238,6 +1263,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         requestId,
         requestStartedAtMs,
         messages,
+        mayBePosted,
+        isOfOtherRequest,
         lane: ofLane,
         withoutPreview: input.ended !== undefined || pendingMoves.length > 0,
         onMessageCreated: publishCreatedForToken(token),
@@ -2472,7 +2499,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   }
 
   // A run that has not ended starts again and gets a relay. A late cancel of an ended one starts nothing.
-  const unsettled = answerValueOr(params.answers?.listUnsettled(platform), [], logger);
   void Promise.all(unsettled.map(({ requestId }) => continueAnswer(requestId, 0)));
 
   const handle = {

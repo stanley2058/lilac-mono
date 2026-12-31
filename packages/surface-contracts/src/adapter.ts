@@ -188,6 +188,10 @@ export type StartOutputOpts = {
   resumeAt?: MsgRef;
   /** The messages of the whole answer. The output goes on with those it finds there. */
   messages?: AnswerMessages;
+  /** Set when `messages` can miss one that an earlier output has posted, so that the surface has to be asked. */
+  mayBePosted?: boolean;
+  /** Whether a message on the surface is known to belong to another request. */
+  isOfOtherRequest?: (msgRef: MsgRef) => boolean;
   /** Counts how often the answer has moved to another message to reply to. */
   lane?: number;
   /** Shows nothing before the end that would go again at once. */
