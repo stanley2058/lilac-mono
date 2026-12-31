@@ -2752,6 +2752,10 @@ export class DurableWorkflowStore {
     });
   }
 
+  /**
+   * Includes the waits of a run that goes on later, because each message is looked at once. A run that needs a person
+   * cannot go on.
+   */
   listActiveWaitsByMatchKey(
     matchKind: WorkflowWait["match"]["kind"],
     matchKey: string,
@@ -2761,10 +2765,11 @@ export class DurableWorkflowStore {
         `SELECT workflow_waits.* FROM workflow_waits
          JOIN workflow_runs ON workflow_runs.run_id = workflow_waits.run_id
          WHERE match_kind = ? AND match_key = ? AND workflow_waits.state IN ('pending', 'claimed')
-           AND workflow_runs.state = 'running'
+           AND workflow_runs.state IN ('queued', 'running', 'blocked', 'paused')
+           AND workflow_runs.terminal_detail IS NOT ?
          ORDER BY workflow_waits.created_at, workflow_waits.run_id,
            workflow_waits.operation_id LIMIT 1000`,
-      ).all(matchKind, matchKey);
+      ).all(matchKind, matchKey, WORKFLOW_MANUAL_RECONCILIATION_DETAIL);
       return this.decodeRows(rows, decodeWorkflowWaitRow);
     });
   }

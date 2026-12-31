@@ -41,8 +41,6 @@ export class RunRules {
   readonly #names = new Map<string, string>();
   readonly #owners = new Map<string, string>();
   readonly #states = new Map<string, { readonly state: string; readonly since: number }>();
-  /** The times between which a run was not running, although it had begun. */
-  readonly #breaks = new Map<string, Array<{ readonly from: number; to: number }>>();
   #failedBySandbox = 0;
 
   constructor(private readonly input: Input) {}
@@ -58,11 +56,6 @@ export class RunRules {
   /** When the run entered the state that it is in. */
   sinceOf(runId: string): number {
     return this.#states.get(runId)?.since ?? 0;
-  }
-
-  /** Whether the run waited or stood still at that time, after it had begun. */
-  hadBreakAt(runId: string, time: number): boolean {
-    return (this.#breaks.get(runId) ?? []).some(({ from, to }) => from <= time && time <= to);
   }
 
   /** The value that a user reads must be the one that the plan returns. */
@@ -87,18 +80,9 @@ export class RunRules {
       if (run.state === "paused") this.#requireReason(run);
       const before = this.#states.get(run.id)?.state;
       if (before === run.state) continue;
-      this.#noteBreak(run, before);
       this.#states.set(run.id, { state: run.state, since: this.input.simulation.now });
       this.#changed(run);
     }
-  }
-
-  #noteBreak(run: RunRow, before: string | undefined): void {
-    const now = this.input.simulation.wallOf("core");
-    const breaks = this.#breaks.get(run.id) ?? [];
-    if (before === "running") breaks.push({ from: now, to: Infinity });
-    if (run.state === "running" && breaks.length > 0) breaks.at(-1)!.to = now;
-    this.#breaks.set(run.id, breaks);
   }
 
   /** Each start and each fire has one run. The repeat of a start makes another one after an edit only. */

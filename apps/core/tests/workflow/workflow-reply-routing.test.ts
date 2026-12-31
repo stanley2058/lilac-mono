@@ -10,6 +10,7 @@ import {
 import { DiscordRequestDeliveryFailed } from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
 import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import { WORKFLOW_MANUAL_RECONCILIATION_DETAIL } from "@stanley2058/lilac-workflow/workflow-domain";
 import { shouldSuppressRouterForWorkflowReply } from "@stanley2058/lilac-workflow/workflow-router-suppression";
 import { WorkflowWaitResolver } from "@stanley2058/lilac-workflow/workflow-wait-resolver";
 
@@ -179,18 +180,35 @@ it("keeps a reply that the router read before the run was paused", async () => {
   expect(fixture.routed).toEqual([]);
 });
 
-it("does not answer a resumed wait with a message that was routed during the pause", async () => {
+it("answers the wait of a paused run, which hears of it when it goes on", async () => {
   await using fixture = await replyWait();
   await fixture.startRouter();
-  fixture.store().pauseRunAndChildren({ runId: "run", now: 100, detail: "paused" });
-  await fixture.send("routed");
   const store = fixture.store();
+  store.pauseRunAndChildren({ runId: "run", now: 100, detail: "paused" });
+  await fixture.send("reply");
   expect(store.transitionRun({ runId: "run", from: "paused", to: "queued", now: 101 })).toBe(true);
   store.tryClaimRun({ runId: "run", claimerId: "engine", now: 102 });
   await fixture.startResolver();
 
-  expect(fixture.routed).toEqual(["routed"]);
-  expect(fixture.wait()?.state).toBe("pending");
+  expect(fixture.routed).toEqual([]);
+  expect(fixture.wait()).toMatchObject({ state: "resolved", result: { messageId: "reply" } });
+});
+
+it.each(["cancelled", "in need of a person"])("routes a reply to a run that is %s", async (why) => {
+  await using fixture = await replyWait();
+  await fixture.startRouter();
+  const store = fixture.store();
+  if (why === "cancelled") store.cancelRunAndChildren({ runId: "run", now: 100, detail: why });
+  else
+    store.pauseRunAndChildren({
+      runId: "run",
+      now: 100,
+      detail: WORKFLOW_MANUAL_RECONCILIATION_DETAIL,
+    });
+  await fixture.send("reply");
+
+  expect(fixture.routed).toEqual(["reply"]);
+  expect(fixture.wait()?.state).not.toBe("resolved");
 });
 
 it("does not route a consumed reply that is delivered again after an hour of downtime", async () => {

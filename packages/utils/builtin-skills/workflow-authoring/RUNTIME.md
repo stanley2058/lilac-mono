@@ -28,7 +28,7 @@ Protocol and output-limit violations fail execution.
 
 ## Wait And Trigger Durability
 
-Reply waits and sleeps are persisted separately from the workflow subprocess. Resolver checkpoints, reply matching, deadlines, and timer reconciliation survive restart. Trigger definitions pin the revision and origin at creation; later edits to the source do not alter an existing trigger.
+Reply waits and sleeps are persisted separately from the workflow subprocess. Resolver checkpoints, reply matching, deadlines, and timer reconciliation survive restart. A reply to the question of a paused run answers its wait, and the run goes on with it when it resumes. Trigger definitions pin the revision and origin at creation; later edits to the source do not alter an existing trigger.
 
 ## Results And Progress
 

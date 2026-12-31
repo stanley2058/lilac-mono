@@ -3,7 +3,6 @@ import type { Simulation } from "../../engine/simulation";
 import type { SimulatedRedis } from "../../models/redis";
 import type { Production } from "../../production";
 import { CHANNEL, USER } from "./records";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { WorkflowTables } from "./tables";
 import type { Users } from "./users";
 
@@ -23,8 +22,6 @@ export class Replies {
       readonly users: Users;
       readonly nameOf: (runId: string) => string;
       readonly outages: boolean;
-      /** Whether the run had begun and was not running at that time. */
-      readonly hadBreakAt: (runId: string, time: number) => boolean;
     },
   ) {}
 
@@ -68,35 +65,14 @@ export class Replies {
     const { EvtAdapterMessageCreated: reply, EvtWorkflowWaitResolverBarrier: barrier } =
       this.input.eventBus.lilacEventTypes;
     let expiring = false;
-    let missed = false;
     for (const { fields } of this.input.redis.streams.get("evt.adapter") ?? []) {
       if (fields.type !== barrier && fields.type !== reply) continue;
       // The bus never lets its own time go back, but waits go by the time in the message.
       const at = Number(JSON.parse(String(fields.data)).json.ts);
       if (fields.type === barrier && at >= wait.deadline) expiring = true;
       if (fields.type !== reply || at < wait.created || at >= wait.deadline) continue;
-      if (!this.#isMissed(runId, fields.data)) return new Set(expiring ? [true, false] : [true]);
-      missed = true;
+      return new Set(expiring ? [true, false] : [true]);
     }
-    return new Set(missed ? [true, false] : [false]);
-  }
-
-  /** The run did not get the message, because it was paused when the resolver read it. */
-  #isMissed(runId: string, data: string | undefined): boolean {
-    const { simulation, tables, users, nameOf, hadBreakAt } = this.input;
-    if (!KNOWN_FAULTS.has("paused-run-misses-its-reply") || !users.pausedRuns.has(runId))
-      return false;
-    const decisions = tables.read<{
-      readonly messageId: string;
-      readonly takenBy: string;
-      readonly at: number;
-    }>(
-      `SELECT message_id AS messageId, run_id AS takenBy, created_at AS at
-       FROM workflow_adapter_event_suppressions`,
-    );
-    const missed = decisions.find(({ messageId }) => data?.includes(`"${messageId}"`));
-    if (!missed || missed.takenBy === runId || !hadBreakAt(runId, missed.at)) return false;
-    simulation.note(`excuses paused-run-misses-its-reply for ${nameOf(runId)}`);
-    return true;
+    return new Set([false]);
   }
 }

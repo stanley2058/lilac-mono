@@ -173,7 +173,6 @@ export const workflow: Scenario = {
       users,
       nameOf: (runId) => runs.nameOf(runId),
       outages: redisOutages,
-      hadBreakAt: (runId, time) => runs.hadBreakAt(runId, time),
     });
     const runs: RunRules = new RunRules({
       simulation,
