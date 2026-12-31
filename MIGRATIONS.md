@@ -237,6 +237,9 @@ before the upgrade, the agent can get it once more. A cancel that the older Core
 can also stop an agent that was resumed since. Both are possible after a rollback too. To avoid them, let active
 workflow agents finish before an upgrade or a rollback.
 
+A resumed workflow now starts each agent that the pause stopped with a new request. Its prompt has a second
+message with the marker kind `restart_notice`. After a rollback, an older Core reads that message as one of a user.
+
 ### Replies that a workflow waits for
 
 The workflow database now records for each incoming message whether a workflow wait took it or the router got

@@ -16,7 +16,7 @@ import { DurableWorkflowStore } from "../src/durable-workflow-store";
 import { revision, run } from "./helpers/workflow-records";
 import { createWorkflowTestBlobStore } from "./workflow-test-blob-store";
 import { canonicalJsonSha256, sha256 } from "../src/workflow-definition";
-import { type WorkflowCompletionTarget } from "../src/workflow-domain";
+import { type WorkflowCompletionTarget, type WorkflowRun } from "../src/workflow-domain";
 import type { WorkflowEngine } from "../src/workflow-engine";
 import { compileWorkflowSourceResult } from "../src/workflow-source-compiler";
 
@@ -245,6 +245,7 @@ export function createApprovedRun(
     args?: Record<string, boolean>;
     maxOutputBytes?: number;
     completionTarget?: WorkflowCompletionTarget;
+    progressTarget?: WorkflowRun["progressTarget"];
     canonicalWorkspaceRoot?: string;
     operationIdleTimeoutMs?: number;
     originUserId?: string | null;
@@ -254,6 +255,7 @@ export function createApprovedRun(
     args = {},
     maxOutputBytes = 10000,
     completionTarget = { kind: "detached" },
+    progressTarget = null,
     canonicalWorkspaceRoot = process.cwd(),
     operationIdleTimeoutMs = 2000,
     originUserId = "user-1",
@@ -299,6 +301,7 @@ export function createApprovedRun(
         projectCwd: canonicalWorkspaceRoot,
       },
       completionTarget,
+      progressTarget,
       createdAt: 1,
       updatedAt: 1,
     },

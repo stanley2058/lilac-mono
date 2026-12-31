@@ -12,13 +12,13 @@ Manual and scheduled invocations compete for the global active-run capacity. A r
 
 Each host call has a source-instrumented call-site ID and deterministic operation path. `pipeline` adds a stable item path.
 
-Each `agent()` attempt receives a deterministic request ID. A dispatch has one active owner and one exact terminal receipt for its dispatch epoch. Owner heartbeats allow stale work to be reclaimed; stale owners and epochs cannot publish terminal outcomes. Dispatch authority has no hard elapsed-time expiry. The resolved model request is pinned in the durable dispatch and reused during recovery.
+Each `agent()` attempt receives a deterministic request ID. A dispatch has one active owner and one exact terminal receipt for its dispatch epoch. After a restart the engine decides from the stored dispatch whether the agent has its prompt: it waits for an agent that has it, and sends the prompt of one that does not. Former owners and epochs cannot publish terminal outcomes. Dispatch authority has no hard elapsed-time expiry. The resolved model request is pinned in the durable dispatch and reused during recovery.
 
 The workflow program is replayed from its immutable source after restart. Completed journal operations return their persisted outcomes instead of repeating side effects. Dynamic orchestration must therefore reach the same host-call identities and inputs during replay.
 
 ## Pause, Cancellation, And Failure
 
-Pausing aborts active local execution and preserves durable state for replay. Resuming queues the run again. Exact terminal receipts committed around a pause may be adopted during recovery; an ambiguous side-effect lifecycle is blocked for manual reconciliation rather than guessed.
+Pausing aborts active local execution and preserves durable state for replay. Resuming queues the run again. An agent that ended during the pause keeps its result. An agent that the pause stopped starts again with a new request, and a generated message tells it that an earlier start may have done part of the work and that it must check the current state first. When the engine cannot know how an agent ended without a pause, the run is blocked for manual reconciliation.
 
 Cancellation marks the run and children cancelled, cancels waits, deactivates dispatches, publishes child interruption, and forcibly terminates the local workflow subprocess.
 

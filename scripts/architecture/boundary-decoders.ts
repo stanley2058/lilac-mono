@@ -851,7 +851,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "validateWorkflowSourceUnchecked",
     ],
     "packages/workflow/src/workflow-domain.ts": ["normalizeWorkflowResourcePolicyResult"],
-    "packages/workflow/src/workflow-engine.ts": ["boundedError"],
+    "packages/workflow/src/workflow-engine.ts": ["agentPrompt", "boundedError"],
     "packages/workflow/src/workflow-operation-policy.ts": [
       "resolveWorkflowAgentOperationInputResult",
     ],

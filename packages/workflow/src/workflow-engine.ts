@@ -6,8 +6,11 @@ import path from "node:path";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
+import { buildGeneratedMessage } from "@stanley2058/lilac-agent/generated-message";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
+  busMessagesV2Schema,
+  type BusMessageV2,
   type DecodedLilacMessageForTopic,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
@@ -432,6 +435,20 @@ export function workflowAgentRequestId(
   attempt: number,
 ): string {
   return `wfr:${sha256(runId).slice(0, 20)}:${operationIdValue.slice(-20)}:${attempt}`;
+}
+
+function agentPrompt(requestId: string, prompt: string, attempt: number): BusMessageV2[] {
+  const task = { role: "user" as const, content: prompt };
+  if (attempt === 0) return [task];
+  const notice = buildGeneratedMessage({
+    kind: "restart_notice",
+    id: requestId,
+    content:
+      "The workflow of this task was paused and has resumed, so you start the task again. " +
+      "An earlier start was stopped and may have done part of the work already. " +
+      "Check the current state before you continue.",
+  });
+  return busMessagesV2Schema.parse([task, notice]);
 }
 
 function boundedError(error: unknown): string {
@@ -1600,8 +1617,8 @@ export class WorkflowEngine {
           Promise.resolve(
             this.input.store.getWorkflowRequestDispatchHandoff({
               requestId: reqId,
-              now: this.now(),
-              staleAfterMs: WORKFLOW_REQUEST_LEASE_STALE_MS,
+              runId: run.runId,
+              operationId: operation.operationId,
             }),
           ),
         ),
@@ -1613,8 +1630,8 @@ export class WorkflowEngine {
         result = yield* Result.await(adoptReceipt(handoff.receipt));
       } else {
         const agentCwd = input.options.cwd;
-        const liveOwner = reconcile && handoff.status === "live";
-        const requestSent = reconcile && handoff.status === "sent";
+        const liveOwner = handoff.status === "live";
+        const requestSent = handoff.status === "sent";
         const selectionInput = {
           profile,
           ...(model ? { model } : {}),
@@ -1733,7 +1750,6 @@ export class WorkflowEngine {
             ),
           );
         }
-        let racedReceipt: WorkflowRequestTerminalReceipt | null = null;
         if (!keepsDispatch) {
           const dispatched = this.input.store.authorizeAgentDispatch({
             requestId: reqId,
@@ -1744,59 +1760,49 @@ export class WorkflowEngine {
             platform: "unknown",
             policy,
             now: this.now(),
-            staleOwnerBefore: this.now() - WORKFLOW_REQUEST_LEASE_STALE_MS,
           });
           if (!dispatched) {
-            racedReceipt = yield* this.input.store
-              .getWorkflowRequestTerminalReceipt(reqId)
-              .mapError((error) => workflowExecutionFailure(error.message));
-            if (!racedReceipt) {
-              return Result.err(
-                workflowExecutionFailure("Workflow dispatch authorization was rejected"),
-              );
-            }
+            return Result.err(
+              workflowExecutionFailure("Workflow dispatch authorization was rejected"),
+            );
           }
         }
-        if (racedReceipt) {
-          result = yield* Result.await(adoptReceipt(racedReceipt));
-        } else {
-          if (current.state === "queued") {
-            yield* Result.await(
-              captureWorkflowExternal(() =>
-                this.publishOperation(revision, operation, "dispatched", "queued"),
-              ),
-            );
-            current =
-              (yield* this.input.store
-                .getOperation(run.runId, operation.operationId)
-                .mapError((error) => workflowExecutionFailure(error.message))) ?? current;
-          }
-          const request = {
-            run,
-            revision,
-            operation: current,
-            prompt: input.prompt,
-            profile,
-            model,
-            reasoning,
-            policy,
-            requestId: reqId,
-            agentCwd,
-            signal,
-            reconcile,
-            dispatchEpoch,
-            sessionId,
-            publishRequest: !liveOwner,
-            requestSent,
-          };
-          result = yield* Result.await(
+        if (current.state === "queued") {
+          yield* Result.await(
             captureWorkflowExternal(() =>
-              this.input.dispatchAgentRequest
-                ? this.input.dispatchAgentRequest(request)
-                : this.waitForAgentRequest(request),
+              this.publishOperation(revision, operation, "dispatched", "queued"),
             ),
           );
+          current =
+            (yield* this.input.store
+              .getOperation(run.runId, operation.operationId)
+              .mapError((error) => workflowExecutionFailure(error.message))) ?? current;
         }
+        const request = {
+          run,
+          revision,
+          operation: current,
+          prompt: input.prompt,
+          profile,
+          model,
+          reasoning,
+          policy,
+          requestId: reqId,
+          agentCwd,
+          signal,
+          reconcile,
+          dispatchEpoch,
+          sessionId,
+          publishRequest: !liveOwner,
+          requestSent,
+        };
+        result = yield* Result.await(
+          captureWorkflowExternal(() =>
+            this.input.dispatchAgentRequest
+              ? this.input.dispatchAgentRequest(request)
+              : this.waitForAgentRequest(request),
+          ),
+        );
         adoptedTerminalReceipt ||=
           result.source === "receipt" || result.source === "terminal_receipt";
         if (
@@ -1811,32 +1817,9 @@ export class WorkflowEngine {
             runOwnerId: this.workerId,
             now: this.now(),
           });
-        } else if (
-          adoptedTerminalReceipt &&
-          result.state === "cancelled" &&
-          this.input.store.blockAmbiguousPausedCancelledOperation({
-            runId: run.runId,
-            operationId: operation.operationId,
-            requestId: reqId,
-            runOwnerId: this.workerId,
-            now: this.now(),
-          })
-        ) {
-          ambiguousTerminalResult = true;
         }
       }
-      if (
-        ambiguousTerminalResult ||
-        (adoptedTerminalReceipt &&
-          result.state === "cancelled" &&
-          this.input.store.blockAmbiguousPausedCancelledOperation({
-            runId: run.runId,
-            operationId: operation.operationId,
-            requestId: reqId,
-            runOwnerId: this.workerId,
-            now: this.now(),
-          }))
-      ) {
+      if (ambiguousTerminalResult) {
         return Result.err(
           workflowExecutionFailure(
             "Workflow terminal lifecycle is ambiguous and requires manual reconciliation",
@@ -2612,7 +2595,7 @@ export class WorkflowEngine {
                         input.dispatchEpoch,
                       ),
                       queue: "prompt",
-                      messages: [{ role: "user", content: input.prompt }],
+                      messages: agentPrompt(input.requestId, input.prompt, input.operation.attempt),
                       ...(input.model ? { modelOverride: input.model } : {}),
                       raw: {
                         workflow: {

@@ -309,9 +309,6 @@ export class RunRules {
     const requestId = step.requestId ?? "";
     if (ledger.unexplained.has(requestId) || hearing.idle.has(requestId)) return;
     const stopped = ledger.receipts.get(requestId)?.state === "cancelled";
-    if (stopped && KNOWN_FAULTS.has("pause-refuses-resume")) {
-      return this.#excuse("pause-refuses-resume", runId);
-    }
     this.#broken(
       "paused-run-can-resume",
       "getManualReconciliationDetail",

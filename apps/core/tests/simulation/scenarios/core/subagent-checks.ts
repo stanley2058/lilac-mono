@@ -3,7 +3,7 @@ import type { Order, SubagentModel, SubagentPrompt } from "../../models/subagent
 import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import { hasLostItsStorage, hasTwoPrompts } from "./known-faults";
+import { hasLostItsStorage } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
 import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 
@@ -157,12 +157,6 @@ export function subagentChecks(
     );
   };
 
-  /** A run that has its prompt twice leaves that work twice in the history of its session. */
-  const hasRepeatedWork = (session: string | undefined): boolean =>
-    [...requests.values()].some(
-      ({ requestId, channel }) => channel === session && hasTwoPrompts(state, requestId),
-    );
-
   const requirePrompt = (prompt: SubagentPrompt): void => {
     const { call, reports, defect } = prompt;
     if (defect) violation("result-follows-its-call", "subagents", defect);
@@ -177,9 +171,7 @@ export function subagentChecks(
         `One prompt tells of the end of ${twice.name} twice`,
       );
     const again = prompt.orders.find((name, index) => prompt.orders.indexOf(name) !== index);
-    const session = requests.get(call.deliveryId)?.channel;
-    if (again && !hasRepeatedWork(session))
-      violation("order-is-given-once", "prompt", `One prompt has ${again} twice`);
+    if (again) violation("order-is-given-once", "prompt", `One prompt has ${again} twice`);
     for (const name of prompt.orders) read.add(name);
     for (const { id, output } of prompt.calls) {
       const note = [...agent.orders.values()].find(({ toolCallId }) => toolCallId === id);
@@ -278,8 +270,7 @@ export function subagentChecks(
         !isOver(row) ||
         row.state === "cancelled" ||
         row.state === "failed" ||
-        isCancelled(row.parent) ||
-        hasTwoPrompts(state, row.request),
+        isCancelled(row.parent),
     );
   };
 

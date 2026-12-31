@@ -440,7 +440,7 @@ describe("WorkflowEngine", () => {
       expect(recoveredRun?.argsSha256).toBe(pinnedRun.argsSha256);
       expect(recoveredOperation?.operationId).toBe(pinnedOperation.operationId);
       expect(recoveredOperation?.inputSha256).toBe(pinnedOperation.inputSha256);
-      expect(recoveredOperation?.requestId).toBe(pinnedRequestId);
+      expect(recoveredOperation?.requestId).not.toBe(pinnedRequestId);
     }
   });
   it("fails closed for every receiptless terminal request outcome", async () => {

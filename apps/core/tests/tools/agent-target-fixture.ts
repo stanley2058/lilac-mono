@@ -201,7 +201,6 @@ export function createTargetFixture() {
           },
         },
         now,
-        staleOwnerBefore: now,
       }) !== null;
     if (!dispatched) throw new Error("Could not seed dispatch");
     if (input.finished)

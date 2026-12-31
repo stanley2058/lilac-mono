@@ -1,4 +1,4 @@
-import { hasLostItsStorage, hasOtherModel, isSaidTwice, waitsInVain } from "./known-faults";
+import { hasLostItsStorage, isSaidTwice } from "./known-faults";
 import type { Check, CoreState, RunRow } from "./state";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "blocked", "paused"]);
@@ -69,7 +69,6 @@ export function workflowChecks(
   const { simulation, parameters, requests } = state;
   const results = run.results.map((result) => JSON.stringify(result));
   let end: string | undefined;
-  let isWaitingInVain = false;
   let isLocked = false;
 
   const isLeftByItsModel = (): boolean =>
@@ -82,12 +81,11 @@ export function workflowChecks(
 
   return {
     get ended() {
-      return end !== undefined || isWaitingInVain || isLocked;
+      return end !== undefined || isLocked;
     },
     check() {
       const row = run.started() ? state.workflowRun(run.name) : undefined;
       isLocked = row?.state === "paused" && isUnclear(row);
-      if (row?.state === "running") isWaitingInVain ||= waitsInVain(state, run.name);
       if (!row || ACTIVE.has(row.state) || end === row.state) return;
       if (end) {
         simulation.violation({
@@ -108,14 +106,13 @@ export function workflowChecks(
           detail: `${run.name} returned ${row.result} instead of ${results.join(" or ")}`,
         });
       }
-      if (row.state === "succeeded" || row.detail === CANCELLED_BY_USER || isWaitingInVain) return;
+      if (row.state === "succeeded" || row.detail === CANCELLED_BY_USER) return;
       if (parameters.redis === "outages" || parameters.model === "outages") return;
       const isGivenUp = state
         .rows()
         .some((other) => requests.get(other.id)?.inputs.length === 0 && state.isGivenUp(other));
       if (isGivenUp || hasLostItsStorage(state)) return;
       if (isLeftByItsModel() || isTakenForIdle(state, row)) return;
-      if (hasOtherModel(state, row)) return;
       simulation.violation({
         invariant: "run-does-not-fail",
         operation: (row.detail ?? "").replace(/[\d:].*$/u, "").trim(),

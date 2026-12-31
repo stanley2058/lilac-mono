@@ -4,7 +4,7 @@ import { isOpen } from "../workflow/tables";
 import { StepFailed, type Plan } from "../workflow/plans";
 import { unfinished as isActive, type TriggerRules } from "../workflow/schedule";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import { hasLostItsStorage, hasOtherModel, waitsInVain } from "./known-faults";
+import { hasLostItsStorage } from "./known-faults";
 import { isFromTool, type RunUsers } from "./run-users";
 import { isLeftByItsModel, type Check, type CoreState } from "./state";
 import {
@@ -99,7 +99,7 @@ export function runChecks(
       .some(({ requestId, ...row }) =>
         requestId.startsWith("wfr:") ? state.isGivenUp({ requestId, ...row }) : false,
       );
-    if (isGivenUp || hasOtherModel(state, run) || isTakenForIdle(state, run)) return;
+    if (isGivenUp || isTakenForIdle(state, run)) return;
     if (hasLostItsStorage(state) || isLeftByItsModel(state, agentsOf(run.id))) return;
     violation(
       "run-does-not-fail",
@@ -266,7 +266,6 @@ export function runChecks(
     unfinished: () =>
       owned()
         .filter(isActive)
-        .filter(({ id, state: at }) => at !== "running" || !waitsInVain(state, id))
         .map(({ id, state: at }) => `${nameOf(id)} is ${at}`),
   };
 }

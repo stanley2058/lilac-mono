@@ -3,9 +3,6 @@
  * Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // A pause stops the agents of the run. The run cannot resume once one of them has confirmed that, and only a
-  // cancel ends it.
-  "pause-refuses-resume",
   // The runner continues the agents of a run as soon as Core has started again. The engine counts only the ones
   // that it waits for, so it starts others beside them, and more agents work at once than the run allows.
   "restart-exceeds-agent-limit",

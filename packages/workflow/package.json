@@ -41,6 +41,7 @@
     "@types/bun": "^1.5.0"
   },
   "dependencies": {
+    "@stanley2058/lilac-agent": "workspace:*",
     "@stanley2058/lilac-blob-storage": "workspace:*",
     "@stanley2058/lilac-client-protocol": "workspace:*",
     "@stanley2058/lilac-coding-tools": "workspace:*",

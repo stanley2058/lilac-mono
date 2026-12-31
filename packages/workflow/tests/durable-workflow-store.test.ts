@@ -897,7 +897,6 @@ describe("durable workflow store minimal dispatch schema", () => {
             },
           },
           now: 21,
-          staleOwnerBefore: 21,
         });
       expect(dispatch(oldEpoch)).not.toBeNull();
       expect(dispatch(liveEpoch)).not.toBeNull();
@@ -970,7 +969,6 @@ describe("durable workflow store minimal dispatch schema", () => {
           platform: "unknown",
           policy,
           now: 21,
-          staleOwnerBefore: 21,
         }),
       ).toMatchObject({ state: "dispatched" });
       expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
@@ -1002,7 +1000,6 @@ describe("durable workflow store minimal dispatch schema", () => {
           platform: "unknown",
           policy: refreshedFallbackPolicy,
           now: 22,
-          staleOwnerBefore: 22,
         }),
       ).toMatchObject({ state: "dispatched" });
       expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
@@ -1026,7 +1023,6 @@ describe("durable workflow store minimal dispatch schema", () => {
             },
           },
           now: 23,
-          staleOwnerBefore: 23,
         }),
       ).toBeNull();
       expect(JSON.stringify(store.getWorkflowRequestDispatchPolicy("agent-request").unwrap())).toBe(
@@ -1099,7 +1095,6 @@ describe("durable workflow store minimal dispatch schema", () => {
           platform: "unknown",
           policy: { ...policy, stableNamedContinuation },
           now: 21,
-          staleOwnerBefore: 21,
         });
       expect(authorize()).toBeNull();
       expect(
