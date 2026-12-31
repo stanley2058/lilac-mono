@@ -14,7 +14,7 @@ import {
   type ChatOutput,
   type ConnectedChat,
 } from "../models/chat";
-import { textOf } from "../models/discord/view";
+import { isPreview, isUnfinished, textOf } from "../models/discord/view";
 import { loadCoreProduction } from "../production";
 
 const MINUTE_MS = 60_000;
@@ -43,6 +43,8 @@ type Answer = {
   isCancelled: boolean;
   /** A user has deleted a message that was the answer, and not a preview of it. */
   isDamaged: boolean;
+  /** The user has all of it, and not only in a preview. */
+  isShown: boolean;
   writers: Set<Generation>;
 };
 
@@ -124,6 +126,8 @@ export const chatScenario: Scenario = {
     let sent = 0;
     let ready: Generation | undefined;
     let isProbing = false;
+    let seenChanges = -1;
+    let seenDeleted = 0;
 
     const refOf = (id: string): MsgRef => ({ ...session, messageId: chat.server.idOf(id) });
     const violation = (invariant: string, operation: string, detail: string): never =>
@@ -140,6 +144,35 @@ export const chatScenario: Scenario = {
         String(parameters.output),
         `${answer.id} has ${wanted.length} words, and the user sees ${shown.length}: ${text.slice(0, 200)}`,
       );
+    };
+    const isShown = (answer: Answer): boolean => {
+      const { parts } = chat.answerTo(answer.id);
+      const complete = parts.filter((part) => !isPreview(part) && !isUnfinished(part));
+      const shown = new Set(
+        complete
+          .map(textOf)
+          .join("\n")
+          .match(/message-\d+\.\d+/gu),
+      );
+      return wordsOf(answer).every((word) => shown.has(word));
+    };
+    /** Core deletes a message of a whole answer only when the chat has a whole answer without it. */
+    const requireKept = (): void => {
+      if (chat.server.changes === seenChanges) return;
+      seenChanges = chat.server.changes;
+      const deleted = chat.rest.deleted.slice(seenDeleted);
+      seenDeleted += deleted.length;
+      for (const answer of answers.values()) {
+        const wasShown = answer.isShown;
+        answer.isShown = isShown(answer);
+        if (deleted.length === 0 || !wasShown || answer.isShown) continue;
+        if (answer.isDamaged || answer.isCancelled) continue;
+        violation(
+          "core-keeps-the-answer",
+          String(parameters.output),
+          `Core has deleted ${deleted.join(", ")}, and with it the last whole answer to ${answer.id}`,
+        );
+      }
     };
     const requireTidy = (answer: Answer, end: string): void => {
       const left = chat.leftoversFor(answer.id);
@@ -298,6 +331,7 @@ export const chatScenario: Scenario = {
             cancel: undefined,
             isCancelled: false,
             isDamaged: false,
+            isShown: false,
             writers: new Set(),
           };
           answers.set(id, answer);
@@ -326,7 +360,7 @@ export const chatScenario: Scenario = {
       get submitted() {
         return sent >= total;
       },
-      check() {},
+      check: requireKept,
       afterFaults() {},
       outstanding() {
         const { generation } = process;
