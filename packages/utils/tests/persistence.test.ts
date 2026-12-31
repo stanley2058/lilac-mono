@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
-import { classifyBunSqliteError, runBunSqliteTransaction } from "../index";
+import { classifyBunSqliteError, readBunSqlite, runBunSqliteTransaction } from "../index";
 
 class TestOperationRejected extends TaggedError("TestOperationRejected")<{
   readonly message: string;
@@ -450,5 +450,31 @@ describe("runBunSqliteTransaction", () => {
       expect(caught.message).toContain("atomicity is unknown");
       expect(caught.cause).not.toBe(operationError);
     }
+  });
+});
+
+describe("readBunSqlite", () => {
+  it("returns only the failure of the driver, also from inside a callback of a Result", () => {
+    const database = createTestDatabase();
+    const count = () => database.query("SELECT value FROM entries").all().length;
+    expect(readBunSqlite(count).unwrap()).toBe(0);
+
+    database.run("DROP TABLE entries");
+    const failure = { status: "error", error: { code: "SQLITE_ERROR" } };
+    expect(readBunSqlite(count)).toMatchObject(failure);
+    expect(readBunSqlite(() => Result.ok(1).map(count))).toMatchObject(failure);
+    const generator = function* () {
+      yield* Result.ok();
+      return Result.ok(count());
+    };
+    expect(readBunSqlite(() => Result.gen(generator))).toMatchObject(failure);
+    database.close();
+
+    const damaged = new TestOperationRejected({ message: "damaged row" });
+    const read = () => {
+      throw damaged;
+    };
+    expect(caughtFrom(() => readBunSqlite(read))).toBe(damaged);
+    expect(Panic.is(caughtFrom(() => readBunSqlite(() => Result.ok(1).map(read))))).toBe(true);
   });
 });

@@ -2,6 +2,9 @@ import { SQLiteError, type Database } from "bun:sqlite";
 
 import { Panic, Result, TaggedError, type Err, type Result as ResultType } from "better-result";
 
+import { captureError } from "./error-capture";
+import { adaptToolResultToHost } from "./tool-result-adapters";
+
 export type PersistenceProvenance = "current" | "migrated" | "missing-defaulted";
 
 export type DecodedPersistedValue<T> = {
@@ -115,12 +118,30 @@ function isCommitRolledBack(database: Database, cause: SQLiteError): boolean {
 
 /**
  * better-result wraps what a callback of `Result.gen`, `map` and the like throws in a Panic with one of
- * these messages. SQLite refuses a write there as it does outside, so it must not end the process.
+ * these messages. SQLite refuses a statement there as it does outside, so it must not end the process.
  */
 function readWrappedDriverError(cause: unknown): SQLiteError | undefined {
   let root = cause;
   while (Panic.is(root) && root.message.endsWith(" threw")) root = root.cause;
   return root instanceof SQLiteError ? root : undefined;
+}
+
+/**
+ * Captures only what the SQLite driver throws, also from inside a callback of a Result. Everything else is
+ * thrown again.
+ */
+export function readBunSqlite<T>(
+  read: () => Awaited<T>,
+): ResultType<T, BunSqliteErrorClassification> {
+  const captured = Result.try({ try: read, catch: (cause) => captureError(cause) });
+  if (captured.isErr()) {
+    const { cause } = captured.error;
+    const refused = readWrappedDriverError(cause);
+    const failure = refused && classifyBunSqliteError(refused);
+    if (failure === undefined) return adaptToolResultToHost(Result.err(cause));
+    return Result.err(failure);
+  }
+  return Result.ok(captured.value);
 }
 
 /**
