@@ -1784,6 +1784,7 @@ export async function createCoreRuntime(
                 bus: durableBus,
                 store: activeDurableWorkflowStore,
                 subscriptionId: subId(subscriptionPrefix, "workflow-live-parents"),
+                unfinishedRequestIds: () => activeRequestDeliveryStore.listUnfinishedRequestIds(),
                 blobStore: activeBlobStore,
                 toolResultArtifacts,
                 reportFatalError,

@@ -46,6 +46,7 @@ export type ExtendCore = (input: {
   readonly fixedConfig: CoreConfig | undefined;
   readonly adapter: DiscordAdapter;
   readonly coordinator: ReturnType<typeof createCoreRequestDelivery>["coordinator"];
+  readonly requests: ReturnType<typeof createCoreRequestDelivery>["store"];
   readonly directory: string;
   readonly logger: Logger;
   readonly fatal: (error: Error) => void;

@@ -168,6 +168,7 @@ export async function startSimulatedCore(input: {
       fixedConfig: fixed.config,
       adapter,
       coordinator,
+      requests: base.store,
       directory,
       logger,
       fatal,

@@ -306,22 +306,12 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // waited for. When Core has thrown that progress away, or has joined the request to one that never ran, the run waits
   // until the subagent has ended, and then ends without a word of what it found.
   "result-of-awaited-subagent-is-forgotten",
-  // A starting Core keeps the subagents of those requests only whose stored progress it goes on from. When it has thrown
-  // the progress away, it cancels the subagents, or gives up the results of those that have ended, and then runs the
-  // request again. The request never hears of them.
-  "subagents-of-repeated-run-are-cancelled",
-  // A starting Core keeps the subagents of a request for two minutes, and then cancels them, although the request has
-  // not come so far yet that it could take them over. When it does, it never hears of them.
-  "subagents-of-late-parent-are-cancelled",
   // A run that cannot publish an event fails, and cancels its subagents. Redis does not take its end either, so the
   // next life goes on with the run. It completes, and never hears of the subagents.
   "subagents-of-failed-parent-are-given-up",
   // A stopping Core breaks off the runs that take too long, and goes on with them in its next life. A subagent whose
   // agent waits for it in the tool call is cancelled then, and the next life gives the same work to a new one.
   "awaited-subagent-is-cancelled-by-a-stop",
-  // A run that goes on after a restart can fail to register for its subagents, when Redis is away. Nothing protects them
-  // any more then, and the next look for orphans cancels them, although a later life goes on with the run.
-  "subagents-of-unregistered-parent-are-cancelled",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another
@@ -1057,9 +1047,6 @@ export function forgetsAwaited(
 /** A run has failed, or could not publish an event. A subagent can fail for that reason at the same moment. */
 const GIVEN_UP = /^(?:parent run failed: |Event publish failed|Connection is closed)/u;
 
-/** For how long a starting Core waits for the requests that it means to go on with. */
-const KEEPS_FOR_MS = 120_000;
-
 function hasLostItsJournal(state: CoreState, parent: string): boolean {
   return [...state.requests.values()].some(
     ({ id, requestId }) => requestId === parent && lostItsJournal(state, id),
@@ -1074,23 +1061,6 @@ export function hasForgottenReport(
   return delivery === "delivered" && hasLostItsJournal(state, parent);
 }
 
-/** Whether a starting Core has given up the subagent or its result, although its parent goes on. */
-export function isTakenForOrphan(
-  state: CoreState,
-  run: {
-    readonly parent: string;
-    readonly detail: string | null;
-    readonly delivery: string | null;
-  },
-  end: { readonly at: number; readonly by: Generation } | undefined,
-): boolean {
-  if (run.delivery !== "orphaned" && !run.detail?.startsWith("Orphaned subagent:")) return false;
-  const isLate = end !== undefined && end.at - end.by.startedAt >= KEEPS_FOR_MS;
-  if (isLate && KNOWN_FAULTS.has("subagents-of-late-parent-are-cancelled")) return true;
-  if (!KNOWN_FAULTS.has("subagents-of-repeated-run-are-cancelled")) return false;
-  return hasLostItsJournal(state, run.parent) || couldNotStoreIt(state, run.parent);
-}
-
 /** Whether a stopping Core has broken off the tool call that waited for the subagent. */
 export function isCancelledByAStop(
   { stopping }: CoreState,
@@ -1101,15 +1071,6 @@ export function isCancelledByAStop(
   const stop = stopping.get(end.by);
   return (
     run.isSync && run.detail === "parent request aborted" && stop !== undefined && end.at > stop.at
-  );
-}
-
-/** Whether the database refused something in a life of Core that ran the request, so its progress can be missing. */
-function couldNotStoreIt({ model, requests }: CoreState, parent: string): boolean {
-  return model.calls.some(
-    ({ deliveryId, generation }) =>
-      requests.get(deliveryId)?.requestId === parent &&
-      generation.failedStatements.some((label) => label.startsWith("request-delivery.db")),
   );
 }
 
@@ -1260,15 +1221,6 @@ export function hasDroppedNote(state: CoreState, requestId: string | undefined):
       outcome?.kind === "abandoned" &&
       KNOWN_FAULTS.has(DROPS.get(outcome.code) ?? ""),
   );
-}
-
-/** Whether Core can have given up the result of the subagent as that of an orphan because Redis was away. */
-export function hasUnregisteredParent(
-  { parameters }: CoreState,
-  { delivery }: { readonly delivery: string | null },
-): boolean {
-  if (!KNOWN_FAULTS.has("subagents-of-unregistered-parent-are-cancelled")) return false;
-  return parameters.redis === "outages" && delivery === "orphaned";
 }
 
 /** Whether the agent of a workflow run has got its prompt in two deliveries. */
@@ -1536,31 +1488,6 @@ export function isDroppedBySilence(state: CoreState, requestId: string, file: st
       ({ type, data }) =>
         type === "evt.agent.output.text.reset" && data!.includes('"discardPreview":true'),
     );
-}
-
-/**
- * Whether the agent had put its answer off, to wait for subagents that a starting Core has then given up by mistake. It
- * hears of none of them, and its request ends without an answer, or with the one that it had given to an earlier message.
- */
-export function waitsForOrphans(state: CoreState, requestId: string): boolean {
-  if (!state.waiting.has(requestId)) return false;
-  const last = state.model.calls.findLast(
-    ({ deliveryId }) => state.requests.get(deliveryId)?.requestId === requestId,
-  );
-  const isSilent = state.outputsOf(requestId).at(-1)?.text === "" || last?.answer === undefined;
-  if (!isSilent) return false;
-  const isExcused =
-    KNOWN_FAULTS.has("subagents-of-late-parent-are-cancelled") ||
-    KNOWN_FAULTS.has("subagents-of-repeated-run-are-cancelled");
-  if (!isExcused) return false;
-  return state.workflows
-    .read<{ readonly parent: string }>(
-      `SELECT json_extract(run.completion_target_json, '$.parentRequestId') AS parent
-       FROM workflow_runs AS run
-       LEFT JOIN workflow_completion_deliveries AS delivery ON delivery.run_id = run.run_id
-       WHERE delivery.state = 'orphaned' OR run.terminal_detail LIKE 'Orphaned subagent:%'`,
-    )
-    .some(({ parent }) => state.chat.named(parent) === requestId);
 }
 
 /** Whether the agent decided in the same request not to answer. */

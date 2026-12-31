@@ -3,7 +3,7 @@ import {
   createWorkflowTestBlobStore,
   workflowValueArtifactReferenceForTest,
 } from "../../../../packages/workflow/tests/workflow-test-blob-store";
-import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import { Logger } from "@stanley2058/simple-module-logger";
 import path from "node:path";
@@ -161,6 +161,7 @@ describe("workflow subagent convergence", () => {
         blobStore,
         store,
         subscriptionId: "parent-read-failure",
+        unfinishedRequestIds: () => Result.ok([]),
       });
       const failure = new Error("durable parent read unavailable");
       const intercepted = spyOn(store, operation).mockImplementationOnce(() => {
@@ -204,6 +205,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "parent-registration-failure",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     try {
       const parent = bridge.registerParent({ parentRequestId: "parent:registration-failure" });
@@ -246,6 +248,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "parent-no-connection",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     try {
       const closed = bridge.registerParent({ parentRequestId: "parent:no-connection" });
@@ -299,6 +302,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "child-output-start-failure",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     let activity = 0;
     let activityFailures = 0;
@@ -630,6 +634,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-tool-tree",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.start();
     let parentActivity = 0;
@@ -734,6 +739,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-activity-coalescing",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.start();
     const parent = bridge.registerParent({ parentRequestId: "parent:activity-coalescing" });
@@ -778,6 +784,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-publication-warning",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.start();
     const parent = bridge.registerParent({
@@ -865,6 +872,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-terminal-tree",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.start();
     const parent = bridge.registerParent({ parentRequestId: "parent:terminal-tree" });
@@ -906,6 +914,7 @@ describe("workflow subagent convergence", () => {
         blobStore,
         store,
         subscriptionId: "generated-subagent-parent-bridge",
+        unfinishedRequestIds: () => Result.ok([]),
       });
       await bridge.start();
       const parent = bridge.registerParent({ parentRequestId: "parent:1" });
@@ -1043,6 +1052,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     const parent = bridge.registerParent({ parentRequestId: "parent:1" });
     await parent.ready;
@@ -1088,6 +1098,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "missing-artifact-delivery",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     const parent = bridge.registerParent({ parentRequestId: "parent:1" });
     await parent.ready;
@@ -1148,6 +1159,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store: setupResult.store,
       subscriptionId: "partial-materialization",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     const parent = bridge.registerParent({ parentRequestId: "parent:partial-materialization" });
     await parent.ready;
@@ -1210,6 +1222,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store: setupResult.store,
       subscriptionId: "test-live-parent-order",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     const parent = bridge.registerParent({ parentRequestId: "parent:ordered" });
     await parent.ready;
@@ -1231,6 +1244,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-active-orphan",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.enableOrphanHandling();
     expect(store.getRun(run.runId).unwrap()).toMatchObject({
@@ -1275,6 +1289,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store: setupResult.store,
       subscriptionId: "test-live-parent-sequential",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.start();
     const parent = bridge.registerParent({ parentRequestId: "parent:sequential" });
@@ -1383,32 +1398,32 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   }, 20000);
-  it("keeps the subagents of a restored parent through a slow Core start", async () => {
+  it("keeps the subagents of a parent until its stored request ends", async () => {
     const { store, run } = await createRun("parent:restored");
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
     const bus = createLilacBus(createInMemoryDeliveryBus());
+    let unfinished: readonly string[] = ["parent:restored"];
     const bridge = new WorkflowLiveParentBridge({
       bus,
       blobStore,
       store,
       subscriptionId: "test-live-parent-slow-start",
+      unfinishedRequestIds: () => Result.ok(unfinished),
     });
-    jest.useFakeTimers();
-    try {
-      await bridge.enableOrphanHandling({ protectedParentRequestIds: ["parent:restored"] });
-      jest.advanceTimersByTime(60_000);
-      expect(store.getRun(run.runId).unwrap()?.state).toBe("running");
-      jest.advanceTimersByTime(60_000);
-      expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
-    } finally {
-      jest.useRealTimers();
-      await bridge.stop();
-      await bus.close();
-      store.close();
-    }
+    await bridge.enableOrphanHandling();
+    expect((await bridge.maintain()).isOk()).toBe(true);
+    expect(store.getRun(run.runId).unwrap()?.state).toBe("running");
+
+    unfinished = [];
+    expect((await bridge.maintain()).isOk()).toBe(true);
+    expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
+    expect(store.getLiveParentDeliveryState(run.runId)).toBe("orphaned");
+    await bridge.stop();
+    await bus.close();
+    store.close();
   });
 
-  it("does not orphan a completion while a restored parent is reattaching", async () => {
+  it("keeps a completion while the run of its unfinished parent is not registered", async () => {
     const { store, run } = await createRun("parent:restored");
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });
     store.transitionRun({
@@ -1423,31 +1438,43 @@ describe("workflow subagent convergence", () => {
       bus,
       blobStore,
       store,
-      subscriptionId: "test-live-parent-protected",
+      subscriptionId: "test-live-parent-unregistered",
+      unfinishedRequestIds: () => Result.ok(["parent:restored"]),
     });
-    let parent: ReturnType<typeof bridge.registerParent> | undefined;
-    jest.useFakeTimers();
-    try {
-      await bridge.enableOrphanHandling({
-        protectedParentRequestIds: ["parent:restored"],
-      });
-      expect(store.getRun(run.runId).unwrap()?.progressTarget).toBeNull();
-      parent = bridge.registerParent({ parentRequestId: "parent:restored" });
-      await parent.ready;
-      jest.advanceTimersByTime(130_000);
-      expect(store.getRun(run.runId).unwrap()?.progressTarget).toBeNull();
-      expect(store.getLiveParentDeliveryState(run.runId)).toBe("pending");
-      expect(parent.listPending()).toHaveLength(1);
-    } finally {
-      try {
-        await parent?.close();
-        await bridge.stop();
-        await bus.close();
-        store.close();
-      } finally {
-        jest.useRealTimers();
-      }
-    }
+    await bridge.enableOrphanHandling();
+    const failed = bridge.registerParent({ parentRequestId: "parent:restored" });
+    await failed.ready;
+    await failed.close();
+    await bridge.maintain();
+
+    const parent = bridge.registerParent({ parentRequestId: "parent:restored" });
+    await parent.ready;
+    expect(parent.listPending()).toHaveLength(1);
+    await parent.close();
+    await bridge.stop();
+    await bus.close();
+    store.close();
+  });
+
+  it("looks for no orphans when it cannot read which requests have ended", async () => {
+    const { store, run } = await createRun("parent:unknown");
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    let requests: Result<readonly string[], Error> = Result.err(new Error("disk I/O error"));
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent-unreadable",
+      unfinishedRequestIds: () => requests,
+    });
+    await bridge.enableOrphanHandling();
+    expect(store.getRun(run.runId).unwrap()?.state).toBe("queued");
+    requests = Result.ok([]);
+    await bridge.maintain();
+    expect(store.getRun(run.runId).unwrap()?.state).toBe("cancelled");
+    await bridge.stop();
+    await bus.close();
+    store.close();
   });
 
   it("suppresses an orphaned terminal completion instead of falling back to the surface", async () => {
@@ -1481,6 +1508,7 @@ describe("workflow subagent convergence", () => {
       blobStore,
       store,
       subscriptionId: "test-live-parent-orphan",
+      unfinishedRequestIds: () => Result.ok([]),
     });
     await bridge.enableOrphanHandling();
     expect(store.getRun(run.runId).unwrap()?.state).toBe("succeeded");
@@ -1502,6 +1530,7 @@ it("replays child tools, forwards live updates and wakes the parent from Redis w
     blobStore,
     store,
     subscriptionId: "live-parent-redis",
+    unfinishedRequestIds: () => Result.ok([]),
   });
   const parentUpdates: string[] = [];
   const replayed = Promise.withResolvers<void>();
@@ -1594,6 +1623,7 @@ it("publishes parent cancellation transitions through Redis", async () => {
     blobStore,
     store,
     subscriptionId: "live-parent-redis-cancel",
+    unfinishedRequestIds: () => Result.ok([]),
   });
   const received: string[] = [];
   const delivered = Promise.withResolvers<void>();

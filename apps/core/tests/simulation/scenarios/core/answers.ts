@@ -15,7 +15,6 @@ import {
   losesItsLastEdit,
   losesItsStart,
   ranAgain,
-  waitsForOrphans,
 } from "./known-faults";
 import { hasRetriedText } from "./model-faults";
 import { isDropped } from "./reception";
@@ -161,7 +160,6 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (isPostedByLost(state, requestId) || isDatedTooEarly(state, requestId)) return false;
   if (state.damaged.has(requestId) || endsWithEarlierText(state, requestId)) return false;
   if (inputs.every((name) => state.unanswered.has(name))) return false;
-  if (waitsForOrphans(state, requestId)) return false;
   return !inputs.some((name) => state.failedAgain.has(name));
 }
 

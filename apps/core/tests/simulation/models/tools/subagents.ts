@@ -37,7 +37,7 @@ export async function loadSubagentProduction({
 
 /** What starts subagents and what tells their parents of them, as `create-core-runtime.ts` builds both. */
 export function createSubagentParts(
-  { bus, workflows, blobStore, directory, fatal }: CoreContext,
+  { bus, workflows, requests, blobStore, directory, fatal }: CoreContext,
   { production, maxActiveRuns }: SubagentSetup,
   { toolResultArtifacts }: { readonly toolResultArtifacts: ToolResultArtifactStore },
 ): Pick<RequestPipelineParts, "createLiveParents" | "createSubagentDispatcher"> {
@@ -49,6 +49,7 @@ export function createSubagentParts(
         bus,
         store: workflows,
         subscriptionId: "live-parents",
+        unfinishedRequestIds: () => requests.listUnfinishedRequestIds(),
         blobStore,
         toolResultArtifacts,
         reportFatalError: fatal,

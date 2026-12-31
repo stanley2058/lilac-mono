@@ -17,11 +17,9 @@ import {
   hasForgottenReport,
   hasLostItsStorage,
   hasTwoPrompts,
-  hasUnregisteredParent,
   isCancelledByAStop,
   isGivenTwice,
   isGivenUpByParent,
-  isTakenForOrphan,
   isWokenAfterItsStop,
   lostItsJournal,
 } from "./known-faults";
@@ -60,8 +58,6 @@ export function subagentChecks(
   const parentEnds = new Map<string, number>();
   /** When each run ended, by its ID, and in what state. */
   const ends = new Map<string, End>();
-  /** When Core has given up the result of a run, by its ID. */
-  const orphans = new Map<string, Omit<End, "state">>();
   /** By run ID, the last life of Core in which its parent still had to hear of it. */
   const unsettled = new Map<string, Generation>();
   /** By run ID, when Core has noted that its parent had heard of it, and in which life. */
@@ -117,17 +113,12 @@ export function subagentChecks(
     );
   };
 
-  const isOrphanByMistake = (row: SubagentRow): boolean =>
-    isTakenForOrphan(state, row, orphans.get(row.id) ?? ends.get(row.id)) ||
-    hasUnregisteredParent(state, row);
-
   /** Whether the agent that wants the result, or its user, has given up on it. */
   const isUnwanted = (row: SubagentRow): boolean =>
     agent.interruptions.some(({ runId }) => runId === row.id) ||
     isCancelled(row.parent) ||
     hasEnded(row.parent) ||
-    isCancelledByAStop(state, row, ends.get(row.id)) ||
-    isOrphanByMistake(row);
+    isCancelledByAStop(state, row, ends.get(row.id));
 
   /** An agent that fails ends its subagents before itself. */
   const requireReason = (row: SubagentRow): void =>
@@ -162,8 +153,6 @@ export function subagentChecks(
   };
 
   const followRun = (row: SubagentRow): void => {
-    if (row.delivery === "orphaned" && !orphans.has(row.id))
-      orphans.set(row.id, { at: simulation.now, by: state.live!.generation });
     const life = unsettled.get(row.id);
     if (row.delivery === "pending") unsettled.set(row.id, state.core!);
     else if (life && !settled.has(row.id)) {
@@ -292,7 +281,7 @@ export function subagentChecks(
   };
 
   const isForgotten = (row: SubagentRow, own: readonly SubagentPrompt[]): boolean => {
-    if (isOrphanByMistake(row) || isGivenUpByParent(row, rows.all())) return true;
+    if (isGivenUpByParent(row, rows.all())) return true;
     if (hasForgottenReport(state, row)) return true;
     const life = unsettled.get(row.id);
     const isRead = agent.prompts.some(({ reports }) =>

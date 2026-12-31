@@ -22,7 +22,7 @@ export type RequestDeliveryMaintenanceStores = {
 };
 
 type MaintenanceInput = {
-  readonly pipeline: Pick<RequestPipeline, "native" | "resources">;
+  readonly pipeline: Pick<RequestPipeline, "native" | "resources" | "liveParents">;
   readonly stores: RequestDeliveryMaintenanceStores;
   readonly requestDelivery: Pick<
     ReturnType<typeof createCoreRequestDelivery>["coordinator"],
@@ -47,6 +47,12 @@ async function maintainOnce(input: MaintenanceInput): Promise<void> {
     err: (error) => logger.warn("Native surface maintenance deferred", { error: error.message }),
   });
   await input.maintainMcpFiles?.();
+  const maintainedParents = await pipeline.liveParents?.maintain();
+  maintainedParents?.match({
+    ok: () => undefined,
+    err: (error) =>
+      logger.warn("Live-parent orphan reconciliation deferred", formatTaggedErrorForLog(error)),
+  });
   const directSessionIds = pipeline.native?.listDirectSessionIds().match({
     ok: (ids) => ids,
     err: (error) => {

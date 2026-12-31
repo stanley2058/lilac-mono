@@ -134,6 +134,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         return generation.unsupported("a Core without Discord");
       },
       coordinator,
+      requests: base.store,
       directory,
       logger,
       fatal,

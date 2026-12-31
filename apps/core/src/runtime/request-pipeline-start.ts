@@ -451,9 +451,7 @@ export async function startRequestPipeline(
   const accepted = await recoverAgentRuns(pipeline, surfaces, parts);
   if (accepted.isErr()) return Result.err(accepted.error);
   const { agentRunner, parents } = accepted.value;
-  await pipeline.liveParents!.enableOrphanHandling({
-    protectedParentRequestIds: parents,
-  });
+  await pipeline.liveParents!.enableOrphanHandling();
   await startEngine(pipeline, parts);
   const heartbeat = await startHeartbeat(pipeline, parents, parts);
   if (heartbeat.isErr()) return Result.err(heartbeat.error);

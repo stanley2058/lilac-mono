@@ -164,6 +164,7 @@ export function openCoreBase(input: {
         store: workflows,
         blobStore,
         subscriptionId: "live-parents",
+        unfinishedRequestIds: () => store.listUnfinishedRequestIds(),
         reportFatalError: fatal,
       }),
   };

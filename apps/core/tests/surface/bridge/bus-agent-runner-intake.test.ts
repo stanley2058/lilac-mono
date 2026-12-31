@@ -80,6 +80,7 @@ describe("startBusAgentRunner production path", () => {
         blobStore: TEST_BLOB_STORE,
         store,
         subscriptionId: "heartbeat-parent",
+        unfinishedRequestIds: () => Result.ok([]),
       });
       await bridge.start();
       const dispatcher = WorkflowSubagentDispatcher.create({

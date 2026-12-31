@@ -105,6 +105,7 @@ const startLiveParentBridge: Start = async (bus, reportFatalError) => {
     bus,
     store: await workflowStore(),
     subscriptionId: "live-parents",
+    unfinishedRequestIds: () => Result.ok([]),
     blobStore: (await createMemoryBlobStore()).unwrap(),
     reportFatalError,
   });

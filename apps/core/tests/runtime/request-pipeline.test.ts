@@ -418,7 +418,7 @@ describe("request delivery maintenance", () => {
     const passes: Array<PromiseWithResolvers<void>> = [];
     const started = Promise.withResolvers<void>();
     const maintenance = startRequestDeliveryMaintenance({
-      pipeline: { native: null, resources: null },
+      pipeline: { native: null, resources: null, liveParents: null },
       stores: { blobStore: () => null, transcriptStore: () => null, workflowStore: () => null },
       requestDelivery: {
         async maintain() {
