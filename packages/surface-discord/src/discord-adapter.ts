@@ -781,6 +781,8 @@ export class DiscordAdapter
   private connectStartedAt = 0;
   /** When the newest message was written that the gateway told of. It can arrive much later. */
   private heardUntil = 0;
+  /** The same when the newest session began, which tells of new messages before it is ready. */
+  private heardBeforeSession = 0;
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -825,6 +827,7 @@ export class DiscordAdapter
     this.store = new DiscordSurfaceStore(dbPath);
     this.connectStartedAt = Date.now();
     this.heardUntil = this.connectStartedAt;
+    this.heardBeforeSession = this.connectStartedAt;
     this.entityMapper = createDiscordEntityMapper({ cfg, store: this.store });
 
     this.logger.debug("discord store initialized", { dbPath });
@@ -1006,7 +1009,7 @@ export class DiscordAdapter
         readyAt: this.healthState.readyAt ?? Date.now(),
       };
       this.refreshGatewayPing(client);
-      const { heardUntil } = this;
+      const heardUntil = this.heardBeforeSession;
       this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil));
     });
 
@@ -1066,7 +1069,8 @@ export class DiscordAdapter
       };
     });
 
-    client.on("raw", () => {
+    client.on("raw", ({ t }: { readonly t?: string | null }) => {
+      if (t === "READY") this.heardBeforeSession = this.heardUntil;
       this.noteGatewayEvent("raw");
       this.refreshGatewayPing(client);
     });

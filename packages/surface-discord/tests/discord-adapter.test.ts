@@ -2653,6 +2653,23 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("receives missed ones although a newer one comes before the session is ready", async () => {
+      jest.useFakeTimers();
+      try {
+        await withGateway(async ({ client, heard, write, settle }) => {
+          write("missed");
+          jest.setSystemTime(Date.now() + 5 * 60_000);
+          client.emit("raw", { t: "READY" }, 0);
+          client.emit("messageCreate", write("told") as OmitPartialGroupDMChannel<Message>);
+          client.emit("shardReady", 0, undefined);
+          await settle();
+          expect(heard).toEqual(["told", "missed"]);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("reads no channel that is not allowed", async () => {
       await withGateway(async ({ heard, fetched, write, begin }) => {
         write("private", { channelId: "forbidden" });
