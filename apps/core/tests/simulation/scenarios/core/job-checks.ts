@@ -170,19 +170,6 @@ export function jobChecks(
       ({ jobId, call }) => jobId === id && call.complete && call.deliveryId !== request.id,
     );
 
-  /** Whether the run has heard of the end, and went on after a restart from what it had stored before that. */
-  const isForgotten = (job: SimulatedJob, request: RunRequest): boolean => {
-    if (!KNOWN_FAULTS.has("told-job-news-is-lost-by-a-restart")) return false;
-    const last = model.calls.findLast(({ deliveryId }) => deliveryId === request.id);
-    return jobs.news.some(
-      ({ call, name }) =>
-        name === job.name &&
-        call.deliveryId === request.id &&
-        call.complete &&
-        call.generation !== last?.generation,
-    );
-  };
-
   /** A request ends only after its await jobs, and with the knowledge of how they ended. */
   const requireAwaited = (row: JobRow): void => {
     if (row.mode !== "await") return;
@@ -197,7 +184,7 @@ export function jobChecks(
     checked.add(row.id);
     if (jobs.stopped.has(row.id) || row.status === "failed") return;
     const job = jobs.jobs.get(row.label)!;
-    if (modelHeard(job, request) || isTaken(row, request) || isForgotten(job, request)) return;
+    if (modelHeard(job, request) || isTaken(row, request)) return;
     if (lostItsJournal(state, request.id)) return;
     violation(
       "awaited-job-is-heard",

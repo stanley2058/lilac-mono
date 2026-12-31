@@ -133,6 +133,7 @@ import type {
 import type {
   WorkflowLiveParentBridge,
   WorkflowLiveParentCompletion,
+  WorkflowLiveParentCompletionIdentity,
 } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import type { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
@@ -262,6 +263,7 @@ import {
   type ParsedSubagentMeta,
 } from "./bus-agent-runner/raw";
 import { createRunCheckpointWriter } from "./bus-agent-runner/run-checkpoint-writer";
+import { answeredMessages, RunNews } from "./bus-agent-runner/run-news";
 import {
   type AgentOutputPublishFailed,
   createAgentOutputPublisher,
@@ -640,21 +642,29 @@ function hasToolResult(messages: readonly ModelMessage[], toolCallId: string): b
   );
 }
 
-function hasDeferredSubagentWorkflowResult(
+function hasSubagentResult(
   messages: readonly ModelMessage[],
-  workflowRunId: string,
+  { runId, parentToolCallId, isAwaited }: WorkflowLiveParentCompletionIdentity,
 ): boolean {
   for (const message of messages) {
     const generated = generatedMessageMetadata(message);
-    if (generated?.kind === "subagent_completion" && generated.id === workflowRunId) return true;
+    if (generated?.kind === "subagent_completion" && generated.id === runId) return true;
     if (message.role !== "tool") continue;
     for (const part of message.content) {
+      if (part.type !== "tool-result") continue;
+      // An interrupted call has an error for its result, which says nothing of the subagent.
       if (
-        part.type === "tool-result" &&
+        isAwaited &&
+        part.toolCallId === parentToolCallId &&
+        !part.output.type.startsWith("error-")
+      ) {
+        return true;
+      }
+      if (
         part.toolName === "subagent_result" &&
         part.output.type === "json" &&
         isRecord(part.output.value) &&
-        part.output.value["workflowRunId"] === workflowRunId
+        part.output.value["workflowRunId"] === runId
       ) {
         return true;
       }
@@ -703,14 +713,12 @@ export function planDeferredSubagentBoundary(input: {
   forceNextTurn: boolean;
 } {
   const consumedRunIds = input.completions
-    .filter((completion) =>
-      hasDeferredSubagentWorkflowResult(input.modelInputMessages, completion.runId),
-    )
+    .filter((completion) => hasSubagentResult(input.modelInputMessages, completion))
     .map((completion) => completion.runId);
   const consumed = new Set(consumedRunIds);
   const unconsumed = input.completions.filter((completion) => !consumed.has(completion.runId));
   const append = unconsumed.flatMap((completion) => {
-    if (hasDeferredSubagentWorkflowResult(input.canonicalMessages, completion.runId)) return [];
+    if (hasSubagentResult(input.canonicalMessages, completion)) return [];
     return [
       ...closeLegacyDeferredSubagentCalls(input.canonicalMessages, completion.runId),
       ...buildDeferredSubagentResultMessages(completion),
@@ -3749,6 +3757,9 @@ export async function startBusAgentRunner(params: {
       if (requestId === next.requestId) notifyContinuationWaiters();
     });
     const stopJobNotifications = params.jobs?.subscribe(notifyContinuationWaiters);
+    const news = new RunNews({ liveParent: () => liveParentSession, jobs: params.jobs, logger });
+    const hasPendingJobEvents = () =>
+      params.jobs?.hasPendingEvents(next.sessionId, news.readJobs) ?? false;
     const deferredQuestions = () =>
       params.questions ? adaptToolResultToHost(params.questions.listDeferred(next.requestId)) : [];
     const waitForContinuationSignalSince = async (version: number, abortSignal?: AbortSignal) => {
@@ -3799,7 +3810,8 @@ export async function startBusAgentRunner(params: {
       resolvedProviderFamily: null,
       partialText: next.recovery?.partialText ?? "",
       liveParent: liveParentSession,
-      hasPendingJobEvents: () => params.jobs?.hasPendingEvents(next.sessionId) ?? false,
+      hasPendingJobEvents,
+      news,
       stopAwaitJobs: async () => {
         await params.jobs?.stopAwaitJobs(next.requestId, "user_stop");
       },
@@ -4062,7 +4074,6 @@ export async function startBusAgentRunner(params: {
             parentRequestId: next.requestId,
             onActivity: () => markRunActivity("subagent"),
             publishToolStatus: publishNonAgentToolStatus,
-            recoverSynchronousDeliveries: next.recovery !== undefined,
           });
           await liveParentSession?.ready;
           if (state.activeRun) state.activeRun.liveParent = liveParentSession;
@@ -5551,14 +5562,12 @@ export async function startBusAgentRunner(params: {
               return Result.ok({ append: [], forceNextTurn: false });
             }
 
-            const pendingIdentities = parentSession.listPendingIdentities();
-            const consumedBeforeMaterialization = pendingIdentities
-              .filter((identity) =>
-                hasDeferredSubagentWorkflowResult(input.modelInputMessages, identity.runId),
-              )
+            const consumedBeforeMaterialization = parentSession
+              .listUnreadIdentities()
+              .filter((identity) => hasSubagentResult(input.modelInputMessages, identity))
               .map((identity) => identity.runId);
             if (consumedBeforeMaterialization.length > 0) {
-              await parentSession.acknowledge(consumedBeforeMaterialization);
+              await parentSession.read(consumedBeforeMaterialization);
             }
             if (input.abortSignal?.aborted) {
               return Result.ok({ append: [], forceNextTurn: false });
@@ -5695,7 +5704,7 @@ export async function startBusAgentRunner(params: {
             }
 
             if (provisionalPlan.consumedRunIds.length > 0 && !input.abortSignal?.aborted) {
-              await parentSession.acknowledge(provisionalPlan.consumedRunIds);
+              await parentSession.read(provisionalPlan.consumedRunIds);
             }
 
             const finalPlan = planDeferredSubagentBoundary({
@@ -5713,17 +5722,19 @@ export async function startBusAgentRunner(params: {
           };
           const drainJobEvents = async (
             modelInputMessages: readonly ModelMessage[],
+            unsentMessages: readonly ModelMessage[] = [],
           ): Promise<{ append: ModelMessage[]; forceNextTurn: boolean }> => {
             const jobs = params.jobs;
-            if (!jobs?.hasPendingEvents(next.sessionId)) {
+            if (!jobs || !hasPendingJobEvents()) {
               return { append: [], forceNextTurn: false };
             }
+            const events = await jobs.pendingEvents(next.sessionId, news.readJobs);
             const plan = planJobEventBoundary({
-              canonicalMessages: agent.state.messages,
+              canonicalMessages: [...agent.state.messages, ...unsentMessages],
               modelInputMessages,
-              events: await jobs.pendingEvents(next.sessionId),
+              events,
             });
-            jobs.acknowledgeEvents(plan.consumedJobIds);
+            news.readJobEvents(plan.consumedJobIds);
             return { append: plan.append, forceNextTurn: plan.forceNextTurn };
           };
           let pendingSilentTurnStartIndex: number | null = null;
@@ -6807,8 +6818,15 @@ export async function startBusAgentRunner(params: {
               responseStartIndex += 1;
           };
 
+          // A crash can come between a checkpoint and the note that its news was read.
+          lastBoundaryModelInputMessages = answeredMessages([
+            ...agent.state.messages,
+            ...initialMessages,
+          ]);
           // Events waiting since the last run reach the model with this run's first turn.
-          const startingJobEvents = (await drainJobEvents([])).append;
+          const startingJobEvents = (
+            await drainJobEvents(lastBoundaryModelInputMessages, initialMessages)
+          ).append;
           appendHeartbeatContextForRun(
             settledReplyStart === undefined ||
               initialMessages.length > 0 ||
@@ -6911,10 +6929,7 @@ export async function startBusAgentRunner(params: {
               continue;
             }
             // A job that ended after the drain above left an event this request has not seen.
-            if (
-              continuationSignalVersion !== continuationWaitVersion &&
-              params.jobs?.hasPendingEvents(next.sessionId)
-            ) {
+            if (continuationSignalVersion !== continuationWaitVersion && hasPendingJobEvents()) {
               continue;
             }
             if (!deferredWaitState?.hasOutstandingRuns || !liveParentSession) {
@@ -8049,6 +8064,10 @@ export async function startBusAgentRunner(params: {
           );
         }
       }
+      const isEndStored =
+        owningDeliveryTerminalized ||
+        (shouldTerminalizeRequest && !(next.requestDeliveryId && params.requestDelivery));
+      if (!terminalPanic && isEndStored) news.capture()();
       if (next.requestDeliveryId) params.onRequestSettled?.(next.requestDeliveryId);
       for (const requestDeliveryId of state.activeRun?.retainedRequestDeliveries.keys() ?? []) {
         params.onRequestSettled?.(requestDeliveryId);

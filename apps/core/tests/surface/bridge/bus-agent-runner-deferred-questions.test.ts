@@ -255,6 +255,7 @@ describe("deferred questions in the production runner", () => {
       expect(JSON.stringify(secondPrompt)).toContain("Waiting for the build.");
       expect(promptHasJobEvent(secondPrompt, jobId)).toBe(true);
       expect(JSON.stringify(secondPrompt)).toContain("built");
+      await scripted.runner.waitForIdle();
       expect(harness.jobs.hasPendingEvents("native:job-await")).toBe(false);
     });
 
@@ -298,6 +299,7 @@ describe("deferred questions in the production runner", () => {
       });
       expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe("resolved");
       expect(promptHasJobEvent(firstPrompt, jobId)).toBe(true);
+      await scripted.runner.waitForIdle();
       expect(harness.jobs.hasPendingEvents("native:job-next")).toBe(false);
     });
 

@@ -121,10 +121,10 @@ export function createRunCheckpointWriter(context: {
     nativeOutputFrontier?: NativeOutputFrontier,
     anthropicThinkingRepaired?: boolean,
     finishedReply?: FinishedReply,
-  ): Promise<"written" | "kept-previous"> => {
+  ): Promise<"written" | "unavailable" | "kept-previous"> => {
     const journal = activeAgentRunJournal;
     const requestDeliveryId = run.requestDeliveryId;
-    if (!journal || !requestDeliveryId || run.checkpointWriter.disabled) return "written";
+    if (!journal || !requestDeliveryId || run.checkpointWriter.disabled) return "unavailable";
     const nextCheckpointedRetainedRequestDeliveryIds = new Set(
       run.checkpointedRetainedRequestDeliveryIds,
     );
@@ -139,7 +139,7 @@ export function createRunCheckpointWriter(context: {
       sessionId: run.sessionId,
     };
     const handle = run.journalHandle ?? openRunJournal(owner);
-    if (!handle) return activeAgentRunJournal ? "kept-previous" : "written";
+    if (!handle) return activeAgentRunJournal ? "kept-previous" : "unavailable";
     const persisted = await persistBlobBackedAgentRunCheckpoint({
       mcpImages: run.mcpImages,
       nativeOutput: nativeOutputFrontier,
@@ -264,6 +264,7 @@ export function createRunCheckpointWriter(context: {
       anthropicThinkingRepaired: run.anthropicThinkingRepaired,
       finishedReply: messages.at(-1)?.role === "assistant" ? run.finishedReply : undefined,
       publishedText: run.partialText,
+      acknowledgeNews: run.news.capture(),
     };
     startRunCheckpointWriter(run);
   };
@@ -353,6 +354,7 @@ export function createRunCheckpointWriter(context: {
         continue;
       }
       for (const inputId of canonicalInputIds) run.checkpointWriter.retryInputIds.delete(inputId);
+      if (outcome === "written") pending.acknowledgeNews();
     }
   }
 

@@ -518,15 +518,18 @@ export class JobService {
     });
   }
 
-  hasPendingEvents(sessionId: string): boolean {
-    return this.#store.hasPending(sessionId).match({
-      ok: (value) => value,
-      err: (error) => (logStoreFailure("has-pending", error), false),
-    });
+  /** Without the events that a run has read, although they are not acknowledged yet. */
+  hasPendingEvents(sessionId: string, read: ReadonlySet<string> = new Set()): boolean {
+    return this.#listPending(sessionId, "has-pending").some((job) => !read.has(job.jobId));
   }
 
-  async pendingEvents(sessionId: string): Promise<JobEvent[]> {
-    const pending = this.#listPending(sessionId, "list-pending");
+  async pendingEvents(
+    sessionId: string,
+    read: ReadonlySet<string> = new Set(),
+  ): Promise<JobEvent[]> {
+    const pending = this.#listPending(sessionId, "list-pending").filter(
+      (job) => !read.has(job.jobId),
+    );
     const events: JobEvent[] = [];
     for (const job of pending) {
       const read = await this.#readOutput(job, { tailBytes: JOB_LIMITS.eventTailBytes });
@@ -547,11 +550,12 @@ export class JobService {
     return events;
   }
 
-  acknowledgeEvents(jobIds: readonly string[]): void {
-    if (jobIds.length === 0) return;
-    this.#store.acknowledge(jobIds).match({
-      ok: () => undefined,
-      err: (error) => logStoreFailure("acknowledge", error),
+  /** Call it once a conversation that contains the events is stored. False when the store refused. */
+  acknowledgeEvents(jobIds: readonly string[]): boolean {
+    if (jobIds.length === 0) return true;
+    return this.#store.acknowledge(jobIds).match({
+      ok: () => true,
+      err: (error) => (logStoreFailure("acknowledge", error), false),
     });
   }
 

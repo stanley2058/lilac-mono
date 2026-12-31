@@ -27,7 +27,10 @@ import {
   INTERRUPTED_TOOL_CALL_ERROR,
 } from "@stanley2058/lilac-agent";
 import { type ClaudeNativeSessionStart } from "@stanley2058/lilac-claude-code-bridge";
-import { type BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
+import {
+  buildDeferredSubagentResultMessages,
+  type BusAgentRunnerRequestDelivery,
+} from "../../../src/surface/bridge/bus-agent-runner";
 import { type CoreToolPluginManager } from "../../../src/plugins";
 import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
@@ -49,6 +52,8 @@ import {
   createCoreRequestDeliveryAdmission,
 } from "@stanley2058/lilac-request-delivery";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
+import type { JobEvent } from "@stanley2058/lilac-execution/jobs/job-domain";
+import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
 import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import {
@@ -221,9 +226,10 @@ function idleLiveParentBridge(close: () => Promise<void>) {
         hasOutstandingRuns: false,
       }),
       waitForSignalSince: async () => undefined,
-      listPendingIdentities: () => [],
+      listUnreadIdentities: () => [],
+      listRead: () => [],
       listPendingSettledAsync: async () => [],
-      acknowledge: async () => undefined,
+      acknowledge: () => undefined,
       isPending: () => false,
       clearMaterializationFailure: () => undefined,
       recordMaterializationFailure: () => 0,
@@ -310,6 +316,7 @@ describe("durable accepted runner recovery", () => {
           if (failureStage !== "ready") throw new Error("parent registration unavailable");
           return {
             ready: Promise.reject(new Error("child subscription unavailable")),
+            listRead: () => [],
             close: async () => {
               closes += 1;
             },
@@ -2532,6 +2539,7 @@ describe("restart after a finished answer", () => {
     sessionId?: string;
     steer?: string;
     jobs?: RunnerParams["jobs"];
+    workflowLiveParentBridge?: RunnerParams["workflowLiveParentBridge"];
     config?: RunnerParams["config"];
   }) {
     const prompts: string[] = [];
@@ -2545,6 +2553,9 @@ describe("restart after a finished answer", () => {
       startPaused: true,
       transcriptStore: transcripts,
       jobs: input.jobs,
+      ...(input.workflowLiveParentBridge
+        ? { workflowLiveParentBridge: input.workflowLiveParentBridge }
+        : {}),
       ...(input.config ? { config: input.config } : {}),
       issueHeartbeatCapability: () => "heartbeat-capability",
       agentRunJournal: testJournal({
@@ -2919,6 +2930,7 @@ describe("restart after a finished answer", () => {
       pendingEvents: async () => [{ job: { jobId: "job-1", status: "exited", exitCode: 0 } }],
       acknowledgeEvents: (jobIds: readonly string[]) => {
         if (jobIds.length > 0) pending = false;
+        return true;
       },
     });
     const resumed = await resume({
@@ -2939,6 +2951,149 @@ describe("restart after a finished answer", () => {
       "assistant",
     ]);
   });
+
+  it("asks nothing more about a job and a report that it had answered before the restart", async () => {
+    const event = {
+      job: { jobId: "job-1", label: "build", status: "exited", exitCode: 0 },
+      outputTail: "built",
+      outputTailTruncated: false,
+    } as unknown as JobEvent;
+    const completion = {
+      runId: "run-1",
+      parentToolCallId: "delegate",
+      childRequestId: "child",
+      profile: "explore",
+      sessionName: "audit",
+      status: "resolved" as const,
+      ok: true,
+      finalText: "audited",
+    };
+    const acknowledged: string[] = [];
+    const read = new Set<string>();
+    const isUnread = () => !read.has(completion.runId);
+    const resumed = await resume({
+      requestId: "github:restarted:told",
+      checkpoint: finishedCheckpoint(
+        projectStoredMessagesV1([
+          { role: "user", content: "what is the answer?" },
+          buildJobEventMessage(event),
+          ...buildDeferredSubagentResultMessages(completion),
+          { role: "assistant", content: "an answer" },
+        ]).unwrap(),
+        { start: 3, text: "an answer" },
+      ),
+      jobs: idleJobs({
+        hasPendingEvents: (_sessionId: string, known: ReadonlySet<string>) => !known.has("job-1"),
+        pendingEvents: async () => [event],
+        acknowledgeEvents: (jobIds: readonly string[]) => {
+          acknowledged.push(...jobIds);
+          return true;
+        },
+      }),
+      workflowLiveParentBridge: {
+        registerParent: () => ({
+          ready: Promise.resolve(),
+          snapshot: () => ({
+            signalVersion: 0,
+            hasPendingCompletions: isUnread(),
+            hasOutstandingRuns: false,
+          }),
+          waitForSignalSince: async () => undefined,
+          listUnreadIdentities: () => (isUnread() ? [completion] : []),
+          listPendingSettledAsync: async () => (isUnread() ? [{ loaded: true, completion }] : []),
+          isPending: isUnread,
+          clearMaterializationFailure: () => undefined,
+          read: async (runIds: readonly string[]) => {
+            for (const runId of runIds) read.add(runId);
+          },
+          listRead: () => [...read],
+          acknowledge: (runIds: readonly string[]) => {
+            acknowledged.push(...runIds);
+          },
+          cancelAll: async () => undefined,
+          close: async () => undefined,
+        }),
+      } as unknown as NonNullable<RunnerParams["workflowLiveParentBridge"]>,
+    });
+
+    expect(resumed.prompts).toEqual([]);
+    expect(resumed.finalTexts).toEqual(["an answer"]);
+    expect(acknowledged.sort()).toEqual(["job-1", "run-1"]);
+  });
+
+  it.each([
+    { stored: "each checkpoint", expected: ["checkpoint", "acknowledged", "end"] },
+    { stored: "only the end", expected: ["end", "acknowledged"] },
+    { stored: "nothing", expected: ["end"] },
+  ])(
+    "acknowledges the end of a job with the conversation that has it when Core stores $stored",
+    async ({ stored: writes, expected }) => {
+      const order: string[] = [];
+      const note = (what: string) => {
+        if (!order.includes(what)) order.push(what);
+      };
+      const event = {
+        job: { jobId: "job-1", label: "build", status: "exited", exitCode: 0 },
+        outputTail: "built",
+        outputTailTruncated: false,
+      };
+      let modelCalls = 0;
+      await using harness = await startScriptedRunner({
+        pluginManager: corePrimaryTestPluginManager(undefined, level1TestToolset()),
+        jobs: idleJobs({
+          hasPendingEvents: (_sessionId: string, known: ReadonlySet<string>) => !known.has("job-1"),
+          pendingEvents: async () => [event],
+          acknowledgeEvents: (jobIds: readonly string[]) => {
+            if (jobIds.length > 0) note("acknowledged");
+            return true;
+          },
+        }),
+        requestDelivery: {
+          terminalize: async () => {
+            note("end");
+            return writes === "nothing"
+              ? Result.err(new Error("disk I/O error"))
+              : Result.ok(undefined);
+          },
+        } as unknown as BusAgentRunnerRequestDelivery,
+        agentRunJournal: testJournal({
+          writeCheckpoint: (handle, checkpoint) => {
+            if (writes !== "each checkpoint")
+              return Result.err(
+                new AgentRunJournalSqliteFailure({
+                  code: "SQLITE_IOERR",
+                  message: "disk I/O error",
+                }),
+              );
+            const stored = JSON.stringify(checkpoint.messages);
+            if (stored.includes("job-1") && stored.includes("check-1")) note("checkpoint");
+            return advanceJournal(handle);
+          },
+        }),
+        doStream: async () => {
+          modelCalls += 1;
+          if (modelCalls > 2) return level1TextStep("done");
+          return level1ToolCallStep([
+            { toolCallId: `check-${modelCalls}`, toolName: "builtin", input: "{}" },
+          ]);
+        },
+      });
+      (
+        await harness.runner.resumeAcceptedDelivery(
+          acceptedRunnerDelivery({
+            requestDeliveryId: crypto.randomUUID(),
+            requestId: "github:told",
+            sessionId: "told",
+            queue: "prompt",
+            messages: [question],
+          }),
+        )
+      ).unwrap();
+      await harness.runner.waitForIdle();
+
+      expect(order).toEqual([...expected]);
+    },
+  );
 
   it("continues an answer that a stop interrupted", async () => {
     const requestId = "github:restarted:interrupted";

@@ -144,9 +144,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The end of an await job belongs to its session, not to its request. After a restart another request of the session can
   // take it first, and the one that waits for the job then ends without it.
   "job-news-goes-to-another-request",
-  // Core marks the end of a job as told once a model has read it, although the stored progress of the run does not have
-  // it yet. When Core ends in between, the run goes on without the end of its job, and nobody is ever told of it.
-  "told-job-news-is-lost-by-a-restart",
   // A run that a job has woken and that says nothing stores all of the history that it got as its own turn. A later
   // message gets that turn in addition to the history of the chat, so its prompt has the earlier work twice. If Core
   // then goes on with it after a restart, it refuses the repeated tool calls and the request fails.
@@ -324,10 +321,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A subagent has answered, and Core ends when it has stored the conversation but no progress of the run. The next life
   // begins the run again, and takes that conversation for one of an earlier run. So the agent has its task twice.
   "repeated-subagent-continues-itself",
-  // Core stores the report of a subagent with the conversation, and that the agent has read it only after its answer.
-  // When Core ends in between, the next life finds an answer and an unread report. It asks the model to go on from that
-  // answer, which the agent refuses, and so the run fails with its work done.
-  "read-report-fails-an-answered-run",
   // A stopping Core breaks off the runs that take too long, and forgets which ones when its time is up. A run whose tool
   // ends only after that goes on with its next step. The result of the tool is missing then, so the run fails, and the
   // next life does not go on with it.
@@ -335,10 +328,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A subagent that has just given its answer takes no message any more, although its run has not ended yet. Core tells
   // its parent that the message has steered it, and drops the message.
   "note-to-ending-subagent-is-dropped",
-  // Core notes that an agent has read the report of a subagent before it has stored the conversation with that report. The
-  // agent of the next life never hears of it when Core crashes in between, or when it was stopping: then its agents still
-  // work, but their conversations are not stored any more.
-  "read-report-is-forgotten",
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
@@ -1084,14 +1073,6 @@ export function isGivenUpByParent(
   return all.some(({ parent, detail }) => parent === run.parent && GIVEN_UP.test(detail ?? ""));
 }
 
-/** Whether Core has asked the agent of the request to go on from its own answer. */
-export function goesOnFromItsAnswer(state: CoreState, requestId: string | undefined): boolean {
-  if (!KNOWN_FAULTS.has("read-report-fails-an-answered-run") || !requestId) return false;
-  return state
-    .outputsOf(requestId)
-    .some(({ text }) => text.includes("Cannot continue from assistant message"));
-}
-
 /** Whether a stopping Core has broken off a tool of the request, and then asked the model without its result. */
 export function goesOnInAStop(state: CoreState, requestId: string | undefined): boolean {
   if (!KNOWN_FAULTS.has("broken-off-run-fails-in-a-stop") || !requestId) return false;
@@ -1104,49 +1085,6 @@ export function goesOnInAStop(state: CoreState, requestId: string | undefined): 
       (stop) => failedAt >= stop.at && failedAt <= stop.at + FORCED_EXIT_AFTER_MS,
     );
   });
-}
-
-/** Whether a report that is read now is lost with the conversation, which a stopping Core does not store any more. */
-export function forgetsWhatIsRead({ stopping }: CoreState, life: Generation): boolean {
-  return KNOWN_FAULTS.has("read-report-is-forgotten") && stopping.has(life);
-}
-
-/** Whether Core has crashed after it had noted a report as read, and before a prompt of this agent could have it. */
-export function crashesBeforeReading(
-  { stopping }: CoreState,
-  own: readonly SubagentPrompt[],
-  noted: { readonly at: number; readonly by: Generation } | undefined,
-): boolean {
-  if (!KNOWN_FAULTS.has("read-report-is-forgotten") || !noted || noted.by.alive) return false;
-  if (stopping.has(noted.by)) return false;
-  return !own.some(({ call }) => call.generation === noted.by && call.startedAt > noted.at);
-}
-
-/** Whether a report is lost because Core has crashed before it had stored the conversation of one of these prompts. */
-export function crashesAfterReading(
-  { live }: CoreState,
-  own: readonly SubagentPrompt[],
-  runId: string,
-): boolean {
-  if (!KNOWN_FAULTS.has("read-report-is-forgotten")) return false;
-  const reading = own.findLast(({ reports }) => reports.some((report) => report.runId === runId));
-  if (!reading || reading.call.generation === live?.generation) return false;
-  return own.findLast(({ call }) => call.generation === reading.call.generation) === reading;
-}
-
-/**
- * Whether the last of these calls has read a report just before a crash. The request then ends with the answer that the
- * agent had given before that.
- */
-export function losesItsLastAnswer(
-  { parameters }: CoreState,
-  calls: readonly ModelCall[],
-): boolean {
-  if (!KNOWN_FAULTS.has("read-report-is-forgotten") || parameters.extra !== "subagents")
-    return false;
-  const last = calls.at(-1);
-  if (!last || last.generation.alive) return false;
-  return calls.length > 1 && /\bafter (?:(?:child|note)-\d|a \w+ run\b)/u.test(last.answer ?? "");
 }
 
 /** Whether a run that could not publish its failure can have given up a report in this life of Core. */

@@ -6,12 +6,8 @@ import { Deadlines, mustHaveStopped } from "./deadline";
 import {
   areRunsOfOneNote,
   continuesItself,
-  crashesAfterReading,
-  crashesBeforeReading,
   forgetsAwaited,
-  forgetsWhatIsRead,
   givesUpUnread,
-  goesOnFromItsAnswer,
   goesOnInAStop,
   hasDroppedNote,
   hasForgottenReport,
@@ -60,10 +56,6 @@ export function subagentChecks(
   const ends = new Map<string, End>();
   /** By run ID, the last life of Core in which its parent still had to hear of it. */
   const unsettled = new Map<string, Generation>();
-  /** By run ID, when Core has noted that its parent had heard of it, and in which life. */
-  const settled = new Map<string, Omit<End, "state">>();
-  /** The runs of which a parent has read the result in vain, by their IDs. */
-  const forgotten = new Set<string>();
   /** The sessions with a run that has taken its own conversation for an earlier one. */
   const continued = new Set<string>();
   /** By run ID, the life of Core that has made it. */
@@ -137,7 +129,7 @@ export function subagentChecks(
     const isGivenUp = state
       .rows()
       .some((other) => other.requestId === row.request && state.isGivenUp(other));
-    if (isGivenUp || goesOnFromItsAnswer(state, row.request)) return;
+    if (isGivenUp) return;
     if (goesOnInAStop(state, row.request)) return;
     if (row.request && isLeftByItsModel(state, [row.request])) return;
     violation(
@@ -153,12 +145,7 @@ export function subagentChecks(
   };
 
   const followRun = (row: SubagentRow): void => {
-    const life = unsettled.get(row.id);
     if (row.delivery === "pending") unsettled.set(row.id, state.core!);
-    else if (life && !settled.has(row.id)) {
-      settled.set(row.id, { at: simulation.now, by: state.core! });
-      if (forgetsWhatIsRead(state, life)) forgotten.add(row.id);
-    }
     const end = ends.get(row.id);
     if (end && end.state !== row.state)
       violation(
@@ -280,18 +267,14 @@ export function subagentChecks(
     );
   };
 
-  const isForgotten = (row: SubagentRow, own: readonly SubagentPrompt[]): boolean => {
+  const isForgotten = (row: SubagentRow): boolean => {
     if (isGivenUpByParent(row, rows.all())) return true;
     if (hasForgottenReport(state, row)) return true;
     const life = unsettled.get(row.id);
     const isRead = agent.prompts.some(({ reports }) =>
       reports.some(({ runId }) => runId === row.id),
     );
-    const isLost = isRead
-      ? forgotten.has(row.id) || crashesAfterReading(state, own, row.id)
-      : life &&
-        (givesUpUnread(state, life) || crashesBeforeReading(state, own, settled.get(row.id)));
-    if (row.delivery === "delivered" && isLost) return true;
+    if (row.delivery === "delivered" && !isRead && life && givesUpUnread(state, life)) return true;
     const order = [...agent.orders.values()].find(
       ({ toolCallId }) => toolCallId === row.toolCallId,
     );
@@ -319,7 +302,7 @@ export function subagentChecks(
     const untold = rows
       .all()
       .filter(({ parent }) => parent === requestId)
-      .find((row) => !isTold(row, last) && !isForgotten(row, prompts));
+      .find((row) => !isTold(row, last) && !isForgotten(row));
     if (!untold) return;
     violation(
       "report-reaches-its-parent",

@@ -2,7 +2,6 @@ import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-del
 import { namesIn } from "../../models/language-model";
 import {
   beganWithoutIt,
-  goesOnFromItsAnswer,
   goesOnInAStop,
   followsASilentWake,
   isCancelledByMistake,
@@ -117,7 +116,6 @@ export function requestChecks(state: CoreState): Check {
     const isExcused = (): boolean =>
       ranAgain(state, request) ||
       isStartedByJoining(state, request) ||
-      goesOnFromItsAnswer(state, requestId) ||
       goesOnInAStop(state, requestId) ||
       followsASilentWake(state, request.id) ||
       repeatsAWait(state, request);

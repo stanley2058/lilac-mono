@@ -386,9 +386,7 @@ export class WorkflowSubagentDispatcher {
       const { run } = invocation;
       yield* Result.await(captureSubagentExternal(async () => this.input.onRunCreated?.(run)));
       const waitForCompletion = async () =>
-        adaptWorkflowSubagentResultToHost(
-          await this.waitForCompletion(runId, registration.mode === "sync"),
-        );
+        adaptWorkflowSubagentResultToHost(await this.waitForCompletion(runId));
 
       return Result.ok({
         runId,
@@ -404,7 +402,6 @@ export class WorkflowSubagentDispatcher {
 
   private async waitForCompletion(
     runId: string,
-    acknowledgeSynchronousDelivery: boolean,
   ): Promise<WorkflowSubagentDispatchResult<SubagentDelegationOutcome>> {
     return Result.gen(async function* (this: WorkflowSubagentDispatcher) {
       const initialRun = yield* this.input.store
@@ -441,12 +438,6 @@ export class WorkflowSubagentDispatcher {
               this.input.toolResultArtifacts,
             ),
           );
-          if (acknowledgeSynchronousDelivery) {
-            this.input.store.markLiveParentCompletionDelivered(
-              runId,
-              this.input.now?.() ?? Date.now(),
-            );
-          }
           return Result.ok(completion);
         }
 

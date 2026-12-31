@@ -1398,6 +1398,86 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   }, 20000);
+  it("tells a later run again of what a parent has read, until it is acknowledged", async () => {
+    const { store, dispatcher, projectRoot } = await setup();
+    const parentRequestId = "parent:reads";
+    const deferred = await dispatcher.delegate(registration(projectRoot, parentRequestId));
+    const awaited = await dispatcher.delegate({
+      ...registration(projectRoot, parentRequestId),
+      mode: "sync",
+      parentToolCallId: "awaited-call",
+      childRequestId: "awaited-child",
+      childSessionId: "awaited-session",
+    });
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent-reads",
+      unfinishedRequestIds: () => Result.ok([parentRequestId]),
+    });
+    for (const { runId } of [deferred, awaited]) {
+      store.transitionRun({ runId, from: "queued", to: "running", now: 10 });
+      store.transitionRun({ runId, from: "running", to: "succeeded", now: 20, result: "done" });
+    }
+    await expect(awaited.completion).resolves.toMatchObject({ status: "resolved" });
+
+    const both = [deferred.runId, awaited.runId].sort();
+    const first = bridge.registerParent({ parentRequestId });
+    await first.ready;
+    expect(
+      first
+        .listPending()
+        .map(({ runId }) => runId)
+        .sort(),
+    ).toEqual(both);
+    await first.read(both);
+    expect(first.snapshot().hasPendingCompletions).toBe(false);
+    expect(first.listUnreadIdentities()).toEqual([]);
+    expect(first.listRead()).toHaveLength(2);
+    await first.close();
+
+    const second = bridge.registerParent({ parentRequestId });
+    await second.ready;
+    expect(second.listPending()).toHaveLength(2);
+    second.acknowledge(both);
+    expect(second.listPending()).toEqual([]);
+    expect(store.getLiveParentDeliveryState(awaited.runId)).toBe("delivered");
+    await second.close();
+    await bridge.stop();
+    await bus.close();
+    store.close();
+  });
+
+  it("does not tell a parent of the result that its own tool call returns", async () => {
+    const { store, dispatcher, projectRoot } = await setup();
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent-own-result",
+      unfinishedRequestIds: () => Result.ok(["parent:own"]),
+    });
+    const parent = bridge.registerParent({ parentRequestId: "parent:own" });
+    await parent.ready;
+    const { runId } = await dispatcher.delegate({
+      ...registration(projectRoot, "parent:own"),
+      mode: "sync",
+    });
+    store.transitionRun({ runId, from: "queued", to: "running", now: 10 });
+    store.transitionRun({ runId, from: "running", to: "succeeded", now: 20, result: "done" });
+
+    expect(parent.snapshot().hasPendingCompletions).toBe(false);
+    expect(parent.listPending()).toEqual([]);
+    expect(parent.listUnreadIdentities()).toMatchObject([{ runId, isAwaited: true }]);
+    await parent.close();
+    await bridge.stop();
+    await bus.close();
+    store.close();
+  });
+
   it("keeps the subagents of a parent until its stored request ends", async () => {
     const { store, run } = await createRun("parent:restored");
     store.transitionRun({ runId: run.runId, from: "queued", to: "running", now: 10 });

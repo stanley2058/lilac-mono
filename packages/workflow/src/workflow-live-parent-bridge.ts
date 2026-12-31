@@ -50,6 +50,8 @@ export type WorkflowLiveParentCompletion = {
   ok: boolean;
   finalText: string;
   detail?: string;
+  /** The parent waits for it in the tool call, whose result then tells it of the end. */
+  isAwaited?: true;
 };
 
 export type WorkflowLiveParentCompletionIdentity = Omit<WorkflowLiveParentCompletion, "finalText">;
@@ -224,6 +226,12 @@ function isTerminalRun(run: WorkflowRun): boolean {
   return ["succeeded", "failed", "rejected", "cancelled"].includes(run.state);
 }
 
+function isAwaitedRun(run: WorkflowRun): boolean {
+  return (
+    run.completionTarget.kind === "live_parent" && run.completionTarget.deferredDelivery === false
+  );
+}
+
 function toCompletionStatus(
   state: WorkflowRun["state"],
   timedOut: boolean,
@@ -268,6 +276,7 @@ function toCompletionIdentity(
     status,
     ok: status === "resolved",
     ...(run.terminalDetail ? { detail: run.terminalDetail } : {}),
+    ...(isAwaitedRun(run) ? { isAwaited: true as const } : {}),
   };
 }
 
@@ -393,7 +402,6 @@ export class WorkflowLiveParentBridge {
     parentRequestId: string;
     onActivity?: () => void;
     publishToolStatus?: ParentSignal["publishToolStatus"];
-    recoverSynchronousDeliveries?: boolean;
   }) {
     const existing = this.parents.get(input.parentRequestId);
     if (existing)
@@ -411,17 +419,20 @@ export class WorkflowLiveParentBridge {
     for (const run of active) {
       runsById.set(run.runId, run);
     }
-    const listPendingRuns = () =>
+    const readRunIds = new Set<string>();
+    const listUnreadRuns = () =>
       adaptToolResultToHost(
-        this.input.store.listPendingLiveParentCompletions(
-          input.parentRequestId,
-          1_000,
-          input.recoverSynchronousDeliveries,
-        ),
-      );
-    for (const run of listPendingRuns()) {
+        this.input.store.listPendingLiveParentCompletions(input.parentRequestId, 1_000, true),
+      ).filter((run) => !readRunIds.has(run.runId));
+    for (const run of listUnreadRuns()) {
       runsById.set(run.runId, run);
     }
+    // This run of the parent has made no tool call yet, so an earlier one has waited for these.
+    const awaitedEarlier = new Set(
+      [...runsById.values()].filter(isAwaitedRun).map((run) => run.runId),
+    );
+    const listPendingRuns = () =>
+      listUnreadRuns().filter((run) => !isAwaitedRun(run) || awaitedEarlier.has(run.runId));
     this.parents.set(input.parentRequestId, signal);
     let closed = false;
     const close = async (): Promise<void> => {
@@ -478,13 +489,10 @@ export class WorkflowLiveParentBridge {
     return {
       ready,
       snapshot: () => {
-        const durable = this.input.store.getLiveParentDeliverySnapshot(
-          input.parentRequestId,
-          input.recoverSynchronousDeliveries,
-        );
+        const durable = this.input.store.getLiveParentDeliverySnapshot(input.parentRequestId);
         return {
           signalVersion: signal.version,
-          hasPendingCompletions: durable.pendingCompletionCount > 0,
+          hasPendingCompletions: listPendingRuns().length > 0,
           hasOutstandingRuns: durable.outstandingRunCount > 0,
         };
       },
@@ -519,6 +527,7 @@ export class WorkflowLiveParentBridge {
             ok: status === "resolved",
             finalText,
             ...(run.terminalDetail ? { detail: run.terminalDetail } : {}),
+            ...(isAwaitedRun(run) ? { isAwaited: true as const } : {}),
           };
         });
       },
@@ -536,12 +545,11 @@ export class WorkflowLiveParentBridge {
           ),
         );
       },
-      listPendingIdentities: (): WorkflowLiveParentCompletionIdentity[] => {
-        const runs = listPendingRuns();
-        return runs.map((run) => toCompletionIdentity(run, this.input.store));
-      },
+      /** Also the results that tool calls of this run return. */
+      listUnreadIdentities: (): WorkflowLiveParentCompletionIdentity[] =>
+        listUnreadRuns().map((run) => toCompletionIdentity(run, this.input.store)),
       isPending: (runId: string): boolean =>
-        this.input.store.getLiveParentDeliveryState(runId) === "pending",
+        !readRunIds.has(runId) && this.input.store.getLiveParentDeliveryState(runId) === "pending",
       listPendingSettledAsync: async (): Promise<
         Array<
           | { loaded: true; completion: WorkflowLiveParentCompletion }
@@ -570,11 +578,18 @@ export class WorkflowLiveParentBridge {
           }),
         );
       },
-      acknowledge: async (runIds: readonly string[]) => {
+      /** The model has read them. A later run reads them again unless they are acknowledged. */
+      read: async (runIds: readonly string[]) => {
+        for (const runId of runIds) readRunIds.add(runId);
+        for (const runId of runIds) await this.stopChildActivityForRun(runId);
+      },
+      listRead: (): readonly string[] => [...readRunIds],
+      /** Call it once the conversation that contains them is stored. */
+      acknowledge: (runIds: readonly string[]): void => {
         const now = this.now();
         for (const runId of runIds) {
           this.input.store.markLiveParentCompletionDelivered(runId, now);
-          await this.stopChildActivityForRun(runId);
+          readRunIds.delete(runId);
         }
       },
       recordMaterializationFailure: (runId: string, error: string): number | null =>

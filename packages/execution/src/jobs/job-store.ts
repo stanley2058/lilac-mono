@@ -408,18 +408,6 @@ export class SqliteJobStore {
     );
   }
 
-  hasPending(sessionId: string): ResultType<boolean, JobStoreError> {
-    return captureStoreOperation(
-      "hasPending",
-      () =>
-        this.#database
-          .query<{ found: number }, [string]>(
-            "SELECT 1 AS found FROM background_jobs WHERE session_id = ? AND delivery = 'pending' LIMIT 1",
-          )
-          .get(sessionId) !== null,
-    );
-  }
-
   acknowledge(jobIds: readonly string[]): ResultType<void, JobStoreError> {
     return captureStoreOperation("acknowledge", () => {
       const statement = this.#database.query(

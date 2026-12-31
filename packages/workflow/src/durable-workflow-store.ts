@@ -1115,18 +1115,18 @@ export class DurableWorkflowStore {
     });
   }
 
-  getLiveParentDeliverySnapshot(
-    parentRequestId: string,
-    includeSynchronous = false,
-  ): { pendingCompletionCount: number; outstandingRunCount: number } {
+  getLiveParentDeliverySnapshot(parentRequestId: string): {
+    pendingCompletionCount: number;
+    outstandingRunCount: number;
+  } {
     const raw = this.db
       .query(
         `SELECT
            COALESCE(SUM(CASE
              WHEN workflow_runs.state IN ('succeeded', 'failed', 'cancelled')
-              AND (? = 1 OR COALESCE(
+              AND COALESCE(
                 json_extract(workflow_runs.completion_target_json, '$.deferredDelivery'), 1
-              ) = 1)
+              ) = 1
              THEN 1 ELSE 0 END), 0) AS pending_completion_count,
            COALESCE(SUM(CASE
              WHEN workflow_runs.state NOT IN ('succeeded', 'failed', 'cancelled')
@@ -1137,7 +1137,7 @@ export class DurableWorkflowStore {
          WHERE workflow_completion_deliveries.parent_request_id = ?
            AND workflow_completion_deliveries.state = 'pending'`,
       )
-      .get(includeSynchronous ? 1 : 0, parentRequestId);
+      .get(parentRequestId);
     const row = liveParentDeliverySnapshotRowSchema.parse(raw);
     return {
       pendingCompletionCount: row.pending_completion_count,

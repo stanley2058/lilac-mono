@@ -50,6 +50,7 @@ import type {
   NativeOutputPublication,
 } from "@stanley2058/lilac-surface-native/output";
 import { joinCorePrimaryLineages } from "./lineage";
+import type { RunNews } from "./run-news";
 import {
   discordInputKeys,
   withoutDiscordInput,
@@ -315,6 +316,7 @@ export type SessionQueue = {
     partialText: string;
     liveParent: ReturnType<WorkflowLiveParentBridge["registerParent"]> | undefined;
     hasPendingJobEvents?: () => boolean;
+    news: RunNews;
     stopAwaitJobs?: () => Promise<void>;
     materializeStoredMessages:
       | ((messages: readonly StoredMessageV1[]) => Promise<ModelMessage[]>)
@@ -353,6 +355,7 @@ export type SessionQueue = {
         readonly anthropicThinkingRepaired?: boolean;
         readonly finishedReply?: FinishedReply;
         readonly publishedText: string;
+        readonly acknowledgeNews: () => void;
       } | null;
       operation: Promise<void> | null;
       closed: boolean;

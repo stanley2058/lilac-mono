@@ -464,7 +464,7 @@ export function idleJobs(overrides: { [K in keyof JobService]?: unknown } = {}):
     subscribe: () => () => undefined,
     hasPendingEvents: () => false,
     pendingEvents: async () => [],
-    acknowledgeEvents: () => undefined,
+    acknowledgeEvents: () => true,
     hasActiveAwait: () => false,
     stopAwaitJobs: async () => undefined,
     onRunSettled: async () => undefined,
