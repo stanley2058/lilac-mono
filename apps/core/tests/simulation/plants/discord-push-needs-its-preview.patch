@@ -2,14 +2,19 @@ scenario: chat
 cases: 600
 A push fails when Discord does not take the preview. The invariant push-does-not-fail must notice.
 
-diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index 92de3779..27453ef6 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -907,5 +907,5 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+@@ -995,5 +995,5 @@
      const waitMs = dueAtMs - Date.now();
      if (this.running || waitMs <= 0) {
 -      await this.displayBestEffort(() => this.startOnce());
 +      await this.startOnce();
        return;
      }
+@@ -1798,5 +1798,5 @@
+       onFailedTick: (error) => {
+         this.noteDisplayFailure(error.cause);
+-        firstMessageReady.resolve();
++        firstMessageReady.reject(error);
+       },
+       waitToRepeatLastTick: async (cause) => {
