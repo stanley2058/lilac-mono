@@ -4,7 +4,7 @@ Nothing cancels the children of a request that is cancelled, neither with it nor
 `subagent-ends-with-its-parent` must notice them.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts b/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
-index 94154be3..070bb876 100644
+index e00aa02e0..2caa8f876 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
 @@ -75,5 +75,4 @@ export async function applyToRunningAgent(
@@ -14,12 +14,12 @@ index 94154be3..070bb876 100644
        // A running command can still become an await job, so the stop and the abort must not be apart.
        const jobsStopped = activeRun?.stopAwaitJobs?.();
 diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
-index 599d12e5..77012982 100644
+index 044c637c1..a96fd8ed2 100644
 --- a/packages/workflow/src/workflow-live-parent-bridge.ts
 +++ b/packages/workflow/src/workflow-live-parent-bridge.ts
-@@ -1170,4 +1170,5 @@ export class WorkflowLiveParentBridge {
+@@ -1156,4 +1156,5 @@ export class WorkflowLiveParentBridge {
  
    private async reconcileOrphans(): Promise<void> {
 +    if (this.orphanHandlingEnabled) return;
-     const resolvableParentRequestIds = [...this.parents.keys(), ...this.protectedParents.keys()];
-     const orphaned = this.input.store.reconcileOrphanedLiveParentRuns({
+     const unfinished = this.input.unfinishedRequestIds();
+     if (unfinished.isErr()) {

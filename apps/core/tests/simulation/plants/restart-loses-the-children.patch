@@ -3,14 +3,14 @@ cases: 60
 A starting Core protects no request that it goes on with, and cancels the children of all.
 `subagent-is-cancelled-for-a-reason` or `report-reaches-its-parent` must notice it.
 
-diff --git a/apps/core/src/runtime/request-pipeline-start.ts b/apps/core/src/runtime/request-pipeline-start.ts
-index a0f5e6ca..e0471578 100644
---- a/apps/core/src/runtime/request-pipeline-start.ts
-+++ b/apps/core/src/runtime/request-pipeline-start.ts
-@@ -450,5 +450,5 @@ export async function startRequestPipeline(
-   const { agentRunner, parents } = accepted.value;
-   await pipeline.liveParents!.enableOrphanHandling({
--    protectedParentRequestIds: parents,
-+    protectedParentRequestIds: parents.slice(parents.length),
-   });
-   await startEngine(pipeline, parts);
+diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
+index 044c637c1..04ade4452 100644
+--- a/packages/workflow/src/workflow-live-parent-bridge.ts
++++ b/packages/workflow/src/workflow-live-parent-bridge.ts
+@@ -1165,5 +1165,5 @@ export class WorkflowLiveParentBridge {
+     }
+     const orphaned = this.input.store.reconcileOrphanedLiveParentRuns({
+-      resolvableParentRequestIds: [...new Set([...this.parents.keys(), ...unfinished.value])],
++      resolvableParentRequestIds: [...this.parents.keys()],
+       now: this.now(),
+       detail: "Orphaned subagent: parent request could not be restored",

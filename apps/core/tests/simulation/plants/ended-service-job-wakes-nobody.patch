@@ -4,10 +4,11 @@ The end of a service job wakes no session that has nothing to do. The invariant 
 must notice.
 
 diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
+index fd778cebb..274080864 100644
 --- a/packages/execution/src/jobs/job-service.ts
 +++ b/packages/execution/src/jobs/job-service.ts
-@@ -1094,5 +1094,4 @@
-     }
+@@ -379,5 +379,4 @@ export class JobService {
+     this.#unstoredEnds.delete(job.jobId);
      this.#notify();
 -    if (ending.delivery === "pending") this.#scheduleWake(job.sessionId);
    }

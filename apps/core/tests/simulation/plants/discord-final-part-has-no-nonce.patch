@@ -4,18 +4,15 @@ A part of the final answer goes out without a nonce, so it is there twice when o
 lost. The invariant answer-is-whole must notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index 92de3779..5d4b0afd 100644
+index 54933999c..64d3cc8f7 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -1177,9 +1177,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
-     create: (once: DiscordCreateOptions) => Promise<Message>,
-   ): Promise<Message> {
--    const once: DiscordCreateOptions = {
--      nonce: newDiscordNonce(),
--      enforceNonce: true,
-+    const once = {
-       ...(this.isSilentReply ? { flags: MessageFlags.SuppressNotifications } : {}),
--    };
-+    } as DiscordCreateOptions;
-     return await this.retryFinal(() => create(once));
-   }
+@@ -1290,5 +1290,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+       posted ??
+       (await this.retryFinal(() =>
+-        this.createOnce(part, (once) => create({ ...once, ...content })),
++        this.createOnce(part, ({ nonce: _nonce, enforceNonce: _enforceNonce, ...once }) =>
++          create({ ...once, ...content } as DiscordCreateOptions & DiscordPartContent),
++        ),
+       ));
+     if (!recorded || showsContent(message, content)) return message;

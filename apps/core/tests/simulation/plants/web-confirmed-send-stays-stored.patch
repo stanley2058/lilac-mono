@@ -3,14 +3,26 @@ cases: 60
 A message that Core confirmed stays in the browser. `recovery` must notice that the message is still in the browser.
 
 diff --git a/apps/web/src/stored-send.ts b/apps/web/src/stored-send.ts
-index f2bf5da..4a7a054 100644
+index 9c1477ffb..7c79120b7 100644
 --- a/apps/web/src/stored-send.ts
 +++ b/apps/web/src/stored-send.ts
-@@ -170,4 +170,6 @@ export function storePendingChange(
+@@ -166,8 +166,5 @@ export async function storePendingChange(
+     const old = previous.get(entry.commandId);
+     if (old === entry) continue;
+-    if (entry.state === "accepted") {
+-      writes.push(cache.deleteSend?.(scope, threadId, entry.commandId));
+-      continue;
+-    }
++    if (entry.state === "accepted") continue;
+     const send = storedSend(entry, uploads);
+     const store = old ? cache.updateSend : cache.createSend;
+@@ -175,6 +172,7 @@ export async function storePendingChange(
    }
    const kept = new Set(after.map((entry) => entry.commandId));
--  for (const id of previous.keys()) if (!kept.has(id)) void cache.deleteSend?.(scope, threadId, id);
+-  for (const id of previous.keys())
+-    if (!kept.has(id)) writes.push(cache.deleteSend?.(scope, threadId, id));
 +  if (kept.size > 0)
 +    for (const id of previous.keys())
-+      if (!kept.has(id)) void cache.deleteSend?.(scope, threadId, id);
++      if (!kept.has(id)) writes.push(cache.deleteSend?.(scope, threadId, id));
+   await Promise.all(writes);
  }

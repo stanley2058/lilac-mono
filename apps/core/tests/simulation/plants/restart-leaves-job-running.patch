@@ -4,11 +4,12 @@ A starting Core reports the jobs of the one before as lost, but does not end the
 job-leaves-no-process must notice.
 
 diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
+index fd778cebb..98d640538 100644
 --- a/packages/execution/src/jobs/job-service.ts
 +++ b/packages/execution/src/jobs/job-service.ts
-@@ -313,5 +313,4 @@
+@@ -355,5 +355,4 @@ export class JobService {
          job.processStartTicks !== null &&
          readProcessStartTicks(job.pid) === job.processStartTicks;
 -      if (identified && job.pid !== null) signalProcessGroup(job.pid, "SIGKILL");
        logger.warn("job lost after restart", { ...jobLogFields(job), killed: identified });
-       this.#store
+       this.#storeEnd(job, {

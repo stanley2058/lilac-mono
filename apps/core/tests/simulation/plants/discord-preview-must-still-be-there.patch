@@ -4,13 +4,20 @@ An answer fails to end when its preview is already gone, as after the reply to i
 invariant steady-write must notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index 92de3779..49431227 100644
+index 54933999c..aea7eb4a3 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -1012,5 +1012,5 @@ export class DiscordOutputStream implements SurfaceOutputStream {
-     const msg = await this.fetchMessageRef(ref);
-     if (!msg) return;
--    await callOr(() => msg.delete(), null);
-+    await msg.delete();
-   }
- 
+@@ -1030,11 +1030,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     const ref = message.ref ?? (await this.findUnheardMessage(message));
+     const posted = ref && (await this.retryFinal(() => this.fetchPosted(ref)));
++    if (ref && !posted) throw new Error("The preview is gone");
+     if (posted) {
+       const deleted = await captureDiscordCall(() => posted.delete());
+       if (deleted.isErr()) {
+         const { error } = deleted;
+-        const isGone =
+-          classifyDiscordSurfaceError("delete-message", error) instanceof SurfaceMessageNotFound;
+-        if (!isGone) return adaptToolResultToHost(Result.err(error));
++        return adaptToolResultToHost(Result.err(error));
+       }
+     }

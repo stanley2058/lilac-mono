@@ -3,15 +3,15 @@ cases: 900
 A page takes the refusal of an upload for its success. `a-ready-file-is-in-core` must notice.
 
 diff --git a/apps/web/src/http.ts b/apps/web/src/http.ts
-index f15f3b43..4c8ec885 100644
+index 0a2f8b7bd..4b371b5d3 100644
 --- a/apps/web/src/http.ts
 +++ b/apps/web/src/http.ts
-@@ -324,9 +324,9 @@ function uploadResult(
-             return;
+@@ -330,9 +330,9 @@ function uploadResult(
            }
--          if (isUploadAlreadyActive(current)) {
-+          if (current.status === 0 && isUploadAlreadyActive(current)) {
-             finish(Result.err(failed("unavailable", UPLOAD_ALREADY_ACTIVE_ERROR)));
+           const conflict = uploadConflict(current);
+-          if (conflict) {
++          if (current.status === 0 && conflict) {
+             finish(Result.err(failed("unavailable", conflict)));
              return;
            }
 -          if (current.status < 200 || current.status >= 300) {

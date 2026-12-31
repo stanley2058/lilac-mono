@@ -15,11 +15,11 @@ index f6bbed936..cde599add 100644
        return isStored;
      },
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
-index b8ca2a791..43b0405f6 100644
+index 71798cb02..fa3caf2eb 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -888,6 +888,5 @@ export function createNativeExecution(options: {
-       yield* completeInput(input, outcome);
+@@ -945,6 +945,5 @@ export function createNativeExecution(options: {
+       yield* completeInput(input, outcome, native.requestDeliveryId);
        activeCompactions.delete(input.requestId);
 -      await admitNext(native.threadId);
 -      return Result.ok(undefined);

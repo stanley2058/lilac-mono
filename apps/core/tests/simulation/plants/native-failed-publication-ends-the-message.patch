@@ -3,13 +3,13 @@ cases: 300
 A message fails for good when its request is not published at the first try. `a-message-ends` or `only-a-user-cancels-a-message` must notice.
 
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
-index e1a8de1..b5d6efa 100644
+index 71798cb02..4e948fc1a 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -794,5 +794,5 @@ export function createNativeExecution(options: {
-         if (published.isErr()) {
-           options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
--          if (!isPermanentPublishFailure(published.error)) {
-+          if (published.error === null) {
-             // Later inputs wait too, but one that ended must settle before Core deletes its record.
-             unpublished = published.error;
+@@ -824,5 +824,5 @@ export function createNativeExecution(options: {
+       err: (error) => {
+         options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
+-        if (!isPermanentPublishFailure(error)) return Result.ok(error);
++        if (error === null) return Result.ok(error);
+         options.warn?.("Native input failed before it reached the runner", error);
+         return failInput(admitted).map(() => null);

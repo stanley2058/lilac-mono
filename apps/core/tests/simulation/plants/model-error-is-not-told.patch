@@ -4,13 +4,13 @@ A run that fails does not say what the provider said.
 `failure-says-why` must notice.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index f837fec3c..95abd8c85 100644
+index 6f46b805e..4a7bf05ad 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -7790,5 +7790,5 @@ export async function startBusAgentRunner(params: {
+@@ -7846,5 +7846,5 @@ export async function startBusAgentRunner(params: {
          }
          await publishTerminalResponseText({
 -          finalText: `Error: ${msg}`,
 +          finalText: "Error: The request failed",
+           adds: true,
          });
- 

@@ -4,12 +4,12 @@ A service that Core lost in a restart is reported to nobody.
 The case must not settle while the report is pending.
 
 diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
-index e01f95f9..f1966fa5 100644
+index fd778cebb..3450c0bdb 100644
 --- a/packages/execution/src/jobs/job-service.ts
 +++ b/packages/execution/src/jobs/job-service.ts
-@@ -346,5 +346,5 @@ export class JobService {
-       err: (error) => (logStoreFailure("wake-recovery", error), []),
-     });
+@@ -413,5 +413,5 @@ export class JobService {
+     this.#hasUnreadSessions = sessions === null;
+     if (sessions === null) return this.#scheduleStoreRetry();
 -    for (const sessionId of sessions) this.#scheduleWake(sessionId);
 +    void sessions;
    }

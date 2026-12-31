@@ -3,14 +3,12 @@ cases: 100
 The relay shows no answer while it shows another. The invariant work-settles-in-one-life must notice.
 
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-index 3de86dd3..bbe77373 100644
+index 11597e3da..70b8ff8e9 100644
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -847,6 +847,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
-         outputStart: outputStart.value,
+@@ -877,4 +877,5 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
        };
  
 +      if (activeRelays.size > 0) return Result.ok(undefined);
-       const relayStarted = await startRelayWhenConnected(
+       const relayStarted = await launchRelay(
          relayInput,
-         ctx.mode === "tail" ? undefined : ctx.signal,

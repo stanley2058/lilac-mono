@@ -4,13 +4,13 @@ The file that an agent attaches to its reply never reaches the chat.
 The case must not settle while the reply lacks it.
 
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-index e30624e..10b4b5f 100644
+index 11597e3da..08021c7b5 100644
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -1678,10 +1678,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
-                   return { status: "return", value: undefined } as const;
+@@ -1923,9 +1923,5 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                  }
-                 addedFiles.add(outMsg.data.blob.objectId);
+                 missingFiles = missingFiles.filter((missing) => missing !== filename);
+-                files = [...files, materialized.value];
 -                part = {
 -                  type: "attachment.add",
 -                  attachment: materialized.value,
@@ -18,4 +18,3 @@ index e30624e..10b4b5f 100644
 +                part = null;
                  break;
                }
- 

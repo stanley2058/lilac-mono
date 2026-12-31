@@ -4,12 +4,18 @@ A model decides that nobody needs an answer, and Core leaves the preview in the 
 `work-settles-in-one-life` must notice, with a reply that is left over.
 
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-index 3de86dd3..b7591287 100644
+index 11597e3da..efa60440b 100644
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -1694,5 +1694,4 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+@@ -1944,5 +1944,4 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+ 
+                 if (delivery === "skip" && !postsOnlyFiles) {
+-                  messages.discard(() => true);
+                   await superviseBusToAdapterCleanup([
+                     () =>
+@@ -1953,5 +1952,4 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                          },
                        }),
 -                    () => cleanupSkippedOutput(createdOutputRefs),
                      deleteUnlinkedCheckpointCandidate,
-                     relayStop,
+                     endAnswer,
