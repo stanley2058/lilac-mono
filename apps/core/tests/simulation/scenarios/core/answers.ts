@@ -194,15 +194,6 @@ export function answerChecks(state: CoreState): Check {
   const { simulation, chat } = state;
   const checked = new Map<string, string>();
 
-  /**
-   * Whether the database refused to store the message for the relay. A later life then takes it for a preview: it posts
-   * the answer again and deletes this one. {@link doubledAnswers} finds it when it stays.
-   */
-  const isUnstored = (id: string): boolean =>
-    chat.rest.writers
-      .get(id)
-      ?.failedStatements.some((label) => label.includes("answer_messages")) === true;
-
   const requireOnce = (id: string, requestId: string, text: string): void => {
     const other = chat.answers.find(
       (answer) =>
@@ -211,7 +202,7 @@ export function answerChecks(state: CoreState): Check {
         answer.complete &&
         answer.text === text,
     );
-    if (!other || isUnstored(other.id)) return;
+    if (!other) return;
     simulation.violation({
       invariant: "answer-comes-once",
       operation: "chat",
