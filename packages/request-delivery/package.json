@@ -5,6 +5,7 @@
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
+    "./answer-store": "./src/answer-store.ts",
     "./agent-run-checkpoint-persistence": "./src/agent-run-checkpoint-persistence.ts",
     "./agent-run-journal": "./src/agent-run-journal/index.ts",
     "./core-integration": "./src/core-integration.ts",

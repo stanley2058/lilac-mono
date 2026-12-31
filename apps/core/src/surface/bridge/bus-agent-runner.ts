@@ -8,6 +8,10 @@ import { findCatalogModel } from "@stanley2058/lilac-utils";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { planJobEventBoundary } from "@stanley2058/lilac-execution/jobs/job-events";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
+import type {
+  AnswerRun,
+  SqliteAnswerStore,
+} from "@stanley2058/lilac-request-delivery/answer-store";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
 import { createRunSpeedTracker } from "./bus-agent-runner/run-speed";
@@ -1296,6 +1300,8 @@ export async function startBusAgentRunner(params: {
   blobStore: BlobStore;
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
+  /** Numbers the runs whose answers a relay posts. Without it, the relay tells them apart by time. */
+  answers?: Pick<SqliteAnswerStore, "beginRun">;
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
@@ -4344,6 +4350,7 @@ export async function startBusAgentRunner(params: {
             });
             await publishTerminalResponseText({
               finalText: `Error: ${detail}`,
+              adds: true,
             });
             return;
           }
@@ -4372,9 +4379,11 @@ export async function startBusAgentRunner(params: {
             state: "running",
             detail: lifecycleDetail,
           });
+          const answerRun = beginAnswerRun(next);
+          if (answerRun) outputPublisher.beginRun(answerRun.run);
           const replyPublished = await bus.publish(
             lilacEventTypes.EvtRequestReply,
-            {},
+            { ...answerRun },
             { headers },
           );
           unwrapOrSignalHostFailure(replyPublished);
@@ -4479,7 +4488,7 @@ export async function startBusAgentRunner(params: {
                 detail: "cancelled by interrupt",
                 output: finalText,
               });
-              await publishTerminalResponseText({ finalText });
+              await publishTerminalResponseText({ finalText, adds: true });
               return;
             }
 
@@ -4562,7 +4571,7 @@ export async function startBusAgentRunner(params: {
                 detail: customError,
                 output: finalText,
               });
-              await publishTerminalResponseText({ finalText });
+              await publishTerminalResponseText({ finalText, adds: true });
 
               logger.warn(
                 "custom command failed",
@@ -6953,7 +6962,7 @@ export async function startBusAgentRunner(params: {
               detail: "cancelled by interrupt",
               output: finalText,
             });
-            await publishTerminalResponseText({ finalText });
+            await publishTerminalResponseText({ finalText, adds: true });
             return;
           }
 
@@ -7710,7 +7719,7 @@ export async function startBusAgentRunner(params: {
             detail: "cancelled by interrupt",
             output: finalText,
           });
-          await publishTerminalResponseText({ finalText });
+          await publishTerminalResponseText({ finalText, adds: true });
           return { status: "return", value: undefined } as const;
         }
 
@@ -7849,6 +7858,7 @@ export async function startBusAgentRunner(params: {
         }
         await publishTerminalResponseText({
           finalText: `Error: ${msg}`,
+          adds: true,
         });
 
         const projectedError: BusAgentRunnerErrorProjection = {
@@ -8550,6 +8560,33 @@ export async function startBusAgentRunner(params: {
       operationId: hint.operationId,
       state: "failed",
       detail: INTAKE_FAILED_TEXT,
+    });
+  }
+
+  function beginAnswerRun(entry: Enqueued): AnswerRun | undefined {
+    if (entry.requestClient !== "discord" && entry.requestClient !== "github") return undefined;
+    // Nothing takes back the output after a checkpoint of an older version, so only its order tells what counts.
+    if (entry.recovery && entry.recovery.partialText === undefined) return undefined;
+    const begun = params.answers?.beginRun({
+      requestId: entry.requestId,
+      platform: entry.requestClient,
+      sessionId: entry.sessionId,
+      requestDeliveryId: entry.requestDeliveryId,
+      recovers: entry.recovery !== undefined,
+      now: Date.now(),
+    });
+    return begun?.match({
+      ok: (run) => run,
+      err: (error) => {
+        logger.error(
+          "answer run could not be numbered",
+          formatBridgeTaggedErrorForLog(error, {
+            requestId: entry.requestId,
+            sessionId: entry.sessionId,
+          }),
+        );
+        return undefined;
+      },
     });
   }
 

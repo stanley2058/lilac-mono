@@ -167,6 +167,7 @@ export async function startSimulatedCore(input: {
           policy,
           subscriptionId: "relay",
           transcriptStore: transcripts,
+          answers: base.parts.requestDelivery.store.answers,
           reportFatalError: fatal,
         });
       return { ...policy, lifecycle: { platform: "discord", start } };
@@ -240,6 +241,7 @@ export async function startSimulatedCore(input: {
         bus,
         blobStore,
         requestDelivery: coordinator,
+        answers: base.parts.requestDelivery.store.answers,
         resubmitMissedInput: async (missed) =>
           (await pipeline.router?.resubmitMissedInput(missed)) ?? "deferred",
         ...(recovered ? { agentRunJournal: recovered } : {}),

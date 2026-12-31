@@ -918,11 +918,12 @@ export class RequestDeliveryCoordinator<
             limit,
           })
         : Result.ok(0);
+    const expiredBefore = now - REQUEST_DELIVERY_RECEIPT_RETENTION_MS;
+    const deletedAnswers = this.#store.answers.deleteExpired({ startedBefore: expiredBefore });
+    if (deletedAnswers.isErr()) return Result.err(deletedAnswers.error);
     return deletedTombstones.andThen((tombstonesDeleted) =>
       this.#store
-        .deleteExpiredReceipts({
-          publishedBefore: now - REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
-        })
+        .deleteExpiredReceipts({ publishedBefore: expiredBefore })
         .map((receiptsDeleted) => ({
           inputObjectsDeleted,
           outputObjectsDeleted,

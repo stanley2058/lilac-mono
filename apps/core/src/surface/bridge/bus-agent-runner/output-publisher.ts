@@ -85,6 +85,7 @@ export function createAgentOutputPublisher(params: {
   let reportedPanic: Panic | null = null;
   let finalReplayDeadline: number | undefined;
   let textSeq = 0;
+  let run: { readonly run?: number } = {};
 
   const enqueue = (
     label: string,
@@ -142,7 +143,7 @@ export function createAgentOutputPublisher(params: {
 
     if (output.type === "text") {
       textSeq += 1;
-      const data = { ...output.data, seq: textSeq };
+      const data = { ...run, ...output.data, seq: textSeq };
       void enqueue("text delta", async () => {
         return toAgentOutputPublishResult(
           "text delta",
@@ -157,9 +158,11 @@ export function createAgentOutputPublisher(params: {
     void enqueue("reasoning snapshot", async () => {
       return toAgentOutputPublishResult(
         "reasoning snapshot",
-        await params.bus.publish(lilacEventTypes.EvtAgentOutputDeltaReasoning, output.data, {
-          headers: params.headers,
-        }),
+        await params.bus.publish(
+          lilacEventTypes.EvtAgentOutputDeltaReasoning,
+          { ...run, ...output.data },
+          { headers: params.headers },
+        ),
       );
     });
   };
@@ -225,9 +228,11 @@ export function createAgentOutputPublisher(params: {
     return enqueueForHost("text reset", async () => {
       return toAgentOutputPublishResult(
         "text reset",
-        await params.bus.publish(lilacEventTypes.EvtAgentOutputTextReset, data, {
-          headers: params.headers,
-        }),
+        await params.bus.publish(
+          lilacEventTypes.EvtAgentOutputTextReset,
+          { ...run, ...data },
+          { headers: params.headers },
+        ),
       );
     });
   };
@@ -237,9 +242,11 @@ export function createAgentOutputPublisher(params: {
     return enqueueForHost("reasoning boundary", async () => {
       return toAgentOutputPublishResult(
         "reasoning boundary",
-        await params.bus.publish(lilacEventTypes.EvtAgentOutputDeltaReasoning, data, {
-          headers: params.headers,
-        }),
+        await params.bus.publish(
+          lilacEventTypes.EvtAgentOutputDeltaReasoning,
+          { ...run, ...data },
+          { headers: params.headers },
+        ),
       );
     });
   };
@@ -249,9 +256,11 @@ export function createAgentOutputPublisher(params: {
     return enqueueForHost("tool status", async () => {
       return toAgentOutputPublishResult(
         "tool status",
-        await params.bus.publish(lilacEventTypes.EvtAgentOutputToolCall, data, {
-          headers: params.headers,
-        }),
+        await params.bus.publish(
+          lilacEventTypes.EvtAgentOutputToolCall,
+          { ...run, ...data },
+          { headers: params.headers },
+        ),
       );
     });
   };
@@ -261,9 +270,11 @@ export function createAgentOutputPublisher(params: {
     return enqueueForHost("activity", async () => {
       return toAgentOutputPublishResult(
         "activity",
-        await params.bus.publish(lilacEventTypes.EvtAgentOutputActivity, data, {
-          headers: params.headers,
-        }),
+        await params.bus.publish(
+          lilacEventTypes.EvtAgentOutputActivity,
+          { ...run, ...data },
+          { headers: params.headers },
+        ),
       );
     });
   };
@@ -271,9 +282,11 @@ export function createAgentOutputPublisher(params: {
   const publishResponseText = (data: ResponseTextData): Promise<void> => {
     flushPending();
     return enqueueForHost("final response", async () => {
-      const published = await params.bus.publish(lilacEventTypes.EvtAgentOutputResponseText, data, {
-        headers: params.headers,
-      });
+      const published = await params.bus.publish(
+        lilacEventTypes.EvtAgentOutputResponseText,
+        { ...run, ...data },
+        { headers: params.headers },
+      );
       published.match({
         ok: (receipt) => {
           if (receipt.replayDeadline !== undefined) {
@@ -295,6 +308,10 @@ export function createAgentOutputPublisher(params: {
   };
 
   return {
+    /** Numbers all later output. */
+    beginRun: (number: number): void => {
+      run = { run: number };
+    },
     publishText,
     publishTextReset,
     publishReasoningSnapshot,

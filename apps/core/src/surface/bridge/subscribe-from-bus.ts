@@ -45,6 +45,7 @@ import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-co
 import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
+import type { SqliteAnswerStore } from "@stanley2058/lilac-request-delivery/answer-store";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import {
@@ -427,6 +428,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   idleTimeoutMs?: number;
   scheduleIdleTimeout?: (callback: () => void, delayMs: number) => () => void;
   transcriptStore?: TranscriptStore;
+  answers?: Pick<SqliteAnswerStore, "get">;
   reportFatalError: (error: Error) => void;
 }) {
   const logger = createLogger({
@@ -452,8 +454,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   >();
   const TERMINAL_LIFECYCLE_TTL_MS = 5 * 60 * 1000;
-  // A request has one relay, also when its reply event is repeated.
-  const relayedAtByRequestId = new Map<string, number>();
+  // A request has one relay, also when its reply event is repeated or a later run goes on with its answer.
+  const relayedByRequestId = new Map<string, { at: number; run: number | undefined }>();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
     for (const [rid, terminal] of terminalLifecycleByRequestId) {
@@ -461,9 +463,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         terminalLifecycleByRequestId.delete(rid);
       }
     }
-    for (const [rid, at] of relayedAtByRequestId) {
+    for (const [rid, relayed] of relayedByRequestId) {
       if (activeRelays.has(rid)) continue;
-      if (nowMs - at > TERMINAL_LIFECYCLE_TTL_MS) relayedAtByRequestId.delete(rid);
+      if (nowMs - relayed.at > TERMINAL_LIFECYCLE_TTL_MS) relayedByRequestId.delete(rid);
     }
   };
   let ingressStopped = false;
@@ -766,7 +768,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         return Result.ok(undefined);
       }
 
-      if (relayedAtByRequestId.has(requestId)) {
+      const { run, firstRun } = msg.data;
+      const relayed = relayedByRequestId.get(requestId);
+      const isRepeated = relayed && (run === undefined || run <= (relayed.run ?? 0));
+      if (relayed && (isRepeated || activeRelay)) {
+        if (!isRepeated) relayed.run = run;
         logger.debug("relay.event.ignored", {
           requestId,
           sessionId,
@@ -777,7 +783,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
-      const outputStart = await findRunOutputStart(requestId, msg.ts);
+      const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
 
       if (requestClient === "discord") {
@@ -846,6 +852,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         idleTimeoutMs,
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         outputStart: outputStart.value,
+        run,
+        firstRun,
       };
 
       const relayStarted = await startRelayWhenConnected(
@@ -857,7 +865,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const relay = relayStarted.value;
       // Its output can already be complete, so it may end while it starts.
       if (!relay.hasEnded()) activeRelays.set(requestId, relay);
-      relayedAtByRequestId.set(requestId, Date.now());
+      relayedByRequestId.set(requestId, { at: Date.now(), run });
 
       if (terminalLifecycleByRequestId.has(requestId)) {
         const stoppedTyping = await captureBusToAdapterEffect("stop-typing", () =>
@@ -931,12 +939,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
      * run, which a restart can still resume.
      */
     outputStart?: Cursor;
+    run: number | undefined;
+    /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
+    firstRun: number | undefined;
   };
 
-  /** Finds the last final answer that was published before the run's reply event. */
+  /**
+   * Finds the last text of the answer before this one. Without run numbers, that is the last one from
+   * before the reply event.
+   */
   async function findRunOutputStart(
     requestId: string,
-    replyTs: number,
+    { replyTs, firstRun }: { readonly replyTs: number; readonly firstRun: number | undefined },
   ): Promise<ResultType<Cursor | undefined, EvtRequestRelayStartFailed>> {
     let outputStart: Cursor | undefined;
     let cursor: Cursor | undefined;
@@ -956,9 +970,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         );
       }
       const { messages, next } = fetched.value;
-      const finals = messages.filter(
-        ({ msg }) => msg.type === lilacEventTypes.EvtAgentOutputResponseText && msg.ts < replyTs,
-      );
+      const finals = messages.filter(({ msg }) => {
+        if (msg.type !== lilacEventTypes.EvtAgentOutputResponseText) return false;
+        const { run } = msg.data;
+        if (run === undefined || firstRun === undefined) return msg.ts < replyTs;
+        return run < firstRun;
+      });
       outputStart = finals.at(-1)?.cursor ?? outputStart;
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
         return Result.ok(outputStart);
@@ -1019,6 +1036,22 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
 
     let relayStream = createRelayStreamState();
+    /** The newest run whose output has come. A file of a tool has no number and belongs to that run. */
+    let outputRun: number | undefined;
+    const isLaterRunKnown = (run: number | undefined): boolean => {
+      if (run === undefined) return false;
+      const stored = params.answers?.get(requestId).match({
+        ok: (answer) => answer?.run,
+        err: (error) => {
+          logger.warn(
+            "failed to read the newest run of an answer",
+            formatBridgeTaggedErrorForLog(error, { requestId, sessionId }),
+          );
+          return undefined;
+        },
+      });
+      return run < Math.max(stored ?? 0, relayedByRequestId.get(requestId)?.run ?? 0);
+    };
     let streamShouldFinish = false;
     const createdOutputRefs: MsgRef[] = [];
     const createdOutputRefKeys = new Set<string>();
@@ -1581,6 +1614,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           return correlationError();
         }
         if (stopped) return Result.ok(undefined);
+        const eventRun = "run" in outMsg.data ? outMsg.data.run : undefined;
+        // Output of an ended run can reach the bus after that of its successor.
+        if (eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0)) {
+          return Result.ok(undefined);
+        }
+        outputRun = eventRun ?? outputRun;
+        // The run ended before its end was stored, so a later one repeats or goes on with the answer.
+        const isFinal = outMsg.type === lilacEventTypes.EvtAgentOutputResponseText;
+        if (isFinal && isLaterRunKnown(outputRun)) return Result.ok(undefined);
         await startTyping();
 
         if (env.perf.log && !firstOutLogged) {
@@ -1748,7 +1790,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   0,
                   Math.min(relayStream.streamTextPrefixChars, finalText.length),
                 );
-                const isContinuationOnlyFinal = finalText.length < relayStream.totalTextChars;
+                const isContinuationOnlyFinal =
+                  outputRun === undefined
+                    ? finalText.length < relayStream.totalTextChars
+                    : outMsg.data.adds === true;
                 let streamFinalText = finalText;
                 if (!isContinuationOnlyFinal) {
                   streamFinalText = finalText.slice(clampedStreamPrefixChars);

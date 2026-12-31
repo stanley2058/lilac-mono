@@ -369,7 +369,8 @@ async function startRelay(
     adapter,
     bridge,
     publishOutput,
-    publishReply: () => bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers }),
+    publishReply: (data: LilacDataForType<typeof lilacEventTypes.EvtRequestReply> = {}) =>
+      bus.publish(lilacEventTypes.EvtRequestReply, data, { headers }),
     /** Starts the bridge of a restarted Core, which gets the events that are delivered from now on. */
     startBridge,
     /** Delivers a recorded evt.request event again, as after a lost acknowledgement. */
@@ -1040,6 +1041,86 @@ describe("bridgeBusToAdapter", () => {
       expect(adapter.lastStart?.opts?.resumeAt).toBeUndefined();
       expect(finishedAnswers(adapter)).toEqual(["Answer two."]);
       await bridge.stop();
+    });
+  });
+
+  describe("runs with a number", () => {
+    const { EvtAgentOutputDeltaText, EvtAgentOutputResponseText } = lilacEventTypes;
+
+    it("keeps late text of an ended run out of the answer of its successor", async () => {
+      const { adapter, bridge, publishReply, publishOutput } =
+        await startRelay("discord:chan:late");
+
+      await publishReply({ run: 1, firstRun: 1 });
+      await publishOutput(EvtAgentOutputDeltaText, { run: 1, delta: "Old" });
+      await publishReply({ run: 2, firstRun: 1 });
+      await publishOutput(EvtAgentOutputDeltaText, { run: 2, delta: "New" });
+      await publishOutput(EvtAgentOutputDeltaText, { run: 1, delta: " late" });
+      await publishOutput(EvtAgentOutputResponseText, { run: 1, finalText: "Old late" });
+      await publishOutput(EvtAgentOutputResponseText, { run: 2, finalText: "New" });
+
+      expect(adapter.starts).toHaveLength(1);
+      expect(JSON.stringify(adapter.stream!.parts)).not.toContain("late");
+      expect(finishedAnswers(adapter)).toEqual(["New"]);
+      await bridge.stop();
+    });
+
+    it("does not end the answer with the text of a run that a later one repeats", async () => {
+      const { adapter, bridge, publishReply, publishOutput } = await startRelay(
+        "discord:chan:repeated",
+        {
+          answers: {
+            get: (requestId) =>
+              Result.ok({ requestId, platform: "discord", sessionId: "chan", run: 2, firstRun: 1 }),
+          },
+        },
+      );
+
+      await publishReply({ run: 1, firstRun: 1 });
+      await publishOutput(EvtAgentOutputResponseText, { run: 1, finalText: "First try" });
+      expect(finishedAnswers(adapter)).toEqual([]);
+      await publishReply({ run: 2, firstRun: 1 });
+      await publishOutput(EvtAgentOutputResponseText, { run: 2, finalText: "Second try" });
+
+      expect(finishedAnswers(adapter)).toEqual(["Second try"]);
+      await bridge.stop();
+    });
+
+    it("finds its answer by number when the events are dated before the reply event", async () => {
+      const requestId = "discord:chan:clock";
+      const { adapter, bridge, bus, publishReply } = await startRelay(requestId);
+      for (const [index, finalText] of ["Answer one.", "Answer two."].entries()) {
+        await bus.publish(
+          EvtAgentOutputResponseText,
+          { run: index + 1, finalText },
+          { headers: discordHeaders(requestId) },
+        );
+      }
+
+      await publishReply({ run: 2, firstRun: 2 });
+
+      expect(finishedAnswers(adapter)).toEqual(["Answer two."]);
+      await bridge.stop();
+    });
+
+    it("replaces the text with a shorter final one, and adds a notice below it", async () => {
+      const whole = await startRelay("discord:chan:whole");
+      await whole.publishReply({ run: 1, firstRun: 1 });
+      await whole.publishOutput(EvtAgentOutputDeltaText, { run: 1, delta: "A long draft" });
+      await whole.publishOutput(EvtAgentOutputResponseText, { run: 1, finalText: "Short" });
+      expect(finishedAnswers(whole.adapter)).toEqual(["Short"]);
+      await whole.bridge.stop();
+
+      const notice = await startRelay("discord:chan:notice");
+      await notice.publishReply({ run: 1, firstRun: 1 });
+      await notice.publishOutput(EvtAgentOutputDeltaText, { run: 1, delta: "Hi" });
+      await notice.publishOutput(EvtAgentOutputResponseText, {
+        run: 1,
+        finalText: "Error: the model failed",
+        adds: true,
+      });
+      expect(finishedAnswers(notice.adapter)).toEqual(["Hi\n\nError: the model failed"]);
+      await notice.bridge.stop();
     });
   });
 

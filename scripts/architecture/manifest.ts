@@ -694,6 +694,7 @@ const UTILS_SQLITE_TRANSACTION_ADAPTER_IDENTITY = {
 const CORE_SQLITE_TRANSACTION_CONSUMERS = symbolsByModule({
   "packages/native-store/src/store.ts": ["nativeStoreTransaction"],
   "packages/conversation-memory/src/thread-store.ts": ["ConversationThreadStore.upsertSummary"],
+  "packages/request-delivery/src/answer-store.ts": ["transaction"],
   "packages/request-delivery/src/sqlite-store.ts": ["transaction"],
   "packages/request-delivery/src/agent-run-journal/index.ts": ["transaction"],
   "packages/request-delivery/src/question-store.ts": [

@@ -10,6 +10,7 @@ import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/li
 import { Result, type Result as ResultType } from "better-result";
 
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
+import { SqliteAnswerStore } from "./answer-store";
 import {
   RequestDeliveryCodecFailure,
   RequestDeliveryConflict,
@@ -324,6 +325,7 @@ function publicationFromRow(
 export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
   readonly #database: Database;
   readonly #codecs: RequestDeliveryCodecs<TEnvelope, TWork, TOutputMetadata>;
+  readonly answers: SqliteAnswerStore;
 
   constructor(input: {
     readonly dbPath: string;
@@ -388,6 +390,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       CREATE INDEX IF NOT EXISTS request_delivery_input_messages_request_idx
         ON request_delivery_input_messages(request_delivery_id, created_at);
     `);
+    this.answers = new SqliteAnswerStore(this.#database);
   }
 
   close(): void {

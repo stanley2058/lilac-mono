@@ -15,16 +15,9 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // and posts the whole answer twice. The same happens a minute after a crash, when Core had not acknowledged that event.
   // When Core still knows the message of the answer, it writes the answer into that again, so only a file is there twice.
   "late-event-doubles-answer",
-  // A run has published its last text, but its end is not stored when Core ends. It goes on in the next life, for example
-  // with the end of a job. When the relay has not handled the earlier start of its answer yet, it takes the earlier text
-  // for the end, and the chat never gets the rest.
-  "earlier-text-ends-answer",
   // An edit that Discord takes only after its client has given up waiting and sent others puts the older text back. The
   // relay does not look at the message again.
   "late-edit-replaces-answer",
-  // A piece of an answer that a crashed Core sent can reach Redis after its successor has begun the answer again. The
-  // relay adds it to the new text, and takes the shorter last text for the rest of the answer.
-  "late-text-is-appended",
   // A steer ends an answer with what is there and begins another message for the rest. When the model says nothing more,
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
@@ -76,10 +69,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // relay then waits for the reader of this output. So it never ends, takes no further cancel, and holds up the next
   // stop of Core until its forced exit.
   "cancel-waits-for-its-output",
-  // The relay takes a last text that is dated before the event of its reply for the one of an earlier run. Core dates
-  // its events by a clock that never goes back, but only until it ends. So when somebody sets the clock back and Core
-  // then restarts, the relay passes over the answer of a run that goes on, or that begins in an ended request.
-  "clock-set-back-hides-answer",
   // A model breaks off in its answer and Core asks again, but nothing takes back the text that the chat has already.
   // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
   // an answer that goes on after a restart, and leaves the doubled one in the chat.
@@ -160,29 +149,6 @@ export function isUnread(state: CoreState, requestId: string): boolean {
   return state.lostOutputs.has(requestId);
 }
 
-/** Whether the last text of a request is dated before the reply that it belongs to. */
-export function isDatedTooEarly(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("clock-set-back-hides-answer")) return false;
-  const last = state.outputsOf(requestId).at(-1);
-  const begun = state.repliesTo(requestId).at(0);
-  return last !== undefined && begun !== undefined && last.at < begun;
-}
-
-/** Whether the chat has the text with which an earlier life of Core had ended the answer. */
-export function endsWithEarlierText(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("earlier-text-ends-answer")) return false;
-  if (state.repliesTo(requestId).length < 2) return false;
-  const earlier = new Set(
-    state
-      .outputsOf(requestId)
-      .slice(0, -1)
-      .map(({ text }) => text),
-  );
-  return state.chat.answers.some(
-    (answer) => answer.requestId === requestId && answer.complete && earlier.has(answer.text),
-  );
-}
-
 /** Whether two readers of the output have each posted the answer. */
 export function isDoubled({ chat }: CoreState, requestId: string): boolean {
   if (!KNOWN_FAULTS.has("late-event-doubles-answer")) return false;
@@ -245,17 +211,6 @@ export function endsEmpty(state: CoreState, requestId: string): boolean {
   const isCut = KNOWN_FAULTS.has("moved-answer-loses-its-start");
   if (isCut && own.some(({ text }) => showsTheEndOf(output.text, text))) return true;
   return output.text.split("\n\n").every((part) => own.some(({ text }) => text.includes(part)));
-}
-
-/** Whether a piece of the answer came into the output of the request after the text that replaces it. */
-export function hasLateText(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("late-text-is-appended")) return false;
-  let resetAt = 0;
-  return state.outputEvents(requestId).some(({ fields }) => {
-    const publishedAt = Number(fields.ts);
-    if (fields.type === "evt.agent.output.text.reset") resetAt = publishedAt;
-    return fields.type === "evt.agent.output.delta.text" && publishedAt < resetAt;
-  });
 }
 
 /** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */

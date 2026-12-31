@@ -2791,8 +2791,10 @@ describe("restart after a finished answer", () => {
     jobs?: RunnerParams["jobs"];
     workflowLiveParentBridge?: RunnerParams["workflowLiveParentBridge"];
     config?: RunnerParams["config"];
+    answers?: RunnerParams["answers"];
   }) {
     const prompts: string[] = [];
+    const outputRuns = new Set<number | undefined>();
     const finalTexts: string[] = [];
     const publishedTexts: Array<{ delta: string } | { reset: string }> = [];
     const nativeEvents: NativeOutputEvent[] = [];
@@ -2806,6 +2808,7 @@ describe("restart after a finished answer", () => {
       ...(input.workflowLiveParentBridge
         ? { workflowLiveParentBridge: input.workflowLiveParentBridge }
         : {}),
+      answers: input.answers,
       ...(input.config ? { config: input.config } : {}),
       issueHeartbeatCapability: () => "heartbeat-capability",
       agentRunJournal: testJournal({
@@ -2840,6 +2843,7 @@ describe("restart after a finished answer", () => {
         outReqTopic(input.requestId),
         { mode: "tail", offset: { type: "now" } },
         async (message) => {
+          if ("run" in message.data) outputRuns.add(message.data.run);
           if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
             finalTexts.push(message.data.finalText);
           if (message.type === lilacEventTypes.EvtAgentOutputDeltaText)
@@ -2882,6 +2886,7 @@ describe("restart after a finished answer", () => {
       prompts,
       finalTexts,
       publishedTexts,
+      outputRuns: [...outputRuns],
       recoveredTexts,
       nativeTexts: nativeEvents.flatMap(({ payload }) =>
         payload.type === "text" ? [payload.text] : [],
@@ -3517,6 +3522,33 @@ describe("restart after a finished answer", () => {
       { delta: "\n\nsecond answer" },
     ]);
     expect(resumed.finalTexts).toEqual(["Checking first.\n\nsecond answer"]);
+  });
+
+  it("numbers its output unless the ended process could not take text back", async () => {
+    const store = new SqliteRequestDeliveryStore({
+      dbPath: ":memory:",
+      codecs: coreRequestDeliveryCodecs,
+    });
+    const resumeFrom = (publishedText: string | undefined) =>
+      resume({
+        requestId: "github:restarted:numbered",
+        checkpoint: {
+          version: 1,
+          messages: [question],
+          ...(publishedText === undefined ? {} : { publishedText }),
+          retainedRequestDeliveries: [],
+        },
+        answers: store.answers,
+      });
+
+    expect((await resumeFrom("")).outputRuns).toEqual([1]);
+    expect((await resumeFrom("")).outputRuns).toEqual([2]);
+    expect(store.answers.get("github:restarted:numbered").unwrap()).toMatchObject({
+      run: 2,
+      firstRun: 1,
+    });
+    expect((await resumeFrom(undefined)).outputRuns).toEqual([]);
+    store.close();
   });
 
   it("leaves the output as it is when the checkpoint does not tell what was published", async () => {

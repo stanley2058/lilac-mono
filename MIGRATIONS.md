@@ -408,6 +408,17 @@ Native output events have an optional `run`, and stored native inputs and agent 
 answer. Events and records without them read as before. Older strict decoders reject the fields, so restore a
 pre-upgrade native database to roll back.
 
+### Run numbers in Discord and GitHub answers
+
+Core counts the runs of each Discord and GitHub request in the new table `answer_runs` of `request-delivery.db`.
+The reply event carries the optional `run` and `firstRun`, and the output events the optional `run`, so the relay
+tells the text of an ended run from that of its successor. A final text with the optional `adds` ends what the
+run has said. A final text of a numbered run without it is the whole answer. Events without a number read as
+before.
+
+Older builds ignore the table but reject the new event fields. To roll back, first let the running requests end.
+An older build moves the events that it had not read to the dead letters.
+
 ### Schedules
 
 Agents on native and Discord can load `schedule`, which runs them again in the same conversation. Core creates

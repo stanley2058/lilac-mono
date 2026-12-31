@@ -1,6 +1,7 @@
 import type { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import type { BlobHandleV1, BlobRefV1, BlobResolveError } from "@stanley2058/lilac-blob-storage";
 import { TaggedError, type Result } from "better-result";
+import type { AnswerStoreFailed } from "./answer-store";
 
 export const REQUEST_DELIVERY_RESOLVE_TIMEOUT_MS = 60_000 as const;
 
@@ -169,6 +170,7 @@ export type RequestDeliveryStoreError =
   | RequestDeliveryConflict
   | RequestDeliveryNotFound
   | RequestDeliveryInvalidTransition
+  | AnswerStoreFailed
   | OperationAndCleanupFailed;
 
 export type RequestDeliveryPrepareResult<TEnvelope> = {

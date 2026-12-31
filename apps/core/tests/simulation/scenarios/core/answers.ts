@@ -3,9 +3,6 @@ import {
   CUT,
   KNOWN_FAULTS,
   endsEmpty,
-  endsWithEarlierText,
-  hasLateText,
-  isDatedTooEarly,
   isOutdated,
   isUnread,
   losesItsLastEdit,
@@ -35,9 +32,7 @@ export function isAnswered(state: CoreState, name: string): boolean {
 export function isOwed(state: CoreState, name: string): boolean {
   if (isAnswered(state, name)) return false;
   return ![...state.requests.values()].some(
-    ({ requestId, inputs }) =>
-      inputs.includes(name) &&
-      (state.cancelled.has(requestId) || isDatedTooEarly(state, requestId)),
+    ({ requestId, inputs }) => inputs.includes(name) && state.cancelled.has(requestId),
   );
 }
 
@@ -146,8 +141,7 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (isUnread(state, requestId) || isOutdated(state, requestId)) return false;
   if (isUnfinished(state, requestId)) return false;
   if (isLostWithCore(state, request)) return false;
-  if (isPostedByLost(state, requestId) || isDatedTooEarly(state, requestId)) return false;
-  if (state.damaged.has(requestId) || endsWithEarlierText(state, requestId)) return false;
+  if (isPostedByLost(state, requestId) || state.damaged.has(requestId)) return false;
   return !inputs.every((name) => state.unanswered.has(name));
 }
 
@@ -237,7 +231,7 @@ export function answerChecks(state: CoreState): Check {
           continue;
         // The end of a long one is in the next message.
         if (hasFailed(state, requestId) && isFromModel(state, said)) continue;
-        if (hasLateText(state, requestId) || hasRetriedText(state, requestId, said)) continue;
+        if (hasRetriedText(state, requestId, said)) continue;
         simulation.violation({
           invariant: "answer-is-exact",
           operation: "chat",

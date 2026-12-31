@@ -11,7 +11,7 @@ import { namesIn } from "../../models/language-model";
 import { texts } from "../../models/model-prompt";
 import { NO_REPLY } from "../../models/model-speech";
 import type { AnswerSource, WrittenAnswer } from "../../models/native-ledger";
-import { hasLostOutput, hasSaidMoreInALaterLife } from "./known-faults";
+import { hasLostOutput } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 const STATES: Readonly<Record<string, WrittenAnswer["state"]>> = {
@@ -123,16 +123,14 @@ export class AgentAnswers implements AnswerSource {
         return isBegun || turn.answer.startsWith(FAILED);
       default:
         // The end of an answer can come from a Core that is gone, while the next one still works on it again.
-        return this.#lastVersions(requestId, written).some((text) =>
+        return this.#lastVersions(written).some((text) =>
           this.#isWhole(requestId, text, turn.answer),
         );
     }
   }
 
-  #lastVersions(requestId: string, { state, text, versions }: WrittenAnswer): readonly string[] {
-    const calls = this.callsOf(requestId);
-    const mayBeEarlier = state === "running" || hasSaidMoreInALaterLife(calls);
-    return mayBeEarlier ? versions : [text];
+  #lastVersions({ state, text, versions }: WrittenAnswer): readonly string[] {
+    return state === "running" ? versions : [text];
   }
 
   #isWhole(requestId: string, text: string, answer: string): boolean {

@@ -1486,6 +1486,7 @@ export async function createCoreRuntime(
                 hasPublishedRequest: (requestDeliveryId) =>
                   requestDeliveryStore!.hasReceipt(requestDeliveryId),
                 getTranscriptStore: () => activeTranscriptStore,
+                answers: requestDeliveryStore!.answers,
                 getConfig: () => getCoreConfig(),
                 logger,
                 reportFatalError,
@@ -1934,6 +1935,7 @@ export async function createCoreRuntime(
                 bus: durableBus,
                 blobStore: activeBlobStore,
                 requestDelivery: requestDeliveryCoordinator,
+                answers: requestDeliveryStore!.answers,
                 ...(pipeline.native
                   ? {
                       nativeExecution: pipeline.native.execution.runnerLifecycle,

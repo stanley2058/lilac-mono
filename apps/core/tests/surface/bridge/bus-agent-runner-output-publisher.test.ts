@@ -155,6 +155,23 @@ describe("request-local agent output publisher", () => {
     ]);
   });
 
+  it("numbers all output of a run", async () => {
+    const raw = createRecordingRawBus();
+    const publisher = createPublisher(raw);
+
+    publisher.beginRun(3);
+    publisher.publishText("text");
+    await publisher.publishTextReset({ text: "" });
+    publisher.publishReasoningSnapshot({ delta: "thought", seq: 1 }, 7);
+    await publisher.publishReasoningBoundary({ delta: "" });
+    await publisher.publishToolCall({ toolCallId: "tool", status: "start", display: "tool" });
+    await publisher.publishActivity({ source: "model" });
+    await publisher.publishResponseText({ finalText: "text" });
+
+    expect(raw.messages).toHaveLength(7);
+    for (const message of raw.messages) expect(message.data).toMatchObject({ run: 3 });
+  });
+
   it("orders text rollback after pending deltas", async () => {
     const raw = createRecordingRawBus();
     const publisher = createPublisher(raw);

@@ -206,7 +206,14 @@ export const evtRequestLifecycleChangedDataSchema = z.strictObject({
   ts: finiteNumberSchema.optional(),
 });
 
-export const evtRequestReplyDataSchema = z.strictObject({});
+/** Counts the starts of a request. Events of older versions do not have it. */
+const requestRunSchema = z.number().int().positive().optional();
+
+export const evtRequestReplyDataSchema = z.strictObject({
+  run: requestRunSchema,
+  /** The run that began the answer. A later one goes on with it after a restart. */
+  firstRun: requestRunSchema,
+});
 
 export const evtSurfaceOutputMessageCreatedDataSchema = z.strictObject({
   msgRef: surfaceMsgRefSchema,
@@ -297,12 +304,14 @@ export const cmdAgentCreateDataSchema = z
 export type CmdAgentCreateData = z.output<typeof cmdAgentCreateDataSchema>;
 
 export const evtAgentOutputDeltaReasoningDataSchema = z.strictObject({
+  run: requestRunSchema,
   delta: z.string(),
   seq: finiteNumberSchema.optional(),
 });
 
 const agentOutputPhaseSchema = z.enum(["commentary", "final_answer"]);
 export const evtAgentOutputDeltaTextDataSchema = z.strictObject({
+  run: requestRunSchema,
   delta: z.string(),
   /** Native OpenAI Responses message phase when available. */
   phase: agentOutputPhaseSchema.optional(),
@@ -312,6 +321,7 @@ export const evtAgentOutputDeltaTextDataSchema = z.strictObject({
 });
 
 export const evtAgentOutputTextResetDataSchema = z.strictObject({
+  run: requestRunSchema,
   /** Withdraw the current Discord preview after a completed skip, keeping the request open. */
   discardPreview: z.literal(true).optional(),
   /** Full retained response text after rolling back transient streamed output. */
@@ -320,7 +330,10 @@ export const evtAgentOutputTextResetDataSchema = z.strictObject({
 });
 
 export const evtAgentOutputResponseTextDataSchema = z.strictObject({
+  run: requestRunSchema,
   finalText: z.string(),
+  /** The text ends what the run has said. Without it, a numbered run gives its whole answer here. */
+  adds: z.literal(true).optional(),
   /** Defaults to "reply" when omitted. */
   delivery: z.enum(["reply", "skip"]).optional(),
   statsForNerdsLine: z.string().optional(),
@@ -345,6 +358,7 @@ export type EvtAgentOutputResponseBinaryData = z.output<
 export const toolCallStatusSchema = z.enum(["start", "update", "end"]);
 
 export const evtAgentOutputToolCallDataSchema = z.strictObject({
+  run: requestRunSchema,
   toolCallId: nonemptyStringSchema,
   status: toolCallStatusSchema,
   display: z.string(),
@@ -355,6 +369,7 @@ export const evtAgentOutputToolCallDataSchema = z.strictObject({
 });
 
 export const evtAgentOutputActivityDataSchema = z.strictObject({
+  run: requestRunSchema,
   source: z.enum(["model", "tool", "subagent"]),
 });
 
