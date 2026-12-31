@@ -59,6 +59,8 @@ export type QuestionNews = {
   readonly status: string;
   /** The model has not answered since it is there. */
   readonly isFresh: boolean;
+  /** The message before it, which tells an old place in the history from a new one. */
+  readonly follows: string;
 };
 
 type ToolOutput = {
@@ -142,8 +144,9 @@ export class SimulatedQuestions implements ModelExtension {
     const fresh = new Set<string>();
     for (const [index, message] of prompt.entries()) {
       const isFresh = index > answeredAt;
+      const follows = JSON.stringify(prompt[index - 1]);
       for (const found of this.#newsIn(message)) {
-        this.news.push({ call, isFresh, ...found });
+        this.news.push({ call, isFresh, follows, ...found });
         if (isFresh) fresh.add(found.name);
       }
     }
@@ -153,7 +156,7 @@ export class SimulatedQuestions implements ModelExtension {
   }
 
   /** The result of the tool has the answers when it waited for them. Otherwise they come as a text of their own. */
-  #newsIn(message: Prompt[number]): readonly Omit<QuestionNews, "call" | "isFresh">[] {
+  #newsIn(message: Prompt[number]): readonly Omit<QuestionNews, "call" | "isFresh" | "follows">[] {
     if (message.role === "user") {
       return message.content.flatMap((part) => {
         const [, , json] = (part.type === "text" && RESULT.exec(part.text)) || [];

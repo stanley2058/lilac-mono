@@ -1,0 +1,48 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "stop",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "outages",
+    "output": "inline",
+    "extra": "questions",
+    "talk": "none",
+    "gate": "on",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "jumps",
+    "server": "restarts",
+    "conduct": "plain",
+    "stored": "damaged"
+  },
+  "decisions": {
+    "wants:message-1": 1,
+    "send:core#1>redis.register-subscription(cmd.request:subscription-owner:uuid:uuid)": 4800,
+    "send:core#1>redis.maintain-subscription(evt.request:subscription-owner:uuid:uuid)~2": 30001,
+    "redis-restart:core#1>redis/11 waited 1000 ms~6": "keeps all",
+    "act:message-4": "reply",
+    "gap:message-4": 3000,
+    "reply:core#1>redis/10.claim-recoverable(evt.adapter)~12": 4800,
+    "uses:channel-1/message-1/tool-1/1": "deferred",
+    "time:core#1>model-3": 8000,
+    "regret:message-4": "cancel"
+  },
+  "observed": {
+    "revision": "b51a9e838d416a0925bb93dbe33c274ddf1016c6",
+    "violation": {
+      "invariant": "answer-comes-once",
+      "operation": "run",
+      "detail": "A model gets the answer to question-1 as new again"
+    },
+    "traceHash": "c7d11b04b6c575ef"
+  }
+}
