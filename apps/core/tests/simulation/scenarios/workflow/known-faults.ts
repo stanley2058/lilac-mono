@@ -19,9 +19,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // After a restart, the agents of a run that are too many wait for a place. A pause frees one, and the next agent
   // then finds its live dispatch in a paused run. The engine takes that for corrupt data and ends all of Core.
   "pause-ends-core",
-  // A life that ends while it saves a definition leaves the lock file of that save. Every later save of the same
-  // definition is refused, until somebody deletes that file.
-  "save-lock-stays",
   // One failed request to the blob storage for the source of a run or for the answer of a step ends the run as
   // failed, and so does an upload that expires. The engine asks again only when it stores the result of a run.
   "failed-blob-request-ends-run",

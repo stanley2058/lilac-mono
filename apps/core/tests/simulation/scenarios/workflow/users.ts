@@ -1,12 +1,8 @@
-import { rmSync } from "node:fs";
-import path from "node:path";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { Domain } from "../../engine/decisions";
-import { running } from "../../engine/globals";
 import { SimulationStopped, type Generation, type Simulation } from "../../engine/simulation";
 import type { WorkflowToolProduction } from "../../production";
-import { KNOWN_FAULTS } from "./known-faults";
 import { planSource, type Plan } from "./plans";
 import { CHANNEL, USER } from "./records";
 import { CRONS, type Schedule } from "./schedule";
@@ -16,6 +12,8 @@ const DEFINITION = { scope: "personal", name: "simulated" };
 /** An upload to a slow storage can expire. */
 const ARTIFACT_FAILED = "Workflow artifact ";
 const LOCKED = "Could not acquire the save lock";
+/** Longer than the minute for which the lock of a save that a crash broke off counts, also when the clock moves. */
+const LOCK_MS = 5 * 60_000;
 const RETRY_MS = 5_000;
 export const CANCELLATIONS: Domain = ["never", 0, 300, 3_000, 40_000];
 /** Around the time of a timestamp, and later than the first fires of a cron trigger. */
@@ -60,6 +58,9 @@ export class Users {
   readonly schedules: Map<string, Schedule>;
   readonly cancelledRuns = new Set<string>();
   readonly pausedRuns = new Set<string>();
+  /** The life of Core that has saved the definition last. */
+  #savedIn: Generation | undefined;
+  #lockedSince: number | undefined;
   /** The runs that a user has gone on with after the faults, by the moment of the pause. */
   readonly #settled = new Set<string>();
   #ending: ((core: Core) => Promise<unknown>) | undefined;
@@ -208,9 +209,11 @@ export class Users {
     const input = { ...DEFINITION, source, ...replaced };
     this.#current = new Set([...this.#current, version]);
     for (const { versions } of this.#readers) versions.add(version);
+    const isAfterCrash = this.#savedIn !== undefined && this.#savedIn !== core.generation;
+    this.#savedIn = core.generation;
     const saved = await this.#call(core, "workflow.definition.save", input, "save");
     if ("refusal" in saved) {
-      this.#removeLock(saved.refusal);
+      this.#waitsForLock(saved.refusal, isAfterCrash);
       return this.input.simulation.violation({
         invariant: "definition-can-be-saved",
         operation: "workflow.definition.save",
@@ -218,15 +221,17 @@ export class Users {
       });
     }
     this.#version = version;
+    this.#lockedSince = undefined;
     this.#current = new Set([version]);
     core.generation.note(`the definition has version ${version}`);
   }
 
-  #removeLock({ message }: Refusal): void {
-    const lock = path.join(this.input.directory, `workflows/.${DEFINITION.name}.save.lock`);
-    if (!message.startsWith(LOCKED) || !KNOWN_FAULTS.has("save-lock-stays")) return;
-    this.input.simulation.note("excuses save-lock-stays by removing the lock");
-    running.exit(() => rmSync(lock));
+  /** The user saves again while the lock of a save that a crash broke off can still count. */
+  #waitsForLock({ message }: Refusal, isLeft: boolean): void {
+    if (!message.startsWith(LOCKED)) return;
+    const { simulation } = this.input;
+    if (isLeft) this.#lockedSince ??= simulation.now;
+    if (simulation.now - (this.#lockedSince ?? -Infinity) > LOCK_MS) return;
     throw new StorageFailed(LOCKED);
   }
 

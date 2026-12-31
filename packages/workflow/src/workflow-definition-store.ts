@@ -224,6 +224,26 @@ async function checkExpectedSource(input: {
   return Result.ok(undefined);
 }
 
+/** A save takes less than a second. A lock from the future is from before somebody set the clock back. */
+const ABANDONED_SAVE_LOCK_MS = 60_000;
+
+function isAbandonedSaveLock(lock: { readonly mtimeMs: number } | null): boolean {
+  return lock !== null && Math.abs(Date.now() - lock.mtimeMs) > ABANDONED_SAVE_LOCK_MS;
+}
+
+/** A process that ended during a save has left its lock. */
+async function removeAbandonedSaveLock(lockPath: string): Promise<void> {
+  if (!isAbandonedSaveLock(await lstatOrNull(lockPath))) return;
+  const removed = `${lockPath}.${crypto.randomUUID()}`;
+  const [moved] = await Promise.allSettled([fs.rename(lockPath, removed)]);
+  // Another save was faster.
+  if (moved.status === "rejected") return;
+  // This can be the new lock of a save that took over the abandoned one a moment ago.
+  if (!isAbandonedSaveLock(await lstatOrNull(removed)))
+    await Promise.allSettled([fs.link(removed, lockPath)]);
+  await fs.rm(removed, { force: true });
+}
+
 async function commitDefinitionSource(input: {
   name: string;
   root: string;
@@ -436,6 +456,7 @@ export class WorkflowDefinitionStore {
     );
     if (validated.isErr()) return Result.err(validated.error);
     const lockPath = path.join(location.root, `.${location.name}.save.lock`);
+    await removeAbandonedSaveLock(lockPath);
     const [openedLock] = await Promise.allSettled([fs.open(lockPath, "wx", 0o600)]);
     if (openedLock.status === "rejected") {
       if (isPanic(openedLock.reason)) preserveToolPanic(openedLock.reason);

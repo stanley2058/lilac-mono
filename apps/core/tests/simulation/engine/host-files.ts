@@ -129,7 +129,12 @@ function followed(name: string, method: Method): Method {
     if (UNFOLLOWED.has(name)) return generation.unsupported(name);
     return perform(generation, name, async () => {
       const value = await Reflect.apply(method, this, args);
-      return name === "fs.open" ? followHandle(generation, value as FileHandle) : value;
+      if (name !== "fs.open") return value;
+      const handle = value as FileHandle;
+      // Production compares the age of a lock with its own clock.
+      const time = generation.wallNow() / 1_000;
+      if (args[1] === "wx") await handle.utimes(time, time);
+      return followHandle(generation, handle);
     });
   };
 }

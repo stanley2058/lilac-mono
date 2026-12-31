@@ -149,6 +149,27 @@ describe("WorkflowDefinitionStore", () => {
     ]);
   });
 
+  it("takes over the save lock of an ended process for one of two concurrent saves", async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-definition-abandoned-"));
+    const workspaceRoot = path.join(root, "workspace");
+    const workflowRoot = path.join(workspaceRoot, ".lilac", "workflows");
+    await fs.mkdir(workflowRoot, { recursive: true });
+    const lock = path.join(workflowRoot, ".demo.save.lock");
+    const store = await createStore({ workspaceRoot, dataDir: path.join(root, "data") });
+    const save = (description: string) =>
+      store.saveResult({ scope: "project", name: "demo", source: source("demo", description) });
+
+    for (const ageMs of [61_000, -61_000]) {
+      await fs.rm(path.join(workflowRoot, "demo.js"), { force: true });
+      await fs.writeFile(lock, "");
+      const changedAt = new Date(Date.now() - ageMs);
+      await fs.utimes(lock, changedAt, changedAt);
+      const saves = await Promise.all([save("First"), save("Second")]);
+      expect(saves.filter((saved) => saved.isOk())).toHaveLength(1);
+      expect(await fs.readdir(workflowRoot)).toEqual(["demo.js"]);
+    }
+  });
+
   it("removes the temporary file when a write fails", async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-definition-enospc-"));
     const workspaceRoot = path.join(root, "workspace");
