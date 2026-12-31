@@ -215,9 +215,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
   // an answer that goes on after a restart, and leaves the doubled one in the chat.
   "retried-text-stays",
-  // A provider that refuses a request can say when to ask again. Core reads that only while the AI SDK asks again. With
-  // a second model configured, it waits as long as after any other error, and uses up its tries too early.
-  "retry-ignores-the-provider",
   // A message joins a run that ends, mostly because it fails, before its model has read the message. The router makes a
   // new request of it, but the history that Core stores of that run has it already, so the next prompt has it twice.
   "failed-run-keeps-its-joined-message",

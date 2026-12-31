@@ -1,6 +1,5 @@
 import type { Exchange } from "../../models/model-stream";
 import { MODELS, SPARE_MODEL } from "../../models/core-settings";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, RunRequest, RunState } from "./state";
 
 /** The AI SDK asks this often for an answer that a provider refuses, unless Core has another model to turn to. */
@@ -48,9 +47,7 @@ export class RetryChecks implements Check {
       return { by: "the AI SDK", delay: trouble.retryAfterMs ?? backoff(sdkTries - 1) };
     }
     if (coreRetries < CORE_RETRIES) {
-      const own = backoff(coreRetries);
-      if (KNOWN_FAULTS.has("retry-ignores-the-provider")) return { by: "Core", delay: own };
-      return { by: "Core", delay: Math.max(own, trouble.retryAfterMs ?? 0) };
+      return { by: "Core", delay: Math.max(backoff(coreRetries), trouble.retryAfterMs ?? 0) };
     }
     return hasSpare && !hasTurned ? { by: "the spare model", delay: 0 } : undefined;
   }

@@ -7,7 +7,7 @@ import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 
 import { captureAgentOperation, captureAgentPromise, rethrowAgentPanic } from "./failure-adapters";
 import { isLikelyContextOverflowError } from "./context-overflow";
-import { errorChain, readErrorStatus, readNumber } from "./provider-error-status";
+import { errorChain, readErrorStatus, readNumber, readRetryAfterMs } from "./provider-error-status";
 import type { TurnErrorHandler, TurnErrorHandlerDecision } from "./ai-sdk-pi-agent";
 import { computeRetryBackoffDelayMs, type RetryBackoffConfig } from "./retry-backoff";
 
@@ -261,12 +261,27 @@ export function createTransientModelRetryController(params: {
         return advanceModel ? await advance(advanceModel) : "fail";
       }
 
+      const retryAfterMs = readRetryAfterMs(error) ?? 0;
+      if (retryAfterMs > params.retry.maxDelayMs) {
+        params.logger.warn("transient model retry skipped; the provider asks for a longer wait", {
+          requestId: params.requestId,
+          sessionId: params.sessionId,
+          modelSpec,
+          retryAfterMs,
+          maxDelayMs: params.retry.maxDelayMs,
+          error: summarizeError(error),
+          ...extractAiErrorLogDetails(error),
+        });
+        return advanceModel ? await advance(advanceModel) : "fail";
+      }
+
       attempts += 1;
-      const delayMs = computeRetryBackoffDelayMs({
+      const ownDelayMs = computeRetryBackoffDelayMs({
         attempt: attempts,
         baseDelayMs: params.retry.baseDelayMs,
         maxDelayMs: params.retry.maxDelayMs,
       });
+      const delayMs = Math.max(ownDelayMs, retryAfterMs);
 
       params.logger.warn("transient model error; retrying", {
         requestId: params.requestId,

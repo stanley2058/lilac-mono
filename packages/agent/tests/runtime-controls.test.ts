@@ -1,6 +1,7 @@
-import { describe, expect, it, jest } from "bun:test";
+import { describe, expect, it, jest, spyOn } from "bun:test";
 
 import { createLogger } from "@stanley2058/lilac-utils/logging";
+import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 
 import {
   computeRetryBackoffDelayMs,
@@ -142,6 +143,67 @@ describe("transient model retry", () => {
     await expect(controller.handler(error, context)).resolves.toBe("fail");
     controller.reset();
     await expect(controller.handler(error, context)).resolves.toBe("retry");
+  });
+
+  describe("when the provider says when to ask again", () => {
+    const refusal = (responseHeaders: Record<string, string>) => ({
+      statusCode: 429,
+      message: "Rate limit reached",
+      responseHeaders,
+    });
+
+    function retryController(advanceModel?: () => Promise<{ ok: true; modelSpec: string }>) {
+      const logger = createLogger({ module: "agent-runtime-controls-test" });
+      const waiting = new AbortController();
+      const delays: unknown[] = [];
+      spyOn(logger, "warn").mockImplementation((_message, details) => {
+        if (!isRecord(details) || details.delayMs === undefined) return;
+        delays.push(details.delayMs);
+        waiting.abort();
+      });
+      const controller = createTransientModelRetryController({
+        retry: { enabled: true, maxRetries: 3, baseDelayMs: 2_000, maxDelayMs: 30_000 },
+        logger,
+        requestId: "request-1",
+        sessionId: "session-1",
+        modelSpec: "codex/test",
+        ...(advanceModel ? { advanceModel } : {}),
+      });
+      const handle = (error: unknown) =>
+        controller.handler(error, {
+          phase: "model-call",
+          retrySafety: { canRetry: true },
+          abortSignal: waiting.signal,
+        });
+      return { handle, delays };
+    }
+
+    it.each([
+      [{ "retry-after-ms": "11500", "retry-after": "20" }, 11_500],
+      [{ "Retry-After": "11" }, 11_000],
+      [{ "retry-after": "1" }, 2_000],
+      [{ "retry-after": "soon" }, 2_000],
+    ])("waits as %j says, and not less than its own delay", async (headers, delay) => {
+      const { handle, delays } = retryController();
+      await handle({ cause: refusal(headers) });
+      expect(delays).toEqual([delay]);
+    });
+
+    it("reads a date", async () => {
+      const { handle, delays } = retryController();
+      await handle(refusal({ "retry-after": new Date(Date.now() + 20_000).toUTCString() }));
+      expect(delays).toHaveLength(1);
+      expect(Number(delays[0])).toBeGreaterThan(15_000);
+    });
+
+    it("turns to the other model, or fails, when that is longer than the longest delay", async () => {
+      const error = refusal({ "retry-after": "31" });
+      const alone = retryController();
+      expect(await alone.handle(error)).toBe("fail");
+      const withSpare = retryController(async () => ({ ok: true, modelSpec: "backup" }));
+      expect(await withSpare.handle(error)).toBe("retry");
+      expect([...alone.delays, ...withSpare.delays]).toEqual([]);
+    });
   });
 });
 
