@@ -23,15 +23,9 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A job that ignores SIGTERM ends 2 s later. Core gives its runs 3 s before that, so it has used up its 5 s then, and is
   // forced to exit before it has stopped. It waits as long for a job that a slow host has not even started.
   "deaf-job-outlasts-the-stop",
-  // A stopping Core waits for the files of messages that it still downloads, and does not break them off. A slow one takes
-  // longer than the 5 s of a stop, so Core is forced to exit before it has closed its databases.
-  "download-outlasts-the-stop",
   // The router asks the workflows whether a message answers one of them. When their database fails once, it goes on as if
   // none had taken the message, so the message can answer a workflow and get an answer of the agent as well.
   "failed-look-answers-twice",
-  // The download of a file breaks off, and the blob storage refuses to take it. Core then cannot cancel the download, and
-  // takes that for a defect of its own.
-  "refused-download-is-a-panic",
   // A message can join a request that has just ended, or that ended before Core started and whose old events the
   // router still reads. The runner runs the request again and answers, but cannot store it a second time. The
   // first answer can stay unfinished in the chat.
@@ -333,12 +327,6 @@ export function isLateStatus(rejection: unknown): boolean {
   );
 }
 
-/** Whether an error comes from a download that broke off while the blob storage refused it. */
-export function isRefusedDownload({ blobs }: CoreState, rejection: unknown): boolean {
-  if (!KNOWN_FAULTS.has("refused-download-is-a-panic") || !blobs?.failures) return false;
-  return rejection instanceof Error && rejection.message === "Resource cache fill rejected";
-}
-
 /** Whether a job that ignores SIGTERM has held up the end of this life of Core. */
 export function isHeldUpByJob({ processes, host, stopping }: CoreState, core: Generation): boolean {
   const asked = stopping.get(core);
@@ -347,14 +335,6 @@ export function isHeldUpByJob({ processes, host, stopping }: CoreState, core: Ge
   return (processes?.all ?? []).some(
     ({ generation, program, endedAt = Number.POSITIVE_INFINITY }) =>
       generation === core && !program.heedsSigterm && endedAt > asked.at,
-  );
-}
-
-/** Whether this life of Core has ended before a download that it waited for. */
-export function isHeldUpByDownload({ chat, stopping }: CoreState, core: Generation): boolean {
-  if (!KNOWN_FAULTS.has("download-outlasts-the-stop") || !stopping.has(core)) return false;
-  return chat.cdn.downloads.some(
-    ({ generation, endedAt }) => generation === core && endedAt === undefined,
   );
 }
 

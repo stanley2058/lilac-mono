@@ -251,6 +251,19 @@ function captureResourceFailure(cause: unknown): ResourceCapturedFailure {
   };
 }
 
+/** A body whose download broke off refuses to be cancelled, which leaves nothing to do. */
+async function discardBody(body: Pick<ReadableStream, "cancel"> | null): Promise<void> {
+  if (body === null) return;
+  const cancelled = await Result.tryPromise({
+    try: () => body.cancel(),
+    catch: captureResourceFailure,
+  });
+  if (cancelled.isErr()) {
+    const { cause } = cancelled.error;
+    if (Panic.is(cause)) return adaptToolResultToHost(Result.err(cause));
+  }
+}
+
 function captureResourceFileOpenFailure(cause: unknown): ResourceFileOpenFailure {
   const kind =
     typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EEXIST"
@@ -569,6 +582,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   async close(): Promise<void> {
     this.#closed = true;
     this.#registrationReservations.clear();
+    for (const fill of this.#fills.values()) fill.abortController.abort();
     await Promise.allSettled([
       ...this.#background,
       ...[...this.#fills.values()].map((fill) => fill.task),
@@ -1036,7 +1050,7 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
   async #rejectUnreadableOriginResponse(
     response: Response,
   ): Promise<ResourceOriginDownloadDecision> {
-    await response.body?.cancel();
+    await discardBody(response.body);
     return {
       kind: "error",
       error: new ResourceOriginUnavailable({
@@ -1059,14 +1073,14 @@ export class CoreResourceService implements ResourceRegistry, ResourceAccess {
     active.responseByteLength = contentLength;
     const failure = this.#rejectOversizedParticipants(active, contentLength, "response");
     if (active.participants.size > 0 || failure === null) return null;
-    await response.body?.cancel();
+    await discardBody(response.body);
     return failure;
   }
 
   async #rejectOriginUploadStart(
     source: ReadableStream<Uint8Array>,
   ): Promise<ResourceOriginDownloadDecision> {
-    await source.cancel();
+    await discardBody(source);
     return { kind: "error", error: storeAccessFailure("cache upload") };
   }
 

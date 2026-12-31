@@ -1,6 +1,6 @@
 import { DEFAULT_EXIT_TIMEOUT_MS } from "../../../../src/runtime/process-handlers";
 import type { Generation } from "../../engine/simulation";
-import { isDeaf, isHeldUpByCancel, isHeldUpByDownload, isHeldUpByJob } from "./known-faults";
+import { isDeaf, isHeldUpByCancel, isHeldUpByJob } from "./known-faults";
 import { isUnheardByItsEngine } from "./model-faults";
 import type { LifeState } from "./life";
 import type { Check, CoreState } from "./state";
@@ -63,10 +63,7 @@ export function lifeChecks(state: CoreState): LifeCheck {
   const { simulation, chat, parameters, stopping, ended, unhealthy } = state;
   const stops = stopChecks(
     state,
-    (generation) =>
-      isHeldUpByCancel(state, generation) ||
-      isHeldUpByJob(state, generation) ||
-      isHeldUpByDownload(state, generation),
+    (generation) => isHeldUpByCancel(state, generation) || isHeldUpByJob(state, generation),
   );
   let watched = 0;
   /** When the present Core last lacked a session with Discord. A new one has none. */

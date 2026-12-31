@@ -9,6 +9,7 @@ import {
   BlobDeleteFailed,
   BlobIntegrityFailure,
   BlobReadSourceFailure,
+  BlobUploadReservationFailed,
   createMemoryBlobStore,
   type BlobRefV1,
   type BlobStore,
@@ -181,6 +182,7 @@ async function fixture(input: {
 }) {
   const ownedBlobStore = (await createMemoryBlobStore()).unwrap();
   let uploadCount = 0;
+  let refusesUploads = false;
   let openOverride: ((ref: BlobRefV1) => ReturnType<BlobStore["open"]>) | undefined;
   let deleteOverride:
     | ((target: Parameters<BlobStore["delete"]>[0]) => ReturnType<BlobStore["delete"]>)
@@ -190,8 +192,10 @@ async function fixture(input: {
       uploadCount += 1;
       return ownedBlobStore.startUpload(upload);
     },
-    startStagedUpload: (upload) => {
+    startStagedUpload: async (upload) => {
       uploadCount += 1;
+      if (refusesUploads)
+        return Result.err(new BlobUploadReservationFailed({ message: "refused" }));
       return ownedBlobStore.startStagedUpload(upload);
     },
     adopt: (handle) => ownedBlobStore.adopt(handle),
@@ -261,6 +265,9 @@ async function fixture(input: {
     store,
     deleteStoredBlob: (target: Parameters<BlobStore["delete"]>[0]) => ownedBlobStore.delete(target),
     openStoredBlob: (ref: BlobRefV1) => ownedBlobStore.open(ref),
+    refuseUploads: () => {
+      refusesUploads = true;
+    },
     setDeleteOverride: (next: typeof deleteOverride) => {
       deleteOverride = next;
     },
@@ -995,6 +1002,61 @@ describe("CoreResourceService", () => {
 
     await closeFixture(resources.service, resources.blobStore);
   });
+
+  test("breaks off a slow download when it closes", async () => {
+    const started = Promise.withResolvers<void>();
+    const resources = await fixture({
+      bytes: new Uint8Array(),
+      fetch: async (_url, init) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              init.signal?.addEventListener("abort", () => controller.error(new Error("aborted")), {
+                once: true,
+              });
+              started.resolve();
+            },
+          }),
+        ),
+    });
+    const open = resources.service.open(resources.descriptor.uri, { maxBytes: 20 });
+    await started.promise;
+
+    await closeFixture(resources.service, resources.blobStore);
+
+    expect((await open).isErr()).toBe(true);
+    expect(resources.fetchCount()).toBe(1);
+  });
+
+  test.each([
+    ["the storage refuses it", 200, undefined],
+    ["the origin refuses it", 503, undefined],
+    ["it is too large", 200, "1000"],
+  ] as const)(
+    "fails only the read when a download breaks off while %s",
+    async (_, status, size) => {
+      const resources = await fixture({
+        bytes: new Uint8Array(),
+        fetch: async () => {
+          const broken = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(new Error("connection reset"));
+            },
+          });
+          return new Response(broken, {
+            status,
+            headers: size === undefined ? {} : { "content-length": size },
+          });
+        },
+      });
+      resources.refuseUploads();
+
+      const open = await resources.service.open(resources.descriptor.uri, { maxBytes: 20 });
+
+      expect(open.isErr()).toBe(true);
+      await closeFixture(resources.service, resources.blobStore);
+    },
+  );
 
   test("aborts an unobserved fill and lets a later caller start cleanly", async () => {
     const firstFetchStarted = Promise.withResolvers<void>();

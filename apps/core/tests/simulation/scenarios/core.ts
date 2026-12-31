@@ -33,7 +33,6 @@ import {
   isFailedTextReset,
   isLateStatus,
   isLostDelivery,
-  isRefusedDownload,
   isStuckInItsEnd,
   isStuckInItsStart,
   keepsCancelledInput,
@@ -532,7 +531,7 @@ export const core: Scenario = {
         probing = true;
         users.send(total + 2, { act: "mention", tools: 1 });
       },
-      excuses: (rejection) => isLateStatus(rejection) || isRefusedDownload(state, rejection),
+      excuses: (rejection) => isLateStatus(rejection),
       takeRejection(error) {
         if (!isFailedTextReset(error) && !isLostDelivery(state, error)) return false;
         const generation = state.core;

@@ -1,5 +1,5 @@
 import type { LogEntry } from "../../models/logs";
-import { isHeldUpByCancel, isHeldUpByDownload, isHeldUpByJob } from "./known-faults";
+import { isHeldUpByCancel, isHeldUpByJob } from "./known-faults";
 import type { Check, CoreState } from "./state";
 
 export const FORCED_EXIT = "Process force exit after shutdown deadline";
@@ -13,9 +13,7 @@ export function logChecks(state: CoreState): Check {
       chat.server.unsteadyAt >= 0 ||
       (parameters.gate === "on" && /router gate failed/iu.test(message)) ||
       (message === FORCED_EXIT &&
-        (isHeldUpByCancel(state, generation) ||
-          isHeldUpByJob(state, generation) ||
-          isHeldUpByDownload(state, generation))),
+        (isHeldUpByCancel(state, generation) || isHeldUpByJob(state, generation))),
   );
 }
 
