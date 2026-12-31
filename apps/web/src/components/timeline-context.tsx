@@ -43,6 +43,7 @@ export function useMessageServicesValue({
   onAction,
   onReaction,
   questions,
+  onResend,
 }: MessageServices) {
   return useMemo(
     () => ({
@@ -52,7 +53,8 @@ export function useMessageServicesValue({
       onAction,
       onReaction,
       questions,
+      onResend,
     }),
-    [canEdit, resourceUrl, upload, onAction, onReaction, questions],
+    [canEdit, resourceUrl, upload, onAction, onReaction, questions, onResend],
   );
 }

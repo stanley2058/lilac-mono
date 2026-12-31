@@ -18,6 +18,8 @@ const ANSWER_STATES: Readonly<Record<string, string>> = {
   cancelled: "canceled",
 };
 
+const UPLOAD_STALL_LIMIT_MS = 10 * 60_000;
+
 const ENDED: ReadonlySet<string> = new Set(Object.values(ANSWER_STATES));
 
 /**
@@ -254,6 +256,7 @@ export class MessageFate {
     if (isUnfinished(input) && this.history.blocked.has(input.threadId)) return;
     if (isUnfinished(input)) return this.#violation("a-message-ends", sent, `is ${input.state}`);
     if (input.state === "failed" && this.answers.hasFailedUnstored?.(input.deliveryId)) return;
+    if (input.state === "failed" && this.#hasLostItsFile(input)) return;
     if (input.state !== "admitted")
       return this.#violation("a-message-ends", sent, `is ${input.state} without an answer`);
     const turn = this.history.latest(input.threadId).turns.find(({ id }) => id === input.turnId);
@@ -268,6 +271,14 @@ export class MessageFate {
     if (this.history.endless.has(turn.id)) return;
     if (ANSWER_STATES[written.state] === turn.state) return;
     this.#violation("a-message-ends", sent, `is ${turn.state}, but its run ${written.state}`);
+  }
+
+  /** Core gives a message up when its file has made no progress for ten minutes. */
+  #hasLostItsFile({ id, attachmentIds }: StoredInput): boolean {
+    const isMissing = attachmentIds.some(
+      (file) => this.history.uploads.get(file)?.state !== "ready",
+    );
+    return isMissing && this.simulation.now - this.#firstSeen.get(id)! >= UPLOAD_STALL_LIMIT_MS;
   }
 
   #violation(invariant: string, { name, mode }: Sent, what: string): void {

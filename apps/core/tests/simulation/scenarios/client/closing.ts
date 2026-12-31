@@ -6,10 +6,8 @@ import type { AnswerSource } from "../../models/native-ledger";
 import { compareList, findDeletedView, unread } from "./checks";
 import type { MessageFate } from "./fate";
 import type { FailedFile, FileChecks } from "./files";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Deletions } from "./deletions";
 import type { PageChecks } from "./pages";
-import { OWNER } from "../../native-production";
 import { viewOf, type Scene } from "./scene";
 import type { Workload } from "./workload";
 
@@ -133,22 +131,15 @@ export class Closing {
     }
   }
 
-  /** Uploads again what failed, and takes a message out of the queue that nobody sends the files of. */
+  /** Uploads again what failed. */
   #finishFiles(files: FileChecks): void {
-    const { scene, input } = this;
+    const { scene } = this;
     if (scene.busy > 0 || scene.live.some((session) => scene.isFrozen(session))) return;
     const online = scene.live.filter(({ client }) => client?.connectionState === "online");
     for (const session of online) {
       const failed = files.failed(session);
       if (failed) return this.#uploadAgain(session, failed);
     }
-    const [abandoned] = files.abandoned();
-    const [someone] = online;
-    if (!abandoned || !someone || !KNOWN_FAULTS.has("abandoned-upload-holds-the-queue")) return;
-    const { threadId, inputId } = abandoned;
-    scene.act(someone, `gives up a message of ${scene.nameOf(threadId)}`, () =>
-      input.workload.actions.remove(someone, threadId, inputId),
-    );
   }
 
   #uploadAgain(session: ClientSession, { threadId, file }: FailedFile): void {

@@ -69,6 +69,7 @@ import { ResourceAttachment } from "./ResourceAttachment";
 import { ActorAvatar, type ActorIdentity } from "./ActorAvatar";
 import { MessageIdentityContext } from "./message-identity";
 import { MessageResourcesContext } from "./message-resources";
+import { UploadsEndedContext } from "../upload-context";
 import { HtmlPreviewMessageContext } from "./HtmlPreview";
 import { Bubble, BubbleContent } from "./ui/bubble";
 import { Markdown } from "./Markdown";
@@ -142,9 +143,20 @@ export function WorkflowTurn({
   );
 }
 
+/** The message that Core gave up on because its file never arrived. */
+function messageWithoutFile({ state, messages }: ReadyTurnSlot): DisplayMessage | undefined {
+  const [message] = messages;
+  if (state !== "failed" || messages.length !== 1 || message?.role !== "user") return undefined;
+  const isMissing = message.parts.some(
+    (part) => part.type === "data-resource" && part.data.state !== "ready",
+  );
+  return isMissing ? message : undefined;
+}
+
 export function AgentTurn(props: TurnProps) {
   const { onRewind, onLoadMore } = props;
-  const { canEdit } = useMessageServices();
+  const { canEdit, onResend } = useMessageServices();
+  const [resent, setResent] = useState(false);
   const { slot } = props;
   const [expandedSegments, setExpandedSegments] = useState<ReadonlySet<string>>(() => new Set());
   const toggleSegment = (key: string, open: boolean) => {
@@ -266,6 +278,13 @@ export function AgentTurn(props: TurnProps) {
           run: () => onRewind(slot.turnId),
         }
       : undefined;
+  const unsent = messageWithoutFile(slot);
+  const resend =
+    unsent && canEdit && onResend && unsent.metadata?.authorId === identities.viewerId
+      ? () => onResend(unsent)
+      : undefined;
+  const failure = unsent ? "A file did not finish uploading" : "Run failed";
+  const statusLabel = slot.state === "failed" ? failure : "Stopped";
   const gap = slot.partsCursor ? unloadedPlace(slot.messages) : undefined;
   // Visible replies keep their DOM when the preceding activity collapses at completion.
   const responseRows = completedSegments
@@ -337,16 +356,18 @@ export function AgentTurn(props: TurnProps) {
       {gap === "top" ? loadMore : null}
       {firstUser ? (
         <div className={`user-turn ${active || hasRemaining ? "mb-10" : ""}`}>
-          <MessageBody
-            live={props.animateArrivals ?? true}
-            message={firstUser}
-            showAvatar={!props.joinedBefore}
-            showControls={!(props.joinedAfter && !hasRemaining)}
-            rewind={rewind}
-            renderKey={props.userRenderKey}
-            optimistic={props.optimistic}
-            controls={rewind ? <RewindButton {...rewind} /> : null}
-          />
+          <UploadsEndedContext value={settled}>
+            <MessageBody
+              live={props.animateArrivals ?? true}
+              message={firstUser}
+              showAvatar={!props.joinedBefore}
+              showControls={!(props.joinedAfter && !hasRemaining)}
+              rewind={rewind}
+              renderKey={props.userRenderKey}
+              optimistic={props.optimistic}
+              controls={rewind ? <RewindButton {...rewind} /> : null}
+            />
+          </UploadsEndedContext>
         </div>
       ) : null}
       {incomingMessage ? (
@@ -380,18 +401,34 @@ export function AgentTurn(props: TurnProps) {
         </ActivitySourceContext>
       </RequestActiveContext>
       {slot.state === "failed" || slot.state === "canceled" ? (
-        <p
-          data-ui="turn-status"
-          data-state={slot.state}
-          className="inline-flex min-h-[var(--ui-control-compact)] items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset data-[state=failed]:bg-danger/10 data-[state=failed]:text-danger data-[state=failed]:ring-danger/30 [&_svg]:size-3.5"
-        >
-          {slot.state === "failed" ? (
-            <CircleAlert aria-hidden="true" />
-          ) : (
-            <CircleSlash aria-hidden="true" />
-          )}
-          {slot.state === "failed" ? "Run failed" : "Stopped"}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p
+            data-ui="turn-status"
+            data-state={slot.state}
+            className="inline-flex min-h-[var(--ui-control-compact)] items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset data-[state=failed]:bg-danger/10 data-[state=failed]:text-danger data-[state=failed]:ring-danger/30 [&_svg]:size-3.5"
+          >
+            {slot.state === "failed" ? (
+              <CircleAlert aria-hidden="true" />
+            ) : (
+              <CircleSlash aria-hidden="true" />
+            )}
+            {statusLabel}
+          </p>
+          {resend ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              disabled={resent}
+              onClick={async () => {
+                setResent(true);
+                setResent(await resend());
+              }}
+            >
+              <RotateCcw /> Retry
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {gap === "end" ? loadMore : null}
     </article>

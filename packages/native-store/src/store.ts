@@ -2683,6 +2683,19 @@ export class NativeStore {
     );
   }
 
+  /** Ends an input that waits for a file which nobody uploads any more. */
+  failInputUploads(inputId: string): NativeStoreResult<void> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const input = yield* this.getInput(inputId);
+        if (input.state !== "uploading") return Result.ok(undefined);
+        yield* this.failUnsentInput(input.id);
+        yield* this.releaseInputFiles(yield* this.getInput(input.id));
+        return Result.ok(undefined);
+      }, this),
+    );
+  }
+
   /**
    * Turns a steer whose run ended before reading it into a queued follow-up, so the input is
    * answered instead of dropped. The steer's message leaves the ended turn; the follow-up gets its
@@ -5198,19 +5211,6 @@ export class NativeStore {
     );
   }
 
-  private cleanupDeletedThread(thread: NativeThreadRecord): NativeStoreResult<NativeThreadRecord> {
-    return Result.gen(function* () {
-      const inputs = yield* this.readRows(
-        "SELECT * FROM native_records WHERE kind='input' AND thread_id=?",
-        [thread.id],
-      );
-      for (const record of inputs) {
-        if (record.kind !== "input") continue;
-        this.writeRecord(
-          record.value.id,
-          {
-            kind: "input",
-            value: {
   private findInputReceipt(
     actorId: string,
     input: NativeInput,
@@ -5230,6 +5230,19 @@ export class NativeStore {
     }, this);
   }
 
+  private cleanupDeletedThread(thread: NativeThreadRecord): NativeStoreResult<NativeThreadRecord> {
+    return Result.gen(function* () {
+      const inputs = yield* this.readRows(
+        "SELECT * FROM native_records WHERE kind='input' AND thread_id=?",
+        [thread.id],
+      );
+      for (const record of inputs) {
+        if (record.kind !== "input") continue;
+        this.writeRecord(
+          record.value.id,
+          {
+            kind: "input",
+            value: {
               ...record.value,
               text: "",
               attachmentIds: [],

@@ -12,6 +12,7 @@ import {
   openNativeSocket,
   resourceUrl,
   UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_REFUSED_ERROR,
   displayImageUrl,
 } from "../src/http";
 
@@ -256,7 +257,7 @@ describe("native web HTTP", () => {
     UploadRequest.instances
       .at(-1)!
       .complete(409, JSON.stringify({ error: "Upload is no longer writable" }));
-    await expect(genericConflict).rejects.toThrow("Upload failed. Retry this file.");
+    await expect(genericConflict).rejects.toThrow(UPLOAD_REFUSED_ERROR);
 
     const malformedConflict = uploadResource("resource", file, progress);
     UploadRequest.instances.at(-1)!.complete(409, "not-json");

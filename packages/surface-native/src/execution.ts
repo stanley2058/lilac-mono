@@ -61,6 +61,9 @@ function isPermanentPublishFailure(error: Error): boolean {
   );
 }
 
+/** How long a message waits for a file that makes no progress. It holds up all that follow it. */
+const UPLOAD_STALL_LIMIT_MS = 10 * 60_000;
+
 export function createNativeExecution(options: {
   metrics?: NativeMetrics;
   store: NativeStore;
@@ -81,6 +84,8 @@ export function createNativeExecution(options: {
     deliveryId: string,
   ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
   jobs?: Pick<JobService, "stopSession" | "discardRequestJobs" | "holdWakes">;
+  /** The most that any try of this upload has sent. */
+  uploadedBytes?: (uploadId: string) => number;
   warn?: (message: string, error: Error) => void;
 }) {
   const { store } = options;
@@ -92,6 +97,7 @@ export function createNativeExecution(options: {
     string,
     Promise<ResultType<{ text: string; historyGeneration: number }, Error>>
   >();
+  const uploadWaits = new Map<string, { readonly bytes: number; readonly since: number }>();
   let accepting = true;
 
   /** A row that does not decode counts as one that retention has deleted. */
@@ -750,6 +756,17 @@ export function createNativeExecution(options: {
     });
   }
 
+  /** Whether no try of any file of this input came further than an earlier one for the whole limit. */
+  function isUploadStalled(input: NativeInputRecord): boolean {
+    const uploadedBytes = options.uploadedBytes ?? (() => 0);
+    const bytes = input.attachmentIds.reduce((sum, id) => sum + uploadedBytes(id), 0);
+    const now = performance.now();
+    const wait = uploadWaits.get(input.id);
+    if (wait && bytes <= wait.bytes) return now - wait.since >= UPLOAD_STALL_LIMIT_MS;
+    uploadWaits.set(input.id, { bytes, since: now });
+    return false;
+  }
+
   /** Yields the input that is ready for its publication, or null when it ended or still waits. */
   function prepareDelivery(
     listed: NativeInputRecord,
@@ -778,6 +795,10 @@ export function createNativeExecution(options: {
           return Result.ok(null);
         }
         if (requeued) candidate = requeued;
+      }
+      if (candidate.state === "uploading" && isUploadStalled(candidate)) {
+        yield* store.failInputUploads(candidate.id);
+        return Result.ok(null);
       }
       if (holdsBack) return Result.ok(null);
       if (
@@ -848,6 +869,8 @@ export function createNativeExecution(options: {
       return Result.gen(async function* () {
         yield* store.releaseEndedRuns();
         const pending = yield* store.listPendingInputs();
+        const waiting = new Set(pending.map((input) => input.id));
+        for (const id of uploadWaits.keys()) if (!waiting.has(id)) uploadWaits.delete(id);
         for (const id of new Set(pending.map((input) => input.threadId))) {
           await admitNext(id);
         }

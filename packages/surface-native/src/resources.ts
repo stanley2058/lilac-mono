@@ -129,6 +129,7 @@ export interface NativeResourceReferences {
 }
 
 export class NativeResourceService {
+  readonly #uploaded = new Map<string, number>();
   readonly #active = new Map<
     string,
     { controller: AbortController; completion: Promise<NativeResult<NativeUploadRecord>> }
@@ -384,6 +385,7 @@ export class NativeResourceService {
             result.mapError(() => nativeFailure("invalid", "Uploaded bytes are unavailable")),
           ),
       );
+      this.#uploaded.delete(upload.id);
       return this.dependencies.native.settleUpload(upload.id, {
         attempt: upload.attempt,
         historyGeneration: upload.historyGeneration,
@@ -391,6 +393,15 @@ export class NativeResourceService {
         resourceUri: formatResourceUri(record.resourceId),
       });
     }, this);
+  }
+
+  /** The most that any try of this upload has sent since Core started. */
+  uploadedBytes(uploadId: string): number {
+    const uploaded = this.#uploaded.get(uploadId);
+    if (uploaded !== undefined) return uploaded;
+    return this.dependencies.native
+      .getUpload(uploadId)
+      .match({ ok: ({ state, size }) => (state === "ready" ? size : 0), err: () => 0 });
   }
 
   #uploadStream(
@@ -401,7 +412,7 @@ export class NativeResourceService {
     let transferred = 0;
     return source.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
+        transform: (chunk, controller) => {
           if (signal?.aborted) {
             signalNativeResourceStreamFailure(
               controller,
@@ -417,6 +428,8 @@ export class NativeResourceService {
             );
             return;
           }
+          if (transferred > this.uploadedBytes(upload.id))
+            this.#uploaded.set(upload.id, transferred);
           controller.enqueue(chunk);
         },
       }),
@@ -863,6 +876,8 @@ export class NativeResourceService {
     const uploadId = /^\/api\/uploads\/([^/]+)$/u.exec(url.pathname)?.[1];
     if (uploadId !== undefined && request.method === "PUT") {
       if (!request.body) return Response.json({ error: "Missing upload bytes" }, { status: 400 });
+      if (this.#stopped)
+        return Response.json({ error: "Uploads are shutting down" }, { status: 503 });
       const result = await this.upload(actorId, uploadId, request.body, request.signal);
       return result.match({
         ok: (upload) => Response.json({ id: upload.id, state: upload.state }),

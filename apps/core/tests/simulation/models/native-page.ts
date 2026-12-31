@@ -220,7 +220,9 @@ export class NativePage {
 
   discard({ threadId, entry, creation }: Unconfirmed): void {
     if (!creation) {
-      this.files.release(threadId, entry.submission.attachments);
+      const { attachments } = entry.submission;
+      if (entry.state === "uncertain") this.files.release(threadId, attachments);
+      else for (const { key } of attachments) this.files.pool.remove(threadId, key);
       return this.#patch(threadId, entry.commandId, null);
     }
     this.#creations.delete(threadId);

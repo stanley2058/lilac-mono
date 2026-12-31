@@ -1,9 +1,13 @@
-import { expect, it } from "bun:test";
+import { expect, it, jest } from "bun:test";
 import { resolveAttachmentIds } from "../src/uploads";
 import type { Attachment } from "../src/types";
 import { canUseStagedUpload, readyUploadReference } from "../src/attachment-reference";
 import { UploadPool } from "../src/uploads";
-import { UPLOAD_ALREADY_ACTIVE_ERROR, UPLOAD_INTERRUPTED_ERROR } from "../src/http";
+import {
+  UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_INTERRUPTED_ERROR,
+  UPLOAD_REFUSED_ERROR,
+} from "../src/http";
 import type { NativeRpcOutputs } from "@stanley2058/lilac-client-protocol";
 
 type Reservation = NativeRpcOutputs["resources"]["reserve"];
@@ -468,5 +472,103 @@ it("preserves reconnect eligibility when Send retries a queued transfer into an 
   stop();
   stopReady();
   stopConnection();
+  pool.dispose();
+});
+
+function sentFile(transfer: (attempt: number) => Promise<void>) {
+  let attempts = 0;
+  const pool = new UploadPool(
+    { rpc: { resources: { reserve: async () => resource() } } },
+    async () => {
+      attempts++;
+      await transfer(attempts);
+    },
+  );
+  const key = pool.add("thread", new File(["x"], "x.txt"));
+  const until = (isDone: () => boolean) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (!isDone()) return;
+        stop();
+        resolve();
+      };
+      const stop = pool.subscribe("thread", check);
+      check();
+    });
+  return { pool, key, until, attempts: () => attempts };
+}
+
+it("tries the file of a sent message again until Core has it", async () => {
+  jest.useFakeTimers();
+  try {
+    const f = sentFile(async (attempt) => {
+      if (attempt < 4) throw new Error("Upload failed. Retry this file.");
+    });
+    const failed = () => f.pool.get("thread")[0]?.state === "failed";
+    await f.until(failed);
+    expect(f.attempts()).toBe(1);
+
+    f.pool.release("thread", f.key);
+    await f.until(failed);
+    expect(f.attempts()).toBe(2);
+    jest.advanceTimersByTime(2_000);
+    await f.until(failed);
+    expect(f.attempts()).toBe(3);
+    jest.advanceTimersByTime(2_000);
+    expect(f.attempts()).toBe(3);
+    jest.advanceTimersByTime(2_000);
+    await f.until(() => f.pool.get("thread").length === 0);
+
+    expect(f.attempts()).toBe(4);
+    f.pool.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("keeps the file of a sent message that Core gave up on, and stops trying", async () => {
+  jest.useFakeTimers();
+  try {
+    const f = sentFile(async (attempt) => {
+      throw new Error(attempt === 1 ? "Upload failed. Retry this file." : UPLOAD_REFUSED_ERROR);
+    });
+    await f.until(() => f.pool.get("thread")[0]?.state === "failed");
+    f.pool.release("thread", f.key);
+    await f.until(() => f.pool.get("thread")[0]?.error === UPLOAD_REFUSED_ERROR);
+    jest.advanceTimersByTime(10 * 60_000);
+
+    expect(f.attempts()).toBe(2);
+    expect(f.pool.get("thread")[0]).toMatchObject({ key: f.key, state: "failed" });
+    f.pool.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("reserves a new upload when Core takes no more bytes for the old one", async () => {
+  const ids: string[] = [];
+  const pool = new UploadPool(
+    {
+      rpc: {
+        resources: { reserve: async () => ({ ...resource(), id: `resource-${ids.length}` }) },
+      },
+    },
+    async (id) => {
+      ids.push(id);
+      if (ids.length === 1) throw new Error(UPLOAD_REFUSED_ERROR);
+    },
+  );
+  const key = pool.add("thread", new File(["x"], "x.txt"));
+  const failed = Promise.withResolvers<void>();
+  const stop = pool.subscribe("thread", () => {
+    if (pool.get("thread")[0]?.state === "failed") failed.resolve();
+  });
+  await failed.promise;
+  stop();
+
+  pool.retry("thread", key);
+
+  expect(await pool.get("thread")[0]!.reservation).toBe("resource-1");
+  expect(ids).toEqual(["resource-0", "resource-1"]);
   pool.dispose();
 });

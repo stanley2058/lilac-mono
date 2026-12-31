@@ -250,6 +250,7 @@ export async function logoutHttp(): Promise<Result<void, WebRequestFailed>> {
 
 export const UPLOAD_INTERRUPTED_ERROR = "Upload interrupted. Retry this file.";
 export const UPLOAD_ALREADY_ACTIVE_ERROR = "This file is already uploading";
+export const UPLOAD_REFUSED_ERROR = "Upload expired. Retry this file.";
 
 const uploadErrorSchema = z.object({ error: z.string() });
 
@@ -259,16 +260,20 @@ export function decodeWebUploadError(value: unknown): Result<string, WebRequestF
   return Result.ok(parsed.data.error);
 }
 
-function isUploadAlreadyActive(xhr: XMLHttpRequest): boolean {
-  if (xhr.status !== 409) return false;
+/** What Core says about an upload that conflicts with the state of its file. */
+function uploadConflict(xhr: XMLHttpRequest): string | undefined {
+  if (xhr.status !== 409) return undefined;
   return Result.try({
     try: (): unknown => JSON.parse(xhr.responseText),
     catch: () => failed("unavailable", "Upload failed. Retry this file."),
   })
     .andThen(decodeWebUploadError)
     .match({
-      ok: (message) => message === UPLOAD_ALREADY_ACTIVE_ERROR,
-      err: () => false,
+      ok: (message) =>
+        message === UPLOAD_ALREADY_ACTIVE_ERROR
+          ? UPLOAD_ALREADY_ACTIVE_ERROR
+          : UPLOAD_REFUSED_ERROR,
+      err: () => undefined,
     });
 }
 
@@ -323,8 +328,9 @@ function uploadResult(
             finish(Result.err(failed("forbidden", "You no longer have access to this thread")));
             return;
           }
-          if (isUploadAlreadyActive(current)) {
-            finish(Result.err(failed("unavailable", UPLOAD_ALREADY_ACTIVE_ERROR)));
+          const conflict = uploadConflict(current);
+          if (conflict) {
+            finish(Result.err(failed("unavailable", conflict)));
             return;
           }
           if (current.status < 200 || current.status >= 300) {

@@ -3,9 +3,15 @@ import type { NativeClient, NativeRPC } from "@stanley2058/lilac-client";
 import type { AppProps, Attachment, LocalAttachment, UploadReference } from "./types";
 import { attempt } from "./components/ui";
 import { isConnectionFailure } from "./connection-lifecycle";
-import { UPLOAD_ALREADY_ACTIVE_ERROR, UPLOAD_INTERRUPTED_ERROR } from "./http";
+import {
+  UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_INTERRUPTED_ERROR,
+  UPLOAD_REFUSED_ERROR,
+} from "./http";
 
 const empty: readonly LocalAttachment[] = [];
+const FIRST_RETRY_MS = 2_000;
+const LAST_RETRY_MS = 60_000;
 
 function isTransferConnectionFailure(error: string, recovering: boolean): boolean {
   return (
@@ -26,7 +32,9 @@ export class UploadPool {
   private readonly readyListeners = new Set<
     (threadId: string, attachment: LocalAttachment, draftKey: string) => void
   >();
-  private readonly released = new Set<string>();
+  /** Files of sent messages, with the number of tries that failed since. */
+  private readonly released = new Map<string, number>();
+  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly retryOnReconnect = new Set<string>();
   private readonly published = new Set<string>();
   private onlineGeneration = 0;
@@ -59,6 +67,7 @@ export class UploadPool {
     const stop = () => {
       if (this.stopConnection === stop) this.stopConnection = undefined;
       unsubscribe();
+      for (const key of [...this.retries.keys()]) this.cancelRetry(key);
     };
     this.stopConnection = stop;
     return stop;
@@ -79,6 +88,21 @@ export class UploadPool {
       }
     }
     for (const target of targets) this.retry(target.threadId, target.key, true);
+  }
+  private cancelRetry(key: string) {
+    clearTimeout(this.retries.get(key));
+    this.retries.delete(key);
+  }
+  /** A sent message waits for its file, and only this page has it. */
+  private retryReleased(threadId: string, key: string) {
+    const failures = this.released.get(key) ?? 0;
+    this.released.set(key, failures + 1);
+    this.cancelRetry(key);
+    const delay = Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** Math.min(failures, 10));
+    this.retries.set(
+      key,
+      setTimeout(() => this.retry(threadId, key, true), delay),
+    );
   }
   private failDisconnectedReservation(threadId: string, key: string) {
     if (this.released.has(key)) {
@@ -262,9 +286,12 @@ export class UploadPool {
       },
       (error) => {
         if (signal.aborted) return;
-        this.update(threadId, key, { state: "failed", error });
-        if (!this.released.has(key) && isTransferConnectionFailure(error, recovering))
+        if (isTransferConnectionFailure(error, recovering))
           retryNow = this.queueReconnectRetry(key, attemptGeneration);
+        // Core gave up on the message. The page keeps the file, so that its user can send it again.
+        if (error === UPLOAD_REFUSED_ERROR) this.released.delete(key);
+        else if (!retryNow && this.released.has(key)) this.retryReleased(threadId, key);
+        this.update(threadId, key, { state: "failed", error });
       },
     );
     if (outcome && !signal.aborted) {
@@ -276,22 +303,30 @@ export class UploadPool {
         for (const listener of this.readyListeners) listener(threadId, ready, target.draftKey);
     }
     if (signal.aborted) return;
-    if (this.released.has(key)) {
-      this.remove(threadId, key);
+    if (outcome) {
+      if (this.released.has(key)) this.remove(threadId, key);
       return;
     }
-    if (!outcome && retryNow) this.retry(threadId, key, true);
+    if (retryNow) this.retry(threadId, key, true);
   }
   retry(threadId: string, key: string, recovering = false) {
     const item = this.get(threadId).find((entry) => entry.key === key);
     if (!item || item.state !== "failed" || this.signal.aborted) return;
     const recovery = recovering || this.retryOnReconnect.has(key);
     this.retryOnReconnect.delete(key);
+    this.cancelRetry(key);
+    const transfer = this.transfers.get(key);
+    // Core takes no more bytes for this reservation.
+    const expired = item.error === UPLOAD_REFUSED_ERROR;
+    if (expired && transfer)
+      this.transfers.set(key, { ...transfer, commandId: crypto.randomUUID() });
+    const resumes = item.resourceId !== undefined && !expired;
     this.update(threadId, key, {
-      state: item.resourceId ? "uploading" : "reserving",
+      state: resumes ? "uploading" : "reserving",
+      resourceId: resumes ? item.resourceId : undefined,
       error: undefined,
     });
-    if (item.resourceId) {
+    if (item.resourceId && resumes) {
       void this.transfer(threadId, key, item.resourceId, item.file, recovery);
       return;
     }
@@ -303,15 +338,18 @@ export class UploadPool {
     const controller = this.transfers.get(key)?.controller;
     return controller ? AbortSignal.any([this.signal, controller.signal]) : AbortSignal.abort();
   }
+  /** Lets go of the files of a sent message, once Core has them. */
   release(threadId: string, key: string) {
-    this.retryOnReconnect.delete(key);
     const item = this.get(threadId).find((entry) => entry.key === key);
-    if (!item) return;
-    if (item.state === "ready" || item.state === "failed") {
-      this.remove(threadId, key);
+    if (!item || this.released.has(key)) return;
+    if (item.state === "ready" || !item.resourceId) {
+      if (item.state === "reserving") this.released.set(key, 0);
+      else this.remove(threadId, key);
       return;
     }
-    this.released.add(key);
+    if (item.error === UPLOAD_REFUSED_ERROR) return;
+    this.released.set(key, 0);
+    this.retry(threadId, key, true);
   }
   remove(threadId: string, key: string) {
     const entries = this.get(threadId);
@@ -320,6 +358,7 @@ export class UploadPool {
     this.transfers.delete(key);
     this.released.delete(key);
     this.retryOnReconnect.delete(key);
+    this.cancelRetry(key);
     if (item?.preview) URL.revokeObjectURL(item.preview);
     const remaining = entries.filter((entry) => entry.key !== key);
     if (remaining.length) this.threads.set(threadId, remaining);
@@ -329,6 +368,7 @@ export class UploadPool {
   dispose() {
     this.stopConnection?.();
     this.lifetime.abort();
+    for (const key of [...this.retries.keys()]) this.cancelRetry(key);
     this.transfers.clear();
     this.released.clear();
     this.retryOnReconnect.clear();

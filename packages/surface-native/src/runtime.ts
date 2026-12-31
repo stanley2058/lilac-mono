@@ -236,6 +236,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     customCommands: options.customCommands,
     validateSkill: (id) => skills.some((skill) => skill.name === id),
     deliveryState: options.deliveryState,
+    uploadedBytes: (uploadId) => resources.uploadedBytes(uploadId),
     getDmContextGapMs: () => deployment().dmContextGapMs,
     getOldMessageSelectionMaxAgeMs: () => deployment().oldMessageSelectionMaxAgeMs ?? undefined,
     warn: options.warn,

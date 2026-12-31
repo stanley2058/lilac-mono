@@ -1,5 +1,9 @@
 import { createContext, useContext } from "react";
-import type { DisplayPart, DisplayStreamTarget } from "@stanley2058/lilac-client-protocol";
+import type {
+  DisplayMessage,
+  DisplayPart,
+  DisplayStreamTarget,
+} from "@stanley2058/lilac-client-protocol";
 import type { AppProps } from "../types";
 
 export type MessageServices = Pick<AppProps, "resourceUrl"> & {
@@ -12,6 +16,8 @@ export type MessageServices = Pick<AppProps, "resourceUrl"> & {
   ) => void;
   onReaction: (messageId: string, emoji: string, active: boolean) => void;
   questions?: QuestionServices;
+  /** Sends a message again that failed because its file never arrived. False when it could not. */
+  onResend?: (message: DisplayMessage) => Promise<boolean>;
 };
 export type QuestionServices = {
   onReply: (messageId: string) => void;

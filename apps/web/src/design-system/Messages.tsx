@@ -38,6 +38,7 @@ import { SecretRequestDemo } from "../components/SecretRequestDemo";
 import { ConversationWelcome } from "../components/ConversationWelcome";
 import { MessageGroupingDemo } from "../components/MessageGroupingDemo";
 import { DmRewindDemo } from "../components/DmRewindDemo";
+import { MissingFileDemo } from "../components/MissingFileDemo";
 import { TimelineRailDemo } from "../components/TimelineRailDemo";
 import { QueuedMessage, QueuedMessages } from "../components/QueuedMessage";
 import { CodeFallback } from "../components/CodeEditor";
@@ -210,6 +211,9 @@ export function Messages() {
         </div>
         <Specimen title="DM rewind">
           <DmRewindDemo />
+        </Specimen>
+        <Specimen title="Message without its file">
+          <MissingFileDemo />
         </Specimen>
         <Specimen title="Queued and unsent messages">
           <QueuedMessages className="px-0 pb-0 max-workspace:px-0 max-workspace:pb-0">

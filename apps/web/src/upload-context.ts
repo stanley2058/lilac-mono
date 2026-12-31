@@ -5,6 +5,9 @@ export const UploadProgressContext = createContext<
   { pool: UploadPool; threadId: string } | undefined
 >(undefined);
 
+/** Whether the message ended, so that a late file no longer reaches it. */
+export const UploadsEndedContext = createContext(false);
+
 export function useUploadProgress(resourceId: string) {
   const context = useContext(UploadProgressContext);
   const subscribe = (listener: () => void) =>

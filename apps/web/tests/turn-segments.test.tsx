@@ -329,3 +329,74 @@ test("a scheduled run opens with its card, above the agent's work", () => {
   expect(markup).not.toContain("Watch the shop.");
   expect(markup.match(/About /g)).toHaveLength(1);
 });
+
+describe("a message whose file never arrived", () => {
+  const slot: ReadyTurnSlot = {
+    kind: "ready",
+    slotId: "unsent-turn",
+    turnId: "unsent-turn",
+    position: 0,
+    state: "failed",
+    messages: [
+      {
+        id: "unsent",
+        role: "user",
+        metadata: { authorId: "alex", createdAt: t0, inputMode: "prompt" },
+        parts: [
+          { type: "text", text: "Summarize the report" },
+          {
+            type: "data-resource",
+            id: "report-part",
+            data: {
+              resourceId: "report",
+              name: "report.pdf",
+              mediaType: "application/pdf",
+              size: 1024,
+              state: "canceled",
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const render = (viewerId: string, shown: ReadyTurnSlot = slot) =>
+    renderToStaticMarkup(
+      <MessageIdentityContext
+        value={{ viewerId, agent: { displayName: "Lilac" }, users: new Map() }}
+      >
+        <MessageServicesContext
+          value={{
+            canEdit: true,
+            resourceUrl: (id) => id,
+            onAction: () => {},
+            onReaction: () => {},
+            onResend: async () => true,
+          }}
+        >
+          <Turn slot={shown} animateArrivals={false} onRewind={() => {}} onLoadMore={() => {}} />
+        </MessageServicesContext>
+      </MessageIdentityContext>,
+    );
+
+  test("keeps its text and tells its author what failed, with a way to send it again", () => {
+    const markup = render("alex");
+    expect(markup).toContain("Summarize the report");
+    expect(markup).toContain("Not uploaded");
+    expect(markup).toContain("A file did not finish uploading");
+    expect(markup).not.toContain("Run failed");
+    expect(markup).toContain("Retry</button>");
+  });
+
+  test("offers no retry to other people", () => {
+    const markup = render("morgan");
+    expect(markup).toContain("A file did not finish uploading");
+    expect(markup).not.toContain("Retry");
+  });
+
+  test("is not confused with a run that failed", () => {
+    const answered = { ...slot, messages: [...slot.messages, finalMsg("answer", "Half", 1_000)] };
+    const markup = render("alex", answered);
+    expect(markup).toContain("Run failed");
+    expect(markup).not.toContain("Retry</button>");
+  });
+});

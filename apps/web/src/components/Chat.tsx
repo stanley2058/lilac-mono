@@ -74,6 +74,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  DisplayMessage,
   NativeInput,
   NativeInputReceipt,
   NativeQuestion,
@@ -727,7 +728,11 @@ export const Chat = memo(function Chat(props: ChatProps) {
     });
   }
   function discardPending(entry: PendingInput) {
-    for (const attachment of entry.submission.attachments) pool.release(threadId, attachment.key);
+    for (const { key } of entry.submission.attachments) {
+      // Core can have an unconfirmed message, which then waits for its files.
+      if (entry.state === "uncertain") pool.release(threadId, key);
+      else pool.remove(threadId, key);
+    }
     setPending(entry.commandId, null);
   }
   function removeQueued(inputId: string) {
@@ -756,20 +761,81 @@ export const Chat = memo(function Chat(props: ChatProps) {
       setError("Reattach or remove the missing files before sending.");
       return;
     }
+    // The browser stores the send together with the draft changes before it.
+    if (!questionReply)
+      commitDraft({ text: "", skillIds: [], attachments: [], savedText: draft.savedText });
+    send(questionReply ? { ...submission, questionReply } : submission);
+  }
+  function send(submission: ComposerSubmission) {
     const entry: PendingInput = {
       commandId: crypto.randomUUID(),
       text: submission.text,
       createdAt: Date.now(),
-      submission: questionReply ? { ...submission, questionReply } : submission,
+      submission,
       optimisticSlotIds: serverActive ? undefined : [...store.slotIds],
       state: "preparing",
     };
-    // The browser stores the send together with the draft changes before it.
-    if (!questionReply)
-      commitDraft({ text: "", skillIds: [], attachments: [], savedText: draft.savedText });
     commitPending((entries) => [...entries, entry]);
     void deliver(entry);
   }
+  /** Sends the message again, or puts it into the field when the browser no longer has its files. */
+  const resend = useEventCallback(async (message: DisplayMessage): Promise<boolean> => {
+    const checkpoint = store.checkpoint;
+    if (!checkpoint) {
+      setError("Connect to this thread before sending");
+      return false;
+    }
+    const earlier = pool.get(threadId);
+    const [{ composerSubmission }, finish] = await Promise.all([
+      loadComposerEditor(),
+      prepareRewindDraft({ parts: message.parts, threadId, pool, onError: setError }),
+    ]);
+    const text = message.parts
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("");
+    let isComplete = true;
+    const restored = await finish?.({
+      rewind: async () => ({ text, checkpoint }),
+      onError: (missing) => {
+        isComplete = false;
+        setError(missing);
+      },
+    });
+    if (!restored) return false;
+    const sent = new Set(
+      message.parts.flatMap((part) =>
+        part.type === "data-resource" ? [part.data.resourceId] : [],
+      ),
+    );
+    for (const { key, resourceId } of earlier)
+      if (resourceId && sent.has(resourceId)) pool.remove(threadId, key);
+    if (isComplete) {
+      send({
+        text: composerSubmission(restored.text),
+        attachmentText: restored.text,
+        skillIds: [],
+        mode: message.metadata?.inputMode === "steer" ? "steer" : "followup",
+        attachments: draftAttachments(
+          restored.attachments,
+          restored.attachmentReferences,
+          pool.get(threadId),
+        ),
+      });
+      return true;
+    }
+    const regular = getDraft(threadId);
+    commitDraft(
+      {
+        ...mergeClosedReply(regular, { ...restored, skillIds: [] }),
+        attachmentReferences: [
+          ...(regular.attachmentReferences ?? []),
+          ...(restored.attachmentReferences ?? []),
+        ],
+      },
+      threadId,
+    );
+    return true;
+  });
   async function cancel() {
     const rpc = client.rpc,
       checkpoint = store.checkpoint;
@@ -1482,6 +1548,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
                 resourceUrl={messageResourceUrl}
                 upload={recoveryUpload}
                 onRewind={setRewindTarget}
+                onResend={local ? undefined : resend}
                 rewindDisabled={active || !!rewindAttempt}
                 rewindRestriction={rewindRestriction}
                 timestamps={thread?.kind === "dm"}

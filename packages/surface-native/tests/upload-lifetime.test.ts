@@ -1,5 +1,13 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { fixture } from "./execution-fixture";
+
+const MINUTE = 60_000;
+let elapsed = 0;
+const uptime = spyOn(performance, "now").mockImplementation(() => elapsed);
+afterEach(() => {
+  elapsed = 0;
+});
+process.once("exit", () => uptime.mockRestore());
 
 type Fixture = ReturnType<typeof fixture>;
 
@@ -15,7 +23,8 @@ function settle(f: Fixture, id: string, state: "ready" | "failed") {
   f.store.settleUpload(id, { attempt, historyGeneration, state, resourceUri }).unwrap();
 }
 
-async function pass(f: Fixture) {
+async function pass(f: Fixture, minutes = 0) {
+  elapsed += minutes * MINUTE;
   (await f.execution.kick()).unwrap();
 }
 
@@ -26,6 +35,70 @@ const turnOf = (f: Fixture, inputId: string) => {
   const slots = reply.kind === "window" ? reply.slots : [];
   return slots.find((slot) => slot.kind === "ready" && slot.turnId === turnId);
 };
+
+test("a message whose file makes no progress for ten minutes fails visibly, and the next one runs", async () => {
+  const f = fixture();
+  const file = reserve(f);
+  const first = f.submit("use this file", "prompt", [file]);
+  const next = f.submit("next", "followup");
+  await pass(f);
+  // Another try that comes no further is not progress.
+  f.uploaded.set(file, 0);
+  settle(f, file, "failed");
+  await pass(f, 9);
+  expect(stateOf(f, first.inputId)).toBe("uploading");
+
+  await pass(f, 1);
+
+  expect(stateOf(f, first.inputId)).toBe("failed");
+  expect(turnOf(f, first.inputId)).toMatchObject({
+    state: "failed",
+    messages: [
+      {
+        role: "user",
+        parts: [
+          { type: "text", text: "use this file" },
+          { type: "data-resource", data: { name: "notes.txt", state: "failed" } },
+        ],
+      },
+    ],
+  });
+  expect(f.store.claimUpload("owner", file).isErr()).toBe(true);
+  expect(stateOf(f, next.inputId)).toBe("admitted");
+  f.close();
+});
+
+test("a file that comes further keeps its message waiting", async () => {
+  const f = fixture();
+  const file = reserve(f);
+  const message = f.submit("a large file", "prompt", [file]);
+  await pass(f);
+  for (const bytes of [10, 20, 30]) {
+    f.uploaded.set(file, bytes);
+    await pass(f, 9);
+  }
+  expect(stateOf(f, message.inputId)).toBe("uploading");
+
+  await pass(f, 10);
+
+  expect(stateOf(f, message.inputId)).toBe("failed");
+  f.close();
+});
+
+test("a steer whose file never arrives fails in a turn of its own", async () => {
+  const f = fixture();
+  f.submit("first");
+  await pass(f);
+  const steer = f.submit("use this file", "steer", [reserve(f)]);
+  await pass(f);
+
+  await pass(f, 10);
+
+  expect(turnOf(f, steer.inputId)).toMatchObject({ state: "failed", messages: [{ role: "user" }] });
+  const { deliveryId } = f.store.getInput(steer.inputId).unwrap();
+  expect(f.published.map(({ data }) => data.requestDeliveryId)).not.toContain(deliveryId);
+  f.close();
+});
 
 test("a queued message fails visibly when the thread of its file is deleted", async () => {
   const f = fixture();

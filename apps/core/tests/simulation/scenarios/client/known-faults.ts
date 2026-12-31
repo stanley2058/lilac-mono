@@ -20,10 +20,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A client takes a deleted conversation out of the browser before it tells the page. What the user writes in
   // between is stored for a conversation that is gone, and nothing deletes it.
   "draft-outlives-its-conversation",
-  // A message can go out while its file still uploads. When that upload ends without the whole file, no page tries
-  // again: the one that sent the message has let go of the file, and a later one does not have it. The message and
-  // all that come after it in the conversation wait until somebody takes it out of the queue.
-  "abandoned-upload-holds-the-queue",
   // A page tells the others when its user begins to sign out, and again at the end. When it closes in between, the
   // others show "Signing out" for good, and their user cannot sign in before a reload.
   "closed-page-leaves-a-sign-out-open",

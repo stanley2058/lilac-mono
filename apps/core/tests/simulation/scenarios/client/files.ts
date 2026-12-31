@@ -202,23 +202,6 @@ export class FileChecks {
     });
   }
 
-  /** The files of a message that no page sends any more. The message waits for them. */
-  abandoned(): ReadonlyArray<{ readonly threadId: string; readonly inputId: string }> {
-    const { history, live } = this.scene;
-    const active = new Set(
-      live
-        .flatMap(({ page }) => history.order.flatMap((id) => page?.files.pool.get(id) ?? []))
-        .map(({ resourceId }) => resourceId),
-    );
-    return history.pendingInputs
-      .filter(({ state, attachmentIds }) => {
-        if (state !== "uploading") return false;
-        const missing = attachmentIds.filter((id) => history.uploads.get(id)?.state !== "ready");
-        return missing.length > 0 && missing.every((id) => !active.has(id));
-      })
-      .map(({ threadId, id }) => ({ threadId, inputId: id }));
-  }
-
   /** A day after the last message, the storage has the files of messages and no others. */
   leftOver(): string[] {
     const { history } = this.scene;

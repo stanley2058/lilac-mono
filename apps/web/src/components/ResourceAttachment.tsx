@@ -1,8 +1,8 @@
 import { FileIcon } from "./FileIcon";
 import { useMessageServices } from "./message-services";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import type { DisplayPart } from "@stanley2058/lilac-client-protocol";
-import { useUploadProgress } from "../upload-context";
+import { UploadsEndedContext, useUploadProgress } from "../upload-context";
 import { Button } from "./ui/button";
 import { attempt } from "./ui";
 import { ReadyAttachment } from "./ResourcePreview";
@@ -14,6 +14,7 @@ export function ResourceAttachment({
   part: Extract<DisplayPart, { type: "data-resource" }>;
 }) {
   const { resourceUrl, upload, canEdit } = useMessageServices();
+  const ended = useContext(UploadsEndedContext);
   const [recovery, setRecovery] = useState<{ progress: number; active: boolean; error?: string }>({
     progress: 0,
     active: false,
@@ -30,8 +31,10 @@ export function ResourceAttachment({
       <div className="resource flex-wrap">
         <FileIcon name={data.name} mediaType={data.mediaType} />
         <span>{data.name}</span>
-        <span>{recovery.error ?? local?.error ?? data.error ?? data.state}</span>
-        {canEdit && local?.state === "failed" && local.retry ? (
+        <span>
+          {ended ? "Not uploaded" : (recovery.error ?? local?.error ?? data.error ?? data.state)}
+        </span>
+        {canEdit && !ended && local?.state === "failed" && local.retry ? (
           <Button
             type="button"
             variant="ghost"
@@ -41,7 +44,7 @@ export function ResourceAttachment({
             Retry upload
           </Button>
         ) : null}
-        {canEdit && upload && !local && data.state !== "canceled" ? (
+        {canEdit && !ended && upload && !local && data.state !== "canceled" ? (
           <>
             <input
               type="file"
@@ -89,7 +92,7 @@ export function ResourceAttachment({
             </Button>
           </>
         ) : null}
-        {data.state === "pending" || recovery.active ? (
+        {!ended && (data.state === "pending" || recovery.active) ? (
           <progress
             value={recovery.active ? recovery.progress : (local?.progress ?? data.progress)}
             max={1}
