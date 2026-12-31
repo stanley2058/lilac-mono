@@ -103,3 +103,15 @@ test("nobody answers a message when its gate fails until the router gives up", a
     "core#1 routes a batch: skip, active_batch_gate:error",
   ]);
 });
+
+test("nobody misses a message that is deleted before a new session can read it", async () => {
+  const facts = await play(
+    {
+      "gateway:core#1<create(message-1)": "forgotten",
+      "talk:talk-1": "delete",
+      "gap:talk-1": 10,
+    },
+    { chat: "outages" },
+  );
+  expect(facts.filter((fact) => fact.includes("channel-1/message-1 "))).toEqual([]);
+});

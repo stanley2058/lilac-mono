@@ -69,6 +69,8 @@ export function isDropped(state: CoreState, message: Message): boolean {
   if (reception === "away" && !told) return true;
   // It was on its way when Core ended, or Core had not asked for it yet.
   if (!told && entry === undefined && !message.core?.alive) return true;
+  // Its event was on a connection that ended, and nobody can read it any more.
+  if (!told && entry === undefined && chat.server.get(id)?.deleted) return true;
   // Core asks for what a session that is over has not told it.
   const core = told ?? message.core;
   if (!core) return false;
