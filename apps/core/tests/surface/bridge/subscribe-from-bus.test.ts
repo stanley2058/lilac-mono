@@ -37,6 +37,8 @@ import { createGithubRelayPolicy } from "@stanley2058/lilac-surface-github/githu
 import { SurfaceIngressAcknowledgementCleanupFailed } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 
 import {
+  BlobAdapterFailure,
+  BlobResolveTimeout,
   createMemoryBlobStore,
   type BlobHandleV1,
   type BlobStore,
@@ -1072,8 +1074,11 @@ describe("bridgeBusToAdapter", () => {
       requestId: string,
       {
         postsWholeText = false,
-        transcriptStore,
-      }: { postsWholeText?: boolean; transcriptStore?: TranscriptStore } = {},
+        ...options
+      }: { postsWholeText?: boolean } & Pick<
+        Partial<Parameters<typeof bridgeBusToAdapter>[0]>,
+        "transcriptStore" | "blobStore" | "retryClock"
+      > = {},
     ) {
       const { answers, beginRun, setDelivery } = createTestAnswers();
       const begin = () => beginRun({ requestId, sessionId, delivery: "one" });
@@ -1081,7 +1086,7 @@ describe("bridgeBusToAdapter", () => {
       setDelivery(requestId, "accepted");
       const adapter = new FakeAdapter();
       adapter.postsWholeText = postsWholeText;
-      const relay = await startRelay(requestId, { answers, adapter, transcriptStore });
+      const relay = await startRelay(requestId, { answers, adapter, ...options });
       await relay.publishReply({ run, firstRun });
       return {
         ...relay,
@@ -1515,6 +1520,115 @@ describe("bridgeBusToAdapter", () => {
 
         expect(finishedAnswers(adapter)).toEqual(["Here it is.\n\nCould not attach `report.txt`."]);
         expect(answer.settledRun()).toBe(1);
+        await bridge.stop();
+      });
+
+      /** A storage that refuses the first reads, and a clock that passes while the relay waits. */
+      async function refusingStorage(refusals: number) {
+        const store = await defaultBlobStore();
+        let now = 0;
+        let reads = 0;
+        const open: BlobStore["open"] = async (ref) => {
+          reads += 1;
+          if (reads > refusals) return store.open(ref);
+          const refused = { kind: "unavailable", operation: "open", message: "refused" } as const;
+          return Result.err(new BlobAdapterFailure(refused));
+        };
+        const sleep = async (durationMs: number) => {
+          now += durationMs;
+        };
+        const blobStore = new Proxy(store, {
+          get(target, property) {
+            if (property === "open") return open;
+            const value: unknown = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+        return { blobStore, retryClock: { now: () => now, sleep }, waitedMs: () => now };
+      }
+      const storedFile = async () => fileOf(await uploadTestBlob(new TextEncoder().encode("file")));
+
+      it.each([
+        { refusals: 1, delivery: "reply", text: "Here it is." },
+        { refusals: 4, delivery: "reply", text: "Here it is." },
+        { refusals: 4, delivery: "skip", text: "" },
+      ] as const)(
+        "posts a file after $refusals refused reads, with delivery $delivery",
+        async ({ refusals, delivery, text }) => {
+          const { waitedMs, ...storage } = await refusingStorage(refusals);
+          const requestId = `discord:chan:refused_${refusals}_${delivery}`;
+          const answer = await startStoredAnswer(requestId, storage);
+          const { adapter, bridge, run, publishOutput } = answer;
+          await publishOutput(EvtAgentOutputResponseBinary, await storedFile());
+          await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Here" });
+          expect(waitedMs()).toBe(0);
+          expect(adapter.stream!.parts.map(({ type }) => type)).toEqual(["text.delta"]);
+
+          await publishOutput(EvtAgentOutputResponseText, { run, finalText: text, delivery });
+
+          expect(finishedAnswers(adapter)).toEqual([text]);
+          const added = adapter.stream!.parts.filter(({ type }) => type === "attachment.add");
+          expect(added).toHaveLength(1);
+          expect(answer.settledRun()).toBe(1);
+          await bridge.stop();
+        },
+      );
+
+      it("names a file that the storage does not give in time", async () => {
+        const { waitedMs, ...storage } = await refusingStorage(Number.POSITIVE_INFINITY);
+        const answer = await startStoredAnswer("discord:chan:never_read", storage);
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseBinary, await storedFile());
+
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Here it is." });
+
+        expect(finishedAnswers(adapter)).toEqual(["Here it is.\n\nCould not attach `report.txt`."]);
+        expect(waitedMs()).toBeGreaterThan(60_000);
+        expect(waitedMs()).toBeLessThanOrEqual(120_000);
+        await bridge.stop();
+      });
+
+      it("waits once for an upload that a crash has left unfinished", async () => {
+        const { blobStore } = await refusingStorage(0);
+        const resolved = spyOn(blobStore, "resolve").mockImplementation(async () =>
+          Result.err(new BlobResolveTimeout({ message: "still uploading" })),
+        );
+        const answer = await startStoredAnswer("discord:chan:unfinished_upload", { blobStore });
+        const { adapter, bridge, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseBinary, await storedFile());
+
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Here it is." });
+
+        expect(finishedAnswers(adapter)).toEqual(["Here it is.\n\nCould not attach `report.txt`."]);
+        expect(resolved).toHaveBeenCalledTimes(1);
+        resolved.mockRestore();
+        await bridge.stop();
+      });
+
+      it("takes a cancel while the answer waits for its file", async () => {
+        const waiting = Promise.withResolvers<void>();
+        const { blobStore } = await refusingStorage(Number.POSITIVE_INFINITY);
+        const retryClock = {
+          now: () => 0,
+          sleep: () => {
+            waiting.resolve();
+            return new Promise(() => {});
+          },
+        };
+        const requestId = "discord:chan:cancel_unread_file";
+        const answer = await startStoredAnswer(requestId, { blobStore, retryClock });
+        const { adapter, bridge, bus, run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseBinary, await storedFile());
+        const written = publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+        await waiting.promise;
+
+        await bus.publish(lilacEventTypes.CmdRequestMessage, interruptRequest({ cancel: true }), {
+          headers: discordHeaders(requestId),
+        });
+        await written;
+
+        expect(adapter.stream!.aborted).toBe("cancel");
+        expect(finishedAnswers(adapter)).toEqual([]);
         await bridge.stop();
       });
 

@@ -1,4 +1,7 @@
 import {
+  BlobAdapterFailure,
+  BlobReadCancelled,
+  BlobReadSourceFailure,
   materializeBlobRead,
   type BlobHandleV1,
   type BlobReadError,
@@ -24,6 +27,18 @@ export class SurfaceOutputBlobMaterializationFailed extends TaggedError(
   readonly cause: SurfaceOutputBlobMaterializationCause;
   readonly message: string;
 }> {}
+
+/**
+ * Whether the storage may give the same file later. It does not if the file is absent, expired or damaged. A crash can
+ * leave an upload that never ends, and `resolve` has already waited for it.
+ */
+export function isTemporaryMaterializationFailure({
+  cause,
+}: SurfaceOutputBlobMaterializationFailed): boolean {
+  return (
+    BlobAdapterFailure.is(cause) || BlobReadSourceFailure.is(cause) || BlobReadCancelled.is(cause)
+  );
+}
 
 function materializationFailure(
   stage: SurfaceOutputBlobMaterializationFailed["stage"],

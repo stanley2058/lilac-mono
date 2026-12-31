@@ -1,6 +1,11 @@
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
+import {
   EventDeliveryStartFailed,
   EventFetchContractInvalid,
   lilacEventTypes,
@@ -11,6 +16,7 @@ import {
   type EventDeliveryStopFailed,
   type EventFetchTransportFailed,
   type LilacBus,
+  type LilacDataForType,
 } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -72,7 +78,10 @@ import {
   type RelayAnswerStore,
 } from "./relay-answer";
 import type { StoredAnswer } from "@stanley2058/lilac-request-delivery/answer-store";
-import { materializeSurfaceOutputAttachment } from "./generated-output-materialization";
+import {
+  isTemporaryMaterializationFailure,
+  materializeSurfaceOutputAttachment,
+} from "./generated-output-materialization";
 
 class CmdRequestRequiredHeadersMissing extends TaggedError("CmdRequestRequiredHeadersMissing")<{
   readonly message: string;
@@ -438,6 +447,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   subscriptionId: string;
   idleTimeoutMs?: number;
   scheduleIdleTimeout?: (callback: () => void, delayMs: number) => () => void;
+  retryClock?: RetryClock;
   transcriptStore?: TranscriptStore;
   answers?: RelayAnswerStore;
   reportFatalError: (error: Error) => void;
@@ -1141,6 +1151,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** The files that wait for the end of the answer, because an output that is given up loses its own. */
     let files: SurfaceAttachment[] = [];
     let missingFiles: string[] = [];
+    /** The files that the storage has not given yet. The end of the answer waits for them, and its preview does not. */
+    let unreadFiles: LilacDataForType<typeof lilacEventTypes.EvtAgentOutputResponseBinary>[] = [];
+    const fileRetries = new RetryBudget(params.retryClock);
     let recoveredOutputRefs = messages.list().length > 0 ? [] : linkedRefs;
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
     // The database can have refused the record of a message, and only the transcript then knows it.
@@ -1685,6 +1698,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const relayStop = async () => {
       if (stopped) return;
       stopped = true;
+      fileRetries.cancel();
       activeRelays.delete(requestId);
       terminalLifecycleByRequestId.delete(requestId);
 
@@ -1817,6 +1831,48 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           message: "Failed to push relay output",
         });
       });
+    };
+
+    const readFile = (file: (typeof unreadFiles)[number]) =>
+      materializeSurfaceOutputAttachment({ blobStore: params.blobStore, ...file });
+
+    /** Returns the part that shows the file, or null if the answer has to say that the file is missing. */
+    const recordFile = (
+      { filename = "file" }: (typeof unreadFiles)[number],
+      read: Awaited<ReturnType<typeof readFile>>,
+    ): SurfaceOutputPart | null => {
+      if (read.isErr()) {
+        logger.error("failed to materialize generated surface output", {
+          requestId,
+          sessionId,
+          ...formatTaggedErrorForLog(read.error),
+        });
+        missingFiles = [...missingFiles, filename];
+        return null;
+      }
+      missingFiles = missingFiles.filter((missing) => missing !== filename);
+      files = [...files, read.value];
+      return { type: "attachment.add", attachment: read.value };
+    };
+
+    /** Resolves to false if the answer has ended while it waited for the storage. */
+    const addUnreadFiles = async (): Promise<ResultType<boolean, OutReqPushFailed>> => {
+      const unread = unreadFiles;
+      unreadFiles = [];
+      for (const file of unread) {
+        const read = await retryTemporary(
+          fileRetries,
+          () => readFile(file),
+          (error) => (isTemporaryMaterializationFailure(error) ? 0 : null),
+        );
+        if (stopped || cancelled) return Result.ok(false);
+        const part = recordFile(file, read);
+        if (!part) continue;
+        const pushed = await pushOutputPart(part);
+        if (pushed.isErr()) return Result.err(pushed.error);
+        recordOutputPartDisposition(pushed.value);
+      }
+      return Result.ok(true);
     };
 
     // Redis can hold one publication twice, when the reply to the first was lost.
@@ -1956,26 +2012,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               case lilacEventTypes.EvtAgentOutputResponseBinary: {
                 if (addedFiles.has(outMsg.data.blob.objectId)) break;
                 addedFiles.add(outMsg.data.blob.objectId);
-                const filename = outMsg.data.filename ?? "file";
-                const materialized = await materializeSurfaceOutputAttachment({
-                  blobStore: params.blobStore,
-                  ...outMsg.data,
+                const read = await readFile(outMsg.data);
+                const isReadLater = read.match({
+                  ok: () => false,
+                  err: isTemporaryMaterializationFailure,
                 });
-                if (materialized.isErr()) {
-                  logger.error("failed to materialize generated surface output", {
-                    requestId,
-                    sessionId,
-                    ...formatTaggedErrorForLog(materialized.error),
-                  });
-                  missingFiles = [...missingFiles, filename];
+                if (isReadLater) {
+                  unreadFiles = [...unreadFiles, outMsg.data];
                   break;
                 }
-                missingFiles = missingFiles.filter((missing) => missing !== filename);
-                files = [...files, materialized.value];
-                part = {
-                  type: "attachment.add",
-                  attachment: materialized.value,
-                };
+                part = recordFile(outMsg.data, read);
                 break;
               }
 
@@ -1985,6 +2031,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   await endWithoutFinalText();
                   return { status: "return", value: undefined } as const;
                 }
+                const added = await addUnreadFiles();
+                if (added.isErr()) {
+                  processingError = added.error;
+                  return { status: "return", value: undefined } as const;
+                }
+                if (!added.value) return { status: "return", value: undefined } as const;
                 const delivery =
                   outMsg.data.delivery ?? resolveReplyDeliveryFromFinalText(outMsg.data.finalText);
                 const hasFiles = files.length > 0 || missingFiles.length > 0;
@@ -2311,6 +2363,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       hasEnded: () => stopped,
       cancel: async () => {
         cancelled = true;
+        fileRetries.cancel();
         // An output that waits to repeat a write holds the queue until it is aborted.
         const aborted = finishing ? abortForCancel() : null;
         await enqueue(async () => {
