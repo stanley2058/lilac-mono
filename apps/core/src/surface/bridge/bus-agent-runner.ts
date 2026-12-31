@@ -402,6 +402,7 @@ import {
 } from "./bus-agent-runner/session-queue";
 import {
   applyToRunningAgent,
+  hasFiles,
   type RunningAgentControlTarget,
   userInputText,
 } from "./bus-agent-runner/controls";
@@ -1894,7 +1895,8 @@ export async function startBusAgentRunner(params: {
       | undefined;
     let intakeError: BusAgentRunnerOperationFailed | undefined;
     let parkPending = false;
-    const intakeResult: ResultType<void, BusAgentRunnerDeliveryError> = await (async (): Promise<
+    const loadsFiles = Promise.withResolvers<"loads-files">();
+    const taken: Promise<ResultType<void, BusAgentRunnerDeliveryError>> = (async (): Promise<
       ResultType<void, BusAgentRunnerDeliveryError>
     > => {
       const attempted = await Result.tryPromise({
@@ -2313,12 +2315,17 @@ export async function startBusAgentRunner(params: {
               });
             };
             const routeAfterTargetEnded = async (): Promise<void> => {
+              // The next start recovers it.
+              if (draining) return;
               // The ended run may have evicted this session's state while the control loaded.
               state = bySession.get(sessionId) ?? createSessionQueue(sessionId);
               bySession.set(sessionId, state);
               if (state.running) return routeBehindOtherRequest();
               return routeToIdleSession();
             };
+            /** The input came before the cancel of its request. */
+            const endCancelledInput = () =>
+              terminalizeProjectedDelivery("cancelled", "cancelled-while-queued");
             const dropControlForEndedRun = async (): Promise<void> => {
               logQueueTransition({
                 action: "drop",
@@ -2652,6 +2659,11 @@ export async function startBusAgentRunner(params: {
                         ),
                       } satisfies Enqueued)
                     : entry;
+                const waitsForFiles =
+                  !requestControl.cancel &&
+                  (state.activeRun?.loadingInput !== undefined ||
+                    hasFiles(mergedEntry.storedMessages));
+                if (acceptedRecord && waitsForFiles) loadsFiles.resolve("loads-files");
 
                 if (bufferedPrompts.length > 0) {
                   const absorbMode: "steer" | "interrupt" =
@@ -2707,6 +2719,11 @@ export async function startBusAgentRunner(params: {
                     await routeAfterTargetEnded();
                     return;
                   }
+                  if (applied.value === "cancelled") {
+                    releaseBufferedPrompts();
+                    await endCancelledInput();
+                    return;
+                  }
                   attempt.controlApplied = true;
                   await resumeQueueLifecycleAttempt(attempt, state);
                 } else {
@@ -2726,6 +2743,10 @@ export async function startBusAgentRunner(params: {
                   );
                   if (applied === "target-ended") {
                     await routeAfterTargetEnded();
+                    return;
+                  }
+                  if (applied === "cancelled") {
+                    await endCancelledInput();
                     return;
                   }
                   if (requestControl.cancel) {
@@ -2795,8 +2816,40 @@ export async function startBusAgentRunner(params: {
         });
       }
     });
-    if (intakeResult.isErr()) return reconcileAcceptedProjectionFailure(intakeResult.error);
+    const finishIntake = async (): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
+      const settled = await taken;
+      if (settled.isErr()) return reconcileAcceptedProjectionFailure(settled.error);
+      return Result.ok(undefined);
+    };
+    const finished = finishIntake();
+    if ((await Promise.race([finished, loadsFiles.promise])) !== "loads-files") return finished;
+    // Otherwise the maintenance takes the delivery up again.
+    const hold = intake.move();
+    void superviseDetachedOperation(
+      finishLateIntake(
+        msg,
+        finished.finally(() => hold.dispose()),
+      ),
+    );
     return Result.ok(undefined);
+  }
+
+  /** The handler serves all sessions, so it does not wait for the files of an accepted input. */
+  async function finishLateIntake(
+    msg: CmdRequestMessage,
+    first: Promise<ResultType<void, BusAgentRunnerDeliveryError>>,
+  ): Promise<void> {
+    let attempt = () => first;
+    const settled = await retryTemporary(
+      new RetryBudget(),
+      () => attempt(),
+      (error) => {
+        attempt = () => handleCmdRequestMessage(msg);
+        return BusAgentRunnerIntakeFailed.is(error) ? 0 : null;
+      },
+    );
+    const failure = settled.match({ ok: () => null, err: (error) => error });
+    if (BusAgentRunnerIntakeFailed.is(failure)) await endFailedIntake(msg, failure);
   }
 
   let stopStartedSubscription: (() => Promise<void>) | null = null;
@@ -3922,6 +3975,7 @@ export async function startBusAgentRunner(params: {
       setCurrentTurnContext: () => undefined,
       cancel: () => {
         if (state.activeRun) state.activeRun.acceptsInput = false;
+        state.activeRun?.cancelled.resolve("cancelled");
         cancelledByRequestId.add(headers.request_id);
         void params.jobs?.stopAwaitJobs(next.requestId, "user_stop");
         notifyContinuationWaiters();
@@ -3931,6 +3985,7 @@ export async function startBusAgentRunner(params: {
       },
       started: false,
       acceptsInput: true,
+      cancelled: Promise.withResolvers(),
       startedAt: runStartedAt,
       activeTools: new Map(),
       retainedRequestDeliveries: new Map(

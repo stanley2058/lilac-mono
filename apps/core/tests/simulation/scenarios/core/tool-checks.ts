@@ -4,7 +4,7 @@ import type { CommandHost, StartedCommand } from "../../models/runner/process";
 import type { ToolAgent, ToolPrompt } from "../../models/tools/agent";
 import { EFFECT } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
-import type { AskedCall, EquippedRun } from "../../models/tools/steps";
+import type { AskedCall } from "../../models/tools/steps";
 import { linesOf, LOG, madeIn, notedIn } from "../../models/tools/workspace";
 import { hasUnsentEnd, wasCutOff } from "./known-faults";
 import type { Check, CoreState } from "./state";

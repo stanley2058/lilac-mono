@@ -1,4 +1,3 @@
-import { heldBackUntil } from "./known-faults";
 import type { Cancel, Check, CoreState } from "./state";
 
 /** How long Core has to stop the work of a request when nothing disturbs it. */
@@ -28,7 +27,7 @@ export function cancelChecks(state: CoreState): Check {
     if (known?.core.alive && simulation.now > known.at + STOPS_WITHIN_MS) return known;
     const cancel = [...cancelled.values()].find((other) => other.deliveryId === deliveryId);
     if (!cancel || !cancel.core.alive || simulation.disturbedUntil >= cancel.at) return undefined;
-    return simulation.now > heldBackUntil(state, cancel) + STOPS_WITHIN_MS ? cancel : undefined;
+    return simulation.now > cancel.at + STOPS_WITHIN_MS ? cancel : undefined;
   };
   const complain = (operation: string, detail: string): never =>
     simulation.violation({ invariant: "cancelled-request-stops", operation, detail });

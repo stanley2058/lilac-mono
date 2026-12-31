@@ -370,6 +370,9 @@ export type SessionQueue = {
     cancel: () => void;
     started: boolean;
     acceptsInput: boolean;
+    /** Settles when the newest input that still loads its files is applied. */
+    loadingInput?: Promise<void>;
+    cancelled: PromiseWithResolvers<"cancelled">;
     startedAt: number;
     activeTools: Map<string, { toolName: string; startedAt: number }>;
     retainedRequestDeliveries: Map<string, RequestDeliveryTerminalOutcome>;

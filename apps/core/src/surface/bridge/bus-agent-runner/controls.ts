@@ -16,25 +16,62 @@ export type RunningAgentControlTarget = {
   readonly dropEnded: () => Promise<void>;
 };
 
+type RetainControl = (
+  checkpoint:
+    | { readonly kind: "canonical" }
+    | { readonly kind: "queued"; readonly inputId: AgentInputQueueId }
+    | { readonly kind: "pending" },
+) => void;
+
 /**
  * Waits for the agent or its children to settle run through `settle`, which orders them per
  * session, so the caller never blocks on them. `target-ended` means the agent was not touched; the
- * caller then routes the control as if it had arrived after the run.
+ * caller then routes the control as if it had arrived after the run. Input is applied in the order in
+ * which it came, and is `cancelled` if the run is cancelled while the input still loads.
  */
 export async function applyToRunningAgent(
   agent: AiSdkPiAgent<ToolSet>,
   entry: Enqueued,
   cancelledByRequestId: Set<string>,
   activeRun: SessionQueue["activeRun"],
-  retainControl: (
-    checkpoint:
-      | { readonly kind: "canonical" }
-      | { readonly kind: "queued"; readonly inputId: AgentInputQueueId }
-      | { readonly kind: "pending" },
-  ) => void,
+  retainControl: RetainControl,
   settle: (operation: () => Promise<void>) => void,
   target: RunningAgentControlTarget,
-): Promise<"applied" | "target-ended"> {
+): Promise<"applied" | "target-ended" | "cancelled"> {
+  const apply = (cancelled?: Promise<"cancelled">) =>
+    applyInTurn(
+      agent,
+      entry,
+      cancelledByRequestId,
+      activeRun,
+      retainControl,
+      settle,
+      target,
+      cancelled,
+    );
+  const isCancel = parseRequestControlFromRaw(entry.raw).cancel;
+  if (!activeRun || isCancel || !target.acceptsInput()) return apply();
+  const previous = activeRun.loadingInput ?? Promise.resolve();
+  const turn = Promise.withResolvers<void>();
+  activeRun.loadingInput = turn.promise;
+  return previous
+    .then(() => apply(activeRun.cancelled.promise))
+    .finally(() => {
+      turn.resolve();
+      if (activeRun.loadingInput === turn.promise) activeRun.loadingInput = undefined;
+    });
+}
+
+async function applyInTurn(
+  agent: AiSdkPiAgent<ToolSet>,
+  entry: Enqueued,
+  cancelledByRequestId: Set<string>,
+  activeRun: SessionQueue["activeRun"],
+  retainControl: RetainControl,
+  settle: (operation: () => Promise<void>) => void,
+  target: RunningAgentControlTarget,
+  cancelled: Promise<"cancelled"> | undefined,
+): Promise<"applied" | "target-ended" | "cancelled"> {
   activeRun?.flushOutput();
   const liveParent = activeRun?.liveParent;
   const notifyWaiters = activeRun?.notifyWaiters;
@@ -43,10 +80,12 @@ export async function applyToRunningAgent(
   const storedMessages = cancel
     ? entry.storedMessages
     : withoutDiscordInput(entry.storedMessages, heldInput);
-  const providerMessages =
+  const loading =
     !cancel && activeRun?.materializeStoredMessages
-      ? await activeRun.materializeStoredMessages(storedMessages)
+      ? activeRun.materializeStoredMessages(storedMessages)
       : entry.messages;
+  const providerMessages = await Promise.race([...(cancelled ? [cancelled] : []), loading]);
+  if (providerMessages === "cancelled") return "cancelled";
   // An idle agent whose run already finalized would start a model run nobody owns.
   if (!target.isCurrent()) return "target-ended";
   if (holdsAllInput(entry.storedMessages, storedMessages)) {
@@ -73,6 +112,7 @@ export async function applyToRunningAgent(
   const cancelRun = () => {
     retainAppliedControl({ kind: "pending" });
     if (activeRun) activeRun.acceptsInput = false;
+    activeRun?.cancelled.resolve("cancelled");
     cancelledByRequestId.add(entry.requestId);
     settle(async () => {
       await liveParent?.cancelAll("parent request aborted");
@@ -282,4 +322,13 @@ function mergeToSingleStoredUserMessage(messages: readonly StoredMessageV1[]): S
     content.push(...message.content);
   }
   return { role: "user", content };
+}
+
+export function hasFiles(messages: readonly StoredMessageV1[]): boolean {
+  return messages.some(
+    ({ role, content }) =>
+      role === "user" &&
+      typeof content !== "string" &&
+      content.some((part) => part.type !== "text"),
+  );
 }

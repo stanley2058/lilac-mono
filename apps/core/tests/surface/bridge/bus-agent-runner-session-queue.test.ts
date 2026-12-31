@@ -1615,6 +1615,104 @@ describe("session queue admission", () => {
       releaseHandOver.resolve(undefined);
     }
   });
+  it("cancels runs while a message that joins one loads its file", async () => {
+    const loading = Promise.withResolvers<void>();
+    const releaseFile = Promise.withResolvers<void>();
+    const resourceAccess = {
+      describe: (uri: string) =>
+        Result.ok({ uri, detectedMediaType: "image/png", declaredMediaType: "image/png" }),
+      open: async () => {
+        loading.resolve(undefined);
+        await releaseFile.promise;
+        return Result.err(new ResourceNotFound({ message: "gone" }));
+      },
+    } as unknown as Pick<ResourceAccess, "describe" | "open">;
+    const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
+    const ended: Parameters<typeof recordingDelivery>[0] = [];
+    const names = new Map<string, string>();
+    const prompts: string[] = [];
+    const bothRun = Promise.withResolvers<void>();
+    await using harness = await startScriptedRunner({
+      resourceAccess,
+      requestDelivery: recordingDelivery(ended, accepted),
+      doStream: async ({ prompt, abortSignal }) => {
+        prompts.push(JSON.stringify(prompt));
+        if (prompts.length === 2) bothRun.resolve();
+        await new Promise((_, reject) =>
+          abortSignal?.addEventListener("abort", () => reject(abortSignal.reason)),
+        );
+        return level1TextStep("done");
+      },
+    });
+    const send = (
+      sessionId: string,
+      text: string,
+      queue: "prompt" | "steer" | "interrupt",
+      parts: Exclude<StoredMessageV1["content"], string> = [],
+    ) => {
+      const requestDeliveryId = crypto.randomUUID();
+      names.set(requestDeliveryId, text);
+      const delivery = acceptedRunnerDelivery({
+        requestDeliveryId,
+        requestId: `discord:${sessionId}:prompt`,
+        sessionId,
+        requestClient: "discord",
+        queue,
+        messages: [{ role: "user", content: [{ type: "text", text }, ...parts] }] as never,
+        raw: queue === "interrupt" ? { cancel: true } : fromDiscordMessage(text, sessionId),
+      });
+      accepted.set(requestDeliveryId, delivery);
+      return harness.publish({
+        ...delivery.work.data,
+        ...delivery,
+        sessionId,
+        requestClient: "discord",
+        text,
+      });
+    };
+    const other = await harness.observe("discord:other:prompt");
+    const joined = await harness.observe("discord:joined:prompt");
+    try {
+      await send("other", "other prompt", "prompt");
+      await send("joined", "joined prompt", "prompt");
+      await bothRun.promise;
+      await send("joined", "with a file", "steer", [
+        {
+          type: "resource",
+          uri: "resource://r1_00000000000000000000000000000001",
+          mediaType: "image/png",
+          filename: "image.png",
+        },
+      ]);
+      await loading.promise;
+      await send("joined", "without a file", "steer");
+
+      await send("other", "cancel other", "interrupt");
+      await expect(other.terminal).resolves.toBe("cancelled");
+      const waiting = [...names].filter(([, text]) => text.endsWith("a file"));
+      expect(
+        harness.runner.unheldDeliveries(
+          waiting.map(([requestDeliveryId]) => ({ requestDeliveryId, sessionId: "joined" })),
+        ),
+      ).toEqual([]);
+      await send("joined", "cancel joined", "interrupt");
+      await expect(joined.terminal).resolves.toBe("cancelled");
+      await harness.runner.waitForIdle();
+    } finally {
+      releaseFile.resolve(undefined);
+    }
+
+    expect(prompts).toHaveLength(2);
+    const cancelled = { kind: "cancelled", code: "cancelled-while-queued" };
+    expect(
+      ended
+        .map(({ requestDeliveryId, ...outcome }) => [names.get(requestDeliveryId), outcome])
+        .filter(([name]) => String(name).endsWith("a file")),
+    ).toEqual([
+      ["with a file", cancelled],
+      ["without a file", cancelled],
+    ]);
+  });
   it("returns from an interrupt delivery before the agent settles", async () => {
     const stuckStarted = Promise.withResolvers<void>();
     const releaseStuck = Promise.withResolvers<void>();

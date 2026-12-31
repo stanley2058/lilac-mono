@@ -45,6 +45,7 @@ function fakeActiveRun(
     setCurrentTurnContext: () => undefined,
     notifyWaiters: () => undefined,
     runProfile: "subagent",
+    cancelled: Promise.withResolvers(),
   } as unknown as SessionQueue["activeRun"];
 }
 

@@ -1,7 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import { leftovers } from "../../models/redis-leftovers";
 import type { SubagentPrompt } from "../../models/subagents";
-import type { Cancel, CoreState, JobState, Request } from "./state";
+import type { CoreState, JobState, Request } from "./state";
 
 /**
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
@@ -106,10 +106,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
-  // The runner takes one command after the other. When a message with a file joins a run, it first waits until it has the
-  // file, for up to 15 s without a byte. A cancel that comes meanwhile waits too, also that of a run in another channel,
-  // which works on and can even complete.
-  "slow-file-holds-up-cancels",
 ]);
 /** Core shows the end of a long answer after this, until the messages with all of it are there. */
 export const CUT = /^\.\.\./u;
@@ -270,21 +266,6 @@ export function hasLateText(state: CoreState, requestId: string): boolean {
     if (fields.type === "evt.agent.output.text.reset") resetAt = publishedAt;
     return fields.type === "evt.agent.output.delta.text" && publishedAt < resetAt;
   });
-}
-
-/** Until when the runner could not take this cancel, because it waited for the files of messages that join a run. */
-export function heldBackUntil({ chat, requests }: CoreState, { core, at }: Cancel): number {
-  if (!KNOWN_FAULTS.has("slow-file-holds-up-cancels")) return at;
-  const joined = new Set(
-    [...requests.values()].flatMap(({ queue, inputs }) => (queue === "prompt" ? [] : inputs)),
-  );
-  return chat.cdn.downloads
-    .filter(({ generation, message }) => generation === core && joined.has(message))
-    .reduce(
-      (until, { beganAt, endedAt = Number.POSITIVE_INFINITY }) =>
-        beganAt <= until ? Math.max(until, endedAt) : until,
-      at,
-    );
 }
 
 /** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */

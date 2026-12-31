@@ -405,7 +405,7 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "apps/core/src/surface/bridge/bus-agent-runner.ts": [
       "formatBusAgentRunnerDrainFailureForLog",
-      "startBusAgentRunner.handleCmdRequestMessage.<callback>",
+      "startBusAgentRunner.handleCmdRequestMessage.taken.<callback>",
       "startBusAgentRunner.drainSessionQueue.reportAgentActivityError",
       "startBusAgentRunner.drainSessionQueue.decideIdleRecovery",
       "getSubagentOkFromResult",
