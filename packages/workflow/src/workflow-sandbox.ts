@@ -299,6 +299,8 @@ export function startWorkflowSandbox(input: {
       }
       return Result.ok(text + decoder.decode());
     })();
+    // A return before the end of stdout leaves nobody who waits for stderr.
+    void Promise.allSettled([stderrPromise]);
 
     const startLine = boundedJsonLine({
       type: "start",
