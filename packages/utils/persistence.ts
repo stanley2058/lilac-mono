@@ -93,6 +93,19 @@ function classifyBunSqliteDriverFailure<TDriverError extends Error>(
   return classifyDriverFailure(cause);
 }
 
+/** What SQLite answers a COMMIT that it could not write. Nothing of the transaction is stored then. */
+const REFUSED_COMMITS: ReadonlySet<string> = new Set([
+  "SQLITE_BUSY",
+  "SQLITE_FULL",
+  "SQLITE_IOERR_WRITE",
+]);
+
+/** A database that is still in the transaction has not rolled it back. */
+function isCommitRolledBack(database: Database, cause: SQLiteError): boolean {
+  const code = classifyBunSqliteError(cause)?.code;
+  return code !== undefined && REFUSED_COMMITS.has(code) && !database.inTransaction;
+}
+
 /**
  * Expected operation failures roll back through a private exception that never crosses this adapter
  * boundary.
@@ -136,7 +149,8 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
     });
     if (panicObservation.isErr()) throw cause;
 
-    if (rollbackSentinel !== undefined || callbackCompleted) {
+    const isRolledBack = cause instanceof SQLiteError && isCommitRolledBack(database, cause);
+    if (rollbackSentinel !== undefined || (callbackCompleted && !isRolledBack)) {
       throw new Panic({
         message: "Bun SQLite transaction finalization failed; atomicity is unknown",
         cause,

@@ -277,6 +277,92 @@ describe("runBunSqliteTransaction", () => {
     }
   });
 
+  it("returns the failure of a COMMIT that another connection holds up", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lilac-refused-commit-"));
+    const file = path.join(directory, "test.db");
+    const database = new Database(file, { strict: true });
+    const reader = new Database(file, { strict: true });
+    try {
+      // Without a WAL, a writer needs every reader to be gone, and learns of one only at its COMMIT.
+      database.run("PRAGMA journal_mode = DELETE");
+      database.run("CREATE TABLE entries (value TEXT NOT NULL UNIQUE)");
+      const insert = (value: string) =>
+        runBunSqliteTransaction(
+          database,
+          () => {
+            database.run("INSERT INTO entries (value) VALUES (?)", [value]);
+            return Result.ok(value);
+          },
+          classifyTestSqliteDriverFailure,
+        );
+      reader.run("BEGIN");
+      reader.query("SELECT * FROM entries").all();
+      const refused = insert("refused");
+      expect(refused.match({ ok: () => null, err: (error) => error })).toMatchObject({
+        _tag: "TestSqliteDriverFailure",
+        code: "SQLITE_BUSY",
+      });
+      expect(database.inTransaction).toBe(false);
+      reader.run("COMMIT");
+      expect(values(database)).toEqual([]);
+      expect(insert("stored")).toEqual(Result.ok("stored"));
+      expect(values(database)).toEqual(["stored"]);
+    } finally {
+      reader.close();
+      database.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("returns the failure of a COMMIT that does not fit on the disk", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "lilac-full-disk-"));
+    try {
+      // The limit on the size of a file stands in for a full disk. It applies to a whole process.
+      const program = Bun.spawn(
+        [
+          "bash",
+          "-c",
+          `trap '' XFSZ; ulimit -f 256; exec "$0" "$1" "$2"`,
+          process.execPath,
+          path.join(import.meta.dir, "fixtures/refused-commit.ts"),
+          path.join(directory, "test.db"),
+        ],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const [output, errors] = await Promise.all([
+        new Response(program.stdout).text(),
+        new Response(program.stderr).text(),
+      ]);
+      expect(errors).toBe("");
+      expect(JSON.parse(output)).toEqual({ code: "SQLITE_IOERR_WRITE", isComplete: true });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the Panic of a COMMIT that leaves the transaction open", () => {
+    const database = createTestDatabase();
+    database.run("PRAGMA max_page_count = 3");
+    const failure = caughtFrom(() =>
+      database.run("INSERT INTO entries (value) VALUES (?)", ["x".repeat(100_000)]),
+    ) as Error;
+    database.close();
+    const stuck = {
+      inTransaction: true,
+      transaction: (run: () => void) => ({
+        immediate() {
+          run();
+          throw failure;
+        },
+      }),
+    } as unknown as Database;
+    const caught = caughtFrom(() =>
+      runBunSqliteTransaction(stuck, () => Result.ok(undefined), classifyTestSqliteDriverFailure),
+    );
+    expect(Panic.is(caught)).toBe(true);
+    expect(classifyBunSqliteError(failure)).toEqual({ code: "SQLITE_FULL" });
+  });
+
   it("turns a detectable rollback failure into Panic", () => {
     const database = createTestDatabase();
     const operationError = new TestOperationRejected({ message: "rollback requested" });
