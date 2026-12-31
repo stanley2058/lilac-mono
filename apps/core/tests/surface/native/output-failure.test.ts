@@ -62,6 +62,53 @@ test("a single output publication failure reaches runtime supervision and preser
   }
 });
 
+test("a stop leaves a run whose output Redis refuses to the next start, and goes on", async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const fixture = await createNativeIntegrationFixture({
+    realBus: true,
+    model: new MockLanguageModelV4({
+      modelId: "refused-output",
+      doStream: async () => {
+        started.resolve();
+        await release.promise;
+        return nativeFixtureTextResponse("Synthetic response");
+      },
+    }),
+  });
+  const publish = fixture.bus.publish.bind(fixture.bus);
+  let refused = 0;
+  try {
+    const { client } = fixture.connect();
+    const thread = await client.threads.create({
+      commandId: crypto.randomUUID(),
+      title: "Refused output",
+    });
+    const receipt = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
+    await started.promise;
+    fixture.bus.publish = async (type, data, options) => {
+      if (type !== "evt.native.output") return publish(type, data, options);
+      refused += 1;
+      return Result.err(
+        new EventPublishTransportFailed({
+          eventType: type,
+          cause: new Error("Synthetic outage"),
+          message: "Synthetic outage",
+        }),
+      );
+    };
+    await fixture.runtime.stopIngress();
+    release.resolve();
+    await fixture.runner.waitForIdle();
+    expect(refused).toBeGreaterThan(0);
+    expect(fixture.fatalErrors).toEqual([]);
+    expect(fixture.store.getInput(receipt.inputId).unwrap().state).toBe("admitted");
+  } finally {
+    release.resolve();
+    await fixture.close();
+  }
+});
+
 test("late output of an older attempt changes nothing, and a new attempt resets a turn that was not stopped", async () => {
   const fixture = await createNativeIntegrationFixture({
     model: new MockLanguageModelV4({

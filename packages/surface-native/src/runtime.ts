@@ -517,6 +517,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   let output: NativeOutputSubscription | undefined;
   let workflowOutput: NativeOutputSubscription | undefined;
   let sendOutput: NativeOutputSubscription | undefined;
+  let stopping = false;
   let outputStopping = false;
   let outputRetries = RetryBudget.none();
   let unsubscribe: (() => void) | undefined;
@@ -807,8 +808,10 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   async function publishDurableOutput(event: NativeOutputEvent) {
     const published = await publishOutput(event);
     // Recovery owns the retained run once publication fences its checkpoint and terminal output.
-    if (published.isErr()) options.reportFatalError(published.error);
-    return published;
+    // The next start is that recovery when Core stops already.
+    return published.tapError((error) => {
+      if (!stopping) options.reportFatalError(error);
+    });
   }
 
   const activeOutputs = new Map<
@@ -993,6 +996,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
 
   async function stopIngress() {
+    stopping = true;
     await titles.stop();
     stopAgentIdentity();
     stopModelCatalog?.();
