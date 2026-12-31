@@ -2727,6 +2727,35 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  it("tells every user of a batch that cannot start", async () => {
+    const now = Date.now();
+    const messages = [
+      discordMessage("chan", "m1", { userId: "u1", text: "hello there", ts: now }),
+      discordMessage("chan", "m2", { userId: "u2", text: "hi", ts: now + 1 }),
+      discordMessage("chan", "m3", { userId: "u1", text: "and this", ts: now + 2 }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    spyOn(adapter, "listMsg").mockResolvedValue(
+      Result.err(
+        new SurfacePermissionDenied({
+          platform: "discord",
+          operation: "list-messages",
+          message: "forbidden",
+        }),
+      ),
+    );
+    const { router, publishMessage } = await startRouting({
+      messages,
+      adapter,
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    for (const { ref } of messages) await publishMessage(ref.messageId);
+
+    await router.stop();
+
+    expect(adapter.sent.map(({ replyTo }) => replyTo)).toEqual(["m3", "m2"]);
+  });
+
   it("keeps the newest message of a batch whose events arrive out of order", async () => {
     const now = Date.now();
     const { received, waitForRequest, publishMessage, stop } = await startRouting({

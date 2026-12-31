@@ -1,7 +1,8 @@
+import type { ChatMessage } from "../../models/chat";
 import { namesIn } from "../../models/language-model";
 import { isUnread } from "./losses";
 import { isDropped } from "./reception";
-import type { Check, CoreState, Request } from "./state";
+import type { Check, CoreState, Message, Request } from "./state";
 
 /** Core ends the answer of a cancelled request with this. */
 const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
@@ -123,15 +124,29 @@ export function missingReplies(state: CoreState): readonly string[] {
   });
 }
 
+/** Core reports a batch that it cannot start once to each user, at the newest message. */
+function isReported(state: CoreState, message: Message): boolean {
+  const { chat, messages } = state;
+  if (chat.repliesTo(message.id).length > 0 || state.isUntold(message.id)) return true;
+  return [...messages.values()]
+    .filter(({ channel, user }) => channel === message.channel && user === message.user)
+    .filter(({ writtenAt }) => writtenAt >= message.writtenAt)
+    .some(({ id }) => state.isUntold(id) || chat.repliesTo(id).some(isUnansweredNotice));
+}
+
+function isUnansweredNotice({ text }: ChatMessage): boolean {
+  return text.startsWith("I could not start on this message.");
+}
+
 /** A message for the bot is in a request, or its user is told that it is not, or a user has cancelled it before. */
 export function unrouted(state: CoreState): readonly string[] {
-  const { messages, routed, refused, consumed, chat, cancelledEarly } = state;
+  const { messages, routed, refused, consumed, cancelledEarly } = state;
   return [...messages.values()]
     .filter(({ addressed }) => addressed)
     .filter(({ name }) => !refused.has(name) && !consumed.has(name))
     .filter(({ name }) => !cancelledEarly.has(`discord:${name.replace("/", ":")}`))
-    .filter(({ name, id }) => !routed.has(name) && chat.repliesTo(id).length === 0)
-    .filter((message) => !isDropped(state, message) && !state.isUntold(message.id))
+    .filter((message) => !routed.has(message.name) && !isReported(state, message))
+    .filter((message) => !isDropped(state, message))
     .map(({ name }) => `${name} is in no request`);
 }
 

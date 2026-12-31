@@ -2736,7 +2736,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function superviseDebounceFlush(sessionId: string): Promise<void> {
-    const newest = buffers.get(sessionId)?.messages.at(-1);
+    const batch = buffers.get(sessionId);
     const flushed = await captureRouterDebounceFlush({
       operation: () => flushDebounce(sessionId),
       reportFatalPanic: debounceDefect.reject,
@@ -2746,8 +2746,17 @@ export async function startDiscordRequestRouter(
         "router flushDebounce failed",
         formatBridgeTaggedErrorForLog(flushed.error, { sessionId }),
       );
-      if (newest) await sendUnansweredNotice(newest.msgRef);
+      const unanswered = batch?.messages.filter(({ msgRef }) => !hasRequest(msgRef)) ?? [];
+      await sendUnansweredNotices(unanswered);
     }
+  }
+
+  /** The newest message of each user stands for the others. */
+  async function sendUnansweredNotices(messages: readonly BufferedMessage[]): Promise<void> {
+    const newestByUser = new Map(
+      messages.toSorted(compareBufferedMessages).map((message) => [message.userId, message]),
+    );
+    for (const { msgRef } of newestByUser.values()) await sendUnansweredNotice(msgRef);
   }
 
   /** Events can arrive in another order than Discord got the messages. */
@@ -2957,8 +2966,7 @@ export async function startDiscordRequestRouter(
       unpublishedAtStop.push(...messages);
       return;
     }
-    const newest = messages.toSorted(compareBufferedMessages).at(-1);
-    if (newest) await sendUnansweredNotice(newest.msgRef);
+    await sendUnansweredNotices(messages);
   }
 
   function hasRequest(message: MsgRef): boolean {
