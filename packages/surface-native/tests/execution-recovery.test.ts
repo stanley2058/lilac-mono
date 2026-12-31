@@ -274,3 +274,22 @@ test("a rewind or deletion that cannot finish does not stop the others", async (
   expect(isPending(stuck!.id)).toBe(false);
   f.close();
 });
+
+test("a stop tells the runner which requests it has ended", async () => {
+  const f = deliveries();
+  const prompt = f.submit("first");
+  await f.kick();
+  const steer = f.submit("more", "steer");
+  await f.kick();
+  f.submit("later", "followup");
+  await f.kick();
+
+  (await f.execution.cancel("owner", f.thread.id)).unwrap();
+
+  const { requestId } = f.request(0);
+  expect(f.stoppedRequests).toEqual([
+    { requestId, requestDeliveryId: f.deliveryOf(prompt.inputId) },
+    { requestId, requestDeliveryId: f.deliveryOf(steer.inputId) },
+  ]);
+  f.close();
+});

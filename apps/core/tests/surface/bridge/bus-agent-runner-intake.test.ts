@@ -46,6 +46,7 @@ import {
 } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
 import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import type { NativeRunnerLifecycle } from "@stanley2058/lilac-surface-native/runner-port";
 import {
   acceptedRunnerDelivery,
   fictionalModelConfig,
@@ -1274,6 +1275,7 @@ describe("storage errors at intake", () => {
 
   function failingDelivery(failures: (requestDeliveryId: string, attempt: number) => boolean) {
     const attempts = new Map<string, number>();
+    const ended = new Set<string>();
     const outcomes: unknown[] = [];
     const streamIds: (string | undefined)[] = [];
     const accepted = new Map<string, Parameters<typeof acceptedRunnerDelivery>[0]>();
@@ -1288,10 +1290,12 @@ describe("storage errors at intake", () => {
         }
         return { disposition: "accepted", record: acceptedRunnerDelivery(record) };
       },
-      terminalize: async ({ outcome }: { outcome: unknown }) => {
-        outcomes.push(outcome);
+      terminalize: async (end: { requestDeliveryId: string; outcome: unknown }) => {
+        ended.add(end.requestDeliveryId);
+        outcomes.push(end.outcome);
         return Result.ok(undefined);
       },
+      hasEnded: (requestDeliveryId: string) => Result.ok(ended.has(requestDeliveryId)),
     } as unknown as BusAgentRunnerRequestDelivery;
     return { accepted, attempts, outcomes, requestDelivery, streamIds };
   }
@@ -2133,12 +2137,83 @@ describe("storage errors at intake", () => {
       text: "question",
     });
 
-    expect(validations).toBe(5);
+    // The last read tells whether its user has stopped it.
+    expect(validations).toBe(6);
     expect(events).toEqual([
       expect.objectContaining({ type: "text", text: `Error: ${failureText}` }),
       expect.objectContaining({ type: "terminal", state: "failed" }),
     ]);
     expect(settled).toEqual(["failed"]);
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  /** Core cannot take in this message, and `validate` tells what its native store says. */
+  async function unreadNative(validate: () => ReturnType<NativeRunnerLifecycle["validate"]>) {
+    const settled: string[] = [];
+    const storage = failingDelivery(() => true);
+    const harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      nativeExecution: {
+        validate,
+        settled: async (_, outcome) => {
+          settled.push(outcome);
+          return Result.ok(undefined);
+        },
+        rejected: async () => {
+          settled.push("cancelled");
+          return Result.ok(undefined);
+        },
+      },
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestId = "native:stopped:input";
+    const requestDeliveryId = crypto.randomUUID();
+    const lifecycle = await harness.observe(requestId);
+    const message = {
+      requestId,
+      requestDeliveryId,
+      sessionId: "native:stopped",
+      requestClient: "native" as const,
+      raw: nativeRaw(requestId, requestDeliveryId, "stopped"),
+      text: "question",
+    };
+    return { harness, lifecycle, message, settled, storage };
+  }
+
+  it("cancels a native message that its user stops before intake gives up on its store", async () => {
+    let validations = 0;
+    const f = await unreadNative(() => {
+      validations += 1;
+      return Result.err(nativeFailure("sqlite", "database is locked"));
+    });
+    await using harness = f.harness;
+    const { requestId, requestDeliveryId, sessionId } = f.message;
+    const stopped = [{ requestId, requestDeliveryId }];
+    (await harness.runner.cancelNativeSession(sessionId, stopped)).unwrap();
+    await harness.publish(f.message);
+
+    expect(validations).toBe(5);
+    expect(f.storage.outcomes).toEqual([{ kind: "cancelled", code: "native-admission-rejected" }]);
+    expect(f.lifecycle.states).toEqual([]);
+    expect(f.settled).toEqual([]);
+  });
+
+  it("cancels a dead-lettered native message that its user has stopped", async () => {
+    const f = await unreadNative(() => Result.err(nativeFailure("stale", "stopped")));
+    await using harness = f.harness;
+    const { requestId, requestDeliveryId, sessionId, raw } = f.message;
+    const record = deadLetteredRecord(requestId, sessionId);
+    const headers = { ...record.envelope.headers, request_client: "native" };
+    const data = { ...record.envelope.data, requestDeliveryId, raw };
+    const envelope = { headers, data };
+    const ended = await harness.runner.endDeadLetteredRequest(
+      { ...record, requestDeliveryId, envelope },
+      "1-0",
+    );
+
+    expect(ended.isOk()).toBe(true);
+    expect(f.storage.outcomes).toEqual([{ kind: "cancelled", code: "native-admission-rejected" }]);
+    expect(f.lifecycle.states).toEqual([]);
+    expect(f.settled).toEqual(["cancelled"]);
   });
 });

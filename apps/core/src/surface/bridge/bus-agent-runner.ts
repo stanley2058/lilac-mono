@@ -324,7 +324,7 @@ import type {
   SurfacePrincipal,
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
 import {
   isNativeRefusal,
@@ -871,7 +871,7 @@ export type BusAgentRunnerRequestDelivery = Pick<
     CoreAcceptedRequestWork,
     CoreRequestOutputMetadata
   >,
-  "handleDelivery" | "loadAccepted" | "replaceAcceptedWork" | "terminalize"
+  "handleDelivery" | "hasEnded" | "loadAccepted" | "replaceAcceptedWork" | "terminalize"
 >;
 
 const AGENT_TIMEOUT_ABORT_GRACE_MS = 5_000;
@@ -8380,6 +8380,14 @@ export async function startBusAgentRunner(params: {
     );
   }
 
+  /** Why the native store does not wait for this request any more, for example because its user has stopped it. */
+  function staleNativeRequest(request: NativeRunnerRequest): NativeStoreFailure | null {
+    return validateNativeRequest(request).match({
+      ok: () => null,
+      err: (error) => (NativeStoreFailure.is(error) && error.code === "stale" ? error : null),
+    });
+  }
+
   /** Ends a request that intake could not take in and that the bus will not deliver again. */
   async function endFailedIntake(
     msg: CmdRequestMessage,
@@ -8393,22 +8401,27 @@ export async function startBusAgentRunner(params: {
     abandonQueueLifecycleAttempt(msg.id);
     requestMessageCache.finishDelivery({ requestId, eventId: msg.id, disposition: "release" });
     if (holdsRequestDelivery(requestDeliveryId)) return Result.ok(undefined);
+    // Its user can have stopped it between the attempts.
+    if (params.requestDelivery?.hasEnded(requestDeliveryId).unwrapOr(false))
+      return Result.ok(undefined);
 
     const context = { requestId, sessionId, requestDeliveryId };
+    const kind = failedIntakeKind(msg, requestId, sessionId);
+    const native = msg.headers?.request_client === "native";
+    const nativeRequest = {
+      requestId,
+      requestDeliveryId,
+      sessionId,
+      raw: preserveAgentRunnerRaw(msg),
+    };
+    const stopped = native && kind === "request" ? staleNativeRequest(nativeRequest) : null;
+    if (stopped) return rejectNativeDelivery(requestDeliveryId, stopped);
     logger.error("request intake failed", formatBridgeTaggedErrorForLog(error, context));
     const headers = {
       ...msg.headers,
       request_id: requestId,
       session_id: sessionId,
       request_client: msg.headers?.request_client ?? "unknown",
-    };
-    const kind = failedIntakeKind(msg, requestId, sessionId);
-    const native = headers.request_client === "native";
-    const nativeRequest = {
-      requestId,
-      requestDeliveryId,
-      sessionId,
-      raw: preserveAgentRunnerRaw(msg),
     };
     const nativeError =
       native && kind === "request" ? await publishNativeIntakeFailure(nativeRequest) : null;
@@ -8754,10 +8767,32 @@ export async function startBusAgentRunner(params: {
     return true;
   }
 
-  async function cancelNativeSession(sessionId: string): Promise<ResultType<void, Error>> {
+  /** Intake can still fail to read these, and would then end them as failed. */
+  async function endUnreadNativeRequests(
+    sessionId: string,
+    stopped: readonly Pick<NativeRunnerRequest, "requestId" | "requestDeliveryId">[],
+  ): Promise<void> {
+    for (const { requestId, requestDeliveryId } of stopped) {
+      const isDequeued =
+        bySession.get(sessionId)?.dequeued?.requestDeliveryId === requestDeliveryId;
+      if (isDequeued || holdsRequestDelivery(requestDeliveryId)) continue;
+      await requestEnds.end({
+        requestId,
+        sessionId,
+        requestDeliveryId,
+        outcome: NATIVE_REJECTION,
+      });
+    }
+  }
+
+  async function cancelNativeSession(
+    sessionId: string,
+    stopped: readonly Pick<NativeRunnerRequest, "requestId" | "requestDeliveryId">[] = [],
+  ): Promise<ResultType<void, Error>> {
     if (!sessionId.startsWith("native:"))
       return Result.err(new Error("Native cancellation requires a native session"));
     nativeBlockedSessions.add(sessionId);
+    await endUnreadNativeRequests(sessionId, stopped);
     const state = bySession.get(sessionId);
     if (!state) {
       nativeBlockedSessions.delete(sessionId);

@@ -6,10 +6,10 @@ diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/
 index 71798cb02..799b99ddc 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -972,5 +972,5 @@ export function createNativeExecution(options: {
+@@ -979,5 +979,5 @@ export function createNativeExecution(options: {
        options.jobs?.holdWakes(nativeSessionId(threadId));
        cancelingThreads.set(threadId, (cancelingThreads.get(threadId) ?? 0) + 1);
--      const canceled = await runner.cancelNativeSession(nativeSessionId(threadId));
+-      const canceled = await runner.cancelNativeSession(nativeSessionId(threadId), stopped);
 +      const canceled: ResultType<void, Error> = Result.ok(undefined);
        const remaining = (cancelingThreads.get(threadId) ?? 1) - 1;
        if (remaining) cancelingThreads.set(threadId, remaining);

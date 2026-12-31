@@ -634,6 +634,10 @@ export class RequestDeliveryCoordinator<
       .map((record) => (record.state === "accepted" ? record : null));
   }
 
+  hasEnded(requestDeliveryId: string): ResultType<boolean, RequestDeliveryStoreError> {
+    return this.#store.state(requestDeliveryId).map(({ state }) => state === "terminal");
+  }
+
   observeTransportCommit(
     requestDeliveryId: string,
     streamId?: string,

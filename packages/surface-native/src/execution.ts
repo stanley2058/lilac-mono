@@ -48,7 +48,11 @@ import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/re
 type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;
 
 export type NativeRunnerControl = {
-  cancelNativeSession(sessionId: string): Promise<ResultType<void, Error>>;
+  /** Also ends those of the stopped requests that have not reached the session yet. */
+  cancelNativeSession(
+    sessionId: string,
+    stopped?: readonly Pick<NativeRunnerRequest, "requestId" | "requestDeliveryId">[],
+  ): Promise<ResultType<void, Error>>;
 };
 
 /** The same input fails in the same way on each later try. */
@@ -968,10 +972,13 @@ export function createNativeExecution(options: {
     return Result.gen(async function* () {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
-      yield* store.cancelRun(actorId, threadId, runId);
+      const stopped = (yield* store.cancelRun(actorId, threadId, runId)).map((input) => ({
+        requestId: input.mode === "steer" && input.runId ? input.runId : input.requestId,
+        requestDeliveryId: input.deliveryId,
+      }));
       options.jobs?.holdWakes(nativeSessionId(threadId));
       cancelingThreads.set(threadId, (cancelingThreads.get(threadId) ?? 0) + 1);
-      const canceled = await runner.cancelNativeSession(nativeSessionId(threadId));
+      const canceled = await runner.cancelNativeSession(nativeSessionId(threadId), stopped);
       const remaining = (cancelingThreads.get(threadId) ?? 1) - 1;
       if (remaining) cancelingThreads.set(threadId, remaining);
       else cancelingThreads.delete(threadId);

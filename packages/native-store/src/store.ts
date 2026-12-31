@@ -3232,13 +3232,19 @@ export class NativeStore {
     );
   }
 
-  cancelRun(actorId: string, threadId: string, runId?: string): NativeStoreResult<void> {
+  /** Yields the canceled inputs that were already on their way to the runner. */
+  cancelRun(
+    actorId: string,
+    threadId: string,
+    runId?: string,
+  ): NativeStoreResult<readonly NativeInputRecord[]> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const thread = yield* this.authorizeThread(actorId, threadId, true);
         if (runId && thread.activeRunId !== runId)
           return Result.err(nativeFailure("stale", "Run is no longer active"));
         const targetRun = runId ?? thread.activeRunId;
+        const admitted: NativeInputRecord[] = [];
         let current = thread;
         const inputs = yield* this.readRows(
           "SELECT * FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND json_extract(data_json,'$.value.completedAt') IS NULL AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted')",
@@ -3261,12 +3267,13 @@ export class NativeStore {
             threadId,
             input.position,
           );
+          if (input.state === "admitted") admitted.push(input);
           const changes = yield* this.terminalInputProjection(input, "canceled");
           current = this.bump(current, "input", input.id, changes);
           yield* this.releaseInputFiles(input);
         }
         this.bump({ ...current, activeRunId: undefined }, "cancel", targetRun ?? "pending");
-        return Result.ok(undefined);
+        return Result.ok(admitted);
       }, this),
     );
   }

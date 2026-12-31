@@ -64,6 +64,7 @@ export function fixture(
   const transcripts = new TemporaryTranscriptStore();
   const published: { data: CmdRequestMessageData; headers: Record<string, string> }[] = [];
   let cancellations = 0;
+  const stoppedRequests: { requestId: string; requestDeliveryId: string }[] = [];
   let cancellationFailure: Error | undefined;
   let cancellationWait: (() => Promise<void>) | undefined;
   type PublicationFailure = EventPublishContractInvalid | EventPublishTransportFailed;
@@ -99,8 +100,9 @@ export function fixture(
       warnings.push({ message, error });
     },
     runner: () => ({
-      cancelNativeSession: async () => {
+      cancelNativeSession: async (_, stopped = []) => {
         cancellations += 1;
+        stoppedRequests.push(...stopped);
         await cancellationWait?.();
         return cancellationFailure ? Result.err(cancellationFailure) : Result.ok(undefined);
       },
@@ -186,6 +188,7 @@ export function fixture(
     sent,
     finish,
     cancellations: () => cancellations,
+    stoppedRequests,
     waitForCancellation: (wait?: () => Promise<void>) => {
       cancellationWait = wait;
     },

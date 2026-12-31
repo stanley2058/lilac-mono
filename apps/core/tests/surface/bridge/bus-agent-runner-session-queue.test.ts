@@ -92,6 +92,8 @@ function recordingDelivery(
       const record = accepted.get(requestDeliveryId);
       return { disposition: "accepted", record, source: "new" };
     },
+    hasEnded: (requestDeliveryId: string) =>
+      Result.ok(terminalized.some((ended) => ended.requestDeliveryId === requestDeliveryId)),
     replaceAcceptedWork: () => {
       throw new Error("replaceAcceptedWork is not used here");
     },
