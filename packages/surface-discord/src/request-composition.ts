@@ -71,10 +71,11 @@ import {
 } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   holdsEarlierConversation,
+  lastCoveredMessageId,
   ownTurnOfACompactedRun,
-  newestCoveredMessageId,
   resolveSurfaceSnapshots,
   selectNewestReachableCheckpoint,
+  type FindRequestId,
   type SurfaceSnapshots,
 } from "./request-composition/checkpoint-selection";
 import {
@@ -687,6 +688,7 @@ async function composeSelectedDiscordChain(input: {
   resolvedSnapshots?: SurfaceSnapshots;
   leftOutMessageIds?: readonly string[];
   endedRequestId?: string;
+  findRequestId?: FindRequestId;
 }): Promise<
   ResultType<
     {
@@ -737,6 +739,9 @@ async function composeSelectedDiscordChain(input: {
     currentRequestId: input.currentRequestId,
     currentMessageIds,
     endedTurn,
+    findRequestId: (messageId) =>
+      discordSkippedReply(input.transcriptStore, input.sessionId, messageId)?.requestId ??
+      input.findRequestId?.(messageId),
     getMessageId: (message) => message.messageId,
   });
   const lastTurn = endedTurn && !holdsEarlierConversation(endedTurn) ? endedTurn : null;
@@ -1889,6 +1894,7 @@ export async function composeRequestMessages(
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
     endedRequestId: opts.endedRequestId,
+    findRequestId: opts.findRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,
@@ -2023,6 +2029,7 @@ export async function composeRecentChannelMessages(
           resolvedProjections: layered.projections,
           leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, transformedAnchored),
           endedRequestId: opts.endedRequestId,
+          findRequestId: opts.findRequestId,
         });
         return composed.map((value) => ({
           messages: value.messages,
@@ -2057,7 +2064,7 @@ export async function composeRecentChannelMessages(
       transcriptStore: opts.transcriptStore,
       known: resolvedSnapshots,
     });
-    return newestCoveredMessageId({
+    return lastCoveredMessageId({
       messageIds,
       snapshots: resolvedSnapshots,
       endedTurn:
@@ -2244,6 +2251,7 @@ export async function composeRecentChannelMessages(
     resolvedSnapshots,
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
     endedRequestId: opts.endedRequestId,
+    findRequestId: opts.findRequestId,
   });
   return composed.map((value) => ({
     messages: value.messages,

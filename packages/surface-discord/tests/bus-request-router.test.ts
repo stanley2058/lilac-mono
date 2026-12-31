@@ -81,6 +81,7 @@ import type {
   SurfaceSelf,
 } from "@stanley2058/lilac-surface-contracts/types";
 
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import { DiscordRequestBlobCleanupFailed } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 import type { ModelMessage } from "ai";
@@ -848,12 +849,12 @@ describe("Discord authenticated-origin publication", () => {
       adapter,
       blobStore,
       resourceRegistry: createTestResourceRegistry(),
-      requestDelivery: {
+      requestDelivery: withMessages({
         prepareAndPublish: async (input) => {
           publishedRaw = input.envelope.data.raw;
           return Result.ok(undefined);
         },
-      },
+      }),
       cfg: parseCoreConfigV1ToUniversal({}),
       logger,
       input: {
@@ -1322,9 +1323,9 @@ describe("Discord authenticated-origin publication", () => {
         adapter,
         blobStore,
         resourceRegistry: createTestResourceRegistry(),
-        requestDelivery: {
+        requestDelivery: withMessages({
           prepareAndPublish: async () => Result.ok(undefined),
-        },
+        }),
         cfg: parseCoreConfigV1ToUniversal({}),
         logger,
         input: {
@@ -5282,6 +5283,62 @@ describe("an input that its request never read", () => {
       transcriptStore.close();
     },
   );
+
+  it("is in the next prompt while it waits, also behind a newer summarized one", async () => {
+    const transcriptStore = new TemporaryTranscriptStore();
+    transcriptStore.saveRequestTranscript({
+      requestId: "discord:chan:m1",
+      sessionId: "chan",
+      requestClient: "discord",
+      contextMeta: { type: "compaction", formatVersion: 1 },
+      messages: [
+        {
+          role: "user",
+          content: `${formatSurfaceMetadataLine({ platform: "discord", user_id: "u1", message_id: "m3" })}\njoined`,
+        },
+        { role: "assistant", content: "the summarized answer" },
+      ],
+    });
+    const answer = { platform: "discord", channelId: "chan", messageId: "m4" } as const;
+    transcriptStore.linkSurfaceMessagesToRequest({
+      requestId: "discord:chan:m1",
+      created: [answer],
+      last: answer,
+    });
+    const delivery = rememberingDelivery();
+    const { publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage("chan", "m1", { text: "<@bot> start", ts: 1 }),
+        discordMessage("chan", "m2", { text: "still waiting", ts: 2 }),
+        discordMessage("chan", "m3", { text: "joined", ts: 3 }),
+        discordMessage("chan", "m4", { userId: "bot", text: "the summarized answer", ts: 4 }),
+        discordMessage("chan", "m5", { text: "<@bot> next", ts: 5 }),
+      ],
+      config: routingConfig({ defaultMode: "active" }),
+      transcriptStore,
+      requestDelivery: {
+        ...delivery.port,
+        findMessage: ({ messageId }) =>
+          Result.ok(
+            messageId === "m5"
+              ? null
+              : {
+                  kind: "request",
+                  requestDeliveryId: messageId,
+                  requestId: `discord:chan:${messageId === "m2" ? "m2" : "m1"}`,
+                  hasEnded: messageId !== "m2",
+                },
+          ),
+      },
+    });
+    await publishMessage("m5", { mentionsBot: true });
+
+    const { messages: prompt } = delivery.requests[0]!.envelope.data;
+    expect(collectUserText(prompt)).toContain("still waiting");
+    expect(collectUserText(prompt).split("joined")).toHaveLength(2);
+    await stop();
+    transcriptStore.close();
+  });
 
   it("applies its directives again", async () => {
     const { router, received, stop } = await startRouting({

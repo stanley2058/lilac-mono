@@ -129,7 +129,12 @@ describe("each message is in a prompt once", () => {
 
   async function compose(
     messages: SurfaceMessage[],
-    options: { ended?: number | string; asReply?: boolean } = {},
+    options: {
+      ended?: number | string;
+      asReply?: boolean;
+      /** The requests that the delivery store knows, by the minute of their messages. */
+      requests?: Record<number, number>;
+    } = {},
   ): Promise<string[]> {
     const newest = messages.at(-1)!;
     const shared = {
@@ -139,6 +144,12 @@ describe("each message is in a prompt once", () => {
       transcriptStore: transcripts,
       currentMessageIds: [newest.ref.messageId],
       ...(options.ended === undefined ? {} : { endedRequestId: requestAt(options.ended) }),
+      findRequestId: (messageId: string) => {
+        const found = Object.entries(options.requests ?? {}).find(
+          ([minute]) => idAt(Number(minute)) === messageId,
+        );
+        return found ? requestAt(found[1]) : null;
+      },
     } as const;
     const adapter = new ChannelAdapter(messages);
     const composed = options.asReply
@@ -301,6 +312,79 @@ describe("each message is in a prompt once", () => {
         messages: [summary, { role: "user", content: "news-job" }, answer("say-late")],
       });
       expect(await compose(chat)).toEqual(["Condensed", "news-job", "say-late", "ask-newest"]);
+    });
+  });
+
+  describe("when a summarized conversation has newer messages than one that it left out", () => {
+    const summarized = ["Condensed", "ask-fourth", "say-second"];
+    const chat = [
+      said(1, "ask-first"),
+      said(2, "ask-second"),
+      said(3, "ask-third"),
+      said(4, "ask-fourth"),
+      said(5, "say-second", "bot"),
+    ];
+    // Message 3 missed the run of message 1. Message 4 joined that of message 2, which began before.
+    beforeEach(() =>
+      save({
+        request: 2,
+        answeredAt: 5,
+        isCompacted: true,
+        messages: [summary, input(4, "ask-fourth"), answer("say-second")],
+      }),
+    );
+
+    it("has that message with its late answer", async () => {
+      save({ request: 3, answeredAt: 6, messages: [answer("say-third")] });
+      const late = [...chat, said(6, "say-third", "bot"), said(7, "ask-newest")];
+      expect(await compose(late)).toEqual([...summarized, "ask-third", "say-third", "ask-newest"]);
+    });
+
+    it("has both when the answer stands above that of the summarized conversation", async () => {
+      save({ request: 3, answeredAt: 4.5, messages: [answer("say-third")] });
+      const early = [...chat.slice(0, 4), said(4.5, "say-third", "bot"), ...chat.slice(4)];
+      expect(await compose([...early, said(7, "ask-newest")])).toEqual([
+        ...summarized,
+        "ask-third",
+        "say-third",
+        "ask-newest",
+      ]);
+    });
+
+    it("has both when the newest eight messages begin after them", async () => {
+      save({ request: 3, answeredAt: 6, messages: [answer("say-third")] });
+      const later = [7, 8, 9, 10, 11].map((minute) => said(minute, `ask-later${minute}`));
+      const long = [...chat, said(6, "say-third", "bot"), ...later, said(12, "ask-newest")];
+      expect(await compose(long)).toEqual([
+        ...summarized,
+        "ask-third",
+        "say-third",
+        ...later.map(({ text }) => text),
+        "ask-newest",
+      ]);
+    });
+
+    it("has that message while its request still waits", async () => {
+      expect(
+        await compose([...chat, said(7, "ask-newest")], { requests: { 2: 2, 3: 3, 4: 2 } }),
+      ).toEqual([...summarized, "ask-third", "ask-newest"]);
+    });
+
+    it("has that message when it was for no request", async () => {
+      expect(await compose([...chat, said(7, "ask-newest")], { requests: { 2: 2, 4: 2 } })).toEqual(
+        [...summarized, "ask-third", "ask-newest"],
+      );
+    });
+
+    it.each([
+      ["the run", { 2: 2, 3: 2, 4: 2 }],
+      ["an earlier run that the summary has", { 2: 2, 3: 1, 4: 2 }],
+      ["a request that is forgotten", {}],
+    ])("does not repeat a message that joined %s", async (_, requests) => {
+      expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
+        ...summarized,
+        "ask-newest",
+      ]);
     });
   });
 

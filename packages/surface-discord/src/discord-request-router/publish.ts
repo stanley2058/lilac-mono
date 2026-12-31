@@ -166,8 +166,19 @@ type DiscordRequestCompositionDependencies = {
   readonly blobStore: BlobStore;
   readonly resourceRegistry: ResourceRegistry;
   readonly messageCache?: DiscordMessageCacheAccess;
-  readonly requestDelivery: Pick<DiscordRequestDeliveryPort, "prepareAndPublish">;
+  readonly requestDelivery: Pick<DiscordRequestDeliveryPort, "prepareAndPublish" | "findMessage">;
 };
+
+export function requestFinder(
+  requestDelivery: Pick<DiscordRequestDeliveryPort, "findMessage">,
+  channelId: string,
+): (messageId: string) => string | null | undefined {
+  return (messageId) =>
+    requestDelivery.findMessage({ channelId, messageId }).match({
+      ok: (found) => (found?.kind === "request" ? found.requestId : null),
+      err: () => undefined,
+    });
+}
 
 type DiscordRequestPublishParams<Input> = {
   adapter: SurfaceAdapter;
@@ -420,6 +431,7 @@ export async function publishComposedRequest(
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
     endedRequestId: params.input.endedRequestId,
+    findRequestId: requestFinder(params.requestDelivery, params.input.sessionId),
     currentMessageIds,
     discordUserAliasById,
     transformUserText: params.input.transformTriggerUserText,
@@ -484,6 +496,7 @@ export async function publishActiveChannelPrompt(
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
     endedRequestId: params.input.endedRequestId,
+    findRequestId: requestFinder(params.requestDelivery, params.input.sessionId),
     currentMessageIds,
     discordUserAliasById,
     transformUserText: params.input.transformTriggerUserText,

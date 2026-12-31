@@ -112,6 +112,7 @@ import {
   publishComposedRequest as publishComposedRequestImpl,
   publishSingleMessage as publishSingleMessageImpl,
   publishSurfaceOutputReanchor,
+  requestFinder,
 } from "./discord-request-router/publish";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
@@ -1101,6 +1102,7 @@ export async function startDiscordRequestRouter(
       messageCache: params.messageCache,
       ingressMessages: [input.ingressMessage],
       currentRequestId: input.requestId ?? requestId,
+      findRequestId: requestFinder(params.requestDelivery, input.sessionId),
       currentMessageIds: [input.msgRef.messageId],
       discordUserAliasById,
       triggerMsgRef: input.msgRef,
