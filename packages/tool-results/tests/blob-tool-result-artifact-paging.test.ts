@@ -7,6 +7,7 @@ import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-s
 import { createBlobBackedToolResultArtifactStore } from "../src/blob-tool-result-artifact-store";
 import {
   adaptToolResultArtifactReadToAvailability,
+  TOOL_RESULT_UNAVAILABLE_MESSAGE,
   TOOL_RESULT_MAX_PAGE_CHARACTERS,
 } from "../src/tool-result-artifact-store";
 
@@ -444,16 +445,25 @@ describe("blob-backed tool result paging and quota", () => {
     await store.init();
     const first = await store.create(artifactParams("123456"));
     const second = await store.create(artifactParams("abcdef"));
-    expect(await store.read(first.uri, "session-a")).toEqual({ ok: false });
+    expect(await store.read(first.uri, "session-a")).toEqual({
+      ok: false,
+      message: TOOL_RESULT_UNAVAILABLE_MESSAGE,
+    });
     expect((await store.read(second.uri, "session-a")).ok).toBe(true);
 
     const oversized = await store.create(artifactParams("this is oversized"));
     expect(oversized.oversized).toBe(true);
-    expect(await store.read(second.uri, "session-a")).toEqual({ ok: false });
+    expect(await store.read(second.uri, "session-a")).toEqual({
+      ok: false,
+      message: TOOL_RESULT_UNAVAILABLE_MESSAGE,
+    });
     expect((await store.read(oversized.uri, "session-a")).ok).toBe(true);
 
     const later = await store.create(artifactParams("later"));
-    expect(await store.read(oversized.uri, "session-a")).toEqual({ ok: false });
+    expect(await store.read(oversized.uri, "session-a")).toEqual({
+      ok: false,
+      message: TOOL_RESULT_UNAVAILABLE_MESSAGE,
+    });
     expect((await store.read(later.uri, "session-a")).ok).toBe(true);
   });
 });

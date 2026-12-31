@@ -4,6 +4,8 @@ import { TaggedError, type Result as ResultType } from "better-result";
 export const TOOL_RESULT_URI_PREFIX = "tool-result://";
 export const TOOL_RESULT_UNAVAILABLE_MESSAGE =
   "This transient tool result is no longer available because it expired or was evicted. Re-run the original tool call if the output is still needed.";
+export const TOOL_RESULT_UNREADABLE_MESSAGE =
+  "This transient tool result could not be read just now. Try to read it again. Re-run the original tool call only if that keeps failing and the output is still needed.";
 export { TOOL_RESULT_MAX_PAGE_CHARACTERS } from "./tool-result-window";
 
 export type ToolResultArtifactStart =
@@ -146,7 +148,7 @@ export type ToolResultArtifactReadOptions = {
 
 export type ToolResultArtifactAvailability<T> =
   | ({ readonly ok: true } & T)
-  | { readonly ok: false };
+  | { readonly ok: false; readonly message: string };
 
 export type ToolResultArtifactStore = {
   readonly rootDir: string;
@@ -192,19 +194,23 @@ export function adaptToolResultArtifactReadToAvailability<T extends object>(
 ): ToolResultArtifactAvailability<T> {
   const outcome = result.match<
     | { type: "available"; value: T }
-    | { type: "unavailable" }
+    | { type: "unavailable"; message: string }
     | { type: "invalid"; error: ToolResultArtifactInvalidInput }
   >({
     ok: (value) => ({ type: "available", value }),
-    err: (error) =>
-      error instanceof ToolResultArtifactInvalidInput
-        ? { type: "invalid", error }
-        : { type: "unavailable" },
+    err: (error) => {
+      if (error instanceof ToolResultArtifactInvalidInput) return { type: "invalid", error };
+      const isGone = error instanceof ToolResultArtifactUnavailable;
+      const message = isGone ? TOOL_RESULT_UNAVAILABLE_MESSAGE : TOOL_RESULT_UNREADABLE_MESSAGE;
+      return { type: "unavailable", message };
+    },
   });
   if (outcome.type === "invalid") {
     throw new RangeError(outcome.error.message);
   }
-  return outcome.type === "available" ? { ok: true, ...outcome.value } : { ok: false };
+  return outcome.type === "available"
+    ? { ok: true, ...outcome.value }
+    : { ok: false, message: outcome.message };
 }
 
 export function adaptToolResultArtifactStoreInitToHost(

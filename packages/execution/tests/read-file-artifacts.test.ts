@@ -3,11 +3,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { Result } from "better-result";
+
+import { BlobAdapterFailure } from "../../blob-storage/src";
 import { getTestBlobStore } from "../../blob-storage/tests/helpers/blob-store";
 import {
   createToolResultArtifactStore,
   legacyToolResultUri,
   TOOL_RESULT_UNAVAILABLE_MESSAGE,
+  TOOL_RESULT_UNREADABLE_MESSAGE,
 } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import { fsTool } from "../src/fs/fs";
 
@@ -250,6 +254,52 @@ describe("read tool-result resources", () => {
       success: false,
       error: { message: TOOL_RESULT_UNAVAILABLE_MESSAGE },
     });
+  });
+
+  it("does not say that an artifact is gone when its storage only fails", async () => {
+    const blobs = await getTestBlobStore();
+    const store = createToolResultArtifactStore(path.join(baseDir, "tool-results"), blobs);
+    await store.init();
+    const created = (
+      await store.create({
+        sessionId: "session-a",
+        requestId: "request-a",
+        toolCallId: "call-a",
+        toolName: "bash",
+        content: "needle",
+        ttlMs: 60_000,
+        maxBytesPerSession: 1024,
+      })
+    ).unwrap();
+    const tools = fsTool(baseDir, {
+      toolResultArtifacts: store,
+      requestContext: { requestId: "request-a", sessionId: "session-a" },
+    });
+    const open = spyOn(blobs, "open").mockImplementation(async () =>
+      Result.err(
+        new BlobAdapterFailure({ kind: "timeout", operation: "open", message: "storage is away" }),
+      ),
+    );
+    try {
+      const read = await tools.read.execute!(
+        { path: created.uri },
+        { toolCallId: "read", messages: [], context: {} },
+      );
+      const grep = await tools.grep.execute!(
+        { pattern: "needle", path: created.uri },
+        { toolCallId: "grep", messages: [], context: {} },
+      );
+      expect(read).toMatchObject({ error: { message: TOOL_RESULT_UNREADABLE_MESSAGE } });
+      expect(grep).toMatchObject({ error: TOOL_RESULT_UNREADABLE_MESSAGE });
+    } finally {
+      open.mockRestore();
+    }
+    expect(
+      await tools.read.execute!(
+        { path: created.uri },
+        { toolCallId: "read-again", messages: [], context: {} },
+      ),
+    ).toMatchObject({ success: true, content: "needle" });
   });
 
   it("greps artifacts inline without creating another artifact", async () => {

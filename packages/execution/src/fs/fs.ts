@@ -1323,14 +1323,14 @@ export function fsTool(
                     maxOutputBytes,
                   }),
                 )
-              : { ok: false as const };
+              : { ok: false as const, message: TOOL_RESULT_UNAVAILABLE_MESSAGE };
             if (!artifact.ok) {
               return {
                 success: false as const,
                 resolvedPath: input.path,
                 error: {
                   code: "UNKNOWN" as const,
-                  message: TOOL_RESULT_UNAVAILABLE_MESSAGE,
+                  message: artifact.message,
                 },
               };
             }
@@ -1702,12 +1702,9 @@ export function fsTool(
             ? adaptToolResultArtifactReadToAvailability(
                 await transientResourceAccess.read(targetPath),
               )
-            : { ok: false as const };
+            : { ok: false as const, message: TOOL_RESULT_UNAVAILABLE_MESSAGE };
           if (!artifact.ok) {
-            return boundGrepOutput(
-              grepFailure(mode, TOOL_RESULT_UNAVAILABLE_MESSAGE),
-              maxOutputBytes,
-            );
+            return boundGrepOutput(grepFailure(mode, artifact.message), maxOutputBytes);
           }
           if (mode === "hashline") {
             return boundGrepOutput(
