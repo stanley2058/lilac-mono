@@ -846,12 +846,9 @@ export class DurableWorkflowStore {
            AND (
              workflow_runs.state NOT IN ('succeeded', 'failed', 'rejected', 'cancelled')
              OR workflow_surface_bindings.run_id IS NULL
-              OR (
-                workflow_runs.terminal_at IS NOT NULL
-                AND workflow_surface_bindings.updated_at < workflow_runs.terminal_at
-              )
-              OR workflow_surface_bindings.permanent_failure_json IS NOT NULL
-             )
+             OR workflow_surface_bindings.next_attempt_at = 0
+             OR workflow_surface_bindings.permanent_failure_json IS NOT NULL
+           )
            ${cursorClause}
           ORDER BY workflow_runs.updated_at, workflow_runs.run_id LIMIT ?`,
       ).all(...cursorBindings, boundedLimit(options?.limit));
@@ -3534,15 +3531,33 @@ export class DurableWorkflowStore {
     });
   }
 
+  /** The card stays due when its run has changed since `shownRun` was read. */
   commitSurfaceProjection(input: {
     binding: WorkflowSurfaceBinding;
     actionIds: readonly string[];
+    shownRun: Pick<WorkflowRun, "state" | "terminalDetail">;
   }): void {
-    const binding = input.binding;
+    const { binding, shownRun } = input;
     runWorkflowTransactionForStoreHost(this.db, () => {
       this.upsertSurfaceBinding(binding);
       if (binding.messageRef) this.bindSurfaceActions(input.actionIds, binding.messageRef);
+      this.db.run(
+        `UPDATE workflow_surface_bindings SET next_attempt_at = 0
+         WHERE run_id = ? AND NOT EXISTS (
+           SELECT 1 FROM workflow_runs
+           WHERE run_id = ? AND state = ? AND terminal_detail IS ?
+         )`,
+        [binding.runId, binding.runId, shownRun.state, shownRun.terminalDetail],
+      );
     });
+  }
+
+  private markSurfaceCardDue(runId: string): void {
+    this.db.run(
+      `UPDATE workflow_surface_bindings SET next_attempt_at = 0
+       WHERE run_id = ? AND retry_count = 0 AND permanent_failure_json IS NULL`,
+      [runId],
+    );
   }
 
   getSurfaceBinding(
@@ -3639,6 +3654,10 @@ export class DurableWorkflowStore {
     );
   }
 
+  /**
+   * A button works while its run is open, on whatever message Discord shows it. When it no longer does, its card is
+   * out of date, so the card becomes due.
+   */
   applySurfaceAction(input: {
     tokenSha256: string;
     platform: WorkflowSurfaceAction["expectedPlatform"];
@@ -3660,23 +3679,21 @@ export class DurableWorkflowStore {
         });
         if (decodedAction.isErr()) return Result.err(decodedAction.error);
         const action = decodedAction.value.value;
-        if (action.consumedAt !== null)
-          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "consumed" });
-        if (action.expiresAt <= input.now)
-          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "expired" });
-        const expected = action.expectedMessageRef;
+        const refuse = (
+          status: "consumed" | "expired" | "stale",
+        ): ResultType<ApplyWorkflowSurfaceActionResult, ApplyWorkflowSurfaceActionError> => {
+          this.markSurfaceCardDue(action.runId);
+          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status });
+        };
         if (
           action.expectedPlatform !== input.platform ||
           action.expectedUserId !== input.userId ||
-          !expected ||
-          expected.platform !== action.expectedPlatform ||
-          input.messageRef.platform !== input.platform ||
-          expected.platform !== input.messageRef.platform ||
-          expected.channelId !== input.messageRef.channelId ||
-          expected.messageId !== input.messageRef.messageId
+          input.messageRef.platform !== input.platform
         ) {
           return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "unauthorized" });
         }
+        if (action.consumedAt !== null) return refuse("consumed");
+        if (action.expiresAt <= input.now) return refuse("expired");
 
         const runRow = this.persistedRows("SELECT * FROM workflow_runs WHERE run_id = ?").get(
           action.runId,
@@ -3706,12 +3723,8 @@ export class DurableWorkflowStore {
           run.origin.userId !== action.expectedUserId ||
           !run.progressTarget ||
           run.progressTarget.platform !== action.expectedPlatform ||
-          run.progressTarget.channelId !== expected.channelId ||
-          !sameWorkflowProgressTarget(run.progressTarget, binding.target) ||
-          !binding.messageRef ||
-          binding.messageRef.platform !== expected.platform ||
-          binding.messageRef.channelId !== expected.channelId ||
-          binding.messageRef.messageId !== expected.messageId
+          run.progressTarget.channelId !== input.messageRef.channelId ||
+          !sameWorkflowProgressTarget(run.progressTarget, binding.target)
         ) {
           return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "unauthorized" });
         }
@@ -3731,13 +3744,13 @@ export class DurableWorkflowStore {
             valid = run.state === "paused";
             break;
         }
-        if (!valid) return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "stale" });
+        if (!valid) return refuse("stale");
         const terminal = nextState === "cancelled";
         if (
           action.kind === "resume" &&
           !this.preparePausedOperationsForResume(run.runId, input.now)
         ) {
-          return Result.ok<ApplyWorkflowSurfaceActionResult>({ status: "stale" });
+          return refuse("stale");
         }
         const result = this.db
           .query(

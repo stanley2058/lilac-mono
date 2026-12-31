@@ -118,6 +118,7 @@ import {
   parseDiscordQuestionModalCustomId,
 } from "./discord-question-interactions";
 import { discordQuestionInteractionContent } from "./discord-question-port";
+import { discordNonceOf } from "./discord-nonce";
 import type {
   SurfaceQuestionAnswer,
   SurfaceQuestionAnswerDisposition,
@@ -1492,7 +1493,9 @@ export class DiscordAdapter
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
-    if (content.actions && content.actions.length > 0) {
+    const { actions = [] } = content;
+    const cardKey = opts?.cardKey;
+    if (actions.length > 0 || cardKey !== undefined) {
       const fetched = await captureDiscordOperation("send-message", () =>
         client.channels.fetch(discordRef.channelId),
       );
@@ -1507,7 +1510,7 @@ export class DiscordAdapter
           }),
         );
       }
-      const components = buildDiscordActionComponentsResult(content.actions);
+      const components = buildDiscordActionComponentsResult(actions);
       if (components.isErr()) {
         return Result.err(
           new SurfaceInvalidInput({
@@ -1525,6 +1528,9 @@ export class DiscordAdapter
       if (content.accentColor !== undefined) embed.setColor(content.accentColor);
       const sent = await captureDiscordOperation("send-message", async () =>
         channel.send({
+          ...(cardKey === undefined
+            ? {}
+            : { nonce: discordNonceOf(cardKey), enforceNonce: true as const }),
           embeds: [embed],
           components: components.value,
           files: content.attachments?.map((attachment) => ({

@@ -42,7 +42,7 @@ reject newer checkpoints, events, and records even when the schema version match
 
 | Store | Current version | Older builds |
 | --- | --- | --- |
-| Workflow database | 29 | Reject it |
+| Workflow database | 30 | Reject it |
 | `agent-transcripts.db` | 15 | Reject it, unless they support schema 15 |
 | `native-surface.db` | 8 | Reject it |
 | Agent-run journal in `request-delivery.db` | 2 | Recreate the journal and restart active runs from their accepted messages |
@@ -109,6 +109,12 @@ Core still recognizes `subagent_result` in stored run checkpoints. It skips resu
 and closes an unfinished tool call before delivering a late completion as a generated message.
 
 Core no longer deletes the message cache tables it used in `discord-surface.db` until February 2026.
+
+### Cards of workflow runs
+
+Workflow database version 30 adds a trigger that marks the card of a run as due whenever the run changes. The
+upgrade also marks the cards that an older Core may have left behind the end of their run, and Core redraws them
+at its first start.
 
 ### Shorter transcript retention
 

@@ -170,22 +170,9 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Discord cannot be reached, or refuses because the answer to the press comes too late, they stay for ever and do
   // nothing. The same happens when Core has ended before it heard that Discord has the card.
   "ended-question-keeps-buttons",
-  // Core sends the card of a workflow run again when it has not heard that Discord has the first one: after a crash,
-  // after its client has given up waiting, or when it could not store that. The first card stays as it is, with buttons
-  // that do nothing. A question can have several cards for the same reason.
+  // Core sends the card of a question again when it has not heard that Discord has the first one. The first card stays
+  // as it is, with buttons that do nothing.
   "card-is-sent-twice",
-  // As with an answer, a delayed edit can put an older state back on the card of a workflow run. Core compares the card
-  // only with what it has sent, so a run that has ended can offer its buttons for ever.
-  "late-edit-replaces-card",
-  // A starting Core looks after the card of a run that has ended only when it last changed the card before the end. When
-  // both were in the same millisecond, and Core crashes before it shows the end, the card keeps its older state.
-  "card-changed-at-the-end-is-stale",
-  // Before Core changes the card of a run, it looks whether the card is still there, and stores that as a change of the
-  // card. When Core ends before it shows that the run has ended, no later start looks after the card again.
-  "checked-card-seems-current",
-  // Core gives new buttons to a card whenever the run changes, and when it starts. The press of an old one that is
-  // still on its way to the workflow is then refused. Its user has read that Core received it.
-  "press-of-old-button-is-refused",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
@@ -1381,58 +1368,6 @@ export function isUnheardAgent(
 /** Whether the runner never hears of a request of the workflow run, because it subscribed after it. */
 export function isNeverRead({ early, requests }: CoreState): boolean {
   return [...early].some((id) => requests.get(id)?.channel.startsWith("workflow:"));
-}
-
-/** Whether the chat has a card of a workflow run that Core does not know of. */
-export function isLostCard({ chat, workflows }: CoreState, message: string): boolean {
-  if (!KNOWN_FAULTS.has("card-is-sent-twice")) return false;
-  const { id, isKnown } = chat.server.get(message)!;
-  if (!isKnown) return true;
-  const writer = chat.rest.writers.get(message);
-  if (writer?.alive && writer.failedStatements.length === 0) return false;
-  const [card] = workflows.read<{ readonly ref: string | null }>(
-    `SELECT message_ref_json AS ref FROM workflow_surface_bindings`,
-  );
-  return !card?.ref?.includes(id);
-}
-
-/** Whether a delayed edit has put an older state in the place of what the card of a workflow run said. */
-export function isOutdatedCard({ chat }: CoreState, message: string): boolean {
-  return KNOWN_FAULTS.has("late-edit-replaces-card") && chat.rest.outdated.has(message);
-}
-
-/** Whether nobody can go on with a paused run, because its card has the dead buttons of an older state. */
-export function isLockedByItsCard(state: CoreState): boolean {
-  return state.chat.answers.some(
-    ({ id, offers }) => offers.length > 0 && isOutdatedCard(state, id),
-  );
-}
-
-/** Whether Core believes that it has shown the end of the run on its card, though it ended before it did. */
-export function isOverlookedCard({ simulation, workflows, live }: CoreState): boolean {
-  const [card] = workflows.read<{ readonly changedAt: number; readonly endedAt: number }>(
-    `SELECT card.updated_at AS changedAt, run.terminal_at AS endedAt
-     FROM workflow_runs AS run JOIN workflow_surface_bindings AS card ON card.run_id = run.run_id
-     WHERE card.updated_at >= run.terminal_at`,
-  );
-  if (!card) return false;
-  if (card.changedAt === card.endedAt) return KNOWN_FAULTS.has("card-changed-at-the-end-is-stale");
-  const startedAt = live?.generation.startedAt ?? simulation.now;
-  const isOfEarlierLife = simulation.wallNow - card.changedAt > simulation.now - startedAt;
-  return isOfEarlierLife && KNOWN_FAULTS.has("checked-card-seems-current");
-}
-
-/** Whether a button had been replaced before Core looked at its press. */
-export function isRefusedPress({ simulation, workflows }: CoreState, press: string): boolean {
-  if (!KNOWN_FAULTS.has("press-of-old-button-is-refused")) return false;
-  const token = press.slice(press.lastIndexOf(":") + 1);
-  const expired = workflows.read(
-    `SELECT 1 FROM workflow_surface_actions
-     WHERE token_sha256 = ? AND consumed_at IS NULL AND expected_message_ref_json IS NOT NULL AND expires_at <= ?`,
-    new Bun.CryptoHasher("sha256").update(token).digest("hex"),
-    simulation.wallNow,
-  );
-  return expired.length > 0;
 }
 
 /** Whether the workflow engine has refused the result of an agent, and waits for another. */

@@ -248,6 +248,8 @@ export type WorkflowProgressSendInput = {
   readonly content: WorkflowProgressContent;
   readonly replyToMessageId?: string;
   readonly silent?: boolean;
+  /** See `SendOpts.cardKey`. */
+  readonly cardKey?: string;
 };
 
 export type SurfaceWorkflowProgressPort<P extends RegisteredSurfacePlatform> = {
@@ -303,11 +305,12 @@ export function createSurfaceWorkflowProgressPort<P extends RegisteredSurfacePla
     },
     send: async (requested) => {
       const input = options.prepareSend ? await options.prepareSend(requested) : requested;
-      const { channelId, replyToMessageId, silent } = input;
+      const { cardKey, channelId, replyToMessageId, silent } = input;
       const session = sessionRef(channelId);
       const sent = await withAdapter(channelId, (adapter) =>
         adapter.sendMsg(session, input.content, {
           silent,
+          ...(cardKey === undefined ? {} : { cardKey }),
           ...(replyToMessageId
             ? { replyTo: messageRef({ channelId, messageId: replyToMessageId }) }
             : {}),

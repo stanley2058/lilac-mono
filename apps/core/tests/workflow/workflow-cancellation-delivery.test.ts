@@ -451,7 +451,9 @@ for (const historicalVersion of [26, 27]) {
       const previousWait = store.getWait("run-1", "sleep").unwrap();
       store.close();
       // Remove exactly the additive migrations after the supported blob baseline.
-      db.run(`DROP INDEX idx_workflow_runs_origin_user;
+      db.run(`DROP TRIGGER workflow_run_card_due;
+        DELETE FROM workflow_schema_migrations WHERE version = 30;
+        DROP INDEX idx_workflow_runs_origin_user;
         DELETE FROM workflow_schema_migrations WHERE version = 29;
         DROP TRIGGER workflow_operation_cancellation_intent;
         DROP TABLE workflow_cancellation_outbox;
@@ -470,7 +472,7 @@ for (const historicalVersion of [26, 27]) {
           .get()?.version;
       expect(schemaVersion()).toBe(historicalVersion);
       store = new DurableWorkflowStore(file);
-      expect(schemaVersion()).toBe(29);
+      expect(schemaVersion()).toBe(30);
       expect(store.getRun("run-1").unwrap()).toEqual(previousRun);
       expect(store.getWait("run-1", "sleep").unwrap()).toEqual(previousWait);
       resolver = new WorkflowWaitResolver({

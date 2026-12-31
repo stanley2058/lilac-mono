@@ -149,6 +149,7 @@ class CapturingRawBus implements RawBus {
 class ProjectionAdapter extends SurfaceAdapterStub {
   readonly contents: ContentOpts[] = [];
   readonly messages = new Map<string, SurfaceMessage>();
+  readonly cardKeys: Array<string | undefined> = [];
   sends = 0;
   edits = 0;
   reads = 0;
@@ -159,7 +160,8 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   constructor(readonly platform: "discord" | "github" = "discord") {
     super();
   }
-  override async sendMsg(session: SessionRef, content: ContentOpts, _opts?: SendOpts) {
+  override async sendMsg(session: SessionRef, content: ContentOpts, opts?: SendOpts) {
+    this.cardKeys.push(opts?.cardKey);
     if (this.sendFailure) return Result.err(this.sendFailure);
     if (this.partialNextSend) {
       this.partialNextSend = false;
@@ -891,7 +893,7 @@ describe("WorkflowProgressProjector", () => {
           messageRef: recreated,
           lastError: null,
           retryCount: 0,
-          nextAttemptAt: null,
+          nextAttemptAt: 0,
         });
         expect(store.getSurfaceBinding("run-1").unwrap()?.lastRenderedSha256).not.toBe(HASH_A);
 
@@ -969,6 +971,174 @@ describe("WorkflowProgressProjector", () => {
       nextAttemptAt: null,
     });
   });
+  const unavailable = (operation: "send-message" | "edit-message") =>
+    new SurfaceUnavailable({ platform: "discord", operation, message: "Discord is unavailable" });
+  const cancelRun = (store: DurableWorkflowStore, now: number) =>
+    expect(store.transitionRun({ runId: "run-1", from: "queued", to: "cancelled", now })).toBe(
+      true,
+    );
+  /** Another life of Core, which has only the store. */
+  const restart = (
+    { bus, store, adapter }: Pick<ProjectorFixture, "bus" | "store" | "adapter">,
+    now: () => number,
+  ) =>
+    createWorkflowProgressProjectorForTest({
+      bus,
+      store,
+      ports: projectionPorts(adapter),
+      subscriptionId: "projector-restarted",
+      now,
+    });
+
+  it("draws an end that came in the millisecond of the last draw, after a restart", async () => {
+    await using fixture = createProjectorFixture({ now: () => 20 });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    await projector.ensureInitialCard("run-1");
+    cancelRun(store, 20);
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBe(0);
+    await projector.stop();
+
+    const next = restart(fixture, () => 20);
+    await next.reconcile();
+    expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
+    await next.stop();
+  });
+
+  it("draws an end that came while the card was being drawn", async () => {
+    await using fixture = createProjectorFixture({ now: () => 20 });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    await projector.ensureInitialCard("run-1");
+    expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: 20 })).not.toBeNull();
+    const edit = adapter.editMsg.bind(adapter);
+    using _edit = spyOn(adapter, "editMsg").mockImplementationOnce(async (ref, content) => {
+      expect(
+        store.transitionRun({ runId: "run-1", from: "running", to: "cancelled", now: 20 }),
+      ).toBe(true);
+      return await edit(ref, content);
+    });
+    await projector.reconcile();
+    expect(adapter.contents.at(-1)?.text).not.toContain("**Cancelled**");
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBe(0);
+
+    await projector.reconcile();
+    expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBeNull();
+  });
+
+  it("keeps a card due from the check until the draw", async () => {
+    await using fixture = createProjectorFixture({ now: () => 20 });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    await projector.ensureInitialCard("run-1");
+    expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: 20 })).not.toBeNull();
+    const edit = adapter.editMsg.bind(adapter);
+    using _edit = spyOn(adapter, "editMsg").mockImplementationOnce(async (ref, content) => {
+      expect(adapter.reads).toBe(1);
+      expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBe(0);
+      return await edit(ref, content);
+    });
+    await projector.reconcile();
+    expect(adapter.edits).toBe(1);
+  });
+
+  it("creates a card again under the same name, and then brings it up to date", async () => {
+    let now = 20;
+    await using fixture = createProjectorFixture({ now: () => now });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    adapter.sendFailure = unavailable("send-message");
+    await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("could not be created");
+    adapter.sendFailure = null;
+    now = 1_020;
+    await projector.ensureInitialCard("run-1");
+    expect(adapter.cardKeys).toHaveLength(2);
+    expect(adapter.cardKeys[0]).toBeString();
+    expect(adapter.cardKeys[1]).toBe(adapter.cardKeys[0]);
+
+    // Discord may have returned the first message, with what the run was then.
+    await projector.reconcile();
+    expect(adapter.edits).toBe(1);
+
+    // A new card for a deleted one needs a name of its own, because Discord still remembers the first.
+    adapter.messages.clear();
+    await projector.reconcile();
+    expect(adapter.cardKeys).toHaveLength(3);
+    expect(adapter.cardKeys[2]).not.toBe(adapter.cardKeys[0]);
+  });
+
+  it("writes a card once more after an edit that nobody has heard back from", async () => {
+    let now = 20;
+    await using fixture = createProjectorFixture({ now: () => now });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    await projector.ensureInitialCard("run-1");
+    cancelRun(store, now);
+    adapter.editOperationFailure = unavailable("edit-message");
+    await projector.reconcile();
+    adapter.editOperationFailure = null;
+    now = 1_020;
+    await projector.ensureInitialCard("run-1");
+    expect(adapter.edits).toBe(1);
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBe(121_020);
+
+    now = 121_020;
+    await projector.ensureInitialCard("run-1");
+    expect(adapter.edits).toBe(2);
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBeNull();
+  });
+
+  it("does not bring back the deleted card of an ended run", async () => {
+    let now = 20;
+    await using fixture = createProjectorFixture({ now: () => now });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    await projector.ensureInitialCard("run-1");
+    await projector.stop();
+    cancelRun(store, now);
+    const next = restart(fixture, () => now);
+    await next.reconcile();
+    adapter.messages.clear();
+
+    now = 120_020;
+    await next.ensureInitialCard("run-1");
+    expect(adapter.sends).toBe(1);
+    expect(store.getSurfaceBinding("run-1").unwrap()?.nextAttemptAt).toBeNull();
+    await next.stop();
+  });
+
+  it("takes a press on a button of an earlier draw, and draws again after a refused one", async () => {
+    await using fixture = createProjectorFixture({ now: () => 20 });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    const messageRef = await projector.ensureInitialCard("run-1");
+    const [pause, cancel] = [actionToken(adapter, "Pause"), actionToken(adapter, "Cancel")];
+    await projector.stop();
+    expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: 20 })).not.toBeNull();
+    const next = restart(fixture, () => 20);
+    await next.reconcile();
+    expect(actionToken(adapter, "Pause")).not.toBe(pause);
+
+    const press = (token: string) =>
+      appliedSurfaceActionStatus(
+        store.applySurfaceAction({
+          tokenSha256: sha256(token),
+          platform: "discord",
+          userId: "user-1",
+          messageRef,
+          now: 21,
+        }),
+      );
+    expect(press(cancel)).toBe("applied");
+    await next.reconcile();
+    const { edits } = adapter;
+    expect(press(pause)).toBe("stale");
+    await next.reconcile();
+    expect(adapter.edits).toBe(edits + 1);
+    await next.stop();
+  });
+
   it("does not republish or reproject completed durable action outbox entries after restart", async () => {
     const dbPath = tempDbPath("workflow-action-outbox");
     let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
@@ -1359,7 +1529,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           }),
         ),
         retryCount: 0,
-        nextAttemptAt: null,
+        nextAttemptAt: 121_020,
         lastError: null,
         permanentFailure: null,
       });
@@ -1375,7 +1545,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         "initial progress card could not be created",
       );
       expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
-        messageRef: null,
+        messageRef: partialRef,
         lastRenderedSha256: null,
         retryCount: 1,
         lastError: "Workflow progress message was not found",
@@ -1444,7 +1614,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       expect(send).toHaveBeenCalledTimes(2);
       expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         retryCount: 0,
-        nextAttemptAt: null,
+        nextAttemptAt: reason === "unavailable" ? 0 : null,
         lastError: null,
       });
     },
@@ -1620,7 +1790,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       expect(send).toHaveBeenCalledTimes(2);
       expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
         permanentFailure: null,
-        nextAttemptAt: null,
+        nextAttemptAt: 0,
       });
     } finally {
       send.mockRestore();
@@ -1859,7 +2029,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
     });
   });
 
-  it("authorizes actions only for the correlated identity, platform, channel, and message and commits outbox atomically", async () => {
+  it("authorizes actions only for the correlated identity, platform, and channel, on any message, and commits outbox atomically", async () => {
     await using fixture = createProjectorFixture({
       adapter: new ProjectionAdapter(platform),
       now: () => 20,
@@ -1878,7 +2048,6 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
       { platform, userId: "wrong-user", messageRef },
       { platform: otherPlatform, userId: "user-1", messageRef: wrongPlatformRef },
       { platform, userId: "user-1", messageRef: { ...messageRef, channelId: "wrong-channel" } },
-      { platform, userId: "user-1", messageRef: { ...messageRef, messageId: "wrong-message" } },
     ] as const;
     for (const attempt of attempts) {
       expect(
@@ -1892,7 +2061,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
           tokenSha256,
           platform,
           userId: "user-1",
-          messageRef,
+          messageRef: { ...messageRef, messageId: "other-copy" },
           now: 22,
         }),
       ),
@@ -1971,7 +2140,7 @@ describe.each(["discord", "github"] as const)("%s workflow progress port contrac
         END`);
 
     await expect(projector.ensureInitialCard("run-1")).rejects.toThrow(
-      "reject atomic workflow action revocation",
+      "Durable workflow SQLite operation failed",
     );
     expect(store.getSurfaceBinding("run-1").unwrap()?.permanentFailure).toBeNull();
     expect(store.getSurfaceActionByTokenSha256(tokenSha256).unwrap()?.expiresAt).toBe(

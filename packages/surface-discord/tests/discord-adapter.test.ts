@@ -936,6 +936,36 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     expect(sends).toEqual([]);
   });
 
+  it("sends a card with the same nonce for the same key", async () => {
+    const sends: unknown[] = [];
+    const adapter = createTestDiscordAdapter();
+    (adapter as unknown as { client: unknown }).client = {
+      channels: {
+        fetch: async () => ({
+          send: async (payload: unknown) => {
+            sends.push(payload);
+            return { id: "sent-1" };
+          },
+        }),
+      },
+    };
+    const send = (cardKey?: string) =>
+      adapter.sendMsg(
+        { platform: "discord", channelId: "c1" },
+        { text: "Choose", actions: [{ actionId: "choose", label: "1", style: "primary" }] },
+        cardKey === undefined ? undefined : { cardKey },
+      );
+    for (const key of ["card-1", "card-1", "card-2", undefined])
+      expect((await send(key)).isOk()).toBe(true);
+
+    const [first, again, other, unnamed] = sends as Array<Record<string, unknown>>;
+    expect(first).toMatchObject({ enforceNonce: true, nonce: expect.any(String) });
+    expect(String(first?.nonce).length).toBeLessThanOrEqual(25);
+    expect(again?.nonce).toBe(first?.nonce);
+    expect(other?.nonce).not.toBe(first?.nonce);
+    expect(unnamed).not.toHaveProperty("nonce");
+  });
+
   it("notifies action-card replies only when explicitly requested", async () => {
     const sends: unknown[] = [];
     const adapter = createTestDiscordAdapter();

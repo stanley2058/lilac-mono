@@ -43,6 +43,10 @@ import {
 const MAX_WORKFLOW_PROGRESS_TIMER_DELAY_MS = 24 * 60 * 60 * 1_000;
 const WORKFLOW_PROGRESS_STARTUP_RECONCILIATION_BATCH_SIZE = 1_000;
 const MAX_WORKFLOW_PROGRESS_RECONCILIATION_RETRY_DELAY_MS = 60_000;
+/** A client that takes this long for an edit has sent it more than once, or has given up an attempt. */
+const SLOW_EDIT_MS = 10_000;
+/** A surface can carry out an edit that its client has given up, and so put an older state back. */
+const RECHECK_AFTER_MS = 2 * 60_000;
 
 export interface WorkflowProgressCardService {
   resolveTarget(platform: string): RegisteredSurfacePlatform | null;
@@ -105,6 +109,7 @@ async function writeProgressMessage(
   messageRef: MsgRef | null,
   target: WorkflowProgressTarget,
   content: WorkflowProgressContent,
+  cardKey: string,
 ): Promise<ResultType<MsgRef, WorkflowProgressSurfaceFailure>> {
   if (messageRef) {
     const edited = await port.edit(
@@ -129,6 +134,7 @@ async function writeProgressMessage(
     content,
     ...(target.replyToMessageId ? { replyToMessageId: target.replyToMessageId } : {}),
     silent: true,
+    cardKey,
   });
   return sent.mapError((error) =>
     error.kind === "failed"
@@ -255,6 +261,12 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
   private readonly logger = createLogger({ module: "workflow-progress-projector" });
   private readonly timers = new Map<string, WorkflowProgressProjectionTimer>();
   private readonly lastEditAt = new Map<string, number>();
+  /**
+   * Whether a write that nobody has heard of can still change the card of a run. For a card of an earlier life of
+   * Core, which has no entry, it always can.
+   */
+  private readonly unheardWrites = new Map<string, boolean>();
+  private readonly recheckAt = new Map<string, number>();
   private readonly actions = new Map<string, CachedActions>();
   private readonly actionRotationTimers = new Map<string, WorkflowProgressScheduledTimeout>();
   private readonly projectionInFlight = new Map<
@@ -685,7 +697,6 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     const cached = this.actions.get(runId);
     if (cached?.key === key && cached.expiresAt > now + 60_000) return cached;
 
-    this.input.store.expireActiveSurfaceActions(runId, now);
     const ids = new Map<WorkflowSurfaceActionKind, string>();
     const recordIds: string[] = [];
     const expiresAt = now + 86_400_000;
@@ -746,6 +757,12 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     this.scheduleProjectionAt(binding.runId, nextAttemptAt, now);
   }
 
+  /** A card whose run cannot be read is due as well, but not each second. */
+  private deferUnreadableRun(runId: string, message: string, now: number): void {
+    const binding = this.input.store.getSurfaceBinding(runId).unwrapOr(null);
+    if (binding?.nextAttemptAt === 0) this.writeRetryableFailure(binding, message, now);
+  }
+
   private writePermanentFailure(
     binding: WorkflowSurfaceBinding,
     failure: WorkflowProgressPermanentFailure,
@@ -788,14 +805,53 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     this.actionRotationTimers.set(runId, timer);
   }
 
+  private commitProjection(
+    binding: WorkflowSurfaceBinding,
+    shownRun: WorkflowRun,
+    nextAttemptAt: number | null,
+    actionIds: readonly string[],
+  ): void {
+    this.input.store.commitSurfaceProjection({
+      binding: {
+        ...binding,
+        lastError: null,
+        retryCount: 0,
+        nextAttemptAt,
+        permanentFailure: null,
+        updatedAt: this.input.now?.() ?? Date.now(),
+      },
+      actionIds,
+      shownRun,
+    });
+  }
+
+  /** When to write the card again although it seems to be right. */
+  private nextLookAt(runId: string, isEdit: boolean, startedAt: number): number | null {
+    const now = this.input.now?.() ?? Date.now();
+    const duration = now - startedAt;
+    const isSlow = duration < 0 || duration >= SLOW_EDIT_MS;
+    const isUnsure = this.unheardWrites.get(runId) ?? true;
+    this.unheardWrites.set(runId, false);
+    // The surface can have returned the message of an earlier attempt, which shows what the run was then.
+    if (!isEdit) return isUnsure ? 0 : null;
+    if (isUnsure || isSlow) this.recheckAt.set(runId, now + RECHECK_AFTER_MS);
+    const recheckAt = this.recheckAt.get(runId);
+    if (recheckAt !== undefined && recheckAt > now) return recheckAt;
+    this.recheckAt.delete(runId);
+    return null;
+  }
+
   private async projectRun(
     runId: string,
     requireMessage: boolean,
     verifyExisting: boolean,
   ): Promise<WorkflowProgressProjectionResult<MsgRef | null>> {
+    const now = this.input.now?.() ?? Date.now();
     const runResult = this.input.store.getRun(runId);
-    if (runResult.isErr())
+    if (runResult.isErr()) {
+      this.deferUnreadableRun(runId, runResult.error.message, now);
       return Result.err(workflowProgressProjectionFailure(runResult.error.message));
+    }
     const run = runResult.value;
     if (run?.progressTarget === null) {
       if (requireMessage) {
@@ -808,14 +864,15 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       return Result.ok(null);
     }
 
-    const now = this.input.now?.() ?? Date.now();
     const viewResult = await buildWorkflowProgressViewResult({
       store: this.input.store,
       runId,
       now,
     });
-    if (viewResult.isErr())
+    if (viewResult.isErr()) {
+      this.deferUnreadableRun(runId, viewResult.error.message, now);
       return Result.err(workflowProgressProjectionFailure(viewResult.error.message));
+    }
     const view = viewResult.value;
     const target = view.run.progressTarget;
     if (!target) {
@@ -888,13 +945,16 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         updatedAt: now,
       };
       this.input.store.upsertSurfaceBinding(existing);
+      this.unheardWrites.set(runId, false);
     }
-    if (existing.nextAttemptAt !== null && existing.nextAttemptAt > now) {
-      this.scheduleProjectionAt(runId, existing.nextAttemptAt, now);
+    const { nextAttemptAt } = existing;
+    const isDue = nextAttemptAt !== null && nextAttemptAt <= now;
+    if (existing.retryCount > 0 && nextAttemptAt !== null && !isDue) {
+      this.scheduleProjectionAt(runId, nextAttemptAt, now);
       if (!requireMessage) return Result.ok(messageRef);
       return Result.err(
         workflowProgressProjectionFailure(
-          `Workflow progress retry is deferred until ${existing.nextAttemptAt}`,
+          `Workflow progress retry is deferred until ${nextAttemptAt}`,
         ),
       );
     }
@@ -932,10 +992,8 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       return Result.err(workflowProgressProjectionFailure(message));
     }
     const { platform, port } = registration;
-    if (
-      messageRef &&
-      (verifyExisting || (existing.nextAttemptAt !== null && existing.nextAttemptAt <= now))
-    ) {
+    let replacedMessageId: string | null = null;
+    if (messageRef && (verifyExisting || (isDue && existing.retryCount > 0))) {
       const checked = await port.checkMessage({
         channelId: messageRef.channelId,
         messageId: messageRef.messageId,
@@ -963,19 +1021,10 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         }
         return Result.err(error);
       }
-      const found = checked.value === "found";
-      existing = {
-        ...existing,
-        messageRef: found ? existing.messageRef : null,
-        lastRenderedSha256: found ? existing.lastRenderedSha256 : null,
-        lastError: null,
-        retryCount: 0,
-        nextAttemptAt: null,
-        permanentFailure: null,
-        updatedAt: now,
-      };
-      this.input.store.upsertSurfaceBinding(existing);
-      if (!found) messageRef = null;
+      if (checked.value === "missing") {
+        replacedMessageId = messageRef.messageId;
+        messageRef = null;
+      }
     }
 
     const issued = this.issueActions(runId, view, messageRef, now);
@@ -988,11 +1037,12 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       workflow: buildWorkflowProgressCard(view),
     };
     const renderedSha256 = workflowProgressRenderSha256(content, view.revision.sourceSha256);
-    if (messageRef && existing.lastRenderedSha256 === renderedSha256) {
-      return Result.ok(messageRef);
-    }
+    const isRendered = existing.lastRenderedSha256 === renderedSha256;
+    if (messageRef && isRendered && !isDue) return Result.ok(messageRef);
 
-    const projected = await writeProgressMessage(port, messageRef, target, content);
+    const isEdit = messageRef !== null;
+    const cardKey = JSON.stringify(["workflow-card", runId, replacedMessageId]);
+    const projected = await writeProgressMessage(port, messageRef, target, content, cardKey);
     if (projected.isErr()) {
       const { error } = projected;
       switch (error._tag) {
@@ -1004,18 +1054,21 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
           if (requireMessage) return Result.ok(error.createdRef);
           return Result.err(error);
         case "WorkflowProgressSurfaceNotFound":
+          // Someone has deleted the card of a run that has nothing more to say.
+          if (messageRef && isRendered && view.run.terminalAt !== null) {
+            this.commitProjection({ ...existing, messageRef }, view.run, null, []);
+            return Result.ok(messageRef);
+          }
+          // The next attempt looks for the message, and names the new card after the one that it replaces.
           this.writeRetryableFailure(existing, error.message, now, undefined, {
-            messageRef: null,
             lastRenderedSha256: null,
           });
           break;
         case "WorkflowProgressSurfaceCallFailed":
           switch (error.failure.disposition) {
             case "retryable":
-              this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs, {
-                messageRef,
-                lastRenderedSha256: existing.lastRenderedSha256,
-              });
+              if (error.failure.reason === "unavailable") this.unheardWrites.set(runId, true);
+              this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs);
               break;
             case "permanent":
               this.writePermanentFailure(
@@ -1028,10 +1081,6 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
                   failedAt: now,
                 },
                 now,
-                {
-                  messageRef,
-                  lastRenderedSha256: existing.lastRenderedSha256,
-                },
               );
               if (!requireMessage) return Result.ok(messageRef);
               break;
@@ -1047,20 +1096,12 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       return Result.err(error);
     }
     const projectedRef = projected.value;
-    this.input.store.commitSurfaceProjection({
-      binding: {
-        ...existing,
-        target,
-        messageRef: projectedRef,
-        lastRenderedSha256: renderedSha256,
-        lastError: null,
-        retryCount: 0,
-        nextAttemptAt: null,
-        permanentFailure: null,
-        updatedAt: now,
-      },
-      actionIds: issued.recordIds,
-    });
+    this.commitProjection(
+      { ...existing, target, messageRef: projectedRef, lastRenderedSha256: renderedSha256 },
+      view.run,
+      this.nextLookAt(runId, isEdit, now),
+      issued.recordIds,
+    );
     this.lastEditAt.set(runId, now);
     this.scheduleActionRotation(runId, issued, now);
     return Result.ok(projectedRef);

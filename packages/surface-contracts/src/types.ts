@@ -181,4 +181,9 @@ export type SendOpts = {
   notifyReply?: boolean;
   /** Disable all Discord notifications (mentions + reply ping). */
   silent?: boolean;
+  /**
+   * Names a card with buttons. Another send with the same key returns the first message, as it is, for as long as the
+   * surface remembers it: some minutes on Discord. Other surfaces ignore the key.
+   */
+  cardKey?: string;
 };

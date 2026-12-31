@@ -1,7 +1,5 @@
-import type { Generation } from "../../engine/simulation";
 import type { CardUsers, Press } from "./card-users";
 import { Deadlines } from "./deadline";
-import { isLostCard, isOutdatedCard, isOverlookedCard, isRefusedPress } from "./known-faults";
 import type { Check, CoreState } from "./state";
 import { CANCELLED_BY_USER, needsAttention } from "./workflow-checks";
 
@@ -19,7 +17,7 @@ const LEASE_MS = 60_000;
 const ENDS: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
 
 type RunRow = { readonly state: string; readonly detail: string | null };
-type BindingRow = { readonly nextAttemptAt: number | null };
+type BindingRow = { readonly nextAttemptAt: number | null; readonly retryCount: number };
 /** A change of the run, and which button asks for it. */
 type Change = { readonly by: string | undefined; readonly to: string; readonly at: number };
 
@@ -49,8 +47,6 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
   let known: string | undefined;
   /** When the projector has last meant to try again. */
   let triesAt = 0;
-  /** The life of Core in which the run came to its present state. */
-  let endedIn: Generation | undefined;
 
   const violation = (invariant: string, operation: string, detail: string): never =>
     simulation.violation({ invariant, operation, detail });
@@ -75,7 +71,6 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
     if (row.state === known) return;
     const change = { by: buttonFor(known ?? "", row), to: row.state, at: simulation.now };
     known = row.state;
-    endedIn = state.live?.generation;
     changes.push(change);
     simulation.note(`run is ${row.state}${change.by ? ` by ${change.by}` : ""}`);
     requirePress(change);
@@ -103,11 +98,9 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
     for (const press of users.presses) {
       const { notice } = chat.server.interactions.get(press.id);
       if (notice !== RECEIVED) continue;
-      const isRight =
-        hasActed(press) || isLostCard(state, press.card) || isRefusedPress(state, press.token);
       deadlines.require(
         press.id,
-        isRight,
+        hasActed(press),
         () =>
           violation(
             "press-acts",
@@ -122,18 +115,21 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
   const requireCard = (row: RunRow): void => {
     const { state: run } = row;
     const binding = read<BindingRow>(
-      `SELECT next_attempt_at AS nextAttemptAt FROM workflow_surface_bindings`,
+      `SELECT next_attempt_at AS nextAttemptAt, retry_count AS retryCount
+       FROM workflow_surface_bindings`,
     );
-    const nextAttemptIn = (binding?.nextAttemptAt ?? 0) - simulation.wallNow;
+    // Without a failure, Core only looks again after an edit that could come late. That excuses no other card.
+    const isWaited =
+      (binding?.retryCount ?? 0) > 0 || users.cards.some(({ id }) => chat.rest.outdated.has(id));
+    const nextAttemptIn = isWaited ? (binding?.nextAttemptAt ?? 0) - simulation.wallNow : 0;
     if (nextAttemptIn > 0) triesAt = simulation.now + nextAttemptIn;
     const notBefore = Math.max(triesAt, changes.at(-1)!.at);
     // The projector waits longer after each try, up to some minutes.
     if (nextAttemptIn > 0) model.busyUntil = Math.max(model.busyUntil, simulation.now);
-    const isOverlooked = endedIn !== state.live?.generation && isOverlookedCard(state);
-    const cards = users.cards.filter(({ id }) => !isLostCard(state, id));
+    const { cards } = users;
     deadlines.require(
       "card",
-      cards.length > 0 || isOverlooked,
+      cards.length > 0,
       () => violation("run-has-one-card", "none", `The run is ${run}, but the chat has no card`),
       notBefore,
     );
@@ -143,10 +139,9 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
         "several",
         `The run has ${cards.map(({ id }) => id).join(" ")}`,
       );
-    for (const { id, text, offers } of users.cards) {
+    for (const { id, text, offers } of cards) {
       const offered = offers.map(({ label }) => label).join(" ");
-      const isTrue = offered === offersIn(row) && text.includes(headingIn(row));
-      const isRight = isTrue || isOverlooked || isLostCard(state, id) || isOutdatedCard(state, id);
+      const isRight = offered === offersIn(row) && text.includes(headingIn(row));
       deadlines.require(
         id,
         isRight,

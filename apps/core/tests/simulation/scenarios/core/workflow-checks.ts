@@ -1,7 +1,6 @@
 import {
   hasLostItsStorage,
   hasOtherModel,
-  isLockedByItsCard,
   isNeverRead,
   isSaidTwice,
   waitsInVain,
@@ -96,7 +95,7 @@ export function workflowChecks(
     },
     check() {
       const row = run.started() ? state.workflowRun(run.name) : undefined;
-      isLocked = row?.state === "paused" && (isLockedByItsCard(state) || isUnclear(row));
+      isLocked = row?.state === "paused" && isUnclear(row);
       if (row?.state === "running")
         isWaitingInVain ||= waitsInVain(state, run.name) || isNeverRead(state);
       if (!row || ACTIVE.has(row.state) || end === row.state) return;

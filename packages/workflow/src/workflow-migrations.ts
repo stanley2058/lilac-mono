@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { classifyBunSqliteError, runBunSqliteTransaction } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-export const WORKFLOW_SCHEMA_VERSION = 29;
+export const WORKFLOW_SCHEMA_VERSION = 30;
 const WORKFLOW_BLOB_SCHEMA_VERSION = 26;
 export const WORKFLOW_BLOB_MIGRATION_COMMAND =
   "check out commit f2c90667 (see MIGRATIONS.md), then bun run migrate:blob-storage -- --config /path/to/core-config.yaml --data-dir /path/to/data";
@@ -480,6 +480,28 @@ const WORKFLOW_MIGRATIONS: readonly WorkflowMigration[] = [
     statements: [
       `CREATE INDEX idx_workflow_runs_origin_user
        ON workflow_runs(origin_client, origin_user_id, created_at DESC, run_id DESC)`,
+    ],
+  },
+  {
+    version: 30,
+    name: "workflow cards due with each change of their run",
+    statements: [
+      // 0 is due at once, whatever the clock does. A card that waits to try again keeps its time.
+      `CREATE TRIGGER workflow_run_card_due
+       AFTER UPDATE OF state, terminal_detail ON workflow_runs
+       WHEN NEW.state <> OLD.state OR NEW.terminal_detail IS NOT OLD.terminal_detail
+       BEGIN
+         UPDATE workflow_surface_bindings SET next_attempt_at = 0
+         WHERE run_id = NEW.run_id AND retry_count = 0 AND permanent_failure_json IS NULL;
+       END`,
+      // Core compared these times before, and missed an end in the same millisecond as the last change of the card.
+      `UPDATE workflow_surface_bindings SET next_attempt_at = 0
+       WHERE next_attempt_at IS NULL AND permanent_failure_json IS NULL
+         AND EXISTS (
+           SELECT 1 FROM workflow_runs
+           WHERE workflow_runs.run_id = workflow_surface_bindings.run_id
+             AND workflow_runs.terminal_at >= workflow_surface_bindings.updated_at
+         )`,
     ],
   },
 ];
