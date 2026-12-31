@@ -8640,8 +8640,15 @@ export async function startBusAgentRunner(params: {
           error: INTAKE_FAILED_TEXT,
         });
       case "request": {
-        const replied = await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers });
-        unwrapOrSignalHostFailure(replied);
+        // The request can share its ID with one whose answer is there already.
+        const answered = {
+          requestId: headers.request_id,
+          sessionId: headers.session_id,
+          requestClient: headers.request_client,
+          requestDeliveryId: msg.data.requestDeliveryId,
+          resumed: true,
+        };
+        await announceNumberedRun(answered, output, headers);
         await recordUnclaimedWorkflowEnd(
           {
             requestId: headers.request_id,
@@ -8673,7 +8680,12 @@ export async function startBusAgentRunner(params: {
     await store.recordWorkflowRequestEnd({ ...owned, state, detail, now: Date.now() });
   }
 
-  function beginAnswerRun(entry: Enqueued): AnswerRun | undefined {
+  type AnsweredEntry = Pick<
+    Enqueued,
+    "requestId" | "sessionId" | "requestClient" | "requestDeliveryId" | "recovery" | "resumed"
+  >;
+
+  function beginAnswerRun(entry: AnsweredEntry): AnswerRun | undefined {
     if (entry.requestClient !== "discord" && entry.requestClient !== "github") return undefined;
     // Nothing takes back the output after a checkpoint of an older version, so only its order tells what counts.
     if (entry.recovery && entry.recovery.partialText === undefined) return undefined;
@@ -8717,8 +8729,8 @@ export async function startBusAgentRunner(params: {
   }
 
   /** The relay shows nothing of an output before this. */
-  async function announceAnswerRun(
-    entry: Enqueued,
+  async function announceNumberedRun(
+    entry: AnsweredEntry,
     output: ReturnType<typeof createAgentOutputPublisher>,
     headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
   ): Promise<void> {
@@ -8730,6 +8742,14 @@ export async function startBusAgentRunner(params: {
       { headers },
     );
     unwrapOrSignalHostFailure(replied);
+  }
+
+  async function announceAnswerRun(
+    entry: Enqueued,
+    output: ReturnType<typeof createAgentOutputPublisher>,
+    headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
+  ): Promise<void> {
+    await announceNumberedRun(entry, output, headers);
     const { recovery } = entry;
     // The output still has what the ended process published after its last checkpoint, and this run
     // writes that part again. A checkpoint of an older version does not tell how much it covers.

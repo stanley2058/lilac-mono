@@ -10,6 +10,7 @@ import {
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
 import { subagentTools } from "../../../src/tools/subagent";
 import { describe, expect, it, jest, spyOn } from "bun:test";
 import path from "node:path";
@@ -1482,6 +1483,40 @@ describe("storage errors at intake", () => {
     for (const headers of routes)
       expect(headers).toMatchObject({ ...request.route, request_id: requestId });
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("begins a new run for a damaged request whose ID has an answer already", async () => {
+    const { answers, beginRun } = createTestAnswers();
+    const requestId = "discord:channel:message";
+    const { run } = beginRun({ requestId, delivery: "answered" });
+    expect(answers.settle({ requestId, run }).isOk()).toBe(true);
+    const begun: (number | undefined)[] = [];
+    const texts: unknown[] = [];
+    const bus = createLilacBus(
+      createInMemoryRawBus({
+        onPublish: (type, data) => {
+          if (type === lilacEventTypes.EvtRequestReply) begun.push((data as { run?: number }).run);
+          if (type === lilacEventTypes.EvtAgentOutputResponseText) texts.push(data);
+        },
+      }),
+    );
+    await using harness = await startScriptedRunner({
+      bus,
+      answers,
+      requestDelivery: failingDelivery(() => true).requestDelivery,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const ended = await harness.runner.endDamagedRequest({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      storedJson: "{",
+      error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+    });
+
+    expect(ended.isOk()).toBe(true);
+    expect(begun).toHaveLength(1);
+    expect(begun[0]).toBeGreaterThan(run);
+    expect(texts).toEqual([{ run: begun[0], finalText: `Error: ${failureText}` }]);
   });
 
   it("ends a damaged request that names no user, and lets its web thread go on", async () => {
