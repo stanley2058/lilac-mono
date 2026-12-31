@@ -448,6 +448,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   subscriptionId: string;
   idleTimeoutMs?: number;
   scheduleIdleTimeout?: (callback: () => void, delayMs: number) => () => void;
+  /** How long after the start a write of the process before this one can still arrive. */
+  lateWriteLimitMs?: number;
   retryClock?: RetryClock;
   transcriptStore?: TranscriptStore;
   answers?: RelayAnswerStore;
@@ -464,6 +466,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     subscriptionId,
     idleTimeoutMs = 60 * 60 * 1000,
     scheduleIdleTimeout = scheduleTimeout,
+    lateWriteLimitMs = LATE_WRITE_LIMIT_MS,
   } = params;
   const policy = requireSurfaceRelayPolicyRefs(platform, params.policy);
 
@@ -1166,11 +1169,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       onRemoved: unlinkOutputRef,
       logger,
     });
-    /** A write of the process before this one can still arrive, and change a message that stays. */
+    /** A write of the process before this one can still arrive: an edit of a message, or one that posts it again. */
     const lateWritesUntil =
-      messages.list().length > 0 && !input.ended?.attempt
-        ? relayStartedAt + LATE_WRITE_LIMIT_MS
-        : 0;
+      messages.list().length > 0 || mayBePosted ? startedAt + lateWriteLimitMs : 0;
     let lane = 0;
     const pendingMoves = [...(stored?.moves ?? [])];
     let lastCursor: Cursor | null = null;
@@ -1747,11 +1748,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const settleAnswer = async () => {
       if (!store) return;
       const now = Date.now();
-      // A preview only stays when the answer was cancelled or its rest is lost. A final reply is never edited.
-      const keepsEditedMessages = messages
-        .list()
-        .some(({ part }) => !out.postsWholeText || part?.startsWith("preview:"));
-      if (keepsEditedMessages && lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
+      if (lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
       const recheckDelayMs = isRefused ? null : messages.recheckDelayMs();
       if (recheckDelayMs !== null) {
         scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
@@ -2020,10 +2017,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   await correctEndedLanes(outMsg.data.text);
                 }
                 // With text left, the message can have the whole answer to what came before the skipped reply.
+                // A look at an ended answer reads this again, and the messages then have what came after it.
                 if (
                   outMsg.type === lilacEventTypes.EvtAgentOutputTextReset &&
                   outMsg.data.discardPreview &&
                   !relayStream.visibleTextAcc.trim() &&
+                  !input.ended &&
                   platform === "discord"
                 ) {
                   const discarded = await captureBusToAdapterEffect(

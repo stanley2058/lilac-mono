@@ -376,6 +376,7 @@ async function startRelay(
       platform,
       subscriptionId: "relay-test",
       idleTimeoutMs: 10_000,
+      lateWriteLimitMs: 0,
       ...options,
     });
   const bridge = await startBridge(adapter);
@@ -1077,7 +1078,7 @@ describe("bridgeBusToAdapter", () => {
         ...options
       }: { postsWholeText?: boolean } & Pick<
         Partial<Parameters<typeof bridgeBusToAdapter>[0]>,
-        "transcriptStore" | "blobStore" | "retryClock"
+        "transcriptStore" | "blobStore" | "retryClock" | "lateWriteLimitMs" | "scheduleIdleTimeout"
       > = {},
     ) {
       const { answers, beginRun, setDelivery } = createTestAnswers();
@@ -1156,16 +1157,17 @@ describe("bridgeBusToAdapter", () => {
       await laterBridge.stop();
     });
 
-    it.each([
-      { left: "the preview that a cancel leaves", part: "preview:0:0", settledRun: 0 },
-      { left: "a final reply", part: "final:0", settledRun: 1 },
-    ])("comes back to $left only if a late edit can change it", async ({ part, settledRun }) => {
-      const answer = await startStoredAnswer("discord:chan:late_edit", { postsWholeText: true });
-      answer.adapter.lastStart!.opts!.messages!.adopt(part, {
-        platform: "discord",
-        channelId: sessionId,
-        messageId: "m_1",
-      });
+    it.each<{ left: string; part?: string; lateWriteLimitMs?: number; settledRun: number }>([
+      { left: "a preview", part: "preview:0:0", settledRun: 0 },
+      { left: "a final reply", part: "final:0", settledRun: 0 },
+      { left: "nothing that is recorded", settledRun: 0 },
+      { left: "a preview long ago", part: "preview:0:0", lateWriteLimitMs: 0, settledRun: 1 },
+    ])("comes back to an answer that left $left, for late writes", async (row) => {
+      const { part, lateWriteLimitMs, settledRun } = row;
+      const options = { postsWholeText: true, lateWriteLimitMs };
+      const answer = await startStoredAnswer("discord:chan:late_write", options);
+      const ref: MsgRef = { platform: "discord", channelId: sessionId, messageId: "m_1" };
+      if (part) answer.adapter.lastStart!.opts!.messages!.adopt(part, ref);
       await answer.bridge.stop();
 
       const { restarted, restartedBridge } = await answer.restartEnded("cancelled");
@@ -1174,6 +1176,27 @@ describe("bridgeBusToAdapter", () => {
 
       expect(restarted.stream!.aborted).toBe("cancel");
       expect(answer.settledRun()).toBe(settledRun);
+    });
+
+    it("keeps a posted reply when it reads again that the run took back its first text", async () => {
+      const requestId = "discord:chan:taken_back";
+      const answer = await startStoredAnswer(requestId, { postsWholeText: true });
+      const ref: MsgRef = { platform: "discord", channelId: sessionId, messageId: "m_1" };
+      answer.adapter.lastStart!.opts!.messages!.adopt("final:0", ref);
+      await answer.bridge.stop();
+      await answer.bus.publish(
+        lilacEventTypes.EvtAgentOutputTextReset,
+        { run: answer.run, text: "", discardPreview: true },
+        { headers: discordHeaders(requestId) },
+      );
+      await answer.publishUnread("Done.");
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      expect(restarted.lastStart!.opts!.messages!.find("final:0")?.ref).toEqual(ref);
     });
 
     it("comes back to an answer whose run the store had refused", async () => {
