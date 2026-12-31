@@ -1485,39 +1485,63 @@ describe("storage errors at intake", () => {
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
   });
 
-  it("begins a new run for a damaged request whose ID has an answer already", async () => {
-    const { answers, beginRun } = createTestAnswers();
-    const requestId = "discord:channel:message";
-    const { run } = beginRun({ requestId, delivery: "answered" });
-    expect(answers.settle({ requestId, run }).isOk()).toBe(true);
-    const begun: (number | undefined)[] = [];
-    const texts: unknown[] = [];
-    const bus = createLilacBus(
-      createInMemoryRawBus({
-        onPublish: (type, data) => {
-          if (type === lilacEventTypes.EvtRequestReply) begun.push((data as { run?: number }).run);
-          if (type === lilacEventTypes.EvtAgentOutputResponseText) texts.push(data);
+  it.each([
+    {
+      name: "replies to its message",
+      storedJson: JSON.stringify({
+        json: {
+          headers: {
+            request_id: "discord:channel:question",
+            session_id: "channel",
+            request_client: "discord",
+          },
+          data: { raw: originRaw("discord", "user", "channel", "steer") },
         },
       }),
-    );
-    await using harness = await startScriptedRunner({
-      bus,
-      answers,
-      requestDelivery: failingDelivery(() => true).requestDelivery,
-      doStream: async () => level1TextStep("must not run"),
-    });
-    const ended = await harness.runner.endDamagedRequest({
-      requestDeliveryId: crypto.randomUUID(),
-      requestId,
+      noticeId: () => "discord:channel:steer",
+    },
+    {
+      name: "replies to none when nothing names its message",
       storedJson: "{",
-      error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
-    });
+      noticeId: (requestDeliveryId: string) => `req:${requestDeliveryId}`,
+    },
+  ])(
+    "tells of a damaged steer beside the answer that has its ID, and $name",
+    async ({ storedJson, noticeId }) => {
+      const { answers, beginRun } = createTestAnswers();
+      const requestId = "discord:channel:question";
+      beginRun({ requestId, delivery: "answered" });
+      const bus = createLilacBus(createInMemoryRawBus());
+      await using harness = await startScriptedRunner({
+        bus,
+        answers,
+        requestDelivery: failingDelivery(() => true).requestDelivery,
+        doStream: async () => level1TextStep("must not run"),
+      });
+      const requestDeliveryId = crypto.randomUUID();
+      const answer = await observeOutput(bus, requestId);
+      const notice = await observeOutput(bus, noticeId(requestDeliveryId));
+      const ended = await harness.runner.endDamagedRequest({
+        requestDeliveryId,
+        requestId,
+        storedJson,
+        error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+      });
 
-    expect(ended.isOk()).toBe(true);
-    expect(begun).toHaveLength(1);
-    expect(begun[0]).toBeGreaterThan(run);
-    expect(texts).toEqual([{ run: begun[0], finalText: `Error: ${failureText}` }]);
-  });
+      expect(ended.isOk()).toBe(true);
+      expect(notice).toEqual([
+        {
+          type: lilacEventTypes.EvtAgentOutputResponseText,
+          data: { run: 1, finalText: `Error: ${failureText}` },
+        },
+      ]);
+      expect(answer).toEqual([]);
+      expect(answers.get(requestId).unwrap()).toMatchObject({
+        run: 1,
+        requestDeliveryId: "answered",
+      });
+    },
+  );
 
   it("ends a damaged request that names no user, and lets its web thread go on", async () => {
     const storage = failingDelivery(() => true);
@@ -2122,6 +2146,67 @@ describe("storage errors at intake", () => {
         expect.objectContaining({ type: lilacEventTypes.EvtAgentOutputResponseText }),
       );
       expect(storage.outcomes).toEqual([{ kind: "abandoned", code: "intake-failed" }]);
+      releaseModel.resolve(undefined);
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+    } finally {
+      releaseModel.resolve(undefined);
+    }
+  });
+
+  it("replies to a Discord steer that cannot be stored while its request runs", async () => {
+    const modelStarted = Promise.withResolvers<void>();
+    const releaseModel = Promise.withResolvers<void>();
+    const activeDeliveryId = crypto.randomUUID();
+    const storage = failingDelivery((requestDeliveryId) => requestDeliveryId !== activeDeliveryId);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => {
+        modelStarted.resolve(undefined);
+        await releaseModel.promise;
+        return level1TextStep("answer");
+      },
+    });
+    const sessionId = "storage-steer";
+    const requestId = `discord:${sessionId}:question`;
+    storage.accepted.set(activeDeliveryId, {
+      requestDeliveryId: activeDeliveryId,
+      requestId,
+      sessionId,
+      queue: "prompt",
+      messages: [{ role: "user", content: "question" }],
+    });
+    const requestClient = "discord";
+    const lifecycle = await harness.observe(requestId);
+    const answer = await observeOutput(harness.bus, requestId);
+    const notice = await observeOutput(harness.bus, `discord:${sessionId}:steer`);
+    try {
+      await harness.publish({
+        requestId,
+        requestDeliveryId: activeDeliveryId,
+        requestClient,
+        sessionId,
+        text: "question",
+      });
+      await modelStarted.promise;
+      await harness.publish({
+        requestId,
+        requestClient,
+        sessionId,
+        queue: "steer",
+        text: "one more thing",
+        raw: originRaw("discord", "user", sessionId, "steer"),
+      });
+
+      expect(notice).toEqual([
+        {
+          type: lilacEventTypes.EvtAgentOutputResponseText,
+          data: { finalText: `Error: ${failureText}` },
+        },
+      ]);
+      expect(answer).not.toContainEqual(
+        expect.objectContaining({ data: expect.objectContaining({ display: failureText }) }),
+      );
+      expect(lifecycle.states).toEqual(["running"]);
       releaseModel.resolve(undefined);
       await expect(lifecycle.terminal).resolves.toBe("resolved");
     } finally {

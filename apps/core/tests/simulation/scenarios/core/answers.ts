@@ -78,7 +78,8 @@ function takersOf(requests: readonly Request[], name: string): readonly Request[
 }
 
 /** A request that Core gives up on without a run still has to say so in the chat. */
-function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: Request) {
+function untoldFailureOf(state: CoreState, request: Request) {
+  const { id, requestId, inputs, outcome } = request;
   if (outcome!.code === "record-damaged" && NAMES_NOBODY.test(requestId)) return undefined;
   // Intake does not know the run of what it publishes.
   const told = state
@@ -86,14 +87,18 @@ function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: R
     .filter((output) => (output.id ?? id) === id && output.text.startsWith("Error: "));
   const shown = state.chat.finishedFor(requestId);
   if (told.some(({ text }) => shown.includes(text))) return undefined;
+  if (hasOwnNotice(state, request)) return undefined;
   return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
 }
 
-/** Core tells of a damaged message that joins a run only while that run shows its tools. */
-function isToldInRun(state: CoreState, { id, requestId }: Request): boolean {
-  return (
-    state.unreadable.has(id) &&
-    state.outputEvents(requestId).some(({ fields }) => fields.data?.includes(INTAKE_FAILED))
+/** Core tells of a message in an answer of its own when its request has the ID of another one. */
+function hasOwnNotice(state: CoreState, { id, inputs }: Request): boolean {
+  const answers = [`req:${id}`, ...inputs.map((name) => `discord:${name.replace("/", ":")}`)];
+  return answers.some(
+    (requestId) =>
+      state.chat.finishedFor(requestId).includes(INTAKE_FAILED) ||
+      state.chat.harmed.has(requestId) ||
+      isUnread(state, requestId),
   );
 }
 
@@ -108,7 +113,7 @@ export function missingOf(state: CoreState, request: Request): string | undefine
       requests.filter((other) => other.requestId === id).map((other) => other.outcome?.kind);
     // The request that has taken what it asks for has failed, and tells of that itself.
     if (endsOf(requestId).includes("failed")) return undefined;
-    if (isToldInRun(state, request)) return undefined;
+    if (outcome!.code === "intake-failed" && hasOwnNotice(state, request)) return undefined;
     const isOver = (name: string): boolean =>
       takersOf(requests, name).some(
         ({ requestId: taker }) =>

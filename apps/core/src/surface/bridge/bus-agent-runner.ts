@@ -164,6 +164,7 @@ import {
   type RequestMessageCache,
   type RequestMessageCacheOwner,
 } from "../../tool-server/request-message-cache";
+import { formatDiscordMessageRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import {
   parseNativeRequestMetadata,
   AuthenticatedRequestProjectionInvalid,
@@ -863,6 +864,7 @@ export function persistHeartbeatSurfaceHandoffs(params: {
 
 /** `joining-input` shares the ID of a request that runs or waits; `unmatched-control` has no target. */
 type FailedIntakeKind = "request" | "joining-input" | "unmatched-control";
+type AgentOutputHeaders = Parameters<typeof createAgentOutputPublisher>[0]["headers"];
 
 const INTAKE_FAILED_TEXT = "I could not process your message. Please send it again.";
 
@@ -1307,7 +1309,7 @@ export async function startBusAgentRunner(params: {
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
   /** Numbers the runs whose answers a relay posts. Without it, the relay tells them apart by time. */
-  answers?: Pick<SqliteAnswerStore, "beginRun" | "numberUnstoredRun" | "beginUnstoredRun">;
+  answers?: Pick<SqliteAnswerStore, "get" | "beginRun" | "numberUnstoredRun" | "beginUnstoredRun">;
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
@@ -8623,15 +8625,19 @@ export async function startBusAgentRunner(params: {
 
   async function announceFailedIntake(
     msg: CmdRequestMessage,
-    headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
+    headers: AgentOutputHeaders,
     kind: FailedIntakeKind,
   ): Promise<void> {
-    const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
     switch (kind) {
       case "unmatched-control":
         return;
-      case "joining-input":
+      case "joining-input": {
         // A failed state or a final text would end the request that this input joins.
+        if (headers.request_client === "discord") {
+          const notice = await beginFailedIntakeNotice(msg, ownNoticeHeaders(msg, headers));
+          return notice.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
+        }
+        const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
         return output.publishToolCall({
           toolCallId: `intake:${msg.id}`,
           status: "end",
@@ -8639,16 +8645,13 @@ export async function startBusAgentRunner(params: {
           ok: false,
           error: INTAKE_FAILED_TEXT,
         });
+      }
       case "request": {
-        // The request can share its ID with one whose answer is there already.
-        const answered = {
-          requestId: headers.request_id,
-          sessionId: headers.session_id,
-          requestClient: headers.request_client,
-          requestDeliveryId: msg.data.requestDeliveryId,
-          resumed: true,
-        };
-        await announceNumberedRun(answered, output, headers);
+        const isApart = headers.request_client === "discord" && hasAnswerOfAnother(msg, headers);
+        const notice = await beginFailedIntakeNotice(
+          msg,
+          isApart ? ownNoticeHeaders(msg, headers) : headers,
+        );
         await recordUnclaimedWorkflowEnd(
           {
             requestId: headers.request_id,
@@ -8660,9 +8663,36 @@ export async function startBusAgentRunner(params: {
           INTAKE_FAILED_TEXT,
         );
         await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
-        return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
+        return notice.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
       }
     }
+  }
+
+  async function beginFailedIntakeNotice(msg: CmdRequestMessage, headers: AgentOutputHeaders) {
+    const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
+    const entry = {
+      requestId: headers.request_id,
+      sessionId: headers.session_id,
+      requestClient: headers.request_client,
+      requestDeliveryId: msg.data.requestDeliveryId,
+    };
+    await announceNumberedRun(entry, output, headers);
+    return output;
+  }
+
+  /** Input that came for a request has its ID. A new run would replace an answer that the relay still has to show. */
+  function hasAnswerOfAnother(msg: CmdRequestMessage, headers: AgentOutputHeaders): boolean {
+    const requestId = headers.request_id;
+    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+    return answer != null && answer.requestDeliveryId !== msg.data.requestDeliveryId;
+  }
+
+  function ownNoticeHeaders(msg: CmdRequestMessage, headers: AgentOutputHeaders) {
+    const messageRef = parseDiscordInputRefFromRaw(preserveAgentRunnerRaw(msg));
+    const ownId = messageRef && formatDiscordMessageRequestId(messageRef);
+    // A damaged record can leave out the message. The notice then replies to none.
+    const isNamed = ownId !== null && ownId !== headers.request_id;
+    return { ...headers, request_id: isNamed ? ownId : `req:${msg.data.requestDeliveryId}` };
   }
 
   /** After a restart, the engine knows of an end only by its receipt, also of one that came before the claim. */

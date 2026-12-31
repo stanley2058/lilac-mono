@@ -3595,6 +3595,7 @@ describe("restart after a finished answer", () => {
         retainedRequestDeliveries: [],
       },
       answers: {
+        get: (id) => answers.get(id),
         beginRun: () =>
           Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" })),
         numberUnstoredRun: (input) => answers.numberUnstoredRun(input),
@@ -3619,6 +3620,7 @@ describe("restart after a finished answer", () => {
         retainedRequestDeliveries: [],
       },
       answers: {
+        get: refuse,
         beginRun: refuse,
         numberUnstoredRun: refuse,
         beginUnstoredRun: (input) => answers.beginUnstoredRun(input),

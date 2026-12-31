@@ -4,14 +4,14 @@ A request that Core cannot take in fails, but Core never writes the text that sa
 `work-settles-in-one-life` must notice.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 129e1e4d8..1b1198d1a 100644
+index 40a8b5212..56aef4b8f 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -8657,7 +8657,7 @@ export async function startBusAgentRunner(params: {
+@@ -8663,7 +8663,7 @@ export async function startBusAgentRunner(params: {
            INTAKE_FAILED_TEXT,
          );
          await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
--        return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
+-        return notice.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
 +        return;
        }
      }
