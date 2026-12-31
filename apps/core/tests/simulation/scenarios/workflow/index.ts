@@ -55,7 +55,7 @@ const GAPS: Domain = [0, 10, 500, 20_000, 65_000];
  */
 export const workflow: Scenario = {
   name: "workflow",
-  limits: { events: 60_000, eventsPerInstant: 30_000, virtualMs: 60 * MINUTE_MS },
+  limits: { events: 200_000, eventsPerInstant: 30_000, virtualMs: 60 * MINUTE_MS },
   recoveryMs: 8 * MINUTE_MS,
   rates: {
     crash: [0, 0.0005, 0.003],
