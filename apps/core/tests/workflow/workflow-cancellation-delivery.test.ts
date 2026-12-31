@@ -341,6 +341,13 @@ it.concurrent("delivers persisted cancellation intents through Redis and dedupli
       "cmd.request",
       { mode: "fanout", subscriptionId: "workflow-cancellations" },
       async (message) => {
+        if (message.type !== lilacEventTypes.CmdRequestMessage) return Result.ok(undefined);
+        // As the runner does. The bus removes the entry soon, and an open request without one is published again.
+        const taken = await f.coordinator.handleDelivery(
+          message.data.requestDeliveryId,
+          message.id,
+        );
+        expect(taken.disposition).toBe("accepted");
         messages.push(message);
         if (messages.length === 2) received.resolve();
         return Result.ok(undefined);
