@@ -16,6 +16,8 @@ export function createFakeDiscordClient(opts?: {
   failEdit?: boolean;
   editFailure?: unknown;
   failEditWithFiles?: boolean;
+  /** Discord attaches the files, but its answer does not arrive. */
+  loseFileEditAnswer?: boolean;
   sendFailure?: unknown;
   failSendAt?: number;
   /** Discord stores the message of this attempt, but its answer does not arrive. */
@@ -23,6 +25,8 @@ export function createFakeDiscordClient(opts?: {
   /** Runs before the client repeats its first creation, whose nonce Discord has forgotten by then. */
   onLateRepeat?: () => void;
   failReplyAt?: number;
+  /** As `loseSendAnswerAt`, for a reply. */
+  loseReplyAnswerAt?: number;
   onReply?: (attempt: number) => void;
   replyFailure?: unknown;
   failResumeFetch?: boolean;
@@ -187,6 +191,9 @@ export function createFakeDiscordClient(opts?: {
         applyEditAttachments(message, options);
         showOptions(message, options);
         message.components = componentsFromOptions(options) ?? message.components;
+        if (opts?.loseFileEditAnswer && fileCountFromOptions(options) > 0) {
+          throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+        }
         return message;
       },
       reply: async (options) => {
@@ -196,7 +203,11 @@ export function createFakeDiscordClient(opts?: {
         if (replyAttempts === opts?.failReplyAt) {
           throw opts.replyFailure ?? new Error("reply failed");
         }
-        return createMessage({ operation: "reply", parentId: id, options });
+        const created = createMessage({ operation: "reply", parentId: id, options });
+        if (replyAttempts === opts?.loseReplyAnswerAt) {
+          throw Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+        }
+        return created;
       },
       delete: async () => {
         deletedMessageIds.push(id);

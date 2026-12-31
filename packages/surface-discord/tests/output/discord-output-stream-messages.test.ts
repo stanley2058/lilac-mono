@@ -682,6 +682,89 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(shown()).toEqual([LOST_REST]);
   });
 
+  it("finds a later part of a long inline answer whose creation no start has heard of", async () => {
+    const { output, restart, createdMessageIds, shown } = answer("inline", {
+      loseReplyAnswerAt: 1,
+    });
+    const long = `${"word ".repeat(1_500)}end`;
+    await show(output(), text(long));
+    expect(createdMessageIds).toHaveLength(2);
+
+    restart({ afterMs: 15 * 60_000 });
+    const last = output();
+    await show(last, text(long));
+    (await last.finish()).unwrap();
+
+    expect(createdMessageIds).toHaveLength(2);
+    expect(shown()).toHaveLength(2);
+  });
+
+  it("attaches a file once when Discord does not say whether it has it", async () => {
+    const messageFetchFailures: Error[] = [];
+    const failures: NonNullable<Failures> = { loseFileEditAnswer: true, messageFetchFailures };
+    const { output, restart, operations, recheckDelayMs } = answer("inline", failures);
+    const file: SurfaceOutputPart = { type: "attachment.add", attachment: makeAttachment(1) };
+    const out = output();
+    await show(out, text("Done."), file);
+    messageFetchFailures.push(
+      ...Array.from({ length: 40 }, () => Object.assign(new Error("Unavailable"), { status: 503 })),
+    );
+    expect((await out.finish()).isErr()).toBe(true);
+    expect(recheckDelayMs()).not.toBeNull();
+
+    messageFetchFailures.length = 0;
+    restart();
+    const again = output();
+    await show(again, text("Done."), file);
+    (await again.finish()).unwrap();
+
+    expect(operations.flatMap(({ options }) => uploadedFileNames(options))).toEqual([
+      "image-1.png",
+    ]);
+    expect(recheckDelayMs()).toBeNull();
+  });
+
+  it("ends no second inline answer before the unrecorded one is gone", async () => {
+    const messageFetchFailures: Error[] = [];
+    const goneAtTheEnd: boolean[] = [];
+    const failures: NonNullable<Failures> = { messageFetchFailures };
+    const { output, restartWithoutRecords, shown, deletedMessageIds } = answer("inline", failures);
+    const first = output();
+    await show(first, text("Done."));
+    (await first.finish()).unwrap();
+
+    restartWithoutRecords();
+    failures.onEdit = (options) => {
+      const { components } = options as { components?: readonly unknown[] };
+      if (components?.length === 0) goneAtTheEnd.push(deletedMessageIds.includes("m_1"));
+    };
+    messageFetchFailures.push(
+      ...[1, 2, 3].map(() => Object.assign(new Error("Unavailable"), { status: 503 })),
+    );
+    const again = output();
+    await again.push(text("Done."));
+    (await again.finish()).unwrap();
+
+    expect(shown()).toEqual(["Done."]);
+    expect(goneAtTheEnd.length).toBeGreaterThan(0);
+    expect(goneAtTheEnd).not.toContain(false);
+  });
+
+  it("comes back when it could not look for a preview that no record has", async () => {
+    const messageFetchFailures: Error[] = [];
+    const { output, restartWithoutRecords, recheckDelayMs } = answer("preview", {
+      messageFetchFailures,
+    });
+    restartWithoutRecords();
+    const out = output();
+    messageFetchFailures.push(
+      ...Array.from({ length: 40 }, () => Object.assign(new Error("Unavailable"), { status: 503 })),
+    );
+    await out.push(text("Half"));
+    (await out.abort("failed")).unwrap();
+    expect(recheckDelayMs()).not.toBeNull();
+  });
+
   it("comes back for an edit that Discord can still apply later", async () => {
     const { output, failures, recheckDelayMs } = answer("inline");
     const out = output();

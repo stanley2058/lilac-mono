@@ -6,10 +6,10 @@ diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/pack
 index a4fca316d..b9fddc5f6 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -2370,8 +2370,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+@@ -2407,8 +2407,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
        }
        const reply = await this.completeFinalReply(finalReplySettled.value);
-       await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
+       await this.searchOrComeBack(() => this.discardUnrecordedLiveMessages());
 -      this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
 -      await this.removeDiscarded(() => true);
        return reply;

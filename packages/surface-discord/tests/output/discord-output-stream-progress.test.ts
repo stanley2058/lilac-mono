@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import { Panic, Result } from "better-result";
 import { buildDiscordProgressLines } from "../../src/output/discord-output-stream";
 import type {
@@ -472,12 +473,21 @@ describe.concurrent("Discord initial output", () => {
       for (let index = 0; index < input.failedFetches; index += 1) {
         messageFetchFailures.push(Object.assign(new Error("Unavailable"), { status: 503 }));
       }
+      const messages = new AnswerMessages();
       const recovered = stream({
         requestId: "discord:chan:request",
+        messages,
         resumeAt: { platform: "discord", channelId: "chan", messageId: "m_1" },
       });
       await recovered.push({ type: "text.delta", delta: "after " });
-      return { ...discord, recovered };
+      const goOn = () => {
+        messageFetchFailures.length = 0;
+        return stream({
+          requestId: "discord:chan:request",
+          messages: new AnswerMessages(messages.list()),
+        });
+      };
+      return { ...discord, messages, recovered, goOn };
     }
 
     it("is edited once Discord serves it again", async () => {
@@ -507,25 +517,51 @@ describe.concurrent("Discord initial output", () => {
       expect(deletedMessageIds).toEqual(["m_2", "m_1"]);
     });
 
-    it("is deleted when an inline run ends in a new message", async () => {
+    it("stays when an inline run ends first, and a later output goes on with it", async () => {
       const push = 1;
       const attemptsUntilTheRetryLimit = 12;
-      const { recovered, createdMessageIds, deletedMessageIds } = await recoverDuringOutage({
+      const { recovered, goOn, createdMessageIds, deletedMessageIds } = await recoverDuringOutage({
         outputMode: "inline",
         failedFetches: push + attemptsUntilTheRetryLimit,
       });
 
-      const { last } = (await recovered.finish()).unwrap();
+      expect((await recovered.finish()).isErr()).toBe(true);
+      await recovered.abort("failed");
+      const later = goOn();
+      await later.push({ type: "text.set", text: "after recovery" });
 
-      expect(last).toMatchObject({ messageId: "m_2" });
-      expect(createdMessageIds).toEqual(["m_1", "m_2"]);
-      expect(deletedMessageIds).toEqual(["m_1"]);
+      expect((await later.finish()).unwrap().last).toMatchObject({ messageId: "m_1" });
+      expect(createdMessageIds).toEqual(["m_1"]);
+      expect(deletedMessageIds).toEqual([]);
     });
 
+    it.each(["cancel", "reanchor", "failed"])(
+      "stays on %s in inline mode, and a later output goes on with it",
+      async (reason) => {
+        const push = 1;
+        const abort = 2;
+        const { recovered, goOn, messages, operations, createdMessageIds, deletedMessageIds } =
+          await recoverDuringOutage({ outputMode: "inline", failedFetches: push + abort });
+        await recovered.push({ type: "text.delta", delta: "recovery" });
+
+        (await recovered.abort(reason)).unwrap();
+        expect(messages.recheckDelayMs()).not.toBeNull();
+
+        const later = goOn();
+        await later.push({ type: "attachment.add", attachment: makeAttachment(1) });
+        await later.push({ type: "text.set", text: "after recovery" });
+        (await later.abort("reanchor")).unwrap();
+
+        expect(createdMessageIds).toEqual(["m_1"]);
+        expect(deletedMessageIds).toEqual([]);
+        expect(
+          operations.flatMap(({ options }) => embedDescriptionsFromOptions(options)).at(-1),
+        ).toBe("after recovery");
+        expect(allUploadedFileNames(operations)).toEqual(["image-1.png"]);
+      },
+    );
+
     it.each([
-      { outputMode: "inline", reason: "cancel" },
-      { outputMode: "inline", reason: "reanchor" },
-      { outputMode: "inline", reason: "failed" },
       { outputMode: "preview", reason: "cancel" },
       { outputMode: "preview", reason: "reanchor" },
       { outputMode: "preview", reason: "failed" },
