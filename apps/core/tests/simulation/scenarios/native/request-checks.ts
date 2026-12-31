@@ -19,7 +19,7 @@ export class RequestChecks implements Check {
     private readonly input: {
       /** Whether the model of this request has given Core a reason to fail it. */
       readonly mayFail: (request: Request) => boolean;
-      /** Whether the user has stopped this run when its answer was finished, or when it had failed. */
+      /** Whether the user has stopped this run when its answer was finished. */
       readonly isStoppedLate: (requestId: string) => boolean;
       /** Whether this turn shows what the run ended with. */
       readonly agreesWith: (requestId: string, turn: HistoryTurn) => boolean;

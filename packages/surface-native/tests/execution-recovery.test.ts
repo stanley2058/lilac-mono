@@ -293,3 +293,16 @@ test("a stop tells the runner which requests it has ended", async () => {
   ]);
   f.close();
 });
+
+test("a stop after the end of a request does not change how its message ended", async () => {
+  const f = deliveries();
+  const first = f.submit("first");
+  await f.kick();
+  f.set(first.inputId, "failed");
+
+  (await f.execution.cancel("owner", f.thread.id)).unwrap();
+
+  expect(f.store.getInput(first.inputId).unwrap().state).toBe("failed");
+  expect(f.stoppedRequests).toEqual([]);
+  f.close();
+});

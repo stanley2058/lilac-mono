@@ -964,6 +964,20 @@ export function createNativeExecution(options: {
     });
   }
 
+  /** Gives an input the end that its request has already, because a stop comes too late for it. */
+  function settleEndedInputs(threadId: string): ResultType<void, Error> {
+    return Result.gen(function* () {
+      if (!options.deliveryState) return Result.ok(undefined);
+      for (const input of yield* store.listPendingInputs(threadId)) {
+        if (input.state !== "admitted") continue;
+        const state = yield* options.deliveryState(input.deliveryId);
+        if (state === "completed" || state === "failed" || state === "cancelled")
+          yield* completeInput(input, state);
+      }
+      return Result.ok(undefined);
+    });
+  }
+
   async function cancel(
     actorId: string,
     threadId: string,
@@ -972,6 +986,10 @@ export function createNativeExecution(options: {
     return Result.gen(async function* () {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
+      settleEndedInputs(threadId).match({
+        ok: () => undefined,
+        err: (error) => options.warn?.("Native input could not be moved on", error),
+      });
       const stopped = (yield* store.cancelRun(actorId, threadId, runId)).map((input) => ({
         requestId: input.mode === "steer" && input.runId ? input.runId : input.requestId,
         requestDeliveryId: input.deliveryId,

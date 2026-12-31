@@ -4,7 +4,7 @@ import type { NativeState } from "./state";
 
 type Stop = {
   readonly calls: number;
-  /** The agent had finished its answer when the user stopped it, or its run had failed, so that can also be its end. */
+  /** The agent had finished its answer when the user stopped it, so that can also be its end. */
   readonly isLate: boolean;
 };
 
@@ -32,9 +32,7 @@ export class StoppedTurns implements Check {
       const stop = this.#stops.get(requestId);
       if (!stop) {
         const last = calls.at(-1);
-        const isLate =
-          (last?.complete === true && last.answer !== undefined) ||
-          this.state.outcomeOf(requestId)?.kind === "failed";
+        const isLate = last?.complete === true && last.answer !== undefined;
         this.#stops.set(requestId, { calls: calls.length, isLate });
         continue;
       }
