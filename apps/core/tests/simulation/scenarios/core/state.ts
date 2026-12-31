@@ -150,8 +150,6 @@ export class CoreState {
   readonly lostOutputs = new Set<string>();
   /** The entries that Redis no longer delivers. */
   readonly interrupted = new Set<string>();
-  /** The requests that the router takes for running although they have ended. */
-  readonly startedLate = new Set<string>();
   /** By request, the life of Core whose relay has begun to bring its newest answer to the chat. */
   readonly relayed = new Map<string, Generation>();
   /** The requests whose answers Core has moved below another message, or is about to. */

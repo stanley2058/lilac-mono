@@ -22,7 +22,6 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import {
-  buildCoreLineageManifestV2,
   EVENT_DEAD_LETTER_MAX_ATTEMPTS,
   lilacEventTypes,
   type DeliveryDisposition,
@@ -32,7 +31,6 @@ import {
   type EventDeliveryStopFailed,
   type EvtAdapterMessageCreatedData,
   type LilacBus,
-  type CorePrimaryLineageV2,
   type RequestQueueMode,
 } from "@stanley2058/lilac-event-bus";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -57,14 +55,7 @@ import {
   CORE_SURFACE_PROJECTION_FORMAT_VERSION,
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
-import {
-  composeRequestMessages,
-  composeRecentChannelMessages,
-  composeSingleMessageWithLineage,
-  DiscordRequestCompositionAndCleanupFailed,
-  type RequestCompositionError,
-  type RequestCompositionResult,
-} from "./request-composition";
+import { composeRecentChannelMessages, type RequestCompositionError } from "./request-composition";
 import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   formatDiscordJobWakeRequestId,
@@ -103,13 +94,6 @@ import {
   shouldForwardByGate,
 } from "./discord-request-router/gate";
 import {
-  type PendingMentionReplyBatch,
-  type PendingMentionReplyBatchItem,
-  enqueuePendingMentionReplyBatch as enqueuePendingMentionReplyBatchImpl,
-  takePendingMentionReplyBatch as takePendingMentionReplyBatchImpl,
-  transformPendingUserText as transformPendingUserTextImpl,
-} from "./discord-request-router/pending-batch";
-import {
   type PublishBusRequestInput,
   DiscordRequestDeliveryFailed,
   type DiscordRequestDeliveryPort,
@@ -121,8 +105,6 @@ import {
   publishComposedRequest as publishComposedRequestImpl,
   publishSingleMessage as publishSingleMessageImpl,
   publishSurfaceOutputReanchor,
-  resolveCorrelatedOriginMessage,
-  uniqueNonEmptyStrings,
 } from "./discord-request-router/publish";
 import type { DiscordMessageCacheAccess } from "@stanley2058/lilac-discord-store/discord-search-store";
 import {
@@ -468,17 +450,12 @@ export type DiscordRequestRouterStartOutcome =
     };
 
 function lifecycleDeliveryPolicy(
-  error:
-    | BusRequestRouterMissingHeadersError
-    | BusRequestRouterRoutingError
-    | BusRequestRouterLifecycleCorrelationInvalid,
+  error: BusRequestRouterMissingHeadersError | BusRequestRouterLifecycleCorrelationInvalid,
 ): DeliveryDisposition {
   switch (error._tag) {
     case "BusRequestRouterLifecycleCorrelationInvalid":
     case "BusRequestRouterMissingHeadersError":
       return "dead-letter";
-    case "BusRequestRouterRoutingError":
-      return routingDeliveryPolicy(error);
   }
 }
 
@@ -512,7 +489,6 @@ function adapterDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDis
 }
 
 async function captureRouterRouting<T>(
-  topic: "evt.request" | "evt.adapter",
   operation: () => Promise<ResultType<T, BusRequestRouterRoutingError>>,
 ): Promise<ResultType<T, BusRequestRouterRoutingError>> {
   const attempt = await Result.tryPromise({ try: operation, catch: captureError });
@@ -524,7 +500,7 @@ async function captureRouterRouting<T>(
       new BusRequestRouterRoutingError({
         cause,
         retryable: true,
-        message: `Bus request router failed while handling ${topic}`,
+        message: "Bus request router failed while handling evt.adapter",
       }),
     );
   }
@@ -1016,7 +992,6 @@ export async function startDiscordRequestRouter(
   const stopGate = Promise.withResolvers<RouterGateDecision>();
   let stopping = false;
   const unpublishedAtStop: BufferedMessage[] = [];
-  const pendingMentionReplyBatchBySession = new Map<string, PendingMentionReplyBatch>();
   const debounceDefect = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
   const evaluateRouterGate = (input: RouterGateInput): Promise<RouterGateDecision> => {
     return params.routerGate
@@ -1278,40 +1253,28 @@ export async function startDiscordRequestRouter(
           );
         }
 
-        const waiting = pendingMentionReplyBatchBySession.get(sessionId)?.items.at(-1);
-        const routed = await captureRouterRouting("evt.request", async () => {
-          if (msg.data.state === "running") {
-            const current = activeBySession.get(sessionId);
-            if (current?.requestId !== requestId) {
-              activeBySession.set(sessionId, {
-                requestId,
-                sentAheadMessageIds: new Set(),
-                activeOutputMessageIds: new Set(),
-              });
-            }
-          }
-
-          if (
-            msg.data.state === "resolved" ||
-            msg.data.state === "failed" ||
-            msg.data.state === "cancelled"
-          ) {
-            relayNoncesByRequestId.delete(requestId);
-            if (activeBySession.get(sessionId)?.requestId === requestId) {
-              activeBySession.delete(sessionId);
-            }
-            return flushPendingMentionReplyBatchAsPrompt({
-              sessionId,
-              sourceRequestId: requestId,
+        if (msg.data.state === "running") {
+          const current = activeBySession.get(sessionId);
+          if (current?.requestId !== requestId) {
+            activeBySession.set(sessionId, {
+              requestId,
+              sentAheadMessageIds: new Set(),
+              activeOutputMessageIds: new Set(),
             });
           }
-          return Result.ok(undefined);
-        });
-        if (routed.isErr()) {
-          const gaveUp = await reportUnansweredMessage(routed.error, waiting?.msgRef, ctx);
-          if (gaveUp) takePendingMentionReplyBatch({ sessionId, sourceRequestId: requestId });
         }
-        return routed;
+
+        if (
+          msg.data.state === "resolved" ||
+          msg.data.state === "failed" ||
+          msg.data.state === "cancelled"
+        ) {
+          relayNoncesByRequestId.delete(requestId);
+          if (activeBySession.get(sessionId)?.requestId === requestId) {
+            activeBySession.delete(sessionId);
+          }
+        }
+        return Result.ok(undefined);
       },
       lifecycleDeliveryPolicy,
     ),
@@ -1440,7 +1403,6 @@ export async function startDiscordRequestRouter(
         }
 
         const routed = await captureRouterRouting(
-          "evt.adapter",
           async () => (await routeMessage(msg.data)) ?? Result.ok(undefined),
         );
         if (routed.isErr()) {
@@ -1901,47 +1863,6 @@ export async function startDiscordRequestRouter(
     }
   }
 
-  async function enqueuePendingMentionReplyBatch(input: {
-    sessionId: string;
-    sourceRequestId: string;
-    sessionConfigId: string;
-    parentChannelId?: string;
-    sessionMode: SessionMode;
-    modelOverride?: string;
-    item: PendingMentionReplyBatchItem;
-  }): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-    const existing = pendingMentionReplyBatchBySession.get(input.sessionId);
-    if (existing && existing.sourceRequestId !== input.sourceRequestId) {
-      const flushed = await flushPendingMentionReplyBatchAsFollowUp({
-        sessionId: input.sessionId,
-        sourceRequestId: existing.sourceRequestId,
-      });
-      if (flushed.isErr()) return Result.err(flushed.error);
-    }
-    enqueuePendingMentionReplyBatchImpl({
-      pendingMentionReplyBatchBySession,
-      input,
-    });
-    rememberBatchedMessage(input.item.msgRef.messageId);
-    return Result.ok(undefined);
-  }
-
-  function takePendingMentionReplyBatch(input: {
-    sessionId: string;
-    sourceRequestId: string;
-  }): PendingMentionReplyBatch | null {
-    return takePendingMentionReplyBatchImpl({
-      pendingMentionReplyBatchBySession,
-      input,
-    });
-  }
-
-  function transformPendingUserText(
-    item: PendingMentionReplyBatchItem,
-  ): ((text: string) => string) | undefined {
-    return transformPendingUserTextImpl(item);
-  }
-
   async function resubmitMissedInput(
     input: DiscordMissedInput,
   ): Promise<DiscordMissedInputOutcome> {
@@ -2213,272 +2134,6 @@ export async function startDiscordRequestRouter(
     return published.map(() => "accepted" as const).mapError((error) => new Error(error.message));
   }
 
-  async function flushPendingMentionReplyBatchAsFollowUp(input: {
-    sessionId: string;
-    sourceRequestId: string;
-  }): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-    const batch = pendingMentionReplyBatchBySession.get(input.sessionId);
-    if (!batch || batch.sourceRequestId !== input.sourceRequestId) return Result.ok(undefined);
-
-    while (batch.items.length > 0) {
-      const item = batch.items[0]!;
-      const published = await publishSingleMessage({
-        cfg,
-        requestId: batch.sourceRequestId,
-        sessionId: input.sessionId,
-        sessionConfigId: batch.sessionConfigId,
-        parentChannelId: batch.parentChannelId,
-        queue: "followUp",
-        msgRef: item.msgRef,
-        ingressMessage: item.ingressMessage,
-        sessionMode: batch.sessionMode,
-        modelOverride: batch.modelOverride,
-        transformUserText: transformPendingUserText(item),
-      });
-      if (published.isErr()) return Result.err(published.error);
-      batch.items.shift();
-    }
-
-    if (pendingMentionReplyBatchBySession.get(input.sessionId) === batch) {
-      pendingMentionReplyBatchBySession.delete(input.sessionId);
-    }
-    return Result.ok(undefined);
-  }
-
-  async function flushPendingMentionReplyBatchAsPrompt(input: {
-    sessionId: string;
-    sourceRequestId: string;
-  }): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-    const batch = takePendingMentionReplyBatch(input);
-    if (!batch || batch.items.length === 0) return Result.ok(undefined);
-    const restoreBatch = (): void => {
-      if (!pendingMentionReplyBatchBySession.has(input.sessionId)) {
-        pendingMentionReplyBatchBySession.set(input.sessionId, batch);
-      }
-    };
-
-    const last = batch.items[batch.items.length - 1]!;
-    const originResult = await resolveCorrelatedOriginMessage({
-      adapter,
-      ref: last.msgRef,
-      ingressMessages: last.ingressMessage ? [last.ingressMessage] : undefined,
-    });
-    if (originResult.isErr()) {
-      restoreBatch();
-      return Result.err(requestPublishRoutingError(originResult.error));
-    }
-    const originMessage = originResult.value;
-    const requestId = formatDiscordMessageRequestId({
-      channelId: input.sessionId,
-      messageId: last.msgRef.messageId,
-    });
-    const requestDeliveryId = messageDeliveryId(input.sessionId, last.msgRef.messageId);
-
-    const self = await adapter.getSelf();
-    const discordUserAliasById = buildDiscordUserAliasById(cfg);
-
-    const composed = await composeRequestMessages(adapter, {
-      platform: "discord",
-      botUserId: self.userId,
-      botName: cfg.surface.discord.botName,
-      transcriptStore: params.transcriptStore,
-      blobStore: params.blobStore,
-      resourceRegistry: params.resourceRegistry,
-      messageCache: params.messageCache,
-      ingressMessages: batch.items.flatMap((item) =>
-        item.ingressMessage ? [item.ingressMessage] : [],
-      ),
-      currentRequestId: requestId,
-      currentMessageIds: batch.items.map((item) => item.msgRef.messageId),
-      discordUserAliasById,
-      transformUserText: transformPendingUserText(last),
-      transformUserTextForMessageId: last.msgRef.messageId,
-      trigger: {
-        type: "reply",
-        msgRef: last.msgRef,
-      },
-    });
-    if (composed.isErr()) {
-      const compositionError = composed.error;
-      logDiscordRequestCompositionFailure(logger, requestId, input.sessionId, compositionError);
-      restoreBatch();
-      return Result.err(requestPublishRoutingError(compositionError));
-    }
-    const composition = composed.value;
-    if (!composition) {
-      restoreBatch();
-      return Result.err(
-        new BusRequestRouterRoutingError({
-          cause: null,
-          retryable: false,
-          message: "Deferred Discord request composition returned no result",
-        }),
-      );
-    }
-
-    const chainMessageIds = new Set(composition.chainMessageIds);
-    const extraCompositions: RequestCompositionResult[] = [];
-    const batchParticipantUserIds: string[] = [];
-
-    for (const item of batch.items) {
-      const surfaceMessage = item.ingressMessage
-        ? Result.ok(item.ingressMessage)
-        : await adapter.readMsg(item.msgRef);
-      const userId = surfaceMessage.match({ ok: (value) => value?.userId, err: () => undefined });
-      if (userId) batchParticipantUserIds.push(userId);
-      if (chainMessageIds.has(item.msgRef.messageId)) continue;
-      const extra = await composeSingleMessageWithLineage(adapter, {
-        platform: "discord",
-        botUserId: self.userId,
-        botName: cfg.surface.discord.botName,
-        msgRef: item.msgRef,
-        discordUserAliasById,
-        transcriptStore: params.transcriptStore,
-        blobStore: params.blobStore,
-        resourceRegistry: params.resourceRegistry,
-        messageCache: params.messageCache,
-        ingressMessages: item.ingressMessage ? [item.ingressMessage] : undefined,
-        transformUserText: transformPendingUserText(item),
-      });
-      if (extra.isErr()) {
-        const extraError = extra.error;
-        const cleanup = await deleteRequestBlobHandles(params.blobStore, [
-          ...composition.inputHandles,
-          ...extraCompositions.flatMap((value) => value.inputHandles),
-        ]);
-        const finalError = cleanup.match<RequestCompositionError>({
-          ok: () => extraError,
-          err: () =>
-            new DiscordRequestCompositionAndCleanupFailed({
-              message: "Deferred Discord request composition and input handle cleanup failed",
-            }),
-        });
-        logDiscordRequestCompositionFailure(logger, requestId, input.sessionId, finalError);
-        restoreBatch();
-        return Result.err(requestPublishRoutingError(finalError));
-      }
-      const extraValue = extra.value;
-      if (!extraValue) continue;
-      extraCompositions.push(extraValue);
-      chainMessageIds.add(item.msgRef.messageId);
-    }
-
-    let baseInsertAt = composition.messages.length;
-    const finalMessages = (() => {
-      const extraMessages = extraCompositions.flatMap((extra) => extra.messages);
-      if (extraMessages.length === 0) return composition.messages;
-
-      for (let i = composition.messages.length - 1; i >= 0; i--) {
-        if (composition.messages[i]?.role === "user") {
-          baseInsertAt = i;
-          break;
-        }
-      }
-
-      if (baseInsertAt === composition.messages.length) {
-        return [...composition.messages, ...extraMessages];
-      }
-
-      return [
-        ...composition.messages.slice(0, baseInsertAt),
-        ...extraMessages,
-        ...composition.messages.slice(baseInsertAt),
-      ];
-    })();
-    const finalLineage = (() => {
-      if (extraCompositions.length === 0) return composition.corePrimaryLineage;
-      if (
-        composition.corePrimaryLineage.state !== "complete" ||
-        extraCompositions.some((extra) => extra.corePrimaryLineage.state !== "complete")
-      ) {
-        return createFreshOnlyLineage(
-          "deferred-batch-incomplete-lineage",
-          Math.min(baseInsertAt, composition.corePrimaryLineage.currentCanonicalStart),
-        );
-      }
-      const baseSegments = composition.corePrimaryLineage.segments;
-      const insertSegmentIndex =
-        baseInsertAt === composition.messages.length
-          ? baseSegments.length
-          : baseSegments.findIndex((segment) => segment.canonicalStart === baseInsertAt);
-      if (insertSegmentIndex < 0) {
-        return createFreshOnlyLineage(
-          "deferred-batch-unaligned-insertion",
-          composition.corePrimaryLineage.currentCanonicalStart,
-        );
-      }
-      const extraSegments = extraCompositions.flatMap((extra) =>
-        extra.corePrimaryLineage.state === "complete" ? extra.corePrimaryLineage.segments : [],
-      );
-      const combinedSegments = [
-        ...baseSegments.slice(0, insertSegmentIndex),
-        ...extraSegments,
-        ...baseSegments.slice(insertSegmentIndex),
-      ];
-      const baseCurrentSegment = baseSegments.findIndex(
-        (segment) =>
-          segment.canonicalStart === composition.corePrimaryLineage.currentCanonicalStart,
-      );
-      const currentSegmentIndex = Math.min(
-        insertSegmentIndex,
-        baseCurrentSegment < 0
-          ? insertSegmentIndex
-          : baseCurrentSegment +
-              (insertSegmentIndex <= baseCurrentSegment ? extraSegments.length : 0),
-      );
-      const built = buildCoreLineageManifestV2(
-        combinedSegments.map((segment) => ({
-          atoms: segment.atoms,
-          canonicalMessages: segment.canonicalMessages,
-          ...(segment.requestSource ? { requestSource: segment.requestSource } : {}),
-        })),
-        { currentSegmentIndex },
-      );
-      return built.match<CorePrimaryLineageV2>({
-        ok: (value) => value,
-        err: () =>
-          createFreshOnlyLineage(
-            "deferred-batch-lineage-build-failed",
-            composition.corePrimaryLineage.currentCanonicalStart,
-          ),
-      });
-    })();
-
-    const published = await publishBusRequest({
-      requestDeliveryId,
-      requestId,
-      sessionId: input.sessionId,
-      sessionConfigId: batch.sessionConfigId,
-      parentChannelId: batch.parentChannelId,
-      queue: "prompt",
-      triggerType: "reply",
-      sessionMode: batch.sessionMode,
-      modelOverride: batch.modelOverride,
-      messages: finalMessages,
-      inputHandles: [
-        ...composition.inputHandles,
-        ...extraCompositions.flatMap((value) => value.inputHandles),
-      ],
-      corePrimaryLineage: finalLineage,
-      originMessage,
-      raw: {
-        triggerType: "reply",
-        chainMessageIds: [...chainMessageIds],
-        mergedGroups: composition.mergedGroups,
-        participantUserIds: uniqueNonEmptyStrings(
-          [...composition.mergedGroups.map((group) => group.authorId), ...batchParticipantUserIds],
-          { exclude: self.userId },
-        ),
-        pendingMentionReplyBatch: {
-          sourceRequestId: batch.sourceRequestId,
-          size: batch.items.length,
-        },
-      },
-    });
-    if (published.isErr()) restoreBatch();
-    return published.map(() => undefined);
-  }
-
   async function handleActiveChannelMode(input: {
     cfg: CoreConfig;
     sessionId: string;
@@ -2661,6 +2316,7 @@ export async function startDiscordRequestRouter(
         case "buffered_prompt": {
           return publishBehindActiveRequest(active, {
             sessionId,
+            sessionMode,
             sessionConfigId,
             parentChannelId,
             msgRef,
@@ -2754,6 +2410,7 @@ export async function startDiscordRequestRouter(
     input: Pick<
       Parameters<typeof publishSingleMessage>[0],
       | "sessionId"
+      | "sessionMode"
       | "sessionConfigId"
       | "parentChannelId"
       | "msgRef"
@@ -2767,7 +2424,6 @@ export async function startDiscordRequestRouter(
       cfg,
       queue: "prompt",
       requestId: bufferedPromptRequestIdForActiveRequest(active.requestId),
-      sessionMode: "active",
       raw: { bufferedForActiveRequestId: active.requestId },
     });
     return published.map((publication) => {
@@ -2985,7 +2641,7 @@ export async function startDiscordRequestRouter(
 
     const requestId = randomRequestId();
     const publishBatch = () =>
-      captureRouterRouting("evt.adapter", () =>
+      captureRouterRouting(() =>
         publishActiveChannelPrompt({
           cfg,
           requestId,
@@ -3054,9 +2710,10 @@ export async function startDiscordRequestRouter(
       const published = await retryTemporary(
         batchRetries.fork(),
         () =>
-          captureRouterRouting("evt.adapter", () =>
+          captureRouterRouting(() =>
             publishBehindActiveRequest(active, {
               sessionId: b.sessionId,
+              sessionMode: "active",
               sessionConfigId: b.sessionConfigId,
               parentChannelId: b.parentChannelId,
               msgRef: message.msgRef,
@@ -3076,40 +2733,9 @@ export async function startDiscordRequestRouter(
     }
   }
 
-  /** A reply that cannot be published does not hold back the ones after it. */
-  async function publishDeferredReplies(
-    sessionId: string,
-    batch: PendingMentionReplyBatch,
-  ): Promise<void> {
-    while (batch.items.length > 0) {
-      const published = await captureRouterRouting("evt.adapter", () =>
-        flushPendingMentionReplyBatchAsFollowUp({
-          sessionId,
-          sourceRequestId: batch.sourceRequestId,
-        }),
-      );
-      if (published.isErr()) {
-        const refused = batch.items.shift();
-        const isReported = await reportUnansweredMessage(published.error, refused?.msgRef);
-        if (!isReported) {
-          logger.warn(
-            "router stopped without publishing a waiting reply",
-            formatBridgeTaggedErrorForLog(published.error, {
-              sessionId,
-              messageId: refused?.msgRef.messageId,
-            }),
-          );
-        }
-      }
-    }
-  }
-
   /** The events of these messages are acknowledged, so only their requests survive a stop. */
   async function publishWaitingMessages(): Promise<void> {
     for (const sessionId of buffers.keys()) void runDebounceTimer(sessionId);
-    const batches = [...pendingMentionReplyBatchBySession].map(([sessionId, batch]) =>
-      publishDeferredReplies(sessionId, batch),
-    );
 
     const limit = Promise.withResolvers<"late">();
     const gateTimer = setTimeout(
@@ -3117,15 +2743,12 @@ export async function startDiscordRequestRouter(
       STOP_GATE_LIMIT_MS,
     );
     const limitTimer = setTimeout(() => limit.resolve("late"), STOP_FLUSH_LIMIT_MS);
-    const outcome = await Promise.race([
-      Promise.allSettled([...debounceFlushes, ...batches]),
-      limit.promise,
-    ]);
+    const outcome = await Promise.race([Promise.allSettled(debounceFlushes), limit.promise]);
     clearTimeout(gateTimer);
     clearTimeout(limitTimer);
     if (outcome === "late") {
       logger.warn("router stopped before it published all waiting messages", {
-        batchCount: flushingBatches.size + pendingMentionReplyBatchBySession.size,
+        batchCount: flushingBatches.size,
       });
     }
     const unfinished = [...flushingBatches].flatMap(({ messages }) => messages);
@@ -3320,29 +2943,19 @@ export async function startDiscordRequestRouter(
         });
         if (published.isErr()) return Result.err(published.error);
 
-        // A failure must not repeat this event, because the steer went through. What stays in the
-        // batch starts when the request ends.
-        await flushPendingMentionReplyBatchAsFollowUp({
-          sessionId,
-          sourceRequestId: active.requestId,
-        });
         return Result.ok(undefined);
       }
-      return enqueuePendingMentionReplyBatch({
+      const published = await publishBehindActiveRequest(active, {
         sessionId,
-        sourceRequestId: active.requestId,
+        sessionMode: input.sessionMode,
         sessionConfigId: input.sessionConfigId,
         parentChannelId,
-        sessionMode: input.sessionMode,
+        msgRef,
+        ingressMessage,
         modelOverride: input.modelOverride,
-        item: {
-          msgRef,
-          ingressMessage,
-          requestModelOverride,
-          continueCount,
-          botMentionNames,
-        },
+        transformUserText: continueDirectiveTransform,
       });
+      return published.map(() => undefined);
     }
 
     const publish = () =>

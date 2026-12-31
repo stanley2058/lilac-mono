@@ -14,7 +14,6 @@ import type { ExtendCore } from "./core-extension";
 import { CoreSettings } from "./core-settings";
 import type { SimulatedModel } from "./language-model";
 import type { SimulatedRedis } from "./redis";
-import { compareStreamIds, parseStreamId } from "./redis-streams";
 
 export type { SimulatedCore } from "./core-base";
 /** How long a stopping Core waits for its runs and its last writes to the chat. */
@@ -27,44 +26,6 @@ export type GateInput = Parameters<Gate>[0];
 export const REQUEST_DB = "request-delivery.db";
 export const WORKFLOW_DB = "workflow.db";
 export const TRANSCRIPT_DB = "transcripts.db";
-
-const ENDS: ReadonlySet<string> = new Set(["resolved", "failed", "cancelled"]);
-
-type LifecycleEvent = {
-  readonly type: string;
-  readonly data: { readonly state?: string };
-  readonly headers?: { readonly request_id?: string };
-};
-type LifecycleHandler = (event: LifecycleEvent, context: { readonly cursor: string }) => unknown;
-
-function reportLateStarts(
-  bus: LilacBus,
-  { lilacEventTypes }: Production["eventBus"],
-  onLateStart: (requestId: string) => void,
-): LilacBus {
-  const endedAt = new Map<string, string>();
-  const note = ({ type, data, headers }: LifecycleEvent, cursor: string): void => {
-    const requestId = headers?.request_id;
-    if (type !== lilacEventTypes.EvtRequestLifecycleChanged || !requestId) return;
-    if (ENDS.has(data.state ?? "")) endedAt.set(requestId, cursor);
-    const end = endedAt.get(requestId);
-    if (data.state !== "running" || end === undefined) return;
-    if (compareStreamIds(parseStreamId(cursor), parseStreamId(end)) < 0) onLateStart(requestId);
-  };
-  const subscribeTopic = (
-    topic: string,
-    options: object,
-    handle: LifecycleHandler,
-    ...rest: unknown[]
-  ): unknown => {
-    const hear: LifecycleHandler = (event, context) => {
-      note(event, context.cursor);
-      return handle(event, context);
-    };
-    return Reflect.apply(bus.subscribeTopic, bus, [topic, options, hear, ...rest]);
-  };
-  return { ...bus, subscribeTopic: subscribeTopic as LilacBus["subscribeTopic"] };
-}
 
 /**
  * One life of Core: its Discord router, request delivery, agent runner, journal, output relay and workflows over
@@ -96,8 +57,6 @@ export async function startSimulatedCore(input: {
   readonly onCreated?: (core: SimulatedCore) => void;
   /** The entries that Redis no longer delivers, because each attempt outlived its lease or its Core. */
   readonly interrupted: Set<string>;
-  /** The router hears that a request runs after it has heard of its end. */
-  readonly onLateStart: (requestId: string) => void;
   readonly extend?: ExtendCore;
   /** Decides for the small model that production asks which messages are for the bot. */
   readonly gate?: (
@@ -107,7 +66,7 @@ export async function startSimulatedCore(input: {
   ) => ReturnType<Gate>;
 }): Promise<SimulatedCore> {
   const { generation, production, core, workflow, directory, blobStore, fatal, model } = input;
-  const { eventBus, Result } = production;
+  const { Result } = production;
   const logger = input.logs(generation);
   const base = openCoreBase({
     generation,
@@ -238,7 +197,7 @@ export async function startSimulatedCore(input: {
       core.router.adaptDiscordRequestRouterStartOutcomeToHost(
         await core.router.startDiscordRequestRouter({
           adapter: guardedAdapter(surfaces),
-          bus: reportLateStarts(bus, eventBus, input.onLateStart),
+          bus,
           blobStore,
           ...fixed,
           transcriptStore: transcripts,

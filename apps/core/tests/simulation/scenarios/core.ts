@@ -387,7 +387,6 @@ export const core: Scenario = {
           fatal: (error) => life.fatal(generation, error),
           logs: createLogs(simulation, state.logs),
           interrupted: state.interrupted,
-          onLateStart: (requestId) => state.startedLate.add(chat.named(requestId)),
           onDeaf(topic, mode) {
             // The relay ends the reader of an output that it gives up.
             if (topic.startsWith("out.req.")) return;

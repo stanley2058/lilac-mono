@@ -80,10 +80,7 @@ import type { ModelMessage } from "ai";
 import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
 import { createTestResourceRegistry } from "../../transcript/tests/helpers/resource-registry";
 import { instantClock } from "../../utils/tests/instant-clock";
-import {
-  ResourceStoreFailure,
-  type ResourceRegistry,
-} from "@stanley2058/lilac-transcript/resource";
+import { ResourceStoreFailure } from "@stanley2058/lilac-transcript/resource";
 
 type DeliveryAttempt = Extract<EventDeliveryContext, { attempt: unknown }>["attempt"];
 
@@ -3450,7 +3447,7 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
-  it("defers reply-only active-output messages in mention mode and publishes prompt after active resolves", async () => {
+  it("sends a reply to the active output behind the active request in mention mode", async () => {
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -3478,14 +3475,13 @@ describe("startBusRequestRouter", () => {
     await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
     await publishMessage(followMsgId, { replyToBot: true, replyToMessageId: activeMsgId });
 
-    expect(received.length).toBe(0);
-
-    await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
-
     expect(received.length).toBe(1);
     expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:${followMsgId}`);
-    expect(received[0].data.raw?.pendingMentionReplyBatch?.size).toBe(1);
+    expect(received[0].headers?.request_id).toBe(`queued:${activeRequestId}`);
+    expect(received[0].data.raw).toMatchObject({
+      bufferedForActiveRequestId: activeRequestId,
+      sessionMode: "mention",
+    });
     expect(received[0].data.raw?.authenticatedOrigin).toEqual({
       platform: "discord",
       userId: "u1",
@@ -3505,294 +3501,13 @@ describe("startBusRequestRouter", () => {
     expect(received[0].data.raw?.participantUserIds).toEqual(["u1"]);
     expect(collectUserText(received[0].data.messages)).toContain("B one");
 
-    await stop();
-  });
-
-  it("batches multiple deferred mention-mode replies and anchors the next prompt to the latest reply", async () => {
-    const sessionId = "chan";
-    const activeRequestId = `discord:${sessionId}:anchor`;
-    const activeMsgId = "a1";
-    const followMsgOne = "b1";
-    const followMsgTwo = "b2";
-    const now = Date.now();
-
-    const { bus, received, publishMessage, stop } = await startRouting({
-      messages: [
-        discordMessage(sessionId, activeMsgId, {
-          userId: "bot",
-          userName: "lilac",
-          text: "A output",
-          ts: now,
-        }),
-        discordMessage(sessionId, followMsgOne, {
-          text: "B one",
-          ts: now + 1,
-          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-        }),
-        discordMessage(sessionId, followMsgTwo, {
-          userId: "u2",
-          userName: "user2",
-          text: "B two",
-          ts: now + 2,
-          raw: { reference: { messageId: activeMsgId, channelId: sessionId } },
-        }),
-      ],
-      config: routingConfig({ defaultMode: "mention" }),
-    });
-
-    await publishLifecycle(bus, "running", activeRequestId, sessionId);
-    await publishOutputMessage(bus, activeRequestId, sessionId, activeMsgId);
-    await publishMessage(followMsgOne, { replyToBot: true, replyToMessageId: activeMsgId });
-    await publishMessage(followMsgTwo, { replyToBot: true, replyToMessageId: activeMsgId });
-
-    expect(received.length).toBe(0);
-
     await publishLifecycle(bus, "resolved", activeRequestId, sessionId);
-
     expect(received.length).toBe(1);
-    expect(received[0].data.queue).toBe("prompt");
-    expect(received[0].headers?.request_id).toBe(`discord:${sessionId}:${followMsgTwo}`);
-    expect(received[0].data.raw?.pendingMentionReplyBatch?.size).toBe(2);
-    expect(received[0].data.raw?.authenticatedOrigin).toEqual({
-      platform: "discord",
-      userId: "u2",
-      messageRef: { platform: "discord", channelId: sessionId, messageId: followMsgTwo },
-    });
-    expect([...(received[0].data.raw?.participantUserIds ?? [])].sort()).toEqual(["u1", "u2"]);
-
-    const userText = collectUserText(received[0].data.messages);
-    expect(userText).toContain("B one");
-    expect(userText).toContain("B two");
-    expect(userText.indexOf("B one")).toBeLessThan(userText.indexOf("B two"));
 
     await stop();
   });
 
-  it("retains unconfirmed rollover items across partial publication failure and redelivery", async () => {
-    const sessionId = "batch-source-handoff";
-    const requestOne = `discord:${sessionId}:request-one`;
-    const requestTwo = `discord:${sessionId}:request-two`;
-    const now = Date.now();
-    const replyOneA = "first deferred reply A";
-    const replyOneB = "first deferred reply B";
-    const replyTwo = "second deferred reply";
-    const { raw, bus, received, publishMessage, stop } = await startRouting({
-      messages: [
-        discordMessage(sessionId, "output-one", { userId: "bot", text: "first output", ts: now }),
-        discordMessage(sessionId, "reply-one-a", {
-          userId: "user-one",
-          text: replyOneA,
-          ts: now + 1,
-          raw: { reference: { messageId: "output-one", channelId: sessionId } },
-        }),
-        discordMessage(sessionId, "reply-one-b", {
-          userId: "user-one",
-          text: replyOneB,
-          ts: now + 2,
-          raw: { reference: { messageId: "output-one", channelId: sessionId } },
-        }),
-        discordMessage(sessionId, "output-two", {
-          userId: "bot",
-          text: "second output",
-          ts: now + 3,
-        }),
-        discordMessage(sessionId, "reply-two", {
-          userId: "user-two",
-          text: replyTwo,
-          ts: now + 4,
-          raw: { reference: { messageId: "output-two", channelId: sessionId } },
-        }),
-      ],
-      config: routingConfig({ defaultMode: "mention" }),
-    });
-    let failSecondFollowUp = true;
-    const failureInjector = await subscribeTopicForTest(
-      bus,
-      "cmd.request",
-      { mode: "fanout", subscriptionId: "fail-second-follow-up", consumerId: "c3" },
-      async () => {
-        if (!failSecondFollowUp) return Result.ok(undefined);
-        failSecondFollowUp = false;
-        raw.failNextPublicationTo("cmd.request", new Error("forced rollover publication failure"));
-        return Result.ok(undefined);
-      },
-    );
-    const publications = () =>
-      received.map((message) => ({
-        requestId: message.headers?.request_id,
-        queue: message.data.queue,
-        replies: [replyOneA, replyOneB, replyTwo].filter((text) =>
-          collectUserText(message.data.messages).includes(text),
-        ),
-      }));
-    const adapterDispositions = () =>
-      raw.deliveryActions
-        .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition);
-    const publishReply = (messageId: string, replyToMessageId: string) =>
-      publishMessage(messageId, { replyToBot: true, replyToMessageId });
-
-    await publishLifecycle(bus, "running", requestOne, sessionId);
-    await publishOutputMessage(bus, requestOne, sessionId, "output-one");
-    await publishReply("reply-one-a", "output-one");
-    await publishReply("reply-one-b", "output-one");
-    await publishLifecycle(bus, "running", requestTwo, sessionId);
-    await publishOutputMessage(bus, requestTwo, sessionId, "output-two");
-    expect(publications()).toEqual([]);
-
-    await publishReply("reply-two", "output-two");
-
-    const firstFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneA] };
-    expect(publications()).toEqual([firstFollowUp]);
-    expect(adapterDispositions().at(-1)).toBe("retry");
-
-    await publishReply("reply-two", "output-two");
-
-    const secondFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneB] };
-    expect(publications()).toEqual([firstFollowUp, secondFollowUp]);
-    expect(adapterDispositions().slice(-2)).toEqual(["retry", "commit"]);
-
-    await publishLifecycle(bus, "resolved", requestOne, sessionId);
-    expect(publications()).toEqual([firstFollowUp, secondFollowUp]);
-
-    await publishLifecycle(bus, "resolved", requestTwo, sessionId);
-    expect(publications()).toEqual([
-      firstFollowUp,
-      secondFollowUp,
-      { requestId: `discord:${sessionId}:reply-two`, queue: "prompt", replies: [replyTwo] },
-    ]);
-    expect(received[2].data.raw).toMatchObject({
-      pendingMentionReplyBatch: { sourceRequestId: requestTwo, size: 1 },
-    });
-
-    await failureInjector.stop();
-    await stop();
-  });
-
-  it("retains a source-handoff batch across typed composition failure and redelivery", async () => {
-    const sessionId = "typed-composition-source-handoff";
-    const requestOne = `discord:${sessionId}:request-one`;
-    const requestTwo = `discord:${sessionId}:request-two`;
-    const now = Date.now();
-    const replyOneA = "first deferred reply A";
-    const replyOneB = "first deferred reply B";
-    const replyTwo = "second deferred reply";
-    const attachments = [
-      {
-        url: "https://cdn.discordapp.com/attachments/1/2/file.png",
-        filename: "file.png",
-        mimeType: "image/png",
-      },
-    ];
-    let failComposition = true;
-    const workingResourceRegistry = createTestResourceRegistry();
-    const resourceRegistry: ResourceRegistry = {
-      async register(input) {
-        return failComposition
-          ? Result.err(
-              new ResourceStoreFailure({
-                operation: "register",
-                message: "forced typed composition failure",
-              }),
-            )
-          : workingResourceRegistry.register(input);
-      },
-    };
-    const transcriptStore = new TemporaryTranscriptStore();
-    const logger = new Logger({ module: "typed-composition-source-handoff-test" });
-    const logStubs = (["debug", "info", "warn", "error"] as const).map((level) =>
-      spyOn(logger, level).mockImplementation(() => undefined),
-    );
-    const { raw, bus, received, publishMessage, stop } = await startRouting({
-      messages: [
-        discordMessage(sessionId, "output-one", { userId: "bot", text: "first output", ts: now }),
-        discordMessage(sessionId, "reply-one-a", {
-          userId: "user-one",
-          text: replyOneA,
-          ts: now + 1,
-          raw: {
-            reference: { messageId: "output-one", channelId: sessionId },
-            discord: { attachments },
-          },
-        }),
-        discordMessage(sessionId, "reply-one-b", {
-          userId: "user-one",
-          text: replyOneB,
-          ts: now + 2,
-          raw: { reference: { messageId: "output-one", channelId: sessionId } },
-        }),
-        discordMessage(sessionId, "output-two", {
-          userId: "bot",
-          text: "second output",
-          ts: now + 3,
-        }),
-        discordMessage(sessionId, "reply-two", {
-          userId: "user-two",
-          text: replyTwo,
-          ts: now + 4,
-          raw: { reference: { messageId: "output-two", channelId: sessionId } },
-        }),
-      ],
-      transcriptStore,
-      resourceRegistry,
-      logger,
-      config: routingConfig({ defaultMode: "mention" }),
-    });
-    const publications = () =>
-      received.map((message) => ({
-        requestId: message.headers?.request_id,
-        queue: message.data.queue,
-        replies: [replyOneA, replyOneB, replyTwo].filter((text) =>
-          collectUserText(message.data.messages).includes(text),
-        ),
-      }));
-    const adapterDispositions = () =>
-      raw.deliveryActions
-        .filter(({ topic }) => topic === "evt.adapter")
-        .map(({ action }) => action.disposition);
-    const publishReply = (
-      messageId: string,
-      replyToMessageId: string,
-      flags: Record<string, unknown> = {},
-    ) => publishMessage(messageId, { replyToBot: true, replyToMessageId, ...flags });
-
-    try {
-      await publishLifecycle(bus, "running", requestOne, sessionId);
-      await publishOutputMessage(bus, requestOne, sessionId, "output-one");
-      await publishReply("reply-one-a", "output-one", { attachments });
-      await publishReply("reply-one-b", "output-one");
-      await publishLifecycle(bus, "running", requestTwo, sessionId);
-      await publishOutputMessage(bus, requestTwo, sessionId, "output-two");
-
-      await publishReply("reply-two", "output-two");
-
-      expect(received).toHaveLength(0);
-      expect(adapterDispositions().at(-1)).toBe("retry");
-
-      failComposition = false;
-      await publishReply("reply-two", "output-two");
-
-      const followUps = [
-        { requestId: requestOne, queue: "followUp", replies: [replyOneA] },
-        { requestId: requestOne, queue: "followUp", replies: [replyOneB] },
-      ];
-      expect(publications()).toEqual(followUps);
-      expect(adapterDispositions().slice(-2)).toEqual(["retry", "commit"]);
-
-      await publishLifecycle(bus, "resolved", requestTwo, sessionId);
-
-      expect(publications()).toEqual([
-        ...followUps,
-        { requestId: `discord:${sessionId}:reply-two`, queue: "prompt", replies: [replyTwo] },
-      ]);
-    } finally {
-      await stop();
-      transcriptStore.close();
-      for (const stub of logStubs) stub.mockRestore();
-    }
-  });
-
-  it("converts deferred mention-mode reply batch into followUps when steer arrives", async () => {
+  it("sends the replies before the steer that takes them along", async () => {
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -3843,15 +3558,15 @@ describe("startBusRequestRouter", () => {
     });
 
     expect(received.length).toBe(3);
-    expect(received.map((m) => m.data.queue)).toEqual(["steer", "followUp", "followUp"]);
+    expect(received.map((m) => m.data.queue)).toEqual(["prompt", "prompt", "steer"]);
     expect(received.map((m) => m.headers?.request_id)).toEqual([
-      activeRequestId,
-      activeRequestId,
+      `queued:${activeRequestId}`,
+      `queued:${activeRequestId}`,
       activeRequestId,
     ]);
 
-    const followTextOne = received[1].data.messages?.[0]?.content;
-    const followTextTwo = received[2].data.messages?.[0]?.content;
+    const followTextOne = received[0].data.messages?.[0]?.content;
+    const followTextTwo = received[1].data.messages?.[0]?.content;
     expect(typeof followTextOne).toBe("string");
     expect(typeof followTextTwo).toBe("string");
     expect(followTextOne as string).toContain("B one");
@@ -3868,7 +3583,7 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
-  it("converts deferred mention-mode reply batch into followUps when interrupt arrives", async () => {
+  it("sends the replies before the interrupt that takes them along", async () => {
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
     const activeMsgId = "a1";
@@ -3909,10 +3624,13 @@ describe("startBusRequestRouter", () => {
       replyToMessageId: activeMsgId,
     });
 
-    expect(received.map((m) => m.data.queue)).toEqual(["interrupt", "followUp"]);
-    expect(received.map((m) => m.headers?.request_id)).toEqual([activeRequestId, activeRequestId]);
+    expect(received.map((m) => m.data.queue)).toEqual(["prompt", "interrupt"]);
+    expect(received.map((m) => m.headers?.request_id)).toEqual([
+      `queued:${activeRequestId}`,
+      activeRequestId,
+    ]);
 
-    const followText = received[1].data.messages?.[0]?.content;
+    const followText = received[0].data.messages?.[0]?.content;
     expect(typeof followText).toBe("string");
     expect(followText as string).toContain("B one");
 
@@ -4011,116 +3729,50 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
-  describe("a deferred reply that cannot be composed", () => {
+  it("delivers a reply to the active output again when it cannot be composed", async () => {
     const sessionId = "chan";
     const activeRequestId = `discord:${sessionId}:anchor`;
-    const toOutput = { reference: { messageId: "output", channelId: sessionId } };
-    const file = {
-      url: "https://cdn.discordapp.com/attachments/1/2/file.zip",
-      filename: "file.zip",
-      mimeType: "application/zip",
-    };
-
-    async function deferReply() {
-      const now = Date.now();
-      const registry = createTestResourceRegistry();
-      const storage = { fails: true };
-      const resourceRegistry: ResourceRegistry = {
-        register: async (input) =>
-          storage.fails
-            ? Result.err(new ResourceStoreFailure({ operation: "register", message: "locked" }))
-            : registry.register(input),
-      };
-      const messages = [
-        discordMessage(sessionId, "output", { userId: "bot", text: "A output", ts: now }),
-        discordMessage(sessionId, "deferred", {
+    const attachments = [
+      {
+        url: "https://cdn.discordapp.com/attachments/1/2/file.zip",
+        filename: "file.zip",
+        mimeType: "application/zip",
+      },
+    ];
+    const registry = createTestResourceRegistry();
+    const register = spyOn(registry, "register").mockResolvedValueOnce(
+      Result.err(new ResourceStoreFailure({ operation: "register", message: "locked" })),
+    );
+    const { raw, bus, received, publishMessage, stop } = await startRouting({
+      messages: [
+        discordMessage(sessionId, "output", { userId: "bot", text: "A output" }),
+        discordMessage(sessionId, "reply", {
           text: "with a file",
-          ts: now + 1,
-          raw: { ...toOutput, discord: { attachments: [file] } },
+          raw: {
+            reference: { messageId: "output", channelId: sessionId },
+            discord: { attachments },
+          },
         }),
-        discordMessage(sessionId, "steer", {
-          text: "<@bot> steer now",
-          ts: now + 2,
-          raw: toOutput,
-        }),
-        discordMessage(sessionId, "later", { text: "one more", ts: now + 3, raw: toOutput }),
-      ];
-      const adapter = new FakeAdapter(messagesByRef(messages));
-      const routing = await startRouting({
-        messages,
-        adapter,
-        resourceRegistry,
-        config: routingConfig({ defaultMode: "mention" }),
-      });
-      const reply = (messageId: string, flags: Record<string, unknown> = {}) =>
-        routing.publishMessage(messageId, {
-          replyToBot: true,
-          replyToMessageId: "output",
-          ...flags,
-        });
-      await publishLifecycle(routing.bus, "running", activeRequestId, sessionId);
-      await publishOutputMessage(routing.bus, activeRequestId, sessionId, "output");
-      await reply("deferred", { attachments: [file] });
-      return {
-        ...routing,
-        adapter,
-        storage,
-        reply,
-        endRequest: () => publishLifecycle(routing.bus, "resolved", activeRequestId, sessionId),
-        published: () =>
-          routing.received.map((message) => [message.data.queue, message.headers?.request_id]),
-        disposition: (topic: string) =>
-          routing.raw.deliveryActions.findLast((delivery) => delivery.topic === topic)?.action
-            .disposition,
-      };
-    }
-
-    it("waits for the end of the request when a steer went through before it", async () => {
-      const { storage, reply, endRequest, published, disposition, stop } = await deferReply();
-
-      await reply("steer", { mentionsBot: true });
-      expect(published()).toEqual([["steer", activeRequestId]]);
-      expect(disposition("evt.adapter")).toBe("commit");
-
-      storage.fails = false;
-      await endRequest();
-      expect(published()).toEqual([
-        ["steer", activeRequestId],
-        ["prompt", `discord:${sessionId}:deferred`],
-      ]);
-      await stop();
+      ],
+      resourceRegistry: registry,
+      config: routingConfig({ defaultMode: "mention" }),
     });
+    const reply = () =>
+      publishMessage("reply", { replyToBot: true, replyToMessageId: "output", attachments });
+    await publishLifecycle(bus, "running", activeRequestId, sessionId);
+    await publishOutputMessage(bus, activeRequestId, sessionId, "output");
 
-    it("starts on a later delivery of the end, also when the next request runs already", async () => {
-      const { bus, storage, adapter, endRequest, published, disposition, stop } =
-        await deferReply();
+    await reply();
+    expect(received).toHaveLength(0);
+    await reply();
 
-      await endRequest();
-      expect(disposition("evt.request")).toBe("retry");
-      await publishLifecycle(bus, "running", `discord:${sessionId}:next`, sessionId);
-      storage.fails = false;
-      await endRequest();
-
-      expect(published()).toEqual([["prompt", `discord:${sessionId}:deferred`]]);
-      expect(adapter.sent).toEqual([]);
-      await stop();
-    });
-
-    it("leaves nothing of the finished request behind after the notice", async () => {
-      const { raw, router, storage, adapter, reply, endRequest, published, stop } =
-        await deferReply();
-
-      raw.deliverAsAttempt(5);
-      await endRequest();
-      expect(adapter.sent).toHaveLength(1);
-      expect(router.activeRequest(sessionId)).toBeUndefined();
-
-      storage.fails = false;
-      await reply("later");
-      await endRequest();
-      expect(published()).toEqual([["prompt", `discord:${sessionId}:later`]]);
-      await stop();
-    });
+    const dispositions = raw.deliveryActions
+      .filter(({ topic }) => topic === "evt.adapter")
+      .map(({ action }) => action.disposition);
+    expect(dispositions).toEqual(["retry", "commit"]);
+    expect(register).toHaveBeenCalledTimes(2);
+    expect(received).toHaveLength(1);
+    await stop();
   });
 
   it("propagates session model override from adapter raw", async () => {
@@ -4557,65 +4209,6 @@ describe("messages that wait for their debounce", () => {
     await stopped;
 
     expect(received).toHaveLength(1);
-  });
-
-  it("publishes deferred replies when the router stops", async () => {
-    const { bus, received, router, publishMessage } = await startRouting({
-      messages: [
-        discordMessage("chan", "m1", { text: "<@bot> start", ts: now }),
-        discordMessage("chan", "m2", { text: "a reply", ts: now + 1 }),
-      ],
-      config: routingConfig({ defaultMode: "mention" }),
-    });
-    await publishMessage("m1", { mentionsBot: true });
-    await publishOutputMessage(bus, "discord:chan:m1", "chan", "output");
-    await publishMessage("m2", { replyToBot: true, replyToMessageId: "output" });
-    expect(received).toHaveLength(1);
-
-    await router.stop();
-
-    expect(received[1]).toMatchObject({
-      headers: { request_id: "discord:chan:m1" },
-      data: { queue: "followUp" },
-    });
-  });
-
-  it.each([
-    [
-      "is refused",
-      () => Result.err(new DiscordRequestDeliveryFailed({ cause: null, message: "refused" })),
-    ],
-    [
-      "throws",
-      () => {
-        throw new Error("injected");
-      },
-    ],
-  ])("publishes the other deferred replies when one of them %s at the stop", async (_, fail) => {
-    const delivery = rememberingDelivery();
-    const { bus, router, publishMessage } = await startRouting({
-      messages: [
-        discordMessage("chan", "m1", { text: "<@bot> start", ts: 1 }),
-        discordMessage("chan", "m2", { text: "first reply", ts: 2 }),
-        discordMessage("chan", "m3", { text: "second reply", ts: 3 }),
-      ],
-      requestDelivery: {
-        prepareAndPublish: async (input) =>
-          JSON.stringify(input.envelope.data.messages).includes("first reply")
-            ? fail()
-            : delivery.port.prepareAndPublish(input),
-      },
-      config: routingConfig({ defaultMode: "mention" }),
-    });
-    await publishMessage("m1", { mentionsBot: true });
-    await publishOutputMessage(bus, "discord:chan:m1", "chan", "output");
-    await publishMessage("m2", { replyToBot: true, replyToMessageId: "output" });
-    await publishMessage("m3", { replyToBot: true, replyToMessageId: "output" });
-
-    await router.stop();
-
-    expect(delivery.requests).toHaveLength(2);
-    expect(collectUserText(delivery.requests[1]!.envelope.data.messages)).toContain("second reply");
   });
 });
 

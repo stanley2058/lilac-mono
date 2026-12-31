@@ -12,9 +12,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // router still reads. The runner runs the request again and answers, but cannot store it a second time. The
   // first answer can stay unfinished in the chat.
   "ended-request-runs-again",
-  // After a lost reply of Redis, the router hears of the start of a request after its end, and takes the request for
-  // running from then on. A reply to its answer waits for that end, and is in no request.
-  "late-start-holds-replies",
   // When the session with the gateway of Discord ends, Core begins a new one, and asks for nothing that was written in
   // between, or that the old one had not delivered yet.
   "message-in-lost-session-is-dropped",
@@ -540,13 +537,6 @@ export function isSaidTwice(state: CoreState, result: string, expected: string):
     return value.split("\n\n").every((begun) => last.startsWith(begun)) ? last : value;
   });
   return once === expected;
-}
-
-/** Whether the message replies to an answer that the router waits for, although it has ended. */
-export function isHeldBack({ chat, startedLate }: CoreState, { replyTo }: Message): boolean {
-  if (!replyTo || !KNOWN_FAULTS.has("late-start-holds-replies")) return false;
-  const answer = chat.answers.find(({ id }) => id === replyTo);
-  return answer?.requestId !== undefined && startedLate.has(answer.requestId);
 }
 
 /**
