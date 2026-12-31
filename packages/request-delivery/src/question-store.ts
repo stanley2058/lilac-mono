@@ -145,14 +145,11 @@ export function decodeQuestionCallRow(
   });
 }
 
-export type ApplyQuestionAnswerResult =
+/** What a press on a card means for its question. */
+export type PressedQuestion =
   | { readonly disposition: "not-found" | "unauthorized" }
   | { readonly disposition: "stale"; readonly questionCallId: string }
   | { readonly disposition: "accepted"; readonly call: QuestionCall };
-
-export type ValidateQuestionActivityResult =
-  | { readonly disposition: "not-found" | "unauthorized" }
-  | { readonly disposition: "accepted" | "stale"; readonly questionCallId: string };
 
 export type StoredQuestions = {
   readonly calls: readonly QuestionCall[];
@@ -402,28 +399,12 @@ export class SqliteQuestionStore {
     });
   }
 
-  /** The buttons of the earlier parts keep their tokens, so that a press on one of them still finds its question. */
-  addTokens(
-    questionCallId: string,
-    tokens: readonly QuestionActionToken[],
-  ): ResultType<void, QuestionStoreFailed> {
-    const now = this.#now();
-    return runBunSqliteTransaction(
-      this.#database,
-      () => {
-        for (const token of tokens) this.#insertToken(questionCallId, token, now);
-        return Result.ok(undefined);
-      },
-      (cause) => storeFailure("add-tokens", cause),
-    );
-  }
-
   validateActivity(input: {
     readonly tokenSha256: string;
     readonly platform: QuestionPlatform;
     readonly channelId: string;
     readonly userId: string;
-  }): ResultType<ValidateQuestionActivityResult, QuestionStoreError> {
+  }): ResultType<PressedQuestion, QuestionStoreError> {
     const selected = captureStoreOperation("validate-activity", () => {
       const token = this.#database
         .query<QuestionTokenRow, [string]>(
@@ -437,7 +418,7 @@ export class SqliteQuestionStore {
     });
     return selected.andThen(({ token, row }) => {
       if (!token || !row) return Result.ok({ disposition: "not-found" as const });
-      return decodeQuestionCallRow(row).map((call): ValidateQuestionActivityResult => {
+      return decodeQuestionCallRow(row).map((call): PressedQuestion => {
         if (call.state !== "pending" || token.question_index !== call.currentIndex) {
           return { disposition: "stale", questionCallId: call.questionCallId };
         }
@@ -448,11 +429,12 @@ export class SqliteQuestionStore {
         ) {
           return { disposition: "unauthorized" };
         }
-        return { disposition: "accepted", questionCallId: call.questionCallId };
+        return { disposition: "accepted", call };
       });
     });
   }
 
+  /** The buttons of the earlier parts keep their tokens, so that a press on one of them still finds its question. */
   applyAnswer(input: {
     readonly tokenSha256: string;
     readonly platform: QuestionPlatform;
@@ -462,7 +444,9 @@ export class SqliteQuestionStore {
     readonly answer:
       | { readonly kind: "option"; readonly optionIndex: number }
       | { readonly kind: "custom"; readonly text: string };
-  }): ResultType<ApplyQuestionAnswerResult, QuestionStoreError> {
+    /** For the part after the answered one. Without them, nobody could answer it. */
+    readonly nextTokens: readonly QuestionActionToken[];
+  }): ResultType<PressedQuestion, QuestionStoreError> {
     const now = this.#now();
     return runBunSqliteTransaction(
       this.#database,
@@ -539,6 +523,7 @@ export class SqliteQuestionStore {
              WHERE question_call_id = ? AND state = 'pending'`,
           )
           .run(currentIndex, answersJson, state, input.messageId, now, call.questionCallId);
+        for (const token of input.nextTokens) this.#insertToken(call.questionCallId, token, now);
         const messageId = call.messageId ?? input.messageId;
         return Result.ok({
           disposition: "accepted",

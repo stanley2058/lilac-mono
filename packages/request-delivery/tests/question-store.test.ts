@@ -88,6 +88,9 @@ describe("SQLite question store", () => {
       messageId: "message-1",
       userId: "user-1",
       answer: { kind: "option", optionIndex: 2 },
+      nextTokens: [
+        { tokenSha256: "custom-token", questionIndex: 1, kind: "custom", optionIndex: null },
+      ],
     });
     expect(first.status).toBe("ok");
     if (first.status === "error" || first.value.disposition !== "accepted") return;
@@ -104,6 +107,7 @@ describe("SQLite question store", () => {
         messageId: "message-1",
         userId: "user-1",
         answer: { kind: "option", optionIndex: 2 },
+        nextTokens: [],
       }),
     ).toEqual(
       expect.objectContaining({
@@ -112,16 +116,6 @@ describe("SQLite question store", () => {
       }),
     );
 
-    expect(
-      store.addTokens("call-1", [
-        {
-          tokenSha256: "custom-token",
-          questionIndex: 1,
-          kind: "custom",
-          optionIndex: null,
-        },
-      ]).status,
-    ).toBe("ok");
     const final = store.applyAnswer({
       tokenSha256: "custom-token",
       platform: "discord",
@@ -129,6 +123,7 @@ describe("SQLite question store", () => {
       messageId: "message-1",
       userId: "user-1",
       answer: { kind: "custom", text: "After the release window" },
+      nextTokens: [],
     });
     expect(final.status).toBe("ok");
     if (final.status === "error" || final.value.disposition !== "accepted") return;
@@ -171,6 +166,7 @@ describe("SQLite question store", () => {
       messageId: "message-1",
       userId: "user-2",
       answer: { kind: "option", optionIndex: 1 },
+      nextTokens: [],
     });
     const otherSession = store.applyAnswer({
       tokenSha256: "bound-token",
@@ -179,6 +175,7 @@ describe("SQLite question store", () => {
       messageId: "message-1",
       userId: "user-1",
       answer: { kind: "option", optionIndex: 1 },
+      nextTokens: [],
     });
     const otherCopy = store.applyAnswer({
       tokenSha256: "bound-token",
@@ -187,6 +184,7 @@ describe("SQLite question store", () => {
       messageId: "message-2",
       userId: "user-1",
       answer: { kind: "option", optionIndex: 1 },
+      nextTokens: [],
     });
 
     expect(wrongUser).toEqual(
@@ -269,6 +267,7 @@ describe("SQLite question store", () => {
         messageId: "message-1",
         userId: "user-1",
         answer: { kind: "custom", text },
+        nextTokens: [],
       });
 
     for (const text of ["", "\u{1f600}".repeat(2_001)]) {

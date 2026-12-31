@@ -699,7 +699,6 @@ const CORE_SQLITE_TRANSACTION_CONSUMERS = symbolsByModule({
   "packages/request-delivery/src/agent-run-journal/index.ts": ["transaction"],
   "packages/request-delivery/src/question-store.ts": [
     "SqliteQuestionStore.create",
-    "SqliteQuestionStore.addTokens",
     "SqliteQuestionStore.applyAnswer",
   ],
   "packages/transcript/src/transcript-store.ts": [

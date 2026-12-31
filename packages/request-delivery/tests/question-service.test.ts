@@ -6,7 +6,6 @@ import path from "node:path";
 import { Result } from "better-result";
 
 import {
-  type QuestionActionToken,
   type QuestionInput,
   type QuestionRequest,
   QuestionStoreFailed,
@@ -56,18 +55,6 @@ async function createStore(
   ]);
   owner.close();
   return create(dbPath);
-}
-
-class TokenFailingQuestionStore extends SqliteQuestionStore {
-  override addTokens(_questionCallId: string, _tokens: readonly QuestionActionToken[]) {
-    return Result.err(
-      new QuestionStoreFailed({
-        operation: "add-tokens",
-        code: "SQLITE_IOERR",
-        message: "Question store SQLite add-tokens failed",
-      }),
-    );
-  }
 }
 
 class TransitionFailingQuestionStore extends SqliteQuestionStore {
@@ -668,12 +655,15 @@ describe("question service", () => {
       store.close();
     });
 
-    it("takes no answer for it any more", async () => {
+    it.each([
+      { isFull: true, state: "pending" },
+      { isFull: false, state: "expired" },
+    ])("takes no answer for it any more, full: $isFull", async ({ isFull, state }) => {
       const { store, port, service, stateOf } = await endedInAFullStore();
-      store.isFull = false;
+      store.isFull = isFull;
 
       expect((await port.answerOption(1)).unwrap()).toBe("stale");
-      expect(stateOf()).toBe("expired");
+      expect(stateOf()).toBe(state);
 
       await service.stop();
       store.close();
@@ -704,27 +694,138 @@ describe("question service", () => {
     store.close();
   });
 
-  it("cancels the card and settles the tool call when next-question token rotation fails", async () => {
-    const { store, port, service } = await startedService(
-      (dbPath) => new TokenFailingQuestionStore({ dbPath }),
+  describe("when the store refuses what an open question needs", () => {
+    /** Refuses the statements like a full disk, until `recovers`. */
+    async function startedInAStoreThatRefuses(statement: string) {
+      jest.useFakeTimers({ now: 0 });
+      let dbPath = "";
+      const started = await startedService((created) => {
+        dbPath = created;
+        return new SqliteQuestionStore({ dbPath });
+      });
+      const refuses = () => {
+        const db = new Database(dbPath);
+        db.run(
+          `CREATE TRIGGER refuse BEFORE ${statement} BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+        );
+        db.close();
+      };
+      const recovers = () => {
+        const db = new Database(dbPath);
+        db.run("DROP TRIGGER refuse");
+        db.close();
+      };
+      return { ...started, refuses, recovers };
+    }
+
+    const refused = { error: { _tag: "SurfaceQuestionAnswerHandlingFailed" } };
+
+    it("keeps the question open until its card is stored, and takes the answer", async () => {
+      const { store, port, service, refuses, recovers } = await startedInAStoreThatRefuses(
+        "UPDATE ON agent_question_calls",
+      );
+      refuses();
+      const pending = service.ask(askInput("tool-call-1", { questions: singleQuestionInput }));
+      await flushMicrotasks();
+      expect(await port.answerOption(1)).toMatchObject(refused);
+      jest.advanceTimersByTime(60_000);
+      await flushMicrotasks();
+
+      recovers();
+      expect((await port.answerOption(1)).unwrap()).toBe("accepted");
+      expect((await pending).unwrap()).toMatchObject([{ answer: { optionId: "staging" } }]);
+      expect(port.finishes).toEqual([]);
+
+      await service.stop();
+      store.close();
+    });
+
+    it("stores the card once it can, and only then lets the model go on", async () => {
+      const { store, service, refuses, recovers } = await startedInAStoreThatRefuses(
+        "UPDATE ON agent_question_calls",
+      );
+      refuses();
+      let isAsked = false;
+      const begun = service.begin(askInput("tool-call-1")).finally(() => {
+        isAsked = true;
+      });
+      await flushMicrotasks();
+      expect(isAsked).toBe(false);
+
+      recovers();
+      jest.advanceTimersByTime(5_000);
+      expect((await begun).isOk()).toBe(true);
+      expect(service.listDeferred("request-1").unwrap()).toMatchObject([
+        { state: "pending", messageId: "card-1" },
+      ]);
+
+      await service.stop();
+      store.close();
+    });
+
+    it("ends the card that it could not store when the run is cancelled", async () => {
+      const { store, port, service, refuses, recovers } = await startedInAStoreThatRefuses(
+        "UPDATE ON agent_question_calls",
+      );
+      refuses();
+      const pending = service.ask(askInput("tool-call-1"));
+      await flushMicrotasks();
+      await service.cancelRequest("request-1");
+      expect((await pending).isErr()).toBe(true);
+
+      recovers();
+      jest.advanceTimersByTime(5_000);
+      await flushMicrotasks();
+      expect(port.edits).toEqual([{ messageId: "card-1", shows: "cancelled" }]);
+      expect(port.recovered).toEqual([]);
+
+      await service.stop();
+      store.close();
+    });
+
+    it.each(["UPDATE ON agent_question_calls", "INSERT ON agent_question_tokens"])(
+      "lets the user answer a part again after a refused %s",
+      async (statement) => {
+        const { store, port, service, refuses, recovers } =
+          await startedInAStoreThatRefuses(statement);
+        const pending = service.ask(askInput("tool-call-1"));
+        await flushMicrotasks();
+        refuses();
+        expect(await port.answerOption(1)).toMatchObject(refused);
+
+        recovers();
+        expect((await port.answerOption(2)).unwrap()).toBe("accepted");
+        expect((await port.answerOption(1)).unwrap()).toBe("accepted");
+        expect((await pending).unwrap()).toMatchObject([
+          { answer: { optionId: "production" } },
+          { answer: { optionId: "now" } },
+        ]);
+        expect(port.finishes).toEqual([]);
+
+        await service.stop();
+        store.close();
+      },
     );
-    const pending = service.ask(askInput("tool-call-rotation"));
-    await Promise.resolve();
 
-    const handled = await port.answerOption(1);
+    it("gives the user the whole time again after a refused answer", async () => {
+      const { store, port, service, refuses, recovers } = await startedInAStoreThatRefuses(
+        "UPDATE ON agent_question_calls",
+      );
+      const pending = service.ask(askInput("tool-call-1", { questions: singleQuestionInput }));
+      await flushMicrotasks();
+      jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS - 1_000);
+      refuses();
+      expect(await port.answerOption(1)).toMatchObject(refused);
+      recovers();
+      jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS - 1_000);
+      await flushMicrotasks();
 
-    expect(handled).toMatchObject({
-      status: "error",
-      error: { _tag: "SurfaceQuestionAnswerHandlingFailed" },
+      expect((await port.answerOption(1)).unwrap()).toBe("accepted");
+      expect((await pending).isOk()).toBe(true);
+
+      await service.stop();
+      store.close();
     });
-    expect(await pending).toMatchObject({
-      status: "error",
-      error: { _tag: "QuestionStoreFailed" },
-    });
-    expect(port.finishes).toEqual([expect.objectContaining({ state: "cancelled" })]);
-
-    await service.stop();
-    store.close();
   });
 
   const unavailable = new SurfaceUnavailable({

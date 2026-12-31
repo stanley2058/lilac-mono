@@ -7,7 +7,7 @@ diff --git a/packages/request-delivery/src/question-store.ts b/packages/request-
 +++ b/packages/request-delivery/src/question-store.ts
 @@ -428,5 +428,5 @@
        if (!token || !row) return Result.ok({ disposition: "not-found" as const });
-       return decodeQuestionCallRow(row).map((call): ValidateQuestionActivityResult => {
+       return decodeQuestionCallRow(row).map((call): PressedQuestion => {
 -        if (call.state !== "pending" || token.question_index !== call.currentIndex) {
 +        if (token.question_index !== call.currentIndex) {
            return { disposition: "stale", questionCallId: call.questionCallId };

@@ -30,7 +30,11 @@ import {
   type QuestionServiceError,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { QuestionCards } from "./question-cards";
-import { SqliteQuestionStore, type QuestionStoreError } from "./question-store";
+import {
+  SqliteQuestionStore,
+  type PressedQuestion,
+  type QuestionStoreError,
+} from "./question-store";
 
 type QuestionServiceLogger = {
   warn(message: string, context: Readonly<Record<string, unknown>>): void;
@@ -53,7 +57,8 @@ type QuestionEnd = "cancelled" | "interrupted" | "expired";
 type RefusedEnd = { readonly state: QuestionEnd; readonly settleCard: () => void };
 
 export const QUESTION_INACTIVITY_TIMEOUT_MS = 10 * 60 * 1_000;
-const REFUSED_END_RETRY_MS = 5_000;
+/** After this, a write that the store has refused gets another attempt. */
+const STORE_RETRY_MS = 5_000;
 
 type IssuedPrompt = {
   readonly prompt: SurfaceQuestionPrompt;
@@ -301,30 +306,64 @@ export class QuestionService {
       ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       prompt: issued.prompt,
     });
-    const bound = presented.match({
-      ok: ({ messageId }) => this.bindCard(questionCallId, messageId),
+    const posted = presented.match({
+      ok: ({ messageId }) => Result.ok(messageId),
       err: (error) => this.endUnpresentedQuestion(initialCall, error),
     });
-    if (bound.isErr()) return Result.err(bound.error);
-    const completion = this.waitForAnswer(
+    if (posted.isErr()) return Result.err(posted.error);
+    const waiter = this.waitForAnswer(
       questionCallId,
       input.requestId,
       input.mode ?? "deferred",
       input.signal,
       input.onActivity,
     );
-    return Result.ok({ mode: input.mode ?? "deferred", questionCallId, completion });
+    await this.bindCard(questionCallId, posted.value, waiter);
+    const { mode, completion } = waiter;
+    return Result.ok({ mode, questionCallId, completion });
   }
 
-  private bindCard(
+  /**
+   * The user can answer the card from now on, so a store that refuses its message does not end the question. An answer
+   * brings the message along.
+   */
+  private async bindCard(
     questionCallId: string,
     messageId: string,
-  ): ResultType<void, QuestionServiceError> {
-    return this.input.store.bindMessage(questionCallId, messageId).tapError(() => {
-      const settleCard = () => void this.#cards.show(questionCallId, messageId);
-      this.endQuestion(questionCallId, "cancelled", settleCard);
-      settleCard();
-    });
+    waiter: PendingQuestion,
+  ): Promise<void> {
+    while (this.#waiters.get(questionCallId) === waiter) {
+      const bound = this.input.store
+        .bindMessage(questionCallId, messageId)
+        .andThen(() => this.input.store.getById(questionCallId));
+      const refusal = bound.match({
+        ok: (call) => this.settleEarlyEnd(call, waiter),
+        err: (error) => error,
+      });
+      if (!refusal) return;
+      if (refusal._tag === "QuestionStoreCorrupt") return waiter.resolve(Result.err(refusal));
+      this.input.logger.warn("The card of a question waits for another attempt to store it", {
+        questionCallId,
+        errorTag: refusal._tag,
+        errorMessage: refusal.message,
+      });
+      this.#cards.posted(questionCallId, messageId);
+      const retry = Promise.withResolvers<void>();
+      const timer = setTimeout(retry.resolve, STORE_RETRY_MS);
+      await Promise.race([retry.promise, waiter.completion]);
+      clearTimeout(timer);
+    }
+  }
+
+  /** Someone can press a card before Core has heard that the surface shows it. */
+  private settleEarlyEnd(call: QuestionCall | null, waiter: PendingQuestion): null {
+    if (!call || call.state === "pending") return null;
+    waiter.resolve(
+      call.state === "answered"
+        ? Result.ok(call.answers)
+        : Result.err(new QuestionCancelled({ message: "Question cancelled" })),
+    );
+    return null;
   }
 
   /**
@@ -353,7 +392,7 @@ export class QuestionService {
       this.#refusedEndTimer = null;
       this.storeRefusedEnds();
       if (this.#refusedEnds.size > 0) this.scheduleRefusedEnds();
-    }, REFUSED_END_RETRY_MS);
+    }, STORE_RETRY_MS);
   }
 
   private storeRefusedEnds(): void {
@@ -369,10 +408,10 @@ export class QuestionService {
   private endUnpresentedQuestion(
     { questionCallId, currentIndex }: QuestionCall,
     cause: SurfaceOperationError,
-  ): ResultType<void, QuestionServiceError> {
+  ): ResultType<string, QuestionServiceError> {
     const stored = this.input.store.getById(questionCallId).unwrapOr(null);
     // Someone has pressed it.
-    if (stored?.messageId) return Result.ok(undefined);
+    if (stored?.messageId) return Result.ok(stored.messageId);
     const settleCard = () => {
       if (cause._tag === "SurfaceUnavailable") void this.#cards.show(questionCallId);
       else this.#cards.forget({ questionCallId, state: "cancelled", currentIndex });
@@ -401,7 +440,7 @@ export class QuestionService {
     mode: "sync" | "deferred",
     signal?: AbortSignal,
     onActivity?: () => void,
-  ): Promise<ResultType<QuestionAnswers, QuestionServiceError>> {
+  ): PendingQuestion {
     const completion = Promise.withResolvers<ResultType<QuestionAnswers, QuestionServiceError>>();
     const settle = (result: ResultType<QuestionAnswers, QuestionServiceError>) => {
       signal?.removeEventListener("abort", abort);
@@ -432,7 +471,7 @@ export class QuestionService {
       );
       void operation;
     };
-    this.#waiters.set(questionCallId, {
+    const pending: PendingQuestion = {
       requestId,
       mode,
       completion: completion.promise,
@@ -441,23 +480,12 @@ export class QuestionService {
       timeout: null,
       interactionOperation: null,
       terminalOperation: null,
-    });
+    };
+    this.#waiters.set(questionCallId, pending);
     this.resetQuestionTimeout(questionCallId);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
-    const stored = this.input.store.getById(questionCallId);
-    stored.match({
-      ok: (call) => {
-        if (!call || call.state === "pending") return;
-        if (call.state === "answered") {
-          settle(Result.ok(call.answers));
-          return;
-        }
-        settle(Result.err(new QuestionCancelled({ message: "Question cancelled" })));
-      },
-      err: (error) => settle(Result.err(error)),
-    });
-    return completion.promise;
+    return pending;
   }
 
   private clearQuestionTimeout(questionCallId: string): void {
@@ -574,6 +602,31 @@ export class QuestionService {
     return null;
   }
 
+  /** What a press means now. A question whose end the store has refused is over all the same. */
+  private pressedQuestion(
+    press: SurfaceQuestionActivity<QuestionPlatform>,
+  ): ResultType<PressedQuestion, SurfaceQuestionAnswerHandlingFailed> {
+    this.storeRefusedEnds();
+    const pressed = this.input.store.validateActivity({
+      tokenSha256: sha256(press.token),
+      platform: press.platform,
+      channelId: press.channelId,
+      userId: press.principal.userId,
+    });
+    return pressed.mapError(answerHandlingFailure).map((value): PressedQuestion => {
+      if (value.disposition !== "accepted") return value;
+      const { questionCallId } = value.call;
+      return this.#refusedEnds.has(questionCallId)
+        ? { disposition: "stale", questionCallId }
+        : value;
+    });
+  }
+
+  private noteActivity(questionCallId: string): void {
+    this.#waiters.get(questionCallId)?.onActivity?.();
+    this.resetQuestionTimeout(questionCallId);
+  }
+
   private async handleAnswer(
     answer: SurfaceQuestionAnswer<QuestionPlatform>,
     updateInteraction: SurfaceQuestionInteractionUpdater,
@@ -583,74 +636,77 @@ export class QuestionService {
       SurfaceQuestionAnswerHandlingFailed
     >
   > {
-    this.storeRefusedEnds();
+    const { messageId } = answer.messageRef;
+    const pressed = this.pressedQuestion(answer);
+    if (pressed.isErr()) return Result.err(pressed.error);
+    if (pressed.value.disposition !== "accepted")
+      return Result.ok(this.refusePress(pressed.value, messageId));
+
+    const { questionCallId, input, currentIndex } = pressed.value.call;
+    const isLast = currentIndex + 1 >= input.questions.length;
+    const next = isLast
+      ? null
+      : issuePrompt({ ...pressed.value.call, currentIndex: currentIndex + 1 });
     const applied = this.input.store.applyAnswer({
       tokenSha256: sha256(answer.token),
       platform: answer.platform,
       channelId: answer.channelId,
-      messageId: answer.messageRef.messageId,
+      messageId,
       userId: answer.principal.userId,
       answer: answer.answer,
+      nextTokens: next?.tokens ?? [],
     });
-    if (applied.isErr()) return Result.err(answerHandlingFailure(applied.error));
-    const { value } = applied;
-    const { messageId } = answer.messageRef;
-    if (value.disposition === "stale") this.#cards.redraw(value.questionCallId, messageId);
-    if (value.disposition !== "accepted") return Result.ok(value.disposition);
+    if (applied.isErr()) {
+      // The surface tells the user, who can answer again.
+      this.noteActivity(questionCallId);
+      return Result.err(answerHandlingFailure(applied.error));
+    }
+    if (applied.value.disposition !== "accepted")
+      return Result.ok(this.refusePress(applied.value, messageId));
 
-    const { call } = value;
-    return await this.runQuestionInteraction(call.questionCallId, () =>
-      this.finishAcceptedAnswer(call, messageId, updateInteraction),
+    const { call } = applied.value;
+    return await this.runQuestionInteraction(questionCallId, () =>
+      this.finishAcceptedAnswer(call, next, messageId, updateInteraction),
     );
+  }
+
+  private refusePress(
+    pressed: Exclude<PressedQuestion, { readonly disposition: "accepted" }>,
+    messageId: string,
+  ): "not-found" | "stale" | "unauthorized" {
+    if (pressed.disposition === "stale") this.#cards.redraw(pressed.questionCallId, messageId);
+    return pressed.disposition;
   }
 
   private async finishAcceptedAnswer(
     call: QuestionCall,
+    next: IssuedPrompt | null,
     pressedMessageId: string,
     updateInteraction: SurfaceQuestionInteractionUpdater,
   ): Promise<ResultType<SurfaceQuestionAnswerDisposition, SurfaceQuestionAnswerHandlingFailed>> {
-    this.#waiters.get(call.questionCallId)?.onActivity?.();
-    if (call.state === "answered") {
-      this.clearQuestionTimeout(call.questionCallId);
+    this.noteActivity(call.questionCallId);
+    if (next) {
+      this.#cards.ask(call.questionCallId, next.prompt);
       await this.#cards.showThroughPress(call, pressedMessageId, updateInteraction);
-      this.#waiters.get(call.questionCallId)?.resolve(Result.ok(call.answers));
       return Result.ok("accepted");
     }
-    this.resetQuestionTimeout(call.questionCallId);
-    const issued = issuePrompt(call);
-    const added = this.input.store.addTokens(call.questionCallId, issued.tokens);
-    if (added.isErr()) return await this.cancelAcceptedAnswer(call, added.error);
-    this.#cards.ask(call.questionCallId, issued.prompt);
+    this.clearQuestionTimeout(call.questionCallId);
     await this.#cards.showThroughPress(call, pressedMessageId, updateInteraction);
+    this.#waiters.get(call.questionCallId)?.resolve(Result.ok(call.answers));
     return Result.ok("accepted");
-  }
-
-  private async cancelAcceptedAnswer(
-    call: QuestionCall,
-    failure: QuestionStoreFailed,
-  ): Promise<ResultType<never, SurfaceQuestionAnswerHandlingFailed>> {
-    this.endQuestion(call.questionCallId, "cancelled");
-    await this.#cards.show(call.questionCallId);
-    this.#waiters.get(call.questionCallId)?.resolve(Result.err(failure));
-    return Result.err(answerHandlingFailure(failure));
   }
 
   private async handleDismiss(
     activity: SurfaceQuestionActivity<QuestionPlatform>,
   ): Promise<ResultType<SurfaceQuestionAnswerDisposition, SurfaceQuestionAnswerHandlingFailed>> {
-    const validated = this.input.store.validateActivity({
-      tokenSha256: sha256(activity.token),
-      platform: activity.platform,
-      channelId: activity.channelId,
-      userId: activity.principal.userId,
-    });
-    if (validated.isErr()) return Result.err(answerHandlingFailure(validated.error));
-    const { value } = validated;
-    if (value.disposition !== "accepted") return Result.ok(value.disposition);
-    const waiter = this.#waiters.get(value.questionCallId);
+    const pressed = this.pressedQuestion(activity);
+    if (pressed.isErr()) return Result.err(pressed.error);
+    if (pressed.value.disposition !== "accepted") return Result.ok(pressed.value.disposition);
+    const { questionCallId } = pressed.value.call;
+    const waiter = this.#waiters.get(questionCallId);
     if (!waiter) return Result.ok("stale");
-    await this.queueTerminalOperation(value.questionCallId, waiter, () =>
-      this.cancelPendingQuestion(value.questionCallId, waiter.resolve),
+    await this.queueTerminalOperation(questionCallId, waiter, () =>
+      this.cancelPendingQuestion(questionCallId, waiter.resolve),
     );
     const settled = await waiter.completion;
     return settled.match<
@@ -669,21 +725,11 @@ export class QuestionService {
   private async handleActivity(
     activity: SurfaceQuestionActivity<QuestionPlatform>,
   ): Promise<ResultType<SurfaceQuestionAnswerDisposition, SurfaceQuestionAnswerHandlingFailed>> {
-    this.storeRefusedEnds();
-    const validated = this.input.store.validateActivity({
-      tokenSha256: sha256(activity.token),
-      platform: activity.platform,
-      channelId: activity.channelId,
-      userId: activity.principal.userId,
-    });
-    if (validated.isErr()) return Result.err(answerHandlingFailure(validated.error));
-    const { value } = validated;
-    if (value.disposition === "stale")
-      this.#cards.redraw(value.questionCallId, activity.messageRef.messageId);
-    if (value.disposition === "accepted") {
-      this.#waiters.get(value.questionCallId)?.onActivity?.();
-      this.resetQuestionTimeout(value.questionCallId);
-    }
-    return Result.ok(value.disposition);
+    const pressed = this.pressedQuestion(activity);
+    if (pressed.isErr()) return Result.err(pressed.error);
+    if (pressed.value.disposition !== "accepted")
+      return Result.ok(this.refusePress(pressed.value, activity.messageRef.messageId));
+    this.noteActivity(pressed.value.call.questionCallId);
+    return Result.ok("accepted");
   }
 }

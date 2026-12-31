@@ -102,6 +102,11 @@ export class QuestionCards {
     this.#cardOf(questionCallId).prompt = prompt;
   }
 
+  /** For a card whose message the store has not taken yet. */
+  posted(questionCallId: string, messageId: string): void {
+    this.#cardOf(questionCallId).messageIds.add(messageId);
+  }
+
   /** The surface shows no card of this question. */
   forget(call: Pick<QuestionCall, "questionCallId" | "state" | "currentIndex">): void {
     this.#cards.delete(call.questionCallId);
