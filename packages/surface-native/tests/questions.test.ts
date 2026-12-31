@@ -100,6 +100,13 @@ async function fixture() {
     args,
     request,
     db: () => db,
+    /** Every transaction is refused as busy, also one that only reads. */
+    refuse: () => {
+      db.run("PRAGMA busy_timeout = 0");
+      const other = new Database(dbPath);
+      other.run("BEGIN IMMEDIATE");
+      return () => other.close();
+    },
     reopen: () => {
       db.close();
       db = new Database(dbPath);
@@ -122,6 +129,131 @@ function reply(threadId: string, messageId: string, token: string) {
     questionReply: { messageId, token },
   };
 }
+
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 50; index += 1) await Promise.resolve();
+}
+
+describe("a native store that refuses its transactions", () => {
+  const busy = { error: { code: "sqlite", temporary: true } };
+
+  async function asked() {
+    jest.useFakeTimers({ now: 0 });
+    const f = await fixture();
+    f.store.setActiveRun(f.thread.id, 0, f.args.requestId).unwrap();
+    const abort = new AbortController();
+    const handle = (
+      await f.service.begin({ ...f.args, mode: "sync", signal: abort.signal })
+    ).unwrap();
+    const ref = { threadId: f.thread.id, messageId: handle.questionCallId };
+    const viewOf = () => f.native.read("alice", ref).unwrap().view;
+    const view = viewOf();
+    if (view.state !== "pending") throw new Error("Missing question");
+    const input = {
+      ...reply(f.thread.id, handle.questionCallId, view.prompt.customToken),
+      mode: "followup" as const,
+    };
+    let outcome = "open";
+    void handle.completion.then((result) => {
+      outcome = result.match({ ok: () => "answered", err: ({ _tag }) => _tag });
+    });
+    const outcomeOf = async () => {
+      await flushMicrotasks();
+      return outcome;
+    };
+    return { ...f, abort, ref, input, stateOf: () => viewOf().state, outcomeOf };
+  }
+
+  test("asks nothing when it refuses the question, and takes the same call later", async () => {
+    const f = await fixture();
+    const accept = f.refuse();
+    expect((await f.service.begin(f.args)).isErr()).toBe(true);
+    accept();
+    expect(f.native.pending("alice", { threadId: f.thread.id }).unwrap()).toEqual([]);
+    expect((await f.service.begin(f.args)).isOk()).toBe(true);
+  });
+
+  test("tells the user of a refused reply, and takes it later", async () => {
+    const f = await asked();
+    const accept = f.refuse();
+    expect(f.store.acceptInput("alice", f.input)).toMatchObject(busy);
+    expect(await f.outcomeOf()).toBe("open");
+    accept();
+    expect(f.stateOf()).toBe("pending");
+    f.store.acceptInput("alice", f.input).unwrap();
+    expect(await f.outcomeOf()).toBe("answered");
+  });
+
+  test("tells the user of a refused dismissal, and keeps the question", async () => {
+    const f = await asked();
+    const dismissal = {
+      ...f.ref,
+      historyGeneration: 0,
+      token: f.input.questionReply.token,
+    };
+    const accept = f.refuse();
+    expect(f.native.dismiss("alice", dismissal)).toMatchObject(busy);
+    expect(await f.outcomeOf()).toBe("open");
+    accept();
+    f.native.dismiss("alice", dismissal).unwrap();
+    expect(await f.outcomeOf()).toBe("QuestionCancelled");
+  });
+
+  test("gives the model an answer that it could not read at first", async () => {
+    const f = await asked();
+    f.store.acceptInput("alice", f.input).unwrap();
+    const accept = f.refuse();
+    expect(await f.outcomeOf()).toBe("open");
+    accept();
+    jest.advanceTimersByTime(5_000);
+    expect(await f.outcomeOf()).toBe("answered");
+  });
+
+  test("keeps a question whose time is up until it can store that", async () => {
+    const f = await asked();
+    const accept = f.refuse();
+    jest.advanceTimersByTime(10 * 60_000);
+    jest.advanceTimersByTime(60_000);
+    expect(await f.outcomeOf()).toBe("open");
+    accept();
+    jest.advanceTimersByTime(5_000);
+    expect(await f.outcomeOf()).toBe("QuestionTimedOut");
+    expect(f.stateOf()).toBe("expired");
+  });
+
+  test("takes an answer to a question whose end it has refused", async () => {
+    const f = await asked();
+    const accept = f.refuse();
+    jest.advanceTimersByTime(10 * 60_000);
+    accept();
+    f.store.acceptInput("alice", f.input).unwrap();
+    expect(await f.outcomeOf()).toBe("answered");
+  });
+
+  test("lets a cancelled run go on, and closes its card later", async () => {
+    const f = await asked();
+    const accept = f.refuse();
+    f.abort.abort();
+    expect(await f.outcomeOf()).toBe("QuestionCancelled");
+    jest.advanceTimersByTime(60_000);
+    accept();
+    expect(f.stateOf()).toBe("pending");
+    jest.advanceTimersByTime(5_000);
+    expect(f.stateOf()).toBe("cancelled");
+  });
+
+  test("leaves the card to the next start when Core stops", async () => {
+    const f = await asked();
+    const accept = f.refuse();
+    await f.service.stop();
+    expect(await f.outcomeOf()).toBe("QuestionInterrupted");
+    accept();
+    jest.advanceTimersByTime(60_000);
+    expect(f.stateOf()).toBe("pending");
+    f.native.recover().unwrap();
+    expect(f.stateOf()).toBe("interrupted");
+  });
+});
 
 describe("native question wire", () => {
   test("deferred questions survive completion, service stop and database reopen; answer is atomic and idempotent", async () => {
