@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "bun:test";
+import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -977,6 +977,44 @@ describe("question service", () => {
       recovered: [],
     });
     expect(nextPort.edits.map(({ shows }) => shows)).toEqual(shown);
+    await next.stop();
+    store.close();
+  });
+
+  it("looks for an old card again when the store could not say whose buttons it has", async () => {
+    const { store, port, service } = await startedService();
+    port.presentFailure = unavailable;
+    port.editFailure = unavailable;
+    expect((await service.begin(askInput("tool-call-unread"))).isErr()).toBe(true);
+    await service.stop();
+
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = [port.prompts[0]!.customToken];
+    const next = createService(store, nextPort);
+    using _read = spyOn(store, "hasToken").mockReturnValueOnce(
+      Result.err(
+        new QuestionStoreFailed({
+          operation: "has-token",
+          code: "SQLITE_IOERR",
+          message: "disk I/O error",
+        }),
+      ),
+    );
+    jest.useFakeTimers({ now: Date.now() + 5 * 60_000 + 1_000 });
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect({ searches: nextPort.searches, edits: nextPort.edits }).toEqual({
+      searches: 1,
+      edits: [],
+    });
+    expect(store.listDueCards().unwrap().calls).toHaveLength(1);
+
+    jest.advanceTimersByTime(1_000);
+    await flushMicrotasks();
+    jest.useRealTimers();
+    expect(nextPort.searches).toBe(2);
+    expect(nextPort.edits.map(({ shows }) => shows)).toEqual(["cancelled"]);
     await next.stop();
     store.close();
   });

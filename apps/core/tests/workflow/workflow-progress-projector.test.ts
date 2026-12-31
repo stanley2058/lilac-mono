@@ -1167,6 +1167,25 @@ describe("WorkflowProgressProjector", () => {
       await next.stop();
     });
 
+    it("is not posted again while the store cannot say whose buttons it has", async () => {
+      const { clock, fixture, store, adapter, actionIds, next } = await postUnheard();
+      await using _ = fixture;
+      adapter.posted.push({ messageId: "unheard", text: HEADING, actionIds });
+      clock.now = LATER;
+      const failure = new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_IOERR", message: "" });
+      using _read = spyOn(store, "getSurfaceActionByTokenSha256").mockReturnValueOnce(
+        Result.err(failure),
+      );
+
+      await expect(next.ensureInitialCard("run-1")).rejects.toBe(failure);
+      expect(adapter.sends).toBe(0);
+
+      await next.ensureInitialCard("run-1");
+      expect({ sends: adapter.sends, edits: adapter.edits }).toEqual({ sends: 0, edits: 1 });
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef?.messageId).toBe("unheard");
+      await next.stop();
+    });
+
     it("is posted when the channel only has cards of other runs", async () => {
       const { clock, fixture, store, adapter, next } = await postUnheard();
       await using _ = fixture;

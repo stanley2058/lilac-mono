@@ -21,7 +21,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { SurfaceRefInvalid } from "@stanley2058/lilac-surface-contracts/protocol";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { DurableWorkflowStore } from "./durable-workflow-store";
+import { DurableWorkflowSqliteDriverFailure, DurableWorkflowStore } from "./durable-workflow-store";
 import { sha256 } from "./workflow-definition";
 import {
   sameWorkflowProgressTarget,
@@ -887,6 +887,15 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     return null;
   }
 
+  /** Throws while the store cannot say it, because "no" lets Core post the card again. */
+  private isActionOf(runId: string, token: string): boolean {
+    const read = this.input.store.getSurfaceActionByTokenSha256(sha256(token));
+    const action = read.tryRecover((error) =>
+      error instanceof DurableWorkflowSqliteDriverFailure ? Result.err(error) : Result.ok(null),
+    );
+    return adaptToolResultToHost(action)?.runId === runId;
+  }
+
   /** A card can be there although its answer was lost, and the surface then has forgotten its key after a while. */
   private async findPostedCard(
     port: RegisteredSurfaceWorkflowProgressRegistration["port"],
@@ -909,10 +918,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
               text.startsWith(heading) &&
               store.getSurfaceMessageOwner(target.channelId, messageId) === null
             );
-          return actionIds.some(
-            (token) =>
-              store.getSurfaceActionByTokenSha256(sha256(token)).unwrapOr(null)?.runId === runId,
-          );
+          return actionIds.some((token) => this.isActionOf(runId, token));
         },
       },
     );

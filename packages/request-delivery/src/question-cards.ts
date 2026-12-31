@@ -11,6 +11,7 @@ import type {
 import type {
   QuestionCall,
   QuestionPlatform,
+  QuestionStoreFailed,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
@@ -201,7 +202,9 @@ export class QuestionCards {
     const found = await this.#findCard(port, call, card);
     if (this.#isStopped) return;
     if (found.isErr()) {
-      this.#afterFailure(call, card, found.error);
+      const { error } = found;
+      if (error._tag === "QuestionStoreFailed") this.#tryAgain(questionCallId, card, error);
+      else this.#afterFailure(call, card, error);
       return;
     }
     const failure = await this.#edit(port, call, card);
@@ -226,22 +229,31 @@ export class QuestionCards {
     port: SurfaceQuestionPort<QuestionPlatform>,
     call: QuestionCall,
     card: Card,
-  ): Promise<ResultType<void, SurfaceOperationError>> {
+  ): Promise<ResultType<void, SurfaceOperationError | QuestionStoreFailed>> {
     const { state, platform, sessionId, questionCallId } = call;
     if (card.messageIds.size > 0 || state === "pending" || state === "answered")
       return Result.ok(undefined);
     const sessionRef = { platform, channelId: sessionId };
     const isForgotten = Date.now() - call.createdAt > FINDS_CARD_MS;
+    const unread: QuestionStoreFailed[] = [];
     const found: ResultType<MsgRef | null, SurfaceOperationError> = isForgotten
       ? ((await port.findCard?.({
           sessionRef,
           postedAfter: call.createdAt,
           hasToken: (token) =>
-            this.input.store.hasToken(questionCallId, sha256(token)).unwrapOr(false),
+            this.input.store.hasToken(questionCallId, sha256(token)).match({
+              ok: (isOwn) => isOwn,
+              err: (error) => {
+                unread.push(error);
+                return false;
+              },
+            }),
         })) ?? Result.ok(null))
       : await port.presentEnd({ sessionRef, questionCallId, state });
-    return found.map((ref) => {
+    return found.andThen((ref) => {
       if (ref) card.messageIds.add(ref.messageId);
+      // One of the messages can be the card, so Core must not take it for lost.
+      return !ref && unread[0] ? Result.err(unread[0]) : Result.ok(undefined);
     });
   }
 
