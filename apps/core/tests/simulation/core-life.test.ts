@@ -156,3 +156,11 @@ test("settings change and days pass between two messages", async () => {
     "core#1 model reads channel-1/message-2 and 0 tool results",
   ]);
 });
+
+test("a gateway that refuses the first connection counts as a fault", async () => {
+  const history = await play(LIFE, {
+    others: {},
+    decisions: { "net:core#1>gateway/1": "refused" },
+  });
+  expect(history).toContain(`${MESSAGE} ended: completed`);
+});

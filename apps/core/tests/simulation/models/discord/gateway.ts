@@ -180,6 +180,7 @@ export class DiscordGateway {
     const link = `gateway/${this.#connections}`;
     const socket = new Socket(this, generation, link, simulation.now);
     if (simulation.choose(`net:${generation.id}>${link}`, ["ok", "refused"]) === "refused") {
+      this.server.unsteadyAt = simulation.now;
       socket.refuse();
       return socket;
     }
