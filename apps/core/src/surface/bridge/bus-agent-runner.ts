@@ -149,7 +149,10 @@ import type {
   WorkflowLiveParentCompletionIdentity,
 } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import type { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
-import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import type {
+  DurableWorkflowStore,
+  WorkflowRequestTerminalReceipt,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowUsage } from "@stanley2058/lilac-workflow/workflow-domain";
 import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
 import {
@@ -4233,6 +4236,16 @@ export async function startBusAgentRunner(params: {
       );
       return { status: "return", value: undefined } as const;
     };
+    /** An earlier process ended this request, and stopped before it closed the delivery. */
+    const endByReceipt = async (receipt: WorkflowRequestTerminalReceipt): Promise<void> => {
+      headers.workflow_dispatch_epoch = receipt.dispatchEpoch;
+      requestTerminalKind = receipt.state === "resolved" ? "completed" : receipt.state;
+      if (receipt.state !== "resolved") failureDetail = receipt.detail ?? receipt.state;
+      await publishCurrentLifecycle({
+        state: receipt.state,
+        detail: receipt.detail ?? undefined,
+      });
+    };
     const handled = (async () => {
       const runResult = await captureBusAgentRunnerOperation(
         "agent queue run",
@@ -4278,6 +4291,10 @@ export async function startBusAgentRunner(params: {
               ownerId: workflowRunnerOwnerId,
             });
             if (!authorized) {
+              const receipt = unwrapOrSignalHostFailure(
+                params.durableWorkflowStore.getWorkflowRequestTerminalReceipt(next.requestId),
+              );
+              if (receipt) return endByReceipt(receipt);
               return signalBusAgentRunnerHostFailure(
                 new Error("Workflow request is inactive, or another live runner has it"),
               );

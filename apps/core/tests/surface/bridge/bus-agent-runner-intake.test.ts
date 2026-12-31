@@ -30,7 +30,11 @@ import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
-import { RequestDeliveryCodecFailure } from "@stanley2058/lilac-request-delivery";
+import {
+  RequestDeliveryCodecFailure,
+  coreAcceptedRequestWorkSchema,
+  type CoreAcceptedRequestWork,
+} from "@stanley2058/lilac-request-delivery";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { CoreToolPluginManager } from "../../../src/plugins";
@@ -50,6 +54,7 @@ import {
   originRaw,
   scriptedModelConfig,
   startScriptedRunner,
+  temporaryTranscriptStore,
   throwPanic,
   FICTIONAL_OPENAI_MODELS,
   TEST_BLOB_STORE,
@@ -1764,6 +1769,85 @@ describe("storage errors at intake", () => {
         expect(attempts).toBeGreaterThan(2);
         expect(store.listOperations(runId).unwrap()[0]?.state).toBe("running");
       } finally {
+        await engine.stop();
+        store.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["resolved", "failed"] as const)(
+    "keeps the transcript of a %s workflow agent whose request is resumed after its receipt",
+    async (state) => {
+      const root = await mkdtemp(path.join(tmpdir(), "workflow-ended-again-"));
+      const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+      await using transcripts = await temporaryTranscriptStore();
+      let modelCalls = 0;
+      await using harness = await startScriptedRunner({
+        durableWorkflowStore: store,
+        transcriptStore: transcripts.store,
+        doStream: async () => {
+          modelCalls += 1;
+          if (state === "failed") throw new Error("the provider is gone");
+          return level1TextStep("The login flow leaks a token.");
+        },
+      });
+      const prompt = Promise.withResolvers<CoreAcceptedRequestWork>();
+      const subscribed = await harness.bus.subscribeTopic(
+        "cmd.request",
+        { mode: "tail", offset: { type: "begin" } },
+        async (message) => {
+          if (message.type !== lilacEventTypes.CmdRequestMessage) return Result.ok(undefined);
+          const { headers, data } = message;
+          prompt.resolve(
+            coreAcceptedRequestWorkSchema.parse({
+              requestDeliveryId: data.requestDeliveryId,
+              requestId: headers?.request_id,
+              sessionId: headers?.session_id,
+              requestClient: headers?.request_client,
+              headers,
+              data,
+            }),
+          );
+          return Result.ok(undefined);
+        },
+        () => "commit",
+      );
+      const subscription = subscribed.unwrap();
+      const engine = delegatingEngine(harness.bus, store, root);
+      try {
+        await engine.start();
+        await delegateToAgent(store, root);
+        const work = await prompt.promise;
+        const { requestId, requestDeliveryId } = work;
+        const receipt = () => store.getWorkflowRequestTerminalReceipt(requestId).unwrap();
+        await waitFor(() => receipt() !== null);
+        await harness.runner.waitForIdle();
+        const saved = transcripts.store.getRequestTranscript({ requestId }).unwrap();
+        const callsBefore = modelCalls;
+        const lifecycle = await harness.observe(requestId);
+
+        const resumed = await harness.runner.resumeAcceptedDelivery({
+          requestDeliveryId,
+          requestId,
+          state: "accepted",
+          inputReferences: [],
+          createdAt: 1,
+          acceptedAt: 2,
+          work,
+        });
+        resumed.unwrap();
+        await harness.runner.waitForIdle();
+        const ends = () => lifecycle.states.filter((value) => value !== "running");
+        await waitFor(() => ends().length === 2);
+
+        expect(ends()).toEqual([state, state]);
+        expect(saved?.messages.length).toBeGreaterThan(0);
+        expect(transcripts.store.getRequestTranscript({ requestId }).unwrap()).toEqual(saved);
+        expect(receipt()?.state).toBe(state);
+        expect(modelCalls).toBe(callsBefore);
+      } finally {
+        await subscription.stop();
         await engine.stop();
         store.close();
         await rm(root, { recursive: true, force: true });
