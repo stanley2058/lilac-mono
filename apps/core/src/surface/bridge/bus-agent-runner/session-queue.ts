@@ -102,7 +102,31 @@ export type Enqueued = {
   journalHandle?: AgentRunJournalHandle;
   /** Buffered messages that this input took along. Their own deliveries have ended. */
   absorbedMessageRefs?: readonly MsgRef[];
+  /** What it needs could not be read or handed on, so it waits in the queue for another attempt. */
+  postponed?: { readonly delayMs: number; waits: boolean };
 };
+
+const FIRST_POSTPONEMENT_MS = 250;
+const LONGEST_POSTPONEMENT_MS = 15_000;
+
+/** Calls `resume` when the entry may be tried again, a little later each time. */
+export function postponeEntry(entry: Enqueued, resume: () => void): void {
+  const delayMs = entry.postponed
+    ? Math.min(entry.postponed.delayMs * 2, LONGEST_POSTPONEMENT_MS)
+    : FIRST_POSTPONEMENT_MS;
+  const postponed = { delayMs, waits: true };
+  entry.postponed = postponed;
+  setTimeout(() => {
+    postponed.waits = false;
+    resume();
+  }, delayMs).unref?.();
+}
+
+/** A request that waits for another attempt holds up the later ones. An input that missed its request does not. */
+export function nextQueuedEntry(queue: readonly Enqueued[]): Enqueued | undefined {
+  const next = queue.find((entry) => !entry.postponed?.waits || !missedDiscordInput(entry, queue));
+  return next?.postponed?.waits ? undefined : next;
+}
 
 /** An input for a request that is no longer there to take it. */
 export type MissedDiscordInput = {

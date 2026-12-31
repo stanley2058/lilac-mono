@@ -8,7 +8,13 @@ import {
 } from "ai";
 import { isAudioOnlyContainer } from "./resource/media-probe";
 import {
+  BlobIntegrityFailure,
+  BlobInvalidReference,
+  BlobObjectAbsent,
+  BlobObjectExpired,
   materializeBlobRead,
+  type BlobReadError,
+  type BlobReadTerminalError,
   type BlobRefV1,
   type BlobStore,
 } from "@stanley2058/lilac-blob-storage";
@@ -48,12 +54,18 @@ export class StoredMessageMaterializationError extends TaggedError(
   "StoredMessageMaterializationError",
 )<{
   readonly stage: "open" | "read" | "decode";
+  /** The storage may give the same blob later. */
+  readonly isTemporary: boolean;
   readonly message: string;
 }> {}
 
 export type StoredMessageMaterializationFailure =
   | StoredMessageProjectionError
   | StoredMessageMaterializationError;
+
+export function isTemporaryMaterializationFailure(error: Error): boolean {
+  return StoredMessageMaterializationError.is(error) && error.isTemporary;
+}
 
 export type StoredResourceProviderTarget = {
   readonly family: "ai-sdk" | "claude-code";
@@ -607,10 +619,19 @@ export function projectStoredMessagesV1(
 }
 
 function materializationFailure(
-  stage: StoredMessageMaterializationError["stage"],
-  message: string,
+  stage: "open" | "read",
+  error: BlobReadError | BlobReadTerminalError,
 ): StoredMessageMaterializationError {
-  return new StoredMessageMaterializationError({ stage, message });
+  const isUnusable =
+    BlobObjectAbsent.is(error) ||
+    BlobObjectExpired.is(error) ||
+    BlobIntegrityFailure.is(error) ||
+    BlobInvalidReference.is(error);
+  return new StoredMessageMaterializationError({
+    stage,
+    isTemporary: !isUnusable,
+    message: error.message,
+  });
 }
 
 async function materializeBlobPart(input: {
@@ -619,11 +640,11 @@ async function materializeBlobPart(input: {
 }): Promise<ResultType<Uint8Array, StoredMessageMaterializationError>> {
   const opened = await input.blobStore.open(input.blob);
   if (opened.isErr()) {
-    return Result.err(materializationFailure("open", opened.error.message));
+    return Result.err(materializationFailure("open", opened.error));
   }
   const read = opened.value;
   return (await materializeBlobRead(read)).mapError((error) =>
-    materializationFailure("read", error.message),
+    materializationFailure("read", error),
   );
 }
 
@@ -637,15 +658,13 @@ export async function verifyStoredBlobReferencesV1(input: {
       const read = yield* Result.await(
         input.blobStore
           .open(blob)
-          .then((opened) =>
-            opened.mapError((error) => materializationFailure("open", error.message)),
-          ),
+          .then((opened) => opened.mapError((error) => materializationFailure("open", error))),
       );
       yield* Result.await(
         materializeBlobRead(read).then((materialized) =>
           materialized
             .map(() => undefined)
-            .mapError((error) => materializationFailure("read", error.message)),
+            .mapError((error) => materializationFailure("read", error)),
         ),
       );
     }
@@ -1073,6 +1092,7 @@ async function materializeStoredMessage(input: {
     return Result.err(
       new StoredMessageMaterializationError({
         stage: "decode",
+        isTemporary: false,
         message: "Stored text message does not satisfy the provider message contract",
       }),
     );
@@ -1088,6 +1108,7 @@ async function materializeStoredMessage(input: {
   return Result.err(
     new StoredMessageMaterializationError({
       stage: "decode",
+      isTemporary: false,
       message: "Materialized message does not satisfy the provider message contract",
     }),
   );

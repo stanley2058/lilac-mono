@@ -24,17 +24,9 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A starting Core sends what waits before its runner subscribes. When Redis has lost the subscription of the earlier
   // Core, the new one begins after that request. Nobody ever hears of it, and its conversation waits for its end.
   "request-before-the-subscription-is-missed",
-  // A run goes on after a restart, but Core cannot read its messages, and fails the request. It publishes no end for the
-  // turn, and because the run has stored something already, it only marks the message as completed. The turn of the
-  // failed message runs for good.
-  "unread-message-leaves-its-turn-running",
   // Redis refuses the text of an error once. Core publishes the end of a finished answer again, but not that of a run that
   // has failed. The turn shows the error, but its request stays open until the next start, and later messages wait.
   "refused-error-waits-for-a-start",
-  // A starting Core cannot read the message of a run, and leaves it to a later start. A steer of that run begins one
-  // under the same ID meanwhile, and is answered. The later start then runs the message, and what that stores under
-  // the ID replaces the steer and its answer.
-  "late-run-replaces-that-of-its-steer",
   // Core can end when an answer is out, but not in the checkpoint of its run yet. The next one repeats the run. When
   // Redis then refuses an event of it, the run fails, and the transcript has no answer. The user still sees the whole
   // one, but no later prompt has it.
@@ -63,17 +55,6 @@ function isMissed({ redis }: NativeState, { state, streamId }: Request): boolean
       compareStreamIds(parseStreamId(streamId), lastDelivered) <= 0 &&
       pending.every(({ id }) => id !== streamId),
   );
-}
-
-/** Whether a message that was to join a run had one of its own under the same ID, and that run came later. */
-export function isReplacedSteer(state: NativeState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("late-run-replaces-that-of-its-steer")) return false;
-  return [...state.requests.values()].some(({ inputs, queue, requestId, outcome, endedAt }) => {
-    if (queue !== "steer" || !inputs.includes(name)) return false;
-    if (outcome?.kind !== "completed" || outcome.code) return false;
-    const owner = state.ownerOf(requestId);
-    return owner?.outcome?.code === undefined && (owner?.endedAt ?? 0) > endedAt!;
-  });
 }
 
 /** Whether a run went on in a later life after its whole answer had been published. */
@@ -105,12 +86,6 @@ export function noteEndless(state: NativeState): void {
     for (const request of open) {
       const input = isMissed(state, request) && state.inputOf(request);
       if (input) history.blocked.add(input.threadId);
-    }
-  if (KNOWN_FAULTS.has("unread-message-leaves-its-turn-running"))
-    for (const { requestId, turnId, completedAt } of history.inputs) {
-      const code = state.ownerOf(requestId)?.outcome?.code;
-      if (code !== "stored-message-materialization-failed" || completedAt === undefined) continue;
-      if (turnId) history.endless.add(turnId);
     }
   for (const requestId of state.lostOutputs) {
     const owner = state.ownerOf(requestId);

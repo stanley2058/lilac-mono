@@ -7,7 +7,11 @@ import {
 import { jsonSchema, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
-import { BlobStoreClosed, type BlobStore } from "@stanley2058/lilac-blob-storage";
+import {
+  BlobAdapterFailure,
+  BlobStoreClosed,
+  type BlobStore,
+} from "@stanley2058/lilac-blob-storage";
 import { AiSdkPiAgent, RunSuspended } from "@stanley2058/lilac-agent";
 import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
@@ -20,6 +24,7 @@ import {
 import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/bus-agent-runner";
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { TranscriptStoreSqliteDriverFailure } from "@stanley2058/lilac-transcript/transcript-store";
 import type { AgentRunnerRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
   takeRecoveredCancel,
@@ -948,7 +953,10 @@ describe("session queue admission", () => {
     }
   });
 
-  async function startNativeStoreRunner(readFails: (validation: number) => boolean) {
+  async function startNativeStoreRunner(
+    readFails: (validation: number) => boolean,
+    failure: Error = nativeFailure("sqlite", "database is locked"),
+  ) {
     const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
     const modelCalls: string[] = [];
@@ -969,7 +977,7 @@ describe("session queue admission", () => {
         validate: () => {
           validations += 1;
           return readFails(validations)
-            ? Result.err(nativeFailure("sqlite", "database is locked"))
+            ? Result.err(failure)
             : Result.ok({ safetyMode: "restricted" });
         },
         settled: async (_, outcome) => {
@@ -997,25 +1005,115 @@ describe("session queue admission", () => {
     expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
   });
 
-  it("fails accepted native work whose store stays unreadable", async () => {
-    await using harness = await startNativeStoreRunner((validation) => validation > 1);
-    (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
-    harness.runner.activate();
-    await harness.runner.waitForIdle();
+  it.each([
+    ["the native store", nativeFailure("sqlite", "database is locked"), 1],
+    ["the native store", nativeFailure("sqlite", "database is locked"), 2],
+    [
+      "the transcripts",
+      new TranscriptStoreSqliteDriverFailure({
+        code: "SQLITE_IOERR",
+        operation: "get transcript",
+        message: "disk I/O error",
+      }),
+      1,
+    ],
+  ])(
+    "keeps native work until %s can be read (%p, from read %i on)",
+    async (_name, failure, first) => {
+      let readable = false;
+      await using harness = await startNativeStoreRunner(
+        (validation) => !readable && validation >= first,
+        failure,
+      );
+      const lifecycle = await harness.observe(harness.delivery.requestId);
+      (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
+      harness.runner.activate();
+      await harness.runner.waitForIdle();
+      expect(harness.terminalized).toEqual([]);
 
-    expect(harness.modelCalls).toEqual([]);
-    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["failed"]);
-    expect(harness.settled).toEqual(["failed"]);
-    expect(harness.runner.isSessionBusy(harness.sessionId)).toBe(false);
-  });
+      readable = true;
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+      await harness.runner.waitForIdle();
+      expect(harness.modelCalls).toEqual(["native"]);
+      expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+    },
+  );
 
-  it("leaves native work accepted when its store cannot be read at recovery", async () => {
-    await using harness = await startNativeStoreRunner(() => true);
-    const resumed = await harness.runner.resumeAcceptedDelivery(harness.delivery);
+  it.each(["message", "checkpoint"] as const)(
+    "keeps a request whose %s the storage cannot give now",
+    async (unread) => {
+      let failures = 1;
+      const blobStore = new Proxy(TEST_BLOB_STORE, {
+        get(target, property, receiver) {
+          if (property === "open" && failures > 0)
+            return async () => {
+              failures -= 1;
+              return Result.err(
+                new BlobAdapterFailure({
+                  kind: "unavailable",
+                  operation: "open",
+                  message: "The storage does not answer",
+                }),
+              );
+            };
+          const value: unknown = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const terminalized: TerminalizedDelivery[] = [];
+      const prompts: string[] = [];
+      await using harness = await startScriptedRunner({
+        blobStore,
+        startPaused: true,
+        requestDelivery: recordingDelivery(terminalized),
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          return level1TextStep("answer");
+        },
+      });
+      const attached = await uploadedBlobMessage("attached note");
+      const plain: StoredMessageV1 = { role: "user", content: "question" };
+      const delivery = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: "github:unread-blob:request",
+        sessionId: "unread-blob",
+        queue: "prompt",
+        messages: [unread === "message" ? attached : plain],
+      });
+      const head: AgentRunRecoveryHead = {
+        handle: {
+          runId: delivery.requestDeliveryId,
+          requestId: delivery.requestId,
+          sessionId: "unread-blob",
+          sequence: 1,
+        },
+        state: "active",
+        createdAt: 1,
+        updatedAt: 1,
+        checkpoint: {
+          version: 1,
+          messages: [attached, { role: "assistant", content: "earlier work" }],
+          retainedRequestDeliveries: [],
+        },
+      };
+      const lifecycle = await harness.observe(delivery.requestId);
+      (
+        await harness.runner.resumeAcceptedDelivery(
+          delivery,
+          unread === "checkpoint" ? head : undefined,
+        )
+      ).unwrap();
+      harness.runner.activate();
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+      await harness.runner.waitForIdle();
 
-    expect(resumed.isErr()).toBe(true);
-    expect(harness.terminalized).toEqual([]);
-  });
+      expect(failures).toBe(0);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("attached note");
+      expect(prompts[0]?.includes("earlier work")).toBe(unread === "checkpoint");
+      expect(terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+    },
+  );
 
   it("holds the news of jobs after the stop of a user, not of a workflow", async () => {
     const calls: string[] = [];
@@ -1823,6 +1921,45 @@ describe("session queue admission", () => {
       expect(harness.terminalized).toEqual([
         { requestDeliveryId: first, kind: "failed", code: undefined },
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("hands a missed input over later without holding up its session", async () => {
+    const handedOver = Promise.withResolvers<void>();
+    let routerWorks = false;
+    const harness = await startUnconsumedControlRunner({
+      resubmit: async () => {
+        if (!routerWorks) return "deferred";
+        handedOver.resolve(undefined);
+        return "settled";
+      },
+    });
+    try {
+      await harness.publish({ queue: "prompt", text: "first request" });
+      await harness.firstStarted.promise;
+      const steer = await harness.publish({ queue: "steer", text: "steer" });
+      await harness.publish({
+        queue: "prompt",
+        text: "next request",
+        requestId: "discord:unconsumed-controls:next",
+      });
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+      expect(harness.prompts).toEqual([["next request"]]);
+      expect(harness.terminalized.map(({ requestDeliveryId }) => requestDeliveryId)).not.toContain(
+        steer,
+      );
+
+      routerWorks = true;
+      await handedOver.promise;
+      await harness.runner.waitForIdle();
+      expect(harness.terminalized).toContainEqual({
+        requestDeliveryId: steer,
+        kind: "abandoned",
+        code: "target-ended",
+      });
     } finally {
       await harness.close();
     }

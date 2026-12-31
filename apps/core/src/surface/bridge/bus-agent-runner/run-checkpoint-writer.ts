@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { Panic, Result } from "better-result";
+import { Panic, Result, type Result as ResultType } from "better-result";
 import type { AgentInputQueueId } from "@stanley2058/lilac-agent";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
 import type { createLogger } from "@stanley2058/lilac-utils";
@@ -9,7 +9,10 @@ import {
   materializeMcpImageCheckpoint,
 } from "@stanley2058/lilac-request-delivery/image-checkpoint";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import type { StoredMessageIdentityProjectionV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
+import {
+  isTemporaryMaterializationFailure,
+  type StoredMessageIdentityProjectionV1,
+} from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   AgentRunCheckpointOwnershipRollbackFailed,
   AgentRunCheckpointPreparationFailed,
@@ -396,24 +399,27 @@ export function createRunCheckpointWriter(context: {
   const restorePreviousRunCheckpoint = async (input: {
     readonly entry: Enqueued;
     readonly checkpoint: AgentRunCheckpointV1;
-  }): Promise<AgentRunJournalHandle | null> => {
+  }): Promise<ResultType<AgentRunJournalHandle | null, AgentRunJournalSqliteFailure>> => {
     const journal = agentRunJournal;
     const requestDeliveryId = input.entry.requestDeliveryId;
-    if (!journal || !requestDeliveryId || !journal.promotePreviousCheckpoint) return null;
+    if (!journal || !requestDeliveryId || !journal.promotePreviousCheckpoint)
+      return Result.ok(null);
     const owner = {
       requestDeliveryId,
       requestId: input.entry.requestId,
       sessionId: input.entry.sessionId,
     };
     const currentHandle = input.entry.journalHandle;
-    if (!currentHandle) return null;
+    if (!currentHandle) return Result.ok(null);
     const promoted = journal.promotePreviousCheckpoint(currentHandle, input.checkpoint);
     if (promoted.isErr()) {
       logger.warn(
         "agent run previous checkpoint restore failed",
         formatBridgeTaggedErrorForLog(promoted.error, owner),
       );
-      return null;
+      return AgentRunJournalSqliteFailure.is(promoted.error)
+        ? Result.err(promoted.error)
+        : Result.ok(null);
     }
     const cleanupError = params.transcriptStore?.replaceAgentRunCheckpointBlobs
       ?.call(params.transcriptStore, {
@@ -427,7 +433,7 @@ export function createRunCheckpointWriter(context: {
         formatBridgeTaggedErrorForLog(cleanupError, owner),
       );
     }
-    return promoted.value;
+    return Result.ok(promoted.value);
   };
 
   const materializePreviousRunCheckpoint = async (input: {
@@ -442,6 +448,8 @@ export function createRunCheckpointWriter(context: {
         readonly handle: AgentRunJournalHandle;
       }
     | { readonly kind: "unavailable" }
+    /** Another attempt can still restore it. */
+    | { readonly kind: "unread"; readonly error: Error }
   > => {
     const checkpoint = input.entry.previousRecoveryCheckpoint;
     if (!checkpoint) return { kind: "unavailable" };
@@ -461,12 +469,13 @@ export function createRunCheckpointWriter(context: {
           sessionId: input.entry.sessionId,
         }),
       );
-      return { kind: "unavailable" };
+      return isTemporaryMaterializationFailure(materialized.error)
+        ? { kind: "unread", error: materialized.error }
+        : { kind: "unavailable" };
     }
-    const handle = await restorePreviousRunCheckpoint({
-      entry: input.entry,
-      checkpoint,
-    });
+    const restored = await restorePreviousRunCheckpoint({ entry: input.entry, checkpoint });
+    if (restored.isErr()) return { kind: "unread", error: restored.error };
+    const handle = restored.value;
     return handle
       ? { kind: "restored", checkpoint, messages: materialized.value, handle }
       : { kind: "unavailable" };

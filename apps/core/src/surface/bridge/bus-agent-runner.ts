@@ -36,6 +36,7 @@ import {
 import { createCoreClaudeComposition } from "../../agent/claude-composition";
 
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { RetryBudget, retryTemporary } from "@stanley2058/lilac-utils/retry-temporary";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 
 import {
@@ -179,6 +180,7 @@ import {
 import { type ConversationThreadToolService } from "@stanley2058/lilac-conversation-memory/thread-service";
 import {
   createStoredMessageIdentityProjectionV1,
+  isTemporaryMaterializationFailure,
   materializeStoredMessagesV1,
   projectStoredMessagesV1,
   StoredMessageProjectionError,
@@ -197,7 +199,6 @@ import type {
   AcceptedRequestDelivery,
   PreparedRequestDelivery,
 } from "@stanley2058/lilac-request-delivery/types";
-import { RequestDeliveryConflict } from "@stanley2058/lilac-request-delivery/types";
 import {
   type AgentRunJournal,
   type AgentRunRecoveryHead,
@@ -307,11 +308,12 @@ import type {
   SurfacePrincipal,
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceProtocolResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
-import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
-import type {
-  NativeRunnerLifecycle,
-  NativeRunnerRequest,
+import {
+  isNativeRefusal,
+  type NativeRunnerLifecycle,
+  type NativeRunnerRequest,
 } from "@stanley2058/lilac-surface-native/runner-port";
 import { selectNativeRunMessages } from "@stanley2058/lilac-surface-native/turn-transcript";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
@@ -380,6 +382,8 @@ import {
   mergeQueuedControlsForRecovery,
   mergeQueuedForSameRequest,
   missedDiscordInput,
+  nextQueuedEntry,
+  postponeEntry,
   removeQueuedEntriesByReference,
   settlesBefore,
   shouldCancelRunPolicyRequest,
@@ -858,8 +862,8 @@ const TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS = 4_000;
 const SHUTDOWN_ABORT_GRACE_MS = 500;
 const COMPACTED_TOOL_CALL_SESSION_LIMIT = 1_000;
 const LIVE_PARENT_RECONCILE_MS = 1_000;
-const NATIVE_STORE_RETRY_MS = 250;
 const NOTICE_RETRY_MS = 1_000;
+const STORAGE_RETRY_LIMIT_MS = 15_000;
 const NATIVE_REJECTION = { kind: "cancelled", code: "native-admission-rejected" } as const;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
 const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
@@ -1489,6 +1493,8 @@ export async function startBusAgentRunner(params: {
     markRunTerminal,
   } = runCheckpointWriter;
 
+  /** A run repeats what a store does not take or give for this long, and then leaves its request accepted. */
+  const storageRetries = new RetryBudget(undefined, STORAGE_RETRY_LIMIT_MS);
   const requestEnds = createRequestEnds({
     requestDelivery: params.requestDelivery,
     journal: runCheckpointWriter.journal,
@@ -1736,7 +1742,7 @@ export async function startBusAgentRunner(params: {
         raw: preserveAgentRunnerRaw(msg),
       });
       if (validated.isErr()) {
-        if (!isNativeStoreReadFailure(validated.error))
+        if (isNativeRefusal(validated.error))
           return rejectNativeDelivery(msg.data.requestDeliveryId, validated.error);
         return Result.err(
           new BusAgentRunnerIntakeFailed({
@@ -2860,6 +2866,7 @@ export async function startBusAgentRunner(params: {
   async function beginDrain(opts?: { deadlineMs?: number }) {
     draining = true;
     requestEnds.stopRepeating();
+    storageRetries.cancel();
     const deadlineMs = Math.max(1, opts?.deadlineMs ?? 3_000);
     const deadlineAtMs = Date.now() + deadlineMs;
     const abortGraceMs = Math.min(SHUTDOWN_ABORT_GRACE_MS, Math.floor(deadlineMs / 4));
@@ -2882,9 +2889,16 @@ export async function startBusAgentRunner(params: {
 
   function nextDequeueableEntry(state: SessionQueue): Enqueued | undefined {
     if (state.running || draining) return undefined;
-    const next = state.queue[0];
+    const next = nextQueuedEntry(state.queue);
     if (!next || reservedQueueEntries.has(next)) return undefined;
     return next;
+  }
+
+  /** Tries the entry again later. Nothing else might wake its session by then. */
+  function postpone(state: SessionQueue, entry: Enqueued): void {
+    postponeEntry(entry, () => {
+      if (!draining && !stopped && !state.running) startSessionQueueDrain(entry.sessionId, state);
+    });
   }
 
   /**
@@ -2983,11 +2997,15 @@ export async function startBusAgentRunner(params: {
       blobStore: params.blobStore,
       identityProjection: storedMessageIdentity,
     });
-    if (materialized.isErr()) {
+    const unusable = materialized.match({
+      ok: () => null,
+      err: (error) => (isTemporaryMaterializationFailure(error) ? null : error),
+    });
+    if (unusable) {
       return endFailedIntake(
         acceptedRequestMessage(record),
         new BusAgentRunnerIntakeFailed({
-          cause: materialized.error,
+          cause: unusable,
           message: "Accepted control messages could not be loaded",
         }),
       );
@@ -3071,7 +3089,7 @@ export async function startBusAgentRunner(params: {
     return true;
   }
 
-  /** The input stays queued meanwhile, so that a cancel can still end it. */
+  /** The input stays queued until it is handed over, so that a cancel can still end it. */
   async function handOverMissedInput(
     state: SessionQueue,
     entry: Enqueued,
@@ -3080,13 +3098,12 @@ export async function startBusAgentRunner(params: {
     state.running = true;
     const outcome = await settleMissedInput(state, entry, missed);
     const waits = state.queue.includes(entry) && !reservedQueueEntries.has(entry);
-    if (waits) {
-      if (outcome === "settled") {
-        await requestEnds.end(endOfQueuedEntry(entry, { kind: "abandoned", code: "target-ended" }));
-      }
+    if (waits && outcome === "settled") {
+      await requestEnds.end(endOfQueuedEntry(entry, { kind: "abandoned", code: "target-ended" }));
       removeQueuedEntriesByReference(state.queue, [entry]);
       releaseControlOwners([entry]);
     }
+    if (waits && outcome === "deferred" && !draining) postpone(state, entry);
     state.running = false;
     startSessionQueueDrain(entry.sessionId, state);
   }
@@ -3174,7 +3191,7 @@ export async function startBusAgentRunner(params: {
     if (!next) return;
     const missed = missedDiscordInput(next, state.queue);
     if (missed) return handOverMissedInput(state, next, missed);
-    state.queue.shift();
+    removeQueuedEntriesByReference(state.queue, [next]);
     // Claim the session before the first await so a concurrent admission cannot start a second run.
     state.running = true;
     state.activeRequestId = next.requestId;
@@ -3186,15 +3203,27 @@ export async function startBusAgentRunner(params: {
       state.queue.unshift(next);
       releaseDequeuedSession();
     };
+    const tryAgainLater = (cause: Error): void => {
+      logger.warn(
+        "accepted request waits for another attempt",
+        formatBridgeTaggedErrorForLog(cause, {
+          requestId: next.requestId,
+          sessionId,
+          requestDeliveryId: next.requestDeliveryId,
+        }),
+      );
+      keepForNextStart();
+      if (!draining) postpone(state, next);
+    };
     const failDequeuedEntry = async (cause: Error): Promise<void> => {
       // What a stop closes can be the reason.
-      if (draining) return keepForNextStart();
-      if (!(await failUnmaterializableEntry(next, cause))) return keepForNextStart();
+      if (draining || isTemporaryMaterializationFailure(cause)) return tryAgainLater(cause);
+      if (!(await failUnmaterializableEntry(next, cause))) return tryAgainLater(cause);
       releaseDequeuedSession();
       startSessionQueueDrain(sessionId, state);
     };
     const endInvalidNativeEntry = async (cause: Error): Promise<void> => {
-      if (isNativeStoreReadFailure(cause)) return failDequeuedEntry(cause);
+      if (!isNativeRefusal(cause)) return tryAgainLater(cause);
       await requestEnds.end(endOfQueuedEntry(next, NATIVE_REJECTION));
       releaseDequeuedSession();
       releaseControlOwners([next]);
@@ -3222,7 +3251,7 @@ export async function startBusAgentRunner(params: {
       return;
     }
     if (next.requestClient === "native") {
-      const validated = await validateDequeuedNativeRequest(next);
+      const validated = validateQueuedNativeRequest(next);
       if (validated.isErr()) return endInvalidNativeEntry(validated.error);
       next.restoredSafetyMode = validated.value.safetyMode;
       next.nativeHistoryProviderState = validated.value.historyProviderState;
@@ -3243,12 +3272,15 @@ export async function startBusAgentRunner(params: {
         identityProjection: storedMessageIdentity,
       });
       if (materialized.isErr()) {
-        if (next.recovery.anthropicThinkingRepaired) return failDequeuedEntry(materialized.error);
+        const { error } = materialized;
+        if (isTemporaryMaterializationFailure(error)) return tryAgainLater(error);
+        if (next.recovery.anthropicThinkingRepaired) return failDequeuedEntry(error);
         const previous = await materializePreviousRunCheckpoint({
           imageRegistry: mcpImages,
           entry: next,
           identityProjection: storedMessageIdentity,
         });
+        if (previous.kind === "unread") return tryAgainLater(previous.error);
         if (previous.kind === "restored") {
           installPreviousRunCheckpoint({
             entry: next,
@@ -3258,7 +3290,7 @@ export async function startBusAgentRunner(params: {
             handle: previous.handle,
           });
         } else {
-          fallBackRunCheckpointToAcceptedWork({ entry: next, error: materialized.error });
+          fallBackRunCheckpointToAcceptedWork({ entry: next, error });
         }
         await requeueControlsOfLostCheckpoint(next, state, retainedByCheckpoint);
       } else {
@@ -3279,7 +3311,7 @@ export async function startBusAgentRunner(params: {
       next.messages = materialized.value;
     }
     if (next.requestClient === "native") {
-      const validated = await validateDequeuedNativeRequest(next);
+      const validated = validateQueuedNativeRequest(next);
       if (validated.isErr()) return endInvalidNativeEntry(validated.error);
     }
     if (draining) {
@@ -4842,29 +4874,35 @@ export async function startBusAgentRunner(params: {
             binding: BuiltModelBinding,
             imageReferences?: readonly McpImageCheckpointReference[],
             resourceTarget?: Parameters<typeof materializeStoredMessagesV1>[0]["resourceTarget"],
-          ): Promise<ModelMessage[]> =>
-            await materializeMcpImageCheckpoint({
-              imageRegistry: mcpImages,
-              mcpImages: imageReferences,
-              messages: storedMessages,
-              blobStore: params.blobStore,
-              identityProjection: storedMessageIdentity,
-              resourceAccess:
-                next.requestClient === "native"
-                  ? params.nativeResourceAccess?.({
-                      requestId: next.requestId,
-                      requestDeliveryId: next.requestDeliveryId ?? "",
-                      sessionId: next.sessionId,
-                      raw: next.raw,
-                    })
-                  : params.resourceAccess,
-              resourceTarget:
-                resourceTarget ??
-                resolveStoredResourceProviderTarget({
-                  provider: binding.resolved.provider,
-                  capability: binding.capabilityInfo,
-                }),
-            }).then(unwrapOrSignalHostFailure);
+          ): Promise<ModelMessage[]> => {
+            const materialize = () =>
+              materializeMcpImageCheckpoint({
+                imageRegistry: mcpImages,
+                mcpImages: imageReferences,
+                messages: storedMessages,
+                blobStore: params.blobStore,
+                identityProjection: storedMessageIdentity,
+                resourceAccess:
+                  next.requestClient === "native"
+                    ? params.nativeResourceAccess?.({
+                        requestId: next.requestId,
+                        requestDeliveryId: next.requestDeliveryId ?? "",
+                        sessionId: next.sessionId,
+                        raw: next.raw,
+                      })
+                    : params.resourceAccess,
+                resourceTarget:
+                  resourceTarget ??
+                  resolveStoredResourceProviderTarget({
+                    provider: binding.resolved.provider,
+                    capability: binding.capabilityInfo,
+                  }),
+              });
+            const materialized = await retryTemporary(storageRetries.fork(), materialize, (error) =>
+              isTemporaryMaterializationFailure(error) ? 0 : null,
+            );
+            return unwrapOrSignalHostFailure(materialized);
+          };
           next.messages = await materializeForBinding(next.storedMessages, activeBinding);
           if (next.recovery && next.storedRecoveryCheckpoint) {
             next.recovery.checkpointMessages = await materializeForBinding(
@@ -8040,30 +8078,19 @@ export async function startBusAgentRunner(params: {
     Error
   > {
     if (!params.nativeExecution)
-      return Result.err(new Error("Native request admission is unavailable"));
+      return Result.err(nativeFailure("forbidden", "Native request admission is unavailable"));
     if (nativeBlockedSessions.has(request.sessionId))
-      return Result.err(new Error("Native session mutation is in progress"));
+      return Result.err(nativeFailure("conflict", "Native session mutation is in progress"));
     return params.nativeExecution.validate(request);
   }
 
-  async function validateDequeuedNativeRequest(
-    entry: Enqueued,
-  ): Promise<ReturnType<typeof validateNativeRequest>> {
-    for (let attempt = 1; ; attempt += 1) {
-      const validated = validateNativeRequest({
-        requestId: entry.requestId,
-        requestDeliveryId: entry.requestDeliveryId ?? "",
-        sessionId: entry.sessionId,
-        raw: entry.raw,
-      });
-      if (validated.isErr()) {
-        const retry = isNativeStoreReadFailure(validated.error) && !draining;
-        if (!retry || attempt === EVENT_DEAD_LETTER_MAX_ATTEMPTS) return validated;
-        await Bun.sleep(NATIVE_STORE_RETRY_MS);
-        continue;
-      }
-      return validated;
-    }
+  function validateQueuedNativeRequest(entry: Enqueued): ReturnType<typeof validateNativeRequest> {
+    return validateNativeRequest({
+      requestId: entry.requestId,
+      requestDeliveryId: entry.requestDeliveryId ?? "",
+      sessionId: entry.sessionId,
+      raw: entry.raw,
+    });
   }
 
   async function rejectNativeDelivery(
@@ -8400,7 +8427,7 @@ export async function startBusAgentRunner(params: {
     );
   }
 
-  /** Resolves to false when the user cannot be told before Core stops, so that the next start does it. */
+  /** Resolves to false when the user could not be told, so that another attempt or the next start does it. */
   async function failUnmaterializableEntry(entry: Enqueued, cause: Error): Promise<boolean> {
     const { requestId, requestDeliveryId, sessionId, raw } = entry;
     const context = { requestId, sessionId, requestDeliveryId };
@@ -8415,7 +8442,7 @@ export async function startBusAgentRunner(params: {
             entry.recovery,
           )
         : null;
-    if (nativeError?.causeTag === "NativeOutputPublishFailed") return false;
+    if (nativeError) return false;
     const announced = await repeatUnsentNotice(() =>
       captureBusAgentRunnerOperation("accepted request failure notice", () =>
         publishLifecycle({
@@ -8653,11 +8680,14 @@ export async function startBusAgentRunner(params: {
         sessionId: work.sessionId,
         raw: preserveAgentRunnerRaw({ data: work.data }),
       });
-      if (validated.isErr()) {
-        if (isNativeStoreReadFailure(validated.error)) return Result.err(validated.error);
+      const refusal = validated.match({
+        ok: () => null,
+        err: (error) => (isNativeRefusal(error) ? error : null),
+      });
+      if (refusal) {
         logger.warn(
           "accepted native request is refused",
-          formatBridgeTaggedErrorForLog(validated.error, {
+          formatBridgeTaggedErrorForLog(refusal, {
             requestId: work.requestId,
             sessionId: work.sessionId,
             requestDeliveryId: work.requestDeliveryId,
@@ -8866,10 +8896,6 @@ export async function startBusAgentRunner(params: {
       reservedQueueEntries.clear();
     },
   };
-}
-
-function isNativeStoreReadFailure(error: Error): boolean {
-  return NativeStoreFailure.is(error) && error.code === "sqlite";
 }
 
 async function publishLifecycle(params: {

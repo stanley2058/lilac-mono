@@ -8,7 +8,6 @@ import {
   hasFailedAgain,
   hasLostOutput,
   isForgottenSteer,
-  isReplacedSteer,
   withoutUnshownText,
 } from "./known-faults";
 import type { AgentAnswers } from "./answers";
@@ -115,7 +114,7 @@ export class PromptChecks implements Check {
     if (hasCutHistory(call)) return;
     const said = call.answers.join("");
     for (const { name, answer, requestId } of this.#earlier.get(request.id) ?? []) {
-      if (isForgottenSteer(this.state, name) || isReplacedSteer(this.state, name)) continue;
+      if (isForgottenSteer(this.state, name)) continue;
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
       if (call.isCompacted || call.isShortened || hasLostOutput(this.state, requestId)) continue;
