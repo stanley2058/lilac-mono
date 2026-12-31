@@ -496,7 +496,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     });
   }
 
-  private requestAbort(reason: TurnAbortReason) {
+  private requestAbort(reason: TurnAbortReason, signalReason?: Error) {
     this.toolHost.clearNormalizedCalls();
     if (reason === "cancel") {
       this.abortRequestedReason = "cancel";
@@ -512,7 +512,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       this.abortRequestedReason = "recovery";
     }
 
-    this.abortController?.abort();
+    this.abortController?.abort(signalReason);
     const execution = this.execution;
     if (execution && reason === "cancel") this.controlWork = execution.cancel();
     else if (execution && execution.capabilities.interruption === "native")
@@ -526,15 +526,15 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   /** Ends the agent loop without rewinding the transcript. */
-  abort() {
+  abort(signalReason?: Error) {
     const awaitedInterrupt = this.awaitedSteeringInterrupt;
     if (awaitedInterrupt) {
       this.settleAwaitedSteeringInterrupt(awaitedInterrupt, { status: "inactive" });
       this.abortRequestedReason = "manual";
-      this.abortController?.abort();
+      this.abortController?.abort(signalReason);
       return;
     }
-    this.requestAbort("manual");
+    this.requestAbort("manual", signalReason);
   }
 
   /**

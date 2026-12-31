@@ -1,7 +1,6 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
 import {
-  goesOnInAStop,
   followsASilentWake,
   isCancelledByMistake,
   isCutOffMessage,
@@ -112,7 +111,6 @@ export function requestChecks(state: CoreState): Check {
     if (inputs.length === 0) return;
     const isExcused = (): boolean =>
       ranAgain(state, request) ||
-      goesOnInAStop(state, requestId) ||
       followsASilentWake(state, request.id) ||
       repeatsAWait(state, request);
     if (outcome.kind === "failed" && isExcused()) {

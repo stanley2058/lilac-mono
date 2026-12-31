@@ -257,9 +257,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // after a crash. When Core restarts in a later run, it takes the history only up to such a result, without the message
   // that the run is for. The message with which Core tells the model of a restart does the same.
   "continue-message-cuts-the-next-run",
-  // A stopping Core breaks off the runs that take too long, and goes on with them in its next life. A subagent whose
-  // agent waits for it in the tool call is cancelled then, and the next life gives the same work to a new one.
-  "awaited-subagent-is-cancelled-by-a-stop",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another
@@ -269,10 +266,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // person. Such a run has no card, and Core tells neither its parent nor a person. The parent waits for it over every
   // restart, and with it all later messages of the channel, until somebody cancels the parent.
   "subagent-in-doubt-holds-its-parent",
-  // A stopping Core breaks off the runs that take too long, and forgets which ones when its time is up. A run whose tool
-  // ends only after that goes on with its next step. The result of the tool is missing then, so the run fails, and the
-  // next life does not go on with it.
-  "broken-off-run-fails-in-a-stop",
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
@@ -294,10 +287,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
 ]);
 /** Core shows the end of a long answer after this, until the messages with all of it are there. */
 export const CUT = /^\.\.\./u;
-/** What the AI SDK says of a prompt with a tool call that has no result. */
-const LACKS_A_RESULT = /Tool results? (?:is|are) missing for tool call/u;
-/** A stopping Core ends itself after this. */
-const FORCED_EXIT_AFTER_MS = 5_000;
 /** How many messages Core gives to a prompt for an active channel. */
 const PROMPT_MESSAGES = 8;
 const DISCARDS: ReadonlySet<string> = new Set([
@@ -861,33 +850,6 @@ export function hasForgottenReport(
   { parent, delivery }: { readonly parent: string; readonly delivery: string | null },
 ): boolean {
   return delivery === "delivered" && hasLostItsJournal(state, parent);
-}
-
-/** Whether a stopping Core has broken off the tool call that waited for the subagent. */
-export function isCancelledByAStop(
-  { stopping }: CoreState,
-  run: { readonly isSync: boolean; readonly detail: string | null },
-  end: { readonly at: number; readonly by: Generation } | undefined,
-): boolean {
-  if (!KNOWN_FAULTS.has("awaited-subagent-is-cancelled-by-a-stop") || !end) return false;
-  const stop = stopping.get(end.by);
-  return (
-    run.isSync && run.detail === "parent request aborted" && stop !== undefined && end.at > stop.at
-  );
-}
-
-/** Whether a stopping Core has broken off a tool of the request, and then asked the model without its result. */
-export function goesOnInAStop(state: CoreState, requestId: string | undefined): boolean {
-  if (!KNOWN_FAULTS.has("broken-off-run-fails-in-a-stop") || !requestId) return false;
-  const { simulation, stopping } = state;
-  const startOfTime = simulation.wallNow - simulation.now;
-  return state.outputsOf(requestId).some(({ text, at }) => {
-    if (!LACKS_A_RESULT.test(text)) return false;
-    const failedAt = at - startOfTime;
-    return [...stopping.values()].some(
-      (stop) => failedAt >= stop.at && failedAt <= stop.at + FORCED_EXIT_AFTER_MS,
-    );
-  });
 }
 
 /** Whether a run has failed because somebody has changed the model of its agents. */

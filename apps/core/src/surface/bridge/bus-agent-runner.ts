@@ -12,7 +12,11 @@ import type { QuestionService } from "@stanley2058/lilac-request-delivery/questi
 import { QuestionContinuation } from "@stanley2058/lilac-request-delivery/question-continuation";
 import { createRunSpeedTracker } from "./bus-agent-runner/run-speed";
 import { createRunWaitTracker } from "./bus-agent-runner/run-wait";
-import { buildGeneratedMessage, generatedMessageMetadata } from "@stanley2058/lilac-agent";
+import {
+  buildGeneratedMessage,
+  generatedMessageMetadata,
+  RunSuspended,
+} from "@stanley2058/lilac-agent";
 import { customCommandUserContent } from "./bus-agent-runner/generated-command-content";
 import { expandConversationReferencesForModel } from "./conversation-references";
 import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
@@ -2844,7 +2848,7 @@ export async function startBusAgentRunner(params: {
     for (const state of bySession.values()) {
       if (!state.running || !state.activeRun) continue;
       shutdownAbortRequestIds.add(state.activeRun.requestId);
-      state.agent?.abort();
+      state.agent?.abort(new RunSuspended());
       state.activeRun.notifyWaiters();
     }
 
@@ -3173,18 +3177,19 @@ export async function startBusAgentRunner(params: {
       state.running = false;
       state.activeRequestId = null;
     };
-    const failDequeuedEntry = async (cause: Error): Promise<void> => {
-      releaseDequeuedSession();
-      await failUnmaterializableEntry(next, cause);
-      startSessionQueueDrain(sessionId, state);
-    };
     const keepForNextStart = (): void => {
       state.queue.unshift(next);
       releaseDequeuedSession();
     };
+    const failDequeuedEntry = async (cause: Error): Promise<void> => {
+      // What a stop closes can be the reason.
+      if (draining) return keepForNextStart();
+      releaseDequeuedSession();
+      await failUnmaterializableEntry(next, cause);
+      startSessionQueueDrain(sessionId, state);
+    };
     const endInvalidNativeEntry = async (cause: Error): Promise<void> => {
-      if (isNativeStoreReadFailure(cause))
-        return draining ? keepForNextStart() : failDequeuedEntry(cause);
+      if (isNativeStoreReadFailure(cause)) return failDequeuedEntry(cause);
       const rejected = await rejectNativeDelivery(next.requestDeliveryId ?? "", cause);
       releaseDequeuedSession();
       if (rejected.isErr()) return signalBusAgentRunnerHostFailure(rejected.error);
@@ -4125,6 +4130,8 @@ export async function startBusAgentRunner(params: {
                   }),
               });
             workflowClaimTimer = setInterval(() => {
+              // The store is closed next.
+              if (stopped) return;
               const refreshed = params.durableWorkflowStore?.refreshWorkflowRequestClaim(
                 next.requestId,
                 workflowRunnerOwnerId,
@@ -7379,11 +7386,15 @@ export async function startBusAgentRunner(params: {
           preserveWorkflowClaim = true;
         }
         const failure = runResult.error;
+        const isBrokenOffByStop =
+          failure.failureKind === "shutdown-draining" ||
+          (shutdownAbortRequestIds.has(headers.request_id) &&
+            failure.failureKind !== "pre-agent-cancelled");
         const failedCoreNamedRuntime = getCoreNamedClaudeRuntime();
         const failedCorePrimaryRuntime = getCorePrimaryClaudeRuntime();
         runIdleWatchdog?.stop();
 
-        if (failure.failureKind === "shutdown-draining") {
+        if (isBrokenOffByStop) {
           shouldTerminalizeRequest = false;
           failedCoreNamedRuntime?.markUncertain();
           failedCorePrimaryRuntime?.markUncertain();
@@ -7445,7 +7456,7 @@ export async function startBusAgentRunner(params: {
           }
         }
 
-        if (failure.failureKind === "shutdown-draining") {
+        if (isBrokenOffByStop) {
           preserveWorkflowClaim = true;
           if (workflowHint) {
             params.durableWorkflowStore?.releaseWorkflowRequestClaim(
@@ -8949,7 +8960,6 @@ export async function startBusAgentRunner(params: {
       bySession.clear();
       queueLifecycleAttempts.clear();
       reservedQueueEntries.clear();
-      shutdownAbortRequestIds.clear();
     },
   };
 }

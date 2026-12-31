@@ -4,11 +4,9 @@ import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
 import {
-  goesOnInAStop,
   hasForgottenReport,
   hasLostItsStorage,
   hasTwoPrompts,
-  isCancelledByAStop,
   lostItsJournal,
 } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
@@ -95,8 +93,7 @@ export function subagentChecks(
   const isUnwanted = (row: SubagentRow): boolean =>
     agent.interruptions.some(({ runId }) => runId === row.id) ||
     isCancelled(row.parent) ||
-    hasEnded(row.parent) ||
-    isCancelledByAStop(state, row, ends.get(row.id));
+    hasEnded(row.parent);
 
   /** An agent that fails ends its subagents before itself. */
   const requireReason = (row: SubagentRow): void =>
@@ -116,7 +113,6 @@ export function subagentChecks(
       .rows()
       .some((other) => other.requestId === row.request && state.isGivenUp(other));
     if (isGivenUp) return;
-    if (goesOnInAStop(state, row.request)) return;
     if (row.request && isLeftByItsModel(state, [row.request])) return;
     violation(
       "subagent-does-not-fail",

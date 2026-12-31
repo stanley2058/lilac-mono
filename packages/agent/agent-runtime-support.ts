@@ -79,6 +79,15 @@ export type AgentAssistantMessageEvent<_TOOLS extends ToolSet = ToolSet> =
   | { type: "file" }
   | { type: "reasoning_file" };
 
+/** Why a tool is broken off whose run goes on in the next process. What the tool has begun elsewhere must go on too. */
+export class RunSuspended extends Error {
+  override readonly name = "AbortError";
+
+  constructor() {
+    super("The run goes on after a restart");
+  }
+}
+
 export type TurnAbortReason = "cancel" | "interrupt" | "manual" | "recovery";
 
 export type TurnAbortPhase = "model" | "tools";

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { RunSuspended } from "@stanley2058/lilac-agent";
 import { asSchema } from "ai";
 
 import {
@@ -38,6 +39,7 @@ async function call(
   tools: ReturnType<typeof subagentTools>,
   input: Record<string, unknown>,
   context: Record<string, unknown> = {},
+  abortSignal?: AbortSignal,
 ) {
   return resolveExecuteResult(
     tools.subagent_delegate.execute!(
@@ -45,6 +47,7 @@ async function call(
       {
         toolCallId: "tool-delegate",
         messages: [],
+        abortSignal,
         context: {
           requestId: "r:parent",
           sessionId: "s:parent",
@@ -278,6 +281,36 @@ describe("subagent_delegate tool", () => {
         stableNamedContinuation: true,
       },
     ]);
+  });
+
+  it.each([
+    ["goes on when its parent does so after a restart", new RunSuspended(), 0],
+    ["ends with its parent", undefined, 1],
+  ] as const)("an awaited subagent %s", async (_, reason, expectedCancels) => {
+    const started = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<{ status: "cancelled"; finalText: string }>();
+    const abortController = new AbortController();
+    let cancels = 0;
+    const tools = build({
+      onDelegate: async () => {
+        started.resolve();
+        return {
+          runId: "run:awaited",
+          completion: ended.promise,
+          cancel: async () => {
+            cancels += 1;
+            ended.resolve({ status: "cancelled", finalText: "" });
+          },
+        };
+      },
+    });
+    const called = Promise.allSettled([call(tools, { mode: "sync" }, {}, abortController.signal)]);
+    await started.promise;
+    abortController.abort(reason);
+
+    const [settled] = await called;
+    expect(settled.status).toBe(reason ? "rejected" : "fulfilled");
+    expect(cancels).toBe(expectedCancels);
   });
 
   it("times out after the configured period without child activity", async () => {

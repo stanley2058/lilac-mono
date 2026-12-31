@@ -7,8 +7,8 @@ import {
 import { jsonSchema, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
-import { type BlobStore } from "@stanley2058/lilac-blob-storage";
-import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
+import { BlobStoreClosed, type BlobStore } from "@stanley2058/lilac-blob-storage";
+import { AiSdkPiAgent, RunSuspended } from "@stanley2058/lilac-agent";
 import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
   mergeQueuedForSameRequest,
@@ -40,6 +40,7 @@ import {
   scriptedModelConfig,
   TEST_BLOB_STORE,
   startBusAgentRunner,
+  level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
   createInMemoryRawBus,
@@ -421,6 +422,81 @@ describe("session queue admission", () => {
       expect(lifecycle.states).not.toContain("failed");
     } finally {
       releaseSetup.resolve(undefined);
+    }
+  });
+  it("keeps recovered work whose messages cannot load any more during the drain", async () => {
+    const opened = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const blobStore = new Proxy(TEST_BLOB_STORE, {
+      get(target, property, receiver) {
+        const value: unknown = Reflect.get(target, property, receiver);
+        if (property !== "open") return typeof value === "function" ? value.bind(target) : value;
+        return async () => {
+          opened.resolve(undefined);
+          await gate.promise;
+          return Result.err(new BlobStoreClosed({ message: "closed" }));
+        };
+      },
+    });
+    const terminalized: TerminalizedDelivery[] = [];
+    await using harness = await startScriptedRunner({
+      blobStore,
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+    });
+    const { runner } = harness;
+    const sessionId = "closed-storage-drain";
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "github:closed-storage-drain:a",
+      sessionId,
+      queue: "prompt",
+      messages: [await uploadedBlobMessage("recovered work")],
+    });
+    try {
+      (await runner.resumeAcceptedDelivery(accepted)).unwrap();
+      runner.activate();
+      await opened.promise;
+      await runner.beginDrain({ deadlineMs: 20 });
+      gate.resolve(undefined);
+      await runner.waitForIdle();
+      expect(terminalized).toEqual([]);
+      expect(runner.isSessionBusy(sessionId)).toBe(true);
+    } finally {
+      gate.resolve(undefined);
+    }
+  });
+  it("leaves a run for the next start that hears of the stop only after it", async () => {
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let abortSignal: AbortSignal | undefined;
+    const builtinExecute = async (...[, options]: readonly unknown[]) => {
+      ({ abortSignal } = options as { abortSignal: AbortSignal });
+      asked.resolve(undefined);
+      await release.promise;
+      return "late result";
+    };
+    await using harness = await startScriptedRunner({
+      pluginManager: corePrimaryTestPluginManager(undefined, level1TestToolset({ builtinExecute })),
+      doStream: async () =>
+        level1ToolCallStep([{ toolCallId: "call-1", toolName: "builtin", input: "{}" }]),
+    });
+    const { runner } = harness;
+    const requestId = "github:late-end:request";
+    const lifecycle = await harness.observe(requestId);
+    try {
+      await harness.publish({ requestId, sessionId: "late-end", text: "request" });
+      await asked.promise;
+      await runner.beginDrain({ deadlineMs: 20 });
+      expect(abortSignal?.reason).toBeInstanceOf(RunSuspended);
+      const running = runner.waitForIdle();
+      await runner.stop({ deadlineAtMs: Date.now() });
+      release.resolve(undefined);
+      await running;
+      expect(lifecycle.states).not.toContain("failed");
+      expect(lifecycle.states).not.toContain("resolved");
+    } finally {
+      release.resolve(undefined);
     }
   });
   it("aborts the active run at the drain deadline while a bus handler blocks shutdown", async () => {

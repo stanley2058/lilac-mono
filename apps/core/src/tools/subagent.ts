@@ -1,3 +1,4 @@
+import { RunSuspended } from "@stanley2058/lilac-agent";
 import { tool } from "ai";
 import { z } from "zod";
 import {
@@ -464,8 +465,11 @@ export function subagentTools(params: {
         }
 
         let abortListener: (() => void) | null = null;
+        const suspended = Promise.withResolvers<never>();
         if (abortSignal) {
           const onAbort = () => {
+            if (abortSignal.reason instanceof RunSuspended)
+              return suspended.reject(abortSignal.reason);
             void captureSubagentOperation({
               operation: "cancel_delegation",
               run: () => handle.cancel("parent request aborted"),
@@ -482,7 +486,7 @@ export function subagentTools(params: {
 
         const completed = await captureSubagentOperation({
           operation: "await_completion",
-          run: () => handle.completion,
+          run: () => Promise.race([handle.completion, suspended.promise]),
         }).finally(() => {
           abortListener?.();
         });
