@@ -18,6 +18,7 @@ import { Panic, Result, TaggedError, type Result as ResultType } from "better-re
 import { createLogger, env, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
 
+import { surfaceRetryAfterMs } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceAdapter,
   SurfaceOutputPart,
@@ -1652,13 +1653,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       await stopTyping();
     };
 
+    /** Whether the surface takes no message at all, so that coming back to the answer is of no use. */
+    let isRefused = false;
     /** Records that the surface shows the end of the answer, or comes back to it later. */
     const settleAnswer = async () => {
       if (!store) return;
       const now = Date.now();
       const keepsEditedMessages = !out.postsWholeText && messages.list().length > 0;
       if (keepsEditedMessages && lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
-      const recheckDelayMs = messages.recheckDelayMs();
+      const recheckDelayMs = isRefused ? null : messages.recheckDelayMs();
       if (recheckDelayMs !== null) {
         scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
         return;
@@ -1740,7 +1743,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 text: FAILED_OUTPUT_NOTICE,
                 style: "plain",
               });
-              if (notice.isErr()) messages.recheckIn(0);
+              if (notice.isErr()) {
+                isRefused = surfaceRetryAfterMs(notice.error) === null;
+                messages.recheckIn(0);
+              }
               const ref = adaptSurfaceOperationToRelay("send-failure-notice", notice);
               messages.adopt(FAILURE_PART, ref);
               publishCreatedForToken(streamToken)(ref);

@@ -1192,6 +1192,28 @@ describe("bridgeBusToAdapter", () => {
       expect(finishedAnswers(restarted)).toEqual(["Done."]);
     });
 
+    it.each([
+      ["settles an answer that the surface refuses for good", SurfacePermissionDenied, 1],
+      ["comes back to an answer that the surface cannot take now", SurfaceUnavailable, 0],
+    ] as const)("%s", async (_name, Refusal, settledRun) => {
+      const answer = await startStoredAnswer("discord:chan:refused");
+      const { adapter, bridge, run, publishOutput } = answer;
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Do" });
+      const { messages } = adapter.lastStart!.opts!;
+      messages!.adopt("preview:0:0", { platform: "discord", channelId: "chan", messageId: "m_1" });
+      messages!.discard(() => true);
+      adapter.stream!.nextPushFailure = new Error("refused");
+      adapter.sendMsg = async () =>
+        Result.err(
+          new Refusal({ platform: "discord", operation: "send-message", message: "refused" }),
+        );
+
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+
+      expect(answer.settledRun()).toBe(settledRun);
+      await bridge.stop();
+    });
+
     it("posts the end that a crash has left when a late cancel holds the request open", async () => {
       const answer = await startStoredAnswer("discord:chan:held_open");
       await answer.bridge.stop();
