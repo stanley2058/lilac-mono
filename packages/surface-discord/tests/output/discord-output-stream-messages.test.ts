@@ -398,6 +398,27 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(recheckDelayMs()).toBeNull();
   });
 
+  it.each([
+    ["goes on", (out: DiscordOutputStream) => show(out, text("Half an"))],
+    ["is cancelled", async (out: DiscordOutputStream) => (await out.abort("cancel")).unwrap()],
+  ])("replaces a placeholder that nobody has heard of when the answer %s", async (_name, act) => {
+    const { output, restart, operations, createdMessageIds } = answer("preview", {
+      loseSendAnswerAt: 1,
+    });
+    await show(output(), { type: "text.delta", delta: "" });
+    const contentsOf = () =>
+      operations.flatMap(({ options }) =>
+        options && typeof options === "object" && "content" in options ? [options.content] : [],
+      );
+    expect(contentsOf()).toEqual(["*Replying...*"]);
+
+    restart();
+    await act(output());
+
+    expect(createdMessageIds).toHaveLength(1);
+    expect(contentsOf().at(-1)).toBeNull();
+  });
+
   it("comes back for a preview that Discord did not delete", async () => {
     const { output, restart, shown, messageFetchFailures, recheckDelayMs } = (() => {
       const messageFetchFailures: Error[] = [];

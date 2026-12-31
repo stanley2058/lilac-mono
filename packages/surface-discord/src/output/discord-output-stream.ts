@@ -1421,15 +1421,34 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.notifyCreated(ref);
   }
 
-  private createLiveMessage(
+  /** Shows `options` in the live message that is already there, or in a new one. */
+  private async showLive(
     index: number,
+    options: Parameters<Message["edit"]>[0],
     create: (once: DiscordCreateOptions) => Promise<Message>,
   ): Promise<Message> {
-    return this.createOnce(
-      this.livePart(index),
+    const taken = await this.takeOver(index, options);
+    if (taken) return taken;
+    const part = this.livePart(index);
+    const isRepeated = this.messages.find(part) !== undefined;
+    const message = await this.createOnce(
+      part,
       create,
       this.isPreviewMode() ? { flags: MessageFlags.SuppressNotifications } : {},
     );
+    if (isRepeated) await this.replaceEarlierContent(message, options);
+    return message;
+  }
+
+  /** The repeated creation of a message returns it with what the first attempt said, such as a placeholder. */
+  private async replaceEarlierContent(
+    message: Message,
+    options: Parameters<Message["edit"]>[0],
+  ): Promise<void> {
+    const edited = await this.editShown(message, options);
+    if (edited.kind !== "failed" || !isUncertainFailure(edited.cause)) return;
+    if (!this.ending) return adaptToolResultToHost(Result.err(edited.cause));
+    this.messages.recheckIn(0);
   }
 
   private async takeEarlierLiveMessage(index: number): Promise<void> {
@@ -1635,19 +1654,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         content: "*Replying...*",
         components: buildCancelComponents(true),
       };
-      const first =
-        (await this.takeOver(0, { ...placeholder, embeds: [] })) ??
-        (await this.createLiveMessage(0, (once) =>
-          channel.send({
-            ...once,
-            ...placeholder,
-            reply:
-              this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
-                ? { messageReference: this.deps.opts.replyTo.messageId }
-                : undefined,
-            allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
-          }),
-        ));
+      const first = await this.showLive(0, { ...placeholder, embeds: [] }, (once) =>
+        channel.send({
+          ...once,
+          ...placeholder,
+          reply:
+            this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
+              ? { messageReference: this.deps.opts.replyTo.messageId }
+              : undefined,
+          allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
+        }),
+      );
       this.firstMsg = first;
       this.lastMsg = first;
       this.running = Promise.resolve();
@@ -1664,23 +1681,25 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       createFirst: async (emb) => {
         const shown = await captureDiscordCall(
           async () =>
-            (await this.takeOver(0, {
-              content: null,
-              embeds: [emb],
-              components: buildCancelComponents(true),
-            })) ??
-            (await this.createLiveMessage(0, (once) =>
-              channel.send({
-                ...once,
+            await this.showLive(
+              0,
+              {
+                content: null,
                 embeds: [emb],
-                reply:
-                  this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
-                    ? { messageReference: this.deps.opts.replyTo.messageId }
-                    : undefined,
                 components: buildCancelComponents(true),
-                allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
-              }),
-            )),
+              },
+              (once) =>
+                channel.send({
+                  ...once,
+                  embeds: [emb],
+                  reply:
+                    this.deps.opts?.replyTo && this.deps.opts.replyTo.platform === "discord"
+                      ? { messageReference: this.deps.opts.replyTo.messageId }
+                      : undefined,
+                  components: buildCancelComponents(true),
+                  allowedMentions: this.getAllowedMentions({ isReply: true, isFinalLane: false }),
+                }),
+            ),
         );
         return shown.map((first) => {
           this.firstMsg = first;
@@ -1693,14 +1712,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       createReply: (parent, emb, index) =>
         captureDiscordCall(
           async () =>
-            (await this.takeOver(index, { content: null, embeds: [emb], components: [] })) ??
-            (await this.createLiveMessage(index, (once) =>
+            await this.showLive(index, { content: null, embeds: [emb], components: [] }, (once) =>
               parent.reply({
                 ...once,
                 embeds: [emb],
                 allowedMentions: this.getAllowedMentions({ isReply: false, isFinalLane: false }),
               }),
-            )),
+            ),
         ),
       repeatsCreate: (index) => {
         const recorded = this.messages.find(this.livePart(index));
