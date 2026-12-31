@@ -168,17 +168,24 @@ async function recoverPreparedPublications(parts: RequestPipelineParts): Promise
       },
     },
   );
-  const failure = recovered.match<Error | null>({
-    err: (error) => error,
-    ok: (summary) => summary.failures[0] ?? null,
-  });
-  if (!failure) return Result.ok(undefined);
-  return Result.err(
-    new RequestPipelineStartFailed({
-      cause: failure,
-      message: "Core request publication recovery failed",
-    }),
-  );
+  // One request must not keep Core down. `startRequestPublicationRetry` takes it up again.
+  const failures = recovered.unwrapOr(null)?.failures ?? [];
+  if (failures[0]) {
+    parts.logger.error("Requests of the previous process are not published yet", {
+      failures: failures.length,
+      errorTag: failures[0].name,
+      errorMessage: failures[0].message,
+    });
+  }
+  return recovered
+    .map(() => undefined)
+    .mapError(
+      (cause) =>
+        new RequestPipelineStartFailed({
+          cause,
+          message: "Core request publication recovery failed",
+        }),
+    );
 }
 
 async function expireTranscripts({

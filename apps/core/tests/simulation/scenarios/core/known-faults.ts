@@ -1,5 +1,5 @@
 import type { Generation } from "../../engine/simulation";
-import { leftovers, MARKER } from "../../models/redis-leftovers";
+import { leftovers } from "../../models/redis-leftovers";
 import type { ModelCall } from "../../models/language-model";
 import type { SubagentPrompt } from "../../models/subagents";
 import type { Cancel, CoreState, JobState, Message, Request, RunState } from "./state";
@@ -12,9 +12,6 @@ const LOOK_FAILED = "router suppression hook failed; proceeding";
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // The reply to a publication comes after its claim has run out, and the runner has taken the request by then. Core
-  // looks again only at requests that wait, so Redis keeps the receipt of this one for good.
-  "receipt-outlives-its-request",
   // A read that arrives after its consumer was removed puts the name of the consumer back, and nothing removes it.
   "unregistered-consumer-stays",
   // The router asks the workflows whether a message answers one of them. When their database fails once, it goes on as if
@@ -45,10 +42,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "message-lost-by-redis-is-forgotten",
   // The same happens to what the runner had published of an answer. The request has ended, so its user waits for ever.
   "output-lost-by-redis-is-missed",
-  // The runner takes a request, and Redis loses it before Core has the reply to its publication. The client publishes it
-  // again under another ID. Core has stored the first one, takes the second for a foreign one, and cannot start any more
-  // until somebody deletes what Redis remembers of it.
-  "republished-request-stops-core",
   // The router reads its database before it makes a request of a message. When that fails once, it sets the event of the
   // message aside for an operator, and tells nobody. No later Core looks at it.
   "failed-message-is-parked",
@@ -231,10 +224,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
-  // A starting router publishes a message again that a request of the earlier Core has. When Redis does not confirm that
-  // in time, the router takes its own request for published, although there is none. The runner then has to hand on the
-  // messages of a cancelled run, and the router drops them, because it believes that this request has them.
-  "unclear-repeat-seems-published",
   // Core stores at once that an agent has put its answer off, and the tool call itself only later. After a crash in
   // between, the history has the call as an interrupted one, and Core adds the one that it stored, because it takes them
   // for two. From then on each request of the channel fails as soon as its agent has used a tool.
@@ -253,19 +242,6 @@ const PROMPT_MESSAGES = 8;
 export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean {
   if (!KNOWN_FAULTS.has("failed-look-answers-twice")) return false;
   return logs.some(({ message, at }) => message === LOOK_FAILED && at >= writtenAt);
-}
-
-/** Whether the router has dropped the message for a request that it only believes to exist. */
-export function isInUnmadeRequest(
-  { requests, unclearRepeats }: CoreState,
-  { channel, outcome, endedAt }: Request,
-): boolean {
-  if (!KNOWN_FAULTS.has("unclear-repeat-seems-published")) return false;
-  if (outcome?.code !== "target-ended") return false;
-  return unclearRepeats.some(
-    ({ deliveryId, generation }) =>
-      requests.get(deliveryId)?.channel === channel && endedAt! >= generation.startedAt,
-  );
 }
 
 /** The events that change what is shown of an answer while it is written. */
@@ -301,26 +277,12 @@ export function leftInRedis(state: CoreState): readonly string[] {
   const left = leftovers(state.redis, {
     keptTopics: "all",
     keptConsumers: KNOWN_FAULTS.has("unregistered-consumer-stays") ? "unregistered" : undefined,
-    keepsReceipt: (id) =>
-      KNOWN_FAULTS.has("receipt-outlives-its-request") && !open.some((row) => row.id === id),
+    // A reply that comes after its claim leaves the receipt of a request that the runner has taken.
+    keepsReceipt: (id) => !open.some((row) => row.id === id),
   });
   const core = state.core;
   if (!core || !isHeldUpByCancel(state, core)) return left;
   return left.filter((text) => !/ is pending in \S+:relay:cmd_request$/u.test(text));
-}
-
-/** Lets an operator delete what keeps Core from starting. */
-export function repairPublications(
-  { redis, simulation }: Pick<CoreState, "redis" | "simulation">,
-  error: unknown,
-): void {
-  if (!KNOWN_FAULTS.has("republished-request-stops-core") || redis.restarts === 0) return;
-  const { keyspace } = redis;
-  const markers = keyspace.keys().filter((key) => key.includes(MARKER));
-  if (markers.length === 0 || !String(error).includes("did not match the live fenced claim"))
-    return;
-  keyspace.run("DEL", markers);
-  simulation.note("somebody deletes the open publications from redis");
 }
 
 /** Whether this life of Core no longer takes what Discord tells it. */

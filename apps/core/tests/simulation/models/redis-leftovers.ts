@@ -16,7 +16,7 @@ const OWNER = ":subscription-owner:";
 const REGISTRY = ":subscription-owners:v1";
 const CLAIM = ":request-publication-claim:";
 /** What Redis remembers of a publication until Core confirms it. */
-export const MARKER = ":request-publication:";
+const MARKER = ":request-publication:";
 const OUTPUT = ":out.req.";
 
 export type LeftoverOptions = {
@@ -27,7 +27,7 @@ export type LeftoverOptions = {
   readonly keptTopics?: readonly string[] | "all";
   /** Consumers that may stay without an owner, or those that no registration names. */
   readonly keptConsumers?: ReadonlySet<string> | "unregistered";
-  /** Whether the receipt of a request may stay. */
+  /** Whether the receipt of a request may stay until it expires. */
   readonly keepsReceipt?: (requestDeliveryId: string) => boolean;
 };
 
@@ -75,7 +75,7 @@ export function leftovers(redis: SimulatedRedis, options: LeftoverOptions = {}):
       if (key.includes(CLAIM)) return needsExpiry(keyspace, key);
       if (key.includes(MARKER))
         return options.keepsReceipt?.(key.split(MARKER)[1]!)
-          ? []
+          ? needsExpiry(keyspace, key)
           : ["a receipt of a publication is not confirmed"];
       return [`${key} is not known to the check`];
     }),

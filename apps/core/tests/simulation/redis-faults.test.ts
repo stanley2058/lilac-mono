@@ -74,6 +74,12 @@ test("leftovers names what a settled system would keep for ever", () => {
     `${STREAM} keeps 2 settled entries`,
     "unheard-of is not known to the check",
   ]);
+  const keepsReceipt = (): boolean => true;
+  expect(leftovers(redis, { keepsReceipt })).toContain(
+    "lilac:event-bus:v2:request-publication:request never expires",
+  );
+  send("SET", "lilac:event-bus:v2:request-publication:request", "1-1", "PX", "1000");
+  expect(leftovers(redis, { keepsReceipt }).join()).not.toContain("request-publication");
   send("XACK", STREAM, "group", "3-1");
   expect(leftovers(redis)).toContain(`${STREAM} has a consumer of group without an owner`);
 });

@@ -413,6 +413,21 @@ describe("request pipeline", () => {
     expect(labels).toContain("bus.close");
   });
 
+  it("starts although a request of the previous process cannot be published", async () => {
+    const calls: string[] = [];
+    const pipeline = createRequestPipeline();
+    const parts = await everyPart(calls, pipeline);
+    const { coordinator } = parts.requestDelivery;
+    const summary = { published: 0, alreadyPublished: 0, ambiguous: 1, terminalized: 0 };
+    spyOn(coordinator, "recoverPreparedPublications").mockResolvedValue(
+      Result.ok({ ...summary, failures: [new Error("one bad record")] }),
+    );
+    expect((await startRequestPipeline(pipeline, parts)).isOk()).toBe(true);
+    expect(calls).toContain("agentRunner.activate");
+    expect(pipeline.publicationRetry).not.toBeNull();
+    await stop(pipeline, [], true);
+  });
+
   it("stops what has started when a part fails, without a drain", async () => {
     const calls: string[] = [];
     const pipeline = createRequestPipeline();

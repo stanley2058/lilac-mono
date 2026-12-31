@@ -7,7 +7,6 @@ import {
   hasLateText,
   isCancelledEarly,
   isDatedTooEarly,
-  isInUnmadeRequest,
   isOutdated,
   isTakenButCutOff,
   isUnread,
@@ -155,7 +154,6 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (isCancelledEarly(state, requestId)) return false;
   if (isUnfinished(state, requestId)) return false;
   if (isLostWithCore(state, request) || ranAgain(state, request)) return false;
-  if (isInUnmadeRequest(state, request)) return false;
   if (isPostedByLost(state, requestId) || isDatedTooEarly(state, requestId)) return false;
   if (state.damaged.has(requestId) || endsWithEarlierText(state, requestId)) return false;
   if (inputs.every((name) => state.unanswered.has(name))) return false;

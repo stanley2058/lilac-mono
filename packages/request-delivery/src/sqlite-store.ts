@@ -523,6 +523,7 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  /** Redis has this entry now. It can have lost the one that is recorded, so the newer one replaces that. */
   recordPublication(input: {
     readonly requestDeliveryId: string;
     readonly streamId: string;
@@ -537,13 +538,6 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           return Result.err(
             new RequestDeliveryNotFound({
               message: "Cannot record publication for a missing request delivery",
-            }),
-          );
-        }
-        if (row.publication_stream_id !== null && row.publication_stream_id !== input.streamId) {
-          return Result.err(
-            new RequestDeliveryConflict({
-              message: "Request delivery publication resolved to a different Redis stream entry",
             }),
           );
         }
@@ -825,21 +819,10 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
       (): ResultType<void, RequestDeliveryStoreError> => {
         const row = this.#selectRow(input.requestDeliveryId);
         if (!row) return Result.err(this.#missing());
-        if (
-          input.streamId !== undefined &&
-          row.publication_stream_id !== null &&
-          row.publication_stream_id !== input.streamId
-        ) {
-          return Result.err(
-            new RequestDeliveryConflict({
-              message: "Transport commit references a different Redis stream entry",
-            }),
-          );
-        }
         this.#database.run(
           `UPDATE request_delivery_records
          SET transport_committed_at = COALESCE(transport_committed_at, ?),
-             publication_stream_id = COALESCE(publication_stream_id, ?),
+             publication_stream_id = COALESCE(?, publication_stream_id),
              publication_recorded_at = COALESCE(publication_recorded_at, ?)
          WHERE request_delivery_id = ?`,
           [

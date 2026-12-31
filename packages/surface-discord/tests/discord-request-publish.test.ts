@@ -6,6 +6,7 @@ import { Result } from "better-result";
 
 import {
   DiscordRequestDeliveryFailed,
+  createDiscordRequestDelivery,
   DiscordRequestPublishAndCleanupFailed,
   publishBusRequest,
   type DiscordRequestDeliveryPort,
@@ -15,6 +16,33 @@ import type { SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types"
 import { projectAuthenticatedRequest } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { resolveAuthenticatedRequestSafetyMode } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
+
+type Prepared = Awaited<
+  ReturnType<Parameters<typeof createDiscordRequestDelivery>[0]["coordinator"]["prepareAndPublish"]>
+>;
+
+describe("Discord request delivery", () => {
+  it.each([
+    { status: "published", owner: "request", outcome: undefined },
+    { status: "ambiguous", owner: "request", outcome: undefined },
+    { status: "already-published", owner: "request", outcome: "already-handled" },
+    { status: "ambiguous", owner: "an earlier request", outcome: "already-handled" },
+    { status: "published", owner: "an earlier request", outcome: "already-handled" },
+  ] as const)("answers $outcome when $owner is $status", async ({ status, owner, outcome }) => {
+    const prepared = Result.ok({ status, record: { requestId: owner } }) as unknown as Prepared;
+    const delivery = createDiscordRequestDelivery({
+      coordinator: { prepareAndPublish: async () => prepared },
+      publisher: undefined as never,
+    });
+    const answered = await delivery.prepareAndPublish({
+      requestDeliveryId: "delivery",
+      requestId: "request",
+      envelope: undefined as never,
+      inputHandles: [],
+    });
+    expect(answered.unwrap()).toBe(outcome);
+  });
+});
 
 describe("Discord prepared request publication", () => {
   it.each(["prompt", "followUp", "steer", "interrupt"] as const)(

@@ -79,6 +79,8 @@ const DEFAULT_BLOCK_MS = 1000;
 const DELIVERY_STOP_TIMEOUT_MS = 2_500;
 export const OUTPUT_STREAM_TTL_SECONDS = 24 * 60 * 60;
 export const REQUEST_PUBLICATION_CLAIM_TTL_MS = 30_000;
+/** As long as Core keeps its own record of a publication. */
+const REQUEST_PUBLICATION_MARKER_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
 const TRIM_DEBOUNCE_MS = 100;
 const TAIL_REPLAY_TOPICS = new Set<Topic>(["evt.request", "evt.adapter"]);
 const MAX_EVIDENCE_VALUES = 32;
@@ -174,8 +176,8 @@ local claim = redis.call("GET", KEYS[2])
 if not claim or claim ~= ARGV[1] then return {"fenced"} end
 local existing = redis.call("GET", KEYS[3])
 if existing then return {"observed", existing} end
-local id = redis.call("XADD", KEYS[1], unpack(ARGV, 2))
-redis.call("SET", KEYS[3], id)
+local id = redis.call("XADD", KEYS[1], unpack(ARGV, 3))
+redis.call("SET", KEYS[3], id, "PX", ARGV[2])
 return {"published", id}
 `;
 
@@ -183,9 +185,15 @@ const CONFIRM_REQUEST_PUBLICATION_SCRIPT = `
 local claim = redis.call("GET", KEYS[2])
 if not claim or claim ~= ARGV[1] then return "fenced" end
 local marker = redis.call("GET", KEYS[1])
-if marker and marker ~= ARGV[2] then return "mismatch" end
+local is_missing = #redis.call("XRANGE", KEYS[3], ARGV[2], ARGV[2]) == 0
+if marker and marker ~= ARGV[2] then
+  if not is_missing then return "mismatch" end
+  -- Redis lost the entry, and the marker names the one that replaced it. The next claim finds that.
+  redis.call("DEL", KEYS[2])
+  return "entry-missing"
+end
 redis.call("DEL", KEYS[1])
-if #redis.call("XRANGE", KEYS[3], ARGV[2], ARGV[2]) == 0 then return "entry-missing" end
+if is_missing then return "entry-missing" end
 redis.call("DEL", KEYS[2])
 if marker then return "confirmed" end
 return "absent"
@@ -1311,6 +1319,7 @@ export class RedisStreamsBus implements RawBus {
       this.requestPublicationClaimKey(claim.requestDeliveryId),
       this.requestPublicationKey(claim.requestDeliveryId),
       claim.token,
+      REQUEST_PUBLICATION_MARKER_TTL_MS,
       "*",
       ...fields,
     );

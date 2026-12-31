@@ -127,8 +127,6 @@ export interface Check {
 /** What a case knows of its Core: what users wrote, what became of it, and what its databases hold. */
 export class CoreState {
   readonly messages = new Map<number, Message>();
-  /** The messages that a router has published again without hearing that another request has them. */
-  readonly unclearRepeats: { readonly deliveryId: string; readonly generation: Generation }[] = [];
   /** By the ID of the delivery. */
   readonly requests = new Map<string, Request>();
   /** What users cancelled, by the ID of the request. */

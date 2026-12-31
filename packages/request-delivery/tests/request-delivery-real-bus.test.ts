@@ -100,6 +100,41 @@ describe("durable request delivery through Redis and SQLite", () => {
     }
   });
 
+  test("takes a request once that was published again after its receipt in Redis had expired", async () => {
+    const fixture = await createRealCoreBusFixture();
+    try {
+      const request = preparedRequest();
+      const streamIds: string[] = [];
+      const publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
+        ...fixture.publisher,
+        async publish(input) {
+          streamIds.push((await fixture.publisher.publish(input)).unwrap().streamId);
+          return Result.err(new Error("Lost reply after Redis committed XADD"));
+        },
+      };
+      (await fixture.coordinator.prepareAndPublish(request, publisher)).unwrap();
+      const marker = `${fixture.keyPrefix}:v2:request-publication:${request.requestDeliveryId}`;
+      expect(await fixture.redis.pexpire(marker, 0)).toBe(1);
+      await expireProducerClaim(fixture, request.requestDeliveryId);
+      (await fixture.coordinator.recoverPreparedPublications(publisher)).unwrap();
+      expect(new Set(streamIds).size).toBe(2);
+
+      const outcomes = [];
+      for (const streamId of streamIds) {
+        const outcome = await fixture.coordinator.handleDelivery(
+          request.requestDeliveryId,
+          streamId,
+        );
+        outcomes.push(outcome);
+      }
+      expect(outcomes[1]).toMatchObject({ disposition: "commit", reason: "already-accepted" });
+      expect(outcomes[0]).not.toMatchObject({ reason: "already-accepted" });
+      expect(fixture.store.load(request.requestDeliveryId).unwrap().state).toBe("accepted");
+    } finally {
+      await fixture.close();
+    }
+  });
+
   for (const replyLostAfterConfirmation of [false, true]) {
     test(`recovers confirmation failure ${replyLostAfterConfirmation ? "after" : "before"} Redis confirmation`, async () => {
       const fixture = await createRealCoreBusFixture();

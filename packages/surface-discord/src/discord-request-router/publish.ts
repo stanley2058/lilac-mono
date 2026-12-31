@@ -21,7 +21,11 @@ import {
   collectCoreRequestInputHandles,
   corePreparedEnvelopeFromCommand,
   RequestDeliveryConflict,
+  type CoreAcceptedRequestWork,
   type CorePreparedRequestEnvelope,
+  type CoreRequestOutputMetadata,
+  type RequestDeliveryCoordinator,
+  type RequestDeliveryPublisher,
   type RequestDeliveryTakeover,
 } from "@stanley2058/lilac-request-delivery";
 import { discordInputMessageIds } from "../discord-input";
@@ -83,6 +87,31 @@ export type DiscordRequestDeliveryPort = {
     readonly takesOver?: RequestDeliveryTakeover;
   }): Promise<ResultType<"already-handled" | undefined, DiscordRequestDeliveryFailed>>;
 };
+
+export function createDiscordRequestDelivery(input: {
+  readonly coordinator: Pick<
+    RequestDeliveryCoordinator<
+      CorePreparedRequestEnvelope,
+      CoreAcceptedRequestWork,
+      CoreRequestOutputMetadata
+    >,
+    "prepareAndPublish"
+  >;
+  readonly publisher: RequestDeliveryPublisher<CorePreparedRequestEnvelope>;
+}): DiscordRequestDeliveryPort {
+  return {
+    async prepareAndPublish(request) {
+      const prepared = await input.coordinator.prepareAndPublish(request, input.publisher);
+      return prepared
+        .map(({ status, record }) => {
+          // The record can be that of an earlier request, also when Redis did not say whether it has it.
+          const isEarlier = record.requestId !== request.requestId;
+          return status === "already-published" || isEarlier ? "already-handled" : undefined;
+        })
+        .mapError((cause) => new DiscordRequestDeliveryFailed({ cause, message: cause.message }));
+    },
+  };
+}
 
 export type DiscordRequestPublication = {
   /** An earlier request has this delivery ID, so nothing was published. */

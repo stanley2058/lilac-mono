@@ -8,7 +8,6 @@ import {
 import type { SimulatedCore } from "../../models/core";
 import { createLogs } from "../../models/logs";
 import type { CoreProduction } from "../../production";
-import { repairPublications } from "./known-faults";
 import type { CoreState } from "./state";
 
 const RESTART_MS = 1_000;
@@ -181,7 +180,6 @@ export class CoreLife {
     } catch (error) {
       if (error instanceof SimulationStopped) throw error;
       this.#requireNoPanic(generation, error);
-      repairPublications(this.state, error);
       this.#exit(life, error instanceof Error ? error.message : String(error));
       return;
     }

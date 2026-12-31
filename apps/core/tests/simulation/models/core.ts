@@ -98,8 +98,6 @@ export async function startSimulatedCore(input: {
   readonly interrupted: Set<string>;
   /** The router hears that a request runs after it has heard of its end. */
   readonly onLateStart: (requestId: string) => void;
-  /** The router has published a message again, and Redis did not say in time that another request has it. */
-  readonly onUnclearRepeat: (deliveryId: string) => void;
   readonly extend?: ExtendCore;
   /** Decides for the small model that production asks which messages are for the bot. */
   readonly gate?: (
@@ -256,21 +254,9 @@ export async function startSimulatedCore(input: {
           requestDelivery: {
             async prepareAndPublish(request) {
               publications.set(request.requestDeliveryId, input.chat.named(request.requestId));
-              const published = await coordinator.prepareAndPublish(request, publisher);
-              const { status, record } = published.unwrapOr(null) ?? {};
-              if (status === "ambiguous" && record!.requestId !== request.requestId)
-                input.onUnclearRepeat(request.requestDeliveryId);
-              return published
-                .map(({ status }) =>
-                  status === "already-published" ? ("already-handled" as const) : undefined,
-                )
-                .mapError(
-                  (cause) =>
-                    new core.publish.DiscordRequestDeliveryFailed({
-                      cause,
-                      message: cause.message,
-                    }),
-                );
+              return core.publish
+                .createDiscordRequestDelivery({ coordinator, publisher })
+                .prepareAndPublish(request);
             },
           },
           logger: routerLogger,

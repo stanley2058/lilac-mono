@@ -2334,6 +2334,8 @@ describe("RedisStreamsBus", () => {
     if (firstAcquisition.status !== "acquired") throw new Error("First claim was not acquired");
     const first = (await bus.publishClaimedRequest(data, firstAcquisition.claim, options)).unwrap();
     expect(await redis.get(markerKey)).toBe(first.id);
+    const weekMs = 7 * 24 * 60 * 60 * 1_000;
+    expect(await redis.pttl(markerKey)).toBeWithin(weekMs - 60_000, weekMs + 1);
 
     await redis.pexpire(claimKey, 1);
     await eventually(
@@ -2392,6 +2394,35 @@ describe("RedisStreamsBus", () => {
       await raw.close();
       await removeBusKeys(redis, keyPrefix);
       redis.disconnect();
+    }
+  });
+
+  it("finds the entry that replaced a lost one", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:${randomId("request-entry-replaced")}`;
+    const bus = createLilacBus(createRedisStreamsBus({ redis, keyPrefix }));
+    const requestDeliveryId = crypto.randomUUID();
+    const data = { requestDeliveryId, queue: "prompt" as const, messages: [] };
+    const options = { headers: { request_id: randomId("request") } };
+    const claimed = async () => {
+      const acquisition = (await bus.acquireRequestPublicationClaim(requestDeliveryId)).unwrap();
+      if (acquisition.status !== "acquired") throw new Error("Claim was not acquired");
+      return acquisition.claim;
+    };
+    try {
+      const claim = await claimed();
+      const replacement = (await bus.publishClaimedRequest(data, claim, options)).unwrap();
+      expect((await bus.confirmRequestPublication(claim, "1-1")).unwrap()).toBe("entry-missing");
+
+      const next = await claimed();
+      const found = (await bus.publishClaimedRequest(data, next, options)).unwrap();
+      expect(found).toMatchObject({ id: replacement.id, duplicate: true });
+      expect((await bus.confirmRequestPublication(next, found.id)).unwrap()).toBe("confirmed");
+      expect(await redis.xlen(`${keyPrefix}:v2:cmd.request`)).toBe(1);
+    } finally {
+      await removeBusKeys(redis, keyPrefix);
+      await bus.close();
+      await redis.quit();
     }
   });
 
@@ -2471,7 +2502,7 @@ describe("RedisStreamsBus", () => {
     const published = (
       await bus.publishClaimedRequest(data, publishedAcquisition.claim, options)
     ).unwrap();
-    expect(await bus.confirmRequestPublication(publishedAcquisition.claim, "0-0")).toEqual(
+    expect(await bus.confirmRequestPublication(publishedAcquisition.claim, entryId!)).toEqual(
       Result.ok("mismatch"),
     );
     expect(await bus.abandonRequestPublicationClaim(publishedAcquisition.claim)).toEqual(

@@ -855,13 +855,13 @@ describe("durable request delivery", () => {
         disposition: "commit",
         reason: terminalBeforeReceipt ? "already-terminal" : "already-accepted",
       });
-      expect(
-        store.recordPublication({
-          requestDeliveryId,
-          streamId: "different-stream",
-          recordedAt: 3,
-        }).status,
-      ).toBe("error");
+      // Redis lost the recorded entry, and has the request under another one.
+      const replaced = store
+        .recordPublication({ requestDeliveryId, streamId: "2-0", recordedAt: 3 })
+        .unwrap();
+      expect(replaced.publication?.streamId).toBe("2-0");
+      delivery.observeTransportCommit(requestDeliveryId, "3-0").unwrap();
+      expect(store.load(requestDeliveryId).unwrap().publication?.streamId).toBe("3-0");
       await close(store, blobs);
     }
   });

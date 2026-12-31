@@ -9,6 +9,7 @@ import { createSimulatedRawBus } from "../models/raw-bus";
 import { SimulatedRedis } from "../models/redis";
 import { RedisFaults } from "../models/redis-faults";
 import { leftovers } from "../models/redis-leftovers";
+import { parseStreamId } from "../models/redis-streams";
 import { StoredDamage } from "../models/sqlite-damage";
 import { StoredRows } from "../models/sqlite-rows";
 
@@ -16,6 +17,15 @@ const REQUEST_STREAM = "cmd.request";
 /** What Core allows its startup beyond the lifetime of a claim. */
 const STARTUP_ALLOWANCE_MS = 5_000;
 const SUBMISSION_GAPS: Domain = [0, 10, 500, 20_000, 31_000];
+
+/**
+ * What Redis knows of a publication expires after a week. A request that Core has not recorded as published by then is
+ * sent once more, and the runner knows it by its record.
+ */
+function isRepeatedTooSoon(entries: readonly string[], expiryMs: number): boolean {
+  const times = entries.map((id) => parseStreamId(id).ms);
+  return times.some((at, index) => index > 0 && at - times[index - 1]! < expiryMs);
+}
 
 type Row = {
   readonly id: string;
@@ -276,18 +286,18 @@ export const publication: Scenario = {
         for (const row of current) {
           prepared.add(row.id);
           const entries = published(row.id);
-          if (entries.length > 1) {
+          if (isRepeatedTooSoon(entries, requestDelivery.REQUEST_DELIVERY_RECEIPT_RETENTION_MS)) {
             simulation.violation({
               invariant: "single-publication",
               operation: "publishClaimedRequest",
               detail: `${labels.get(row.id)} is in the stream as ${entries.join(" and ")}`,
             });
           }
-          if (row.streamId !== null && !lost.has(row.streamId) && row.streamId !== entries[0]) {
+          if (row.streamId !== null && !lost.has(row.streamId) && !entries.includes(row.streamId)) {
             simulation.violation({
               invariant: "publication-receipt",
               operation: "recordPublication",
-              detail: `${labels.get(row.id)} recorded ${row.streamId}, but the stream has ${entries[0]}`,
+              detail: `${labels.get(row.id)} recorded ${row.streamId}, but the stream has ${entries.join(" and ")}`,
             });
           }
           if (row.state === "terminal") {

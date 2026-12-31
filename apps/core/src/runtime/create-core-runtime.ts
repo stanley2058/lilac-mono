@@ -97,10 +97,7 @@ import {
   createRequestDeliveryPostCommitObserver,
   type CoreRequestOutputMetadata,
 } from "@stanley2058/lilac-request-delivery";
-import {
-  DiscordRequestDeliveryFailed,
-  type DiscordRequestDeliveryPort,
-} from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
+import { createDiscordRequestDelivery } from "@stanley2058/lilac-surface-discord/discord-request-router/publish";
 import { ConversationThreadStore } from "@stanley2058/lilac-conversation-memory/thread-store";
 import { createConversationThreadEmbeddingAdapterResolver } from "@stanley2058/lilac-conversation-memory/thread-embedding";
 import {
@@ -1274,23 +1271,10 @@ export async function createCoreRuntime(
             publisher: requestDeliveryPublisher,
           });
           const durableBus = repeatPublications(engineBus, publications.signal);
-          const discordRequestDelivery: DiscordRequestDeliveryPort = {
-            async prepareAndPublish(input) {
-              return (
-                await requestDeliveryCoordinator.prepareAndPublish(input, requestDeliveryPublisher)
-              )
-                .map(({ status }) =>
-                  status === "already-published" ? ("already-handled" as const) : undefined,
-                )
-                .mapError(
-                  (error) =>
-                    new DiscordRequestDeliveryFailed({
-                      cause: error,
-                      message: error.message,
-                    }),
-                );
-            },
-          };
+          const discordRequestDelivery = createDiscordRequestDelivery({
+            coordinator: requestDeliveryCoordinator,
+            publisher: requestDeliveryPublisher,
+          });
           const attachmentOutputLifecycle: AttachmentOutputLifecycle = {
             registerOutputHandle(input) {
               if (!input.requestDeliveryId) {

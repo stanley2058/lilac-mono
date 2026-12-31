@@ -388,7 +388,6 @@ export const core: Scenario = {
           logs: createLogs(simulation, state.logs),
           interrupted: state.interrupted,
           onLateStart: (requestId) => state.startedLate.add(chat.named(requestId)),
-          onUnclearRepeat: (deliveryId) => state.unclearRepeats.push({ deliveryId, generation }),
           onDeaf(topic, mode) {
             // The relay ends the reader of an output that it gives up.
             if (topic.startsWith("out.req.")) return;
