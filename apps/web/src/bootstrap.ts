@@ -76,6 +76,11 @@ function requestError(error: unknown): WebState {
   };
 }
 
+/** Core said that nobody is signed in here. A proxy or an outage never counts. */
+function isSignedOut(error: unknown): boolean {
+  return error instanceof ORPCError && error.code === "UNAUTHENTICATED";
+}
+
 /** For how long another page can stay silent about the sign-out that it began. It may be gone. */
 const SIGN_OUT_LIMIT_MS = 30_000;
 const SIGN_OUT_UNFINISHED = "Could not finish signing out. Retry before leaving this device.";
@@ -196,12 +201,18 @@ export class WebSessionController {
     if (epoch !== this.epoch) return;
     const result = await Result.tryPromise({
       try: () => this.startSession(epoch, signal),
-      catch: requestError,
+      catch: (error) => ({ state: requestError(error), signedOut: isSignedOut(error) }),
     });
     if (epoch !== this.epoch) return;
     if (result.isErr()) {
-      await this.settleStartFailure(result.error);
+      if (result.error.signedOut) this.purgeEverything();
+      await this.settleStartFailure(result.error.state);
     }
+  }
+  /** Without a stored user, nobody could tell later whose drafts these are. */
+  private purgeEverything(): void {
+    const saves = [...this.saves];
+    this.cleanup = this.cleanup.then(() => this.purgeSession(undefined, undefined, saves));
   }
   private async settleStartFailure(failure: WebState): Promise<void> {
     this.stopEvents?.();
@@ -404,8 +415,7 @@ export class WebSessionController {
       try: async () => {
         await client?.logout();
         await Promise.all(saves);
-        const identity = scope ?? (await this.cache.readLatestBootstrap())?.scope;
-        if (identity) await this.cache.purge(identity);
+        await (scope ? this.cache.purge(scope) : this.cache.purgeAll());
       },
       catch: () =>
         "This browser could not delete its copies of your conversations. Clear this site's data to remove them.",

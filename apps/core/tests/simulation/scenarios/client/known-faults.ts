@@ -7,8 +7,4 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // with the two newest starts of the output only. When neither has output yet, it takes the old one, and no
   // later start removes it from the answer.
   "old-output-stays-in-the-answer",
-  // A page that starts after the end of its session looks for the user in the stored snapshot. When there is none,
-  // because the disk was too full or another page has deleted it already, the page only asks to sign in. The drafts
-  // and unsent messages stay in the browser.
-  "start-without-a-snapshot-keeps-the-drafts",
 ]);

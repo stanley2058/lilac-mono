@@ -859,6 +859,32 @@ export class WebNativeCache implements NativeCache {
         new Error("This browser could not delete its copies of your conversations."),
       );
   }
+  /** Removes what any user has here. */
+  async purgeAll(): Promise<void> {
+    const scopes = [
+      ...[...this.snapshots.values()].map((value) => value.scope),
+      ...[...this.residentThreads.values()].map((value) => value.scope),
+      ...[...this.pendingDrafts.values()].map((draft) => draft.scope),
+    ];
+    const known = new Map(scopes.map((scope) => [cacheScopeKey(scope), scope]));
+    await Promise.all([...known.values()].map((scope) => this.purge(scope)));
+    this.epoch++;
+    this.draftsPurgedAt = ++this.draftDeletions;
+    this.drafts.clear();
+    this.sends.clear();
+    if (!this.factory) return;
+    const purged = await this.run(async (db) => {
+      const stores = ["threads", "slots", "snapshots", "drafts"];
+      const tx = db.transaction(stores, "readwrite");
+      const done = completed(tx);
+      for (const store of stores) tx.objectStore(store).clear();
+      await assertCommitted(done);
+    });
+    if ("failed" in purged && !(await this.deleteDatabase()))
+      signalWebCacheFailure(
+        new Error("This browser could not delete its copies of your conversations."),
+      );
+  }
   async saveBootstrap(scope: CacheScope, bootstrap: BootstrapReply): Promise<void> {
     if (
       bootstrap.installationId !== scope.installationId ||

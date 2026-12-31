@@ -1353,6 +1353,27 @@ describe("failed draft storage", () => {
     expect((await cache(factory).readDraft(scope, "thread")).text).toBe("Typed before leaving");
   });
 
+  test("a sign-out of an unknown user removes the rows of every user", async () => {
+    const factory = new IDBFactory();
+    const other = { ...scope, principalId: "other" };
+    const first = cache(factory);
+    for (const user of [scope, other]) {
+      await first.commit(user, "thread", patch());
+      await first.saveDraft(user, "thread", { text: "Private", skillIds: [] });
+    }
+    first.close();
+    const second = cache(factory);
+    void second.saveDraft(scope, "unsaved", { text: "Private", skillIds: [] });
+    await second.purgeAll();
+    for (const instance of [second, cache(factory)])
+      for (const user of [scope, other]) {
+        expect(await instance.read(user, "thread")).toBeUndefined();
+        expect((await instance.readDraft(user, "thread")).text).toBe("");
+        expect((await instance.readDraft(user, "unsaved")).text).toBe("");
+      }
+    expect(await draftRowKeys(factory)).toEqual([]);
+  });
+
   test("a sign-out that cannot delete its rows deletes the database", async () => {
     const factory = new IDBFactory();
     const first = cache(factory);

@@ -312,6 +312,24 @@ describe("WebSessionController", () => {
     expect(controller.getSnapshot()).toMatchObject({ signingOut: false, logoutFailed: false });
   });
 
+  test.each([
+    ["removes", "nobody is signed in", new ORPCError("UNAUTHENTICATED"), ""],
+    ["keeps", "Core cannot be reached", new Error("Offline"), "private draft"],
+    ["keeps", "a proxy refuses it", new ORPCError("FORBIDDEN"), "private draft"],
+  ])("a start without a stored user %s the drafts when %s", async (_, _reason, error, text) => {
+    const cache = new WebNativeCache({ indexedDB: null, draftWriteDelayMs: 0 });
+    await cache.saveDraft(scope, "selected", { text: "private draft", skillIds: [] });
+    const { controller } = setup({
+      cache,
+      bootstrap: async () => {
+        throw error;
+      },
+    });
+    await controller.start();
+    await controller.dispose();
+    expect((await cache.readDraft(scope, "selected")).text).toBe(text);
+  });
+
   test("synchronous socket failure starts the HTTP fallback", async () => {
     const test = setup({
       openSocket: () => {

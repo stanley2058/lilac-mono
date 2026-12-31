@@ -187,8 +187,9 @@ them at the same URLs when the client accepts gzip. Range requests and builds wi
 use the original files.
 
 The browser caches versioned app assets and scoped conversation projections separately. Private
-API responses never enter the service worker cache. Logout clears cached conversation data. An app update
-offers a Reload button; drafts remain on the device until sent or cleared.
+API responses never enter the service worker cache. The end of a session removes the cached conversations
+and the drafts from the browser. An app update offers a Reload button; drafts remain on the device until
+sent, cleared, or signed out.
 
 ## Conversation behavior
 

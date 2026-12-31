@@ -11,7 +11,6 @@ import { SESSION_COOKIE } from "../../models/native-sign-in";
 import type { ObservedRequest } from "../../models/web-server";
 import { OWNER } from "../../native-production";
 import type { SignedInDevice } from "../../sign-in-production";
-import { KNOWN_FAULTS } from "./known-faults";
 import { kindOf, type Scene } from "./scene";
 
 const HOUR_S = 60 * 60;
@@ -67,9 +66,6 @@ export class SignOuts {
   /** When a page stood still for the last time. What it does next has reasons from before. */
   readonly #stoodStillAt = new Map<Generation, number>();
   readonly #stillStands = new Set<Generation>();
-  readonly #started = new Set<Generation>();
-  /** The pages that could learn from the browser who its user is. */
-  readonly #startedWithSnapshot = new Set<Generation>();
   #aftermath = -1;
   /** The last time when a page was signed in */
   #usedAt = 0;
@@ -284,7 +280,6 @@ export class SignOuts {
     if (tabs.some(({ signIn }) => signIn!.isOut && !signIn!.isClean))
       this.#aftermath = now + AFTERMATH_MS;
     for (const tab of tabs) {
-      this.#noteStart(tab);
       if (!this.scene.isFrozen(tab)) this.#stillStands.delete(tab.generation);
       else if (!this.#stillStands.has(tab.generation)) {
         this.#stillStands.add(tab.generation);
@@ -297,13 +292,6 @@ export class SignOuts {
     const warnings = tabs.filter(({ signIn }) => signIn!.warnsOfCopies);
     if (isAfterAll && warnings.length === 0 && tabs.every(({ signIn }) => signIn!.isClean))
       this.#checkRows(tabs);
-  }
-
-  #noteStart({ generation }: ClientSession): void {
-    if (this.#started.has(generation)) return;
-    this.#started.add(generation);
-    if (this.profile.rows(DATABASE, "snapshots")?.length !== 0)
-      this.#startedWithSnapshot.add(generation);
   }
 
   #checkTab(tab: ClientSession): void {
@@ -343,12 +331,6 @@ export class SignOuts {
     }
     this.#seen = seen;
     if (left.size === 0) return;
-    const knowsNobody = (tab: ClientSession): boolean =>
-      tab.usedSince === 0 && !this.#startedWithSnapshot.has(tab.generation);
-    // A page that knew its user can have deleted everything before another stored what was written there.
-    const isKeptByStart =
-      tabs.every(knowsNobody) || (tabs.some(knowsNobody) && [...left.keys()].join() === "drafts");
-    if (isKeptByStart && KNOWN_FAULTS.has("start-without-a-snapshot-keeps-the-drafts")) return;
     const rows = [...left].map(([store, count]) => `${count} rows in ${store}`);
     this.scene.simulation.violation({
       invariant: "nothing-stays-after-a-sign-out",
