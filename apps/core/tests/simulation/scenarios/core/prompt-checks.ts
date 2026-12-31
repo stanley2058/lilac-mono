@@ -213,11 +213,14 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
   ): void => {
     const own = talk.continues.get(newest.name);
     if (count !== own) return;
-    // Its own messages and the answers of the bot count too.
-    const all = chat.list(request.channel);
-    const end = all.findIndex(({ id }) => id === newest.id);
+    // Its own messages and the answers of the bot count too, also one that went away after Core had read the channel.
+    const all = chat.server.messages.filter(
+      ({ channel, deletedAt }) =>
+        channel === request.channel && (deletedAt ?? newest.writtenAt) >= newest.writtenAt,
+    );
+    const end = all.findIndex(({ name }) => name === newest.id);
     const window = new Set(
-      all.slice(Math.max(0, end + 1 - (own ?? MOST_MESSAGES)), end + 1).map(({ id }) => id),
+      all.slice(Math.max(0, end + 1 - (own ?? MOST_MESSAGES)), end + 1).map(({ name }) => name),
     );
     const expected = messages.filter(({ id }) => window.has(id));
     let from = expected.length;

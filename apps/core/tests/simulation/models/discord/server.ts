@@ -55,6 +55,7 @@ export type Message = {
   /** As Discord sends it. */
   readonly payload: Readonly<APIMessage>;
   readonly deleted: boolean;
+  readonly deletedAt: number | undefined;
   /** Whether the bot has heard from Discord that this message of it exists. */
   readonly isKnown: boolean;
 };
@@ -339,6 +340,7 @@ export class DiscordServer {
       createdAt,
       payload,
       deleted: false,
+      deletedAt: undefined,
       isKnown: false,
     };
     this.#messages.push(message);
@@ -505,6 +507,7 @@ export class DiscordServer {
     const message = this.#present(id);
     if (!message) return UNKNOWN_MESSAGE;
     message.deleted = true;
+    message.deletedAt = this.simulation.now;
     this.#changed();
     this.simulation.note(`chat has no ${message.name} any more`);
     this.tell({
