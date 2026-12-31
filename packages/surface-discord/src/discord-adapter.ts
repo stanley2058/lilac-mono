@@ -29,6 +29,8 @@ import {
   type Message,
   type MessageReaction,
   type PartialMessage,
+  SnowflakeUtil,
+  type TextBasedChannel,
   type User,
 } from "discord.js";
 import { z } from "zod";
@@ -105,6 +107,7 @@ import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer
 import { parseCancelCustomId } from "./discord-cancel";
 import { DiscordGatewayStrategy } from "./discord-gateway-strategy";
 import { compareSnowflakes } from "./discord-message-position";
+import { mapWithConcurrency } from "./map-with-concurrency";
 import {
   callOr,
   callSyncOr,
@@ -132,6 +135,15 @@ import type {
 
 const INGRESS_SETTLE_LIMIT_MS = 300;
 const MESSAGE_RETRY_LIMIT_MS = 30_000;
+/** What Core asks Discord for when a gateway session begins. */
+const MISSED_MESSAGES = {
+  perChannel: 100,
+  concurrency: 4,
+  /** Discord does not order the messages of different channels strictly. */
+  overlapMs: 60_000,
+} as const;
+/** More than Core receives within the overlap. */
+const RECEIVED_MESSAGE_LIMIT = 5_000;
 const discordNotFoundErrorSchema = z
   .object({ code: z.union([z.literal(10_003), z.literal(10_008)]) })
   .loose();
@@ -260,6 +272,11 @@ export function classifyDiscordSurfaceError(
     return new SurfaceUnavailable({ platform: "discord", operation, message });
   }
   return null;
+}
+
+function temporaryRetryAfterMs(error: SurfaceOperationError): number | null {
+  if (error._tag === "SurfaceRateLimited") return error.retryAfterMs ?? 0;
+  return error._tag === "SurfaceUnavailable" ? 0 : null;
 }
 
 const DISCORD_LOGIN_RETRY = {
@@ -752,6 +769,10 @@ export class DiscordAdapter
   }>();
   private sessionModelOverrides = new Map<string, string>();
   private readonly ingress = new Set<Promise<unknown>>();
+  private readonly receivedMessageIds = new Set<string>();
+  private connectStartedAt = 0;
+  /** When the newest message was written that the gateway told of. It can arrive much later. */
+  private heardUntil = 0;
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -794,6 +815,8 @@ export class DiscordAdapter
 
     const dbPath = resolveDiscordDbPath(cfg);
     this.store = new DiscordSurfaceStore(dbPath);
+    this.connectStartedAt = Date.now();
+    this.heardUntil = this.connectStartedAt;
     this.entityMapper = createDiscordEntityMapper({ cfg, store: this.store });
 
     this.logger.debug("discord store initialized", { dbPath });
@@ -974,6 +997,8 @@ export class DiscordAdapter
         readyAt: this.healthState.readyAt ?? Date.now(),
       };
       this.refreshGatewayPing(client);
+      const { heardUntil } = this;
+      this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil));
     });
 
     client.on("shardResume", () => {
@@ -1039,6 +1064,7 @@ export class DiscordAdapter
 
     client.on("messageCreate", (msg) => {
       const receivedAt = Date.now();
+      this.heardUntil = Math.max(this.heardUntil, msg.createdTimestamp);
       this.superviseIngress("messageCreate", () => this.receiveMessage(msg, receivedAt));
     });
 
@@ -3964,8 +3990,92 @@ export class DiscordAdapter
     });
   }
 
+  /** A new session tells nothing of what happened before it. */
+  private async receiveMissed(client: Client, heardUntil: number): Promise<void> {
+    const cfg = this.cfg;
+    if (!cfg) return;
+    const since = Math.max(this.connectStartedAt, heardUntil - MISSED_MESSAGES.overlapMs);
+    const channels = (await this.channelsWithMessages(client, cfg)).filter(
+      ({ lastMessageId }) => lastMessageId && SnowflakeUtil.timestampFrom(lastMessageId) >= since,
+    );
+    await mapWithConcurrency({
+      items: channels,
+      concurrency: MISSED_MESSAGES.concurrency,
+      run: (channel) => this.receiveMissedIn(channel, since),
+    });
+  }
+
+  private async channelsWithMessages(client: Client, cfg: CoreConfig) {
+    // A session begins with every channel of a guild, but with no direct one.
+    const direct = cfg.surface.discord.allowedChannelIds.filter(
+      (id) => client.channels.cache.get(id)?.isDMBased() ?? true,
+    );
+    await Promise.all(
+      direct.map((id) => callOr(() => client.channels.fetch(id, { force: true }), null)),
+    );
+    return [...client.channels.cache.values()]
+      .filter((channel) => channel.isTextBased())
+      .filter((channel) =>
+        this.isAllowedChannel(cfg, {
+          channelId: channel.id,
+          guildId: channel.isDMBased() ? null : channel.guildId,
+          channel,
+        }),
+      );
+  }
+
+  private async receiveMissedIn(channel: TextBasedChannel, since: number): Promise<void> {
+    const recent = await this.newestMessages(channel, since);
+    const missed = recent
+      .filter(({ id }) => !this.receivedMessageIds.has(id))
+      .toSorted((left, right) => compareSnowflakes(left.id, right.id));
+    if (missed.length === 0) return;
+    this.logger.warn("receives messages that no gateway session told of", {
+      channelId: channel.id,
+      count: missed.length,
+      mayHaveMore: recent.length === MISSED_MESSAGES.perChannel,
+    });
+    for (const message of missed) await this.receiveMessage(message, Date.now());
+  }
+
+  private async newestMessages(channel: TextBasedChannel, since: number): Promise<Message[]> {
+    const listed = await retryTemporary(
+      new RetryBudget(),
+      () =>
+        captureDiscordOperation("list-messages", async () => {
+          const page = await channel.messages.fetch({
+            limit: MISSED_MESSAGES.perChannel,
+            cache: false,
+          });
+          return [...page.values()];
+        }),
+      temporaryRetryAfterMs,
+    );
+    return listed.match({
+      ok: (messages) => messages.filter(({ createdTimestamp }) => createdTimestamp >= since),
+      err: (error) => {
+        this.logger.error("could not read what no gateway session told of", {
+          channelId: channel.id,
+          ...formatTaggedErrorForLog(error),
+        });
+        return [];
+      },
+    });
+  }
+
+  private isReceivedAgain(messageId: string): boolean {
+    if (this.receivedMessageIds.has(messageId)) return true;
+    this.receivedMessageIds.add(messageId);
+    if (this.receivedMessageIds.size > RECEIVED_MESSAGE_LIMIT) {
+      const [oldest] = this.receivedMessageIds;
+      if (oldest) this.receivedMessageIds.delete(oldest);
+    }
+    return false;
+  }
+
   /** Discord sends an event once. Its message reaches the handlers last, so another attempt repeats none. */
   private async receiveMessage(msg: Message | PartialMessage, receivedAt: number): Promise<void> {
+    if (this.isReceivedAgain(msg.id)) return;
     const received = await retryTemporary(
       new RetryBudget(undefined, MESSAGE_RETRY_LIMIT_MS),
       () =>

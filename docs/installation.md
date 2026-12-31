@@ -103,6 +103,9 @@ Lilac reads Discord messages from its live gateway session. Messages sent while 
 restarting go unanswered, including mentions and replies, because Lilac does not scan channels for
 missed messages at startup. Mention Lilac again after Core is back.
 
+When Discord ends the session while Core runs, Lilac reads what the allowed channels got in the
+meantime, up to the newest 100 messages of each channel.
+
 ### Optional setup
 
 The optional menu includes computer use, GitHub authentication, blob storage, web providers,

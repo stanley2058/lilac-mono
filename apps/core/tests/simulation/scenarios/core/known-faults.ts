@@ -8,9 +8,6 @@ import type { CoreState, JobState } from "./state";
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // When the session with the gateway of Discord ends, Core begins a new one, and asks for nothing that was written in
-  // between, or that the old one had not delivered yet.
-  "message-in-lost-session-is-dropped",
   // Core ends after the runner has finished an answer and before the chat has it. The chat never gets it, and the next
   // prompts have neither that answer nor the message that it was for.
   "message-of-lost-answer-is-forgotten",

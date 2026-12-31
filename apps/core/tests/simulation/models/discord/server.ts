@@ -308,6 +308,8 @@ export class DiscordServer {
     };
     this.messages.push(message);
     this.#byId.set(id, message);
+    const channel = this.channels.get(channelId);
+    if (channel) channel.last_message_id = id;
     this.tell({
       name: `create(${name})`,
       type: "MESSAGE_CREATE",

@@ -11,7 +11,10 @@ import {
   type GuildMember,
   MessageType,
   type Message,
+  type OmitPartialGroupDMChannel,
   Options,
+  SnowflakeUtil,
+  type TextChannel,
   type ThreadMember,
 } from "discord.js";
 import { parseCoreConfigV1ToUniversal, type CoreConfig } from "@stanley2058/lilac-utils";
@@ -2445,6 +2448,195 @@ describe("DiscordAdapter failure reasons", () => {
         login.mockRestore();
         await adapter.disconnect();
       }
+    });
+  });
+
+  describe("messages that no gateway session told of", () => {
+    type Harness = {
+      readonly client: Client;
+      readonly heard: string[];
+      readonly fetched: string[];
+      write(content: string, options?: { channelId?: string; ageMs?: number }): Message;
+      /** Discord begins a session, as it does when it has forgotten the one before. */
+      begin(): Promise<void>;
+      settle(): Promise<void>;
+    };
+
+    async function withGateway(run: (gateway: Harness) => Promise<void>): Promise<void> {
+      await withLoginConfig(async (config) => {
+        const clients: Client[] = [];
+        const login = spyOn(Client.prototype, "login").mockImplementation(async function (
+          this: Client,
+        ) {
+          clients.push(this);
+          return "token";
+        });
+        const adapter = createTestDiscordAdapter({ config });
+        const written: Message[] = [];
+        const heard: string[] = [];
+        const fetched: string[] = [];
+        await adapter.subscribe((event) => {
+          if (event.type === "adapter.message.created") heard.push(event.message.text);
+        });
+        try {
+          await adapter.connect();
+          const client = clients[0]!;
+          Object.assign(client, { user: { id: "bot" } });
+          for (const id of ["c1", "forbidden"]) {
+            const channel = {
+              id,
+              guildId: "g1",
+              name: id,
+              isTextBased: () => true,
+              isThread: () => false,
+              isDMBased: () => false,
+              get lastMessageId() {
+                return written.findLast(({ channelId }) => channelId === id)?.id ?? null;
+              },
+              messages: {
+                fetch: async ({ limit }: { limit: number }) => {
+                  fetched.push(id);
+                  const page = written.filter(({ channelId }) => channelId === id).toReversed();
+                  return new Collection(
+                    page.slice(0, limit).map((message) => [message.id, message]),
+                  );
+                },
+              },
+            };
+            client.channels.cache.set(id, channel as unknown as TextChannel);
+          }
+          const { ingress } = adapter as unknown as { ingress: ReadonlySet<Promise<unknown>> };
+          const settle = async () => void (await Promise.all(ingress));
+          await run({
+            client,
+            heard,
+            fetched,
+            settle,
+            write(content, { channelId = "c1", ageMs = 0 } = {}) {
+              const createdTimestamp = Date.now() - ageMs;
+              const message = {
+                id: SnowflakeUtil.generate({ timestamp: createdTimestamp }).toString(),
+                channelId,
+                guildId: "g1",
+                channel: client.channels.cache.get(channelId),
+                author: { id: "user", bot: false, username: "user" },
+                system: false,
+                type: MessageType.Default,
+                content,
+                embeds: [],
+                attachments: new Collection(),
+                mentions: {
+                  users: new Collection(),
+                  roles: new Collection(),
+                  channels: new Collection(),
+                },
+                reference: null,
+                createdTimestamp,
+              } as unknown as Message;
+              written.push(message);
+              return message;
+            },
+            async begin() {
+              client.emit("raw", { t: "READY" }, 0);
+              client.emit("shardReady", 0, undefined);
+              await settle();
+            },
+          });
+        } finally {
+          login.mockRestore();
+          await adapter.disconnect();
+        }
+      });
+    }
+
+    it("receives them once and in their order when a session begins", async () => {
+      await withGateway(async ({ client, heard, write, begin, settle }) => {
+        await begin();
+        client.emit("messageCreate", write("told") as OmitPartialGroupDMChannel<Message>);
+        await settle();
+        write("missed 1");
+        write("missed 2");
+        await begin();
+        expect(heard).toEqual(["told", "missed 1", "missed 2"]);
+        await begin();
+        expect(heard).toEqual(["told", "missed 1", "missed 2"]);
+      });
+    });
+
+    it("receives what was written while the last message was on its way", async () => {
+      jest.useFakeTimers();
+      try {
+        await withGateway(async ({ client, heard, write, begin, settle }) => {
+          const slow = write("slow");
+          write("missed");
+          jest.setSystemTime(Date.now() + 5 * 60_000);
+          client.emit("raw", { t: "MESSAGE_CREATE" }, 0);
+          client.emit("messageCreate", slow as OmitPartialGroupDMChannel<Message>);
+          await settle();
+          await begin();
+          expect(heard).toEqual(["slow", "missed"]);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("does not receive a message a second time when Discord tells of it late", async () => {
+      await withGateway(async ({ client, heard, write, begin, settle }) => {
+        const message = write("missed");
+        await begin();
+        client.emit("messageCreate", message as OmitPartialGroupDMChannel<Message>);
+        await settle();
+        expect(heard).toEqual(["missed"]);
+      });
+    });
+
+    it("asks for nothing when the session goes on", async () => {
+      await withGateway(async ({ client, fetched, write, settle }) => {
+        write("told later");
+        client.emit("shardResume", 0, 1);
+        await settle();
+        expect(fetched).toEqual([]);
+      });
+    });
+
+    it("leaves what was written before Core connected", async () => {
+      await withGateway(async ({ heard, write, begin }) => {
+        write("before Core", { ageMs: 30_000 });
+        write("missed");
+        await begin();
+        expect(heard).toEqual(["missed"]);
+      });
+    });
+
+    it("reads no channel that is not allowed", async () => {
+      await withGateway(async ({ heard, fetched, write, begin }) => {
+        write("private", { channelId: "forbidden" });
+        await begin();
+        expect(fetched).toEqual([]);
+        expect(heard).toEqual([]);
+      });
+    });
+
+    it("reads only the newest messages of a channel", async () => {
+      await withGateway(async ({ heard, write, begin }) => {
+        for (let index = 0; index < 120; index += 1) write(`missed ${index}`);
+        await begin();
+        expect(heard).toHaveLength(100);
+        expect(heard[0]).toBe("missed 20");
+      });
+    });
+
+    it("asks again when Discord does not answer once", async () => {
+      await withGateway(async ({ client, heard, write, begin }) => {
+        write("missed");
+        const channel = client.channels.cache.get("c1") as TextChannel;
+        spyOn(channel.messages, "fetch").mockRejectedValueOnce(
+          Object.assign(new Error("Bad gateway"), { status: 502 }),
+        );
+        await begin();
+        expect(heard).toEqual(["missed"]);
+      });
     });
   });
 

@@ -24,8 +24,8 @@ const Op = {
 
 /**
  * What can happen to an event, apart from a delay: it comes twice, or Discord ends the connection just before
- * it. A client that resumes the session still gets the event. "forgotten" ends the session too, and what
- * happens until the client has a new one is lost to it.
+ * it. A client that resumes the session still gets the event. "forgotten" ends the session too, and nobody tells
+ * the client of what happens until it has a new one.
  */
 const FATES: Domain = ["once", "twice", "dropped", "reconnect", "forgotten"];
 
@@ -132,8 +132,6 @@ export class DiscordGateway {
   /** By the name of a message, the lives of Core that Discord told of it. */
   readonly #told = new Map<string, Generation>();
   readonly #identified = new Set<Generation>();
-  /** The messages that a session had not delivered when it ended. */
-  readonly #undelivered = new Set<string>();
   #connections = 0;
 
   constructor(private readonly server: DiscordServer) {
@@ -224,20 +222,8 @@ export class DiscordGateway {
     else this.#release(this.#sessions[at]!);
   }
 
-  /** Whether the session that would have told a Core of the message has ended before. */
-  hasLost(message: string): boolean {
-    const isOver = this.#sessions.some(
-      (session) =>
-        !this.#isResumable(session) &&
-        session.packets.some(({ brings, received }) => brings === message && !received),
-    );
-    return isOver || this.#undelivered.has(message);
-  }
-
   #forget(session: Session): void {
     this.#sessions.splice(this.#sessions.indexOf(session), 1);
-    for (const { brings, received } of session.packets)
-      if (brings && !received) this.#undelivered.add(brings);
   }
 
   #release(session: Session): void {

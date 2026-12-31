@@ -1,5 +1,4 @@
 import type { Generation } from "../../engine/simulation";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Message } from "./state";
 import { TopicLog } from "./topic-log";
 
@@ -11,7 +10,7 @@ const ROUTER = /:router(?::|$)/u;
 export type Reception =
   /** Core was down, or it had no session with Discord yet. */
   | "away"
-  /** Core ran, but Discord had forgotten its session, so that nobody tells Core of the message. */
+  /** Core ran, but Discord had forgotten its session, so that Core has to ask for the message. */
   | "session lost"
   | "open";
 
@@ -65,16 +64,16 @@ function isLostByRedis({ redis }: CoreState, entry: string): boolean {
 export function isDropped(state: CoreState, message: Message): boolean {
   const { id, reception } = message;
   const { chat, stopping, stopped } = state;
-  const core = chat.gateway.toldOf(id);
-  if (reception === "session lost") return KNOWN_FAULTS.has("message-in-lost-session-is-dropped");
-  if (reception === "away" && !core) return true;
-  // It was on its way when Core ended.
-  if (!core && !message.core?.alive) return true;
-  if (!core)
-    return KNOWN_FAULTS.has("message-in-lost-session-is-dropped") && chat.gateway.hasLost(id);
+  const { entry, handledBy } = state.arrivals.get(id) ?? {};
+  const told = chat.gateway.toldOf(id);
+  if (reception === "away" && !told) return true;
+  // It was on its way when Core ended, or Core had not asked for it yet.
+  if (!told && entry === undefined && !message.core?.alive) return true;
+  // Core asks for what a session that is over has not told it.
+  const core = told ?? message.core;
+  if (!core) return false;
   // A Core that stops while Redis is gone says in its log what it could not publish.
   if (chat.unheard.has(id) && stopping.has(core)) return true;
-  const { entry, handledBy } = state.arrivals.get(id) ?? {};
   if (entry === undefined) {
     // Only the memory of Core had it.
     return !core.alive && !stopped.has(core);

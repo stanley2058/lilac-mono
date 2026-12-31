@@ -187,29 +187,23 @@ test("the adapter tells of messages, edits and deletions, and indexes them", asy
   ]);
 });
 
-test.each([
-  { fate: "twice", hears: true },
-  { fate: "dropped", hears: true },
-  { fate: "reconnect", hears: true },
-  { fate: "forgotten", hears: false },
-])("a session that ends with $fate brings the message back: $hears", async ({ fate, hears }) => {
-  const { heard } = await play({
-    decisions: { "gateway:core#1<create(message-2)": fate },
-    async script(stage) {
-      ask(stage.chat, "message-1");
-      await stage.hears("created message-1");
-      ask(stage.chat, "message-2");
-      if (hears) return stage.hears("created message-2");
-      // Then the client has a new session, and Discord tells it what happens from then on.
-      // test-wait-justification: virtual time, which the simulation moves on by itself
-      await Bun.sleep(30_000);
-      ask(stage.chat, "message-3");
-      await stage.hears("created message-3");
-    },
-  });
-  const second = heard.filter((line) => line.endsWith("created message-2"));
-  expect(second).toHaveLength(hears ? 1 : 0);
-});
+test.each(["twice", "dropped", "reconnect", "forgotten"])(
+  "a session that ends with %s brings the message once",
+  async (fate) => {
+    const { heard } = await play({
+      decisions: { "gateway:core#1<create(message-2)": fate },
+      async script(stage) {
+        ask(stage.chat, "message-1");
+        await stage.hears("created message-1");
+        ask(stage.chat, "message-2");
+        await stage.hears("created message-2");
+        ask(stage.chat, "message-3");
+        await stage.hears("created message-3");
+      },
+    });
+    expect(heard.filter((line) => line.endsWith("created message-2"))).toHaveLength(1);
+  },
+);
 
 test.each(["429", "refused", "reply-lost", "500", "500-done"])(
   "a final message whose request meets %s is there once",
