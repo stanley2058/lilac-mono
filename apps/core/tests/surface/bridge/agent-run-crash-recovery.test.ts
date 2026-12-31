@@ -33,11 +33,13 @@ import {
   type AgentRunJournal,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import type { RetryClock } from "@stanley2058/lilac-utils/retry-temporary";
+import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { createUnheldRunRecovery } from "../../../src/runtime/unheld-agent-runs";
 import { startBusAgentRunner } from "../../../src/surface/bridge/bus-agent-runner";
 import type { NativeRunnerLifecycle } from "@stanley2058/lilac-surface-native/runner-port";
 import {
   RequestDeliveryCoordinator,
+  RequestDeliverySqliteFailure,
   SqliteRequestDeliveryStore,
   coreRequestDeliveryCodecs,
   createCoreRequestDeliveryAdmission,
@@ -303,10 +305,14 @@ async function reconstruct(input: {
   readonly onModelCall?: () => void;
   readonly retryClock?: RetryClock;
   readonly transcriptStore?: TranscriptStore;
-  readonly beforeActivate?: (bus: ReturnType<typeof createLilacBus>) => Promise<void>;
+  readonly beforeActivate?: (
+    bus: ReturnType<typeof createLilacBus>,
+    store: RecoveredRun["store"],
+  ) => Promise<void>;
   readonly createAgent?: (options: AiSdkPiAgentOptions<ToolSet>) => AiSdkPiAgent<ToolSet>;
   readonly nativeExecution?: NativeRunnerLifecycle;
   readonly reportFatalPanic?: (panic: Panic) => void;
+  readonly durableWorkflowStore?: Parameters<typeof startBusAgentRunner>[0]["durableWorkflowStore"];
   readonly materializeClaudeCodeRun?: Parameters<
     typeof startBusAgentRunner
   >[0]["materializeClaudeCodeRun"];
@@ -366,6 +372,7 @@ async function reconstruct(input: {
     agentRunJournal: journalPort,
     transcriptStore: input.transcriptStore,
     retryClock: input.retryClock,
+    ...(input.durableWorkflowStore ? { durableWorkflowStore: input.durableWorkflowStore } : {}),
     ...(input.nativeExecution ? { nativeExecution: input.nativeExecution } : {}),
     subscriptionId: `crash-recovery-${crypto.randomUUID()}`,
     config,
@@ -440,7 +447,7 @@ async function reconstruct(input: {
     requestDeliveryStore: store,
     journal,
   });
-  await input.beforeActivate?.(bus);
+  await input.beforeActivate?.(bus, store);
   runner.activate();
   const recoverUnheldRuns = createUnheldRunRecovery({
     journal,
@@ -988,6 +995,81 @@ describe("agent run hard-crash recovery", () => {
       await resultValue(initial.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
     }
   });
+
+  it.each(["the request", "the input that it had taken"] as const)(
+    "a start finishes the end of an agent with attachments whose workflow was gone, when %s had not ended",
+    async (unended) => {
+      const first = await fixture();
+      const workflow = { runId: "run", operationId: "agent", dispatchEpoch: "dispatch-epoch-1" };
+      const owner = acceptWork(
+        first.store,
+        { label: "workflow-owner", requestId: "wfr:workflow-owner", raw: { workflow } },
+        1,
+      );
+      const steer = acceptWork(
+        first.store,
+        {
+          label: "workflow-steer",
+          requestId: owner.requestId,
+          sessionId: owner.work.sessionId,
+          queue: "steer",
+          raw: { requiresActive: true },
+        },
+        2,
+      );
+      checkpoint(
+        first.journal,
+        owner,
+        [{ role: "user", content: "workflow-owner with workflow-steer" }],
+        [{ requestDeliveryId: steer.requestDeliveryId, outcome: { kind: "completed" } }],
+      );
+      first.store
+        .registerOutputHandle({
+          requestDeliveryId: owner.requestDeliveryId,
+          handle: { version: 1, objectId: "b1_11111111111111111111111111111111" },
+          metadata: { mimeType: "text/plain" },
+          createdAt: 3,
+        })
+        .unwrap();
+      first.journal.close();
+      first.store.close();
+
+      const unendedId = (unended === "the request" ? owner : steer).requestDeliveryId;
+      const refused = Promise.withResolvers<void>();
+      const run = await reconstruct({
+        dbPath: first.dbPath,
+        blobStore: first.blobStore,
+        // Without its receipt the run ends before its final text, which would have given the deadline.
+        durableWorkflowStore: {
+          takeWorkflowRequest: async () => ({ policy: { ...workflow, originSession: {} } }),
+          claimWorkflowRequest: () => true,
+          recordWorkflowRequestTerminal: () => false,
+          expireWorkflowRequest: () => undefined,
+        } as unknown as DurableWorkflowStore,
+        beforeActivate: async (_bus, store) => {
+          const terminalize = store.terminalize.bind(store);
+          store.terminalize = (input) => {
+            if (input.requestDeliveryId !== unendedId) return terminalize(input);
+            refused.resolve();
+            return Result.err(
+              new RequestDeliverySqliteFailure({ code: "SQLITE_FULL", message: "disk is full" }),
+            );
+          };
+        },
+      });
+      await refused.promise;
+      await closeRecovered(run);
+
+      const next = await reconstruct({ dbPath: first.dbPath, blobStore: first.blobStore });
+      await next.runner.waitForIdle();
+      expect(next.order).toEqual([]);
+      for (const { requestDeliveryId } of [owner, steer])
+        expect(next.store.load(requestDeliveryId).unwrap().state).toBe("terminal");
+      expect(next.journal.loadRecoveryHeads().unwrap().heads).toEqual([]);
+      await closeRecovered(next);
+      await resultValue(first.blobStore.close({ deadlineAtMs: Date.now() + 1_000 }));
+    },
+  );
 
   it.each(["completed", "failed"] as const)(
     "persists the inherited compaction summary when a recovered native run ends %s",

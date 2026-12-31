@@ -23,7 +23,7 @@ import {
 } from "@stanley2058/lilac-agent";
 import { customCommandUserContent } from "./bus-agent-runner/generated-command-content";
 import { expandConversationReferencesForModel } from "./conversation-references";
-import type { NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
+import { OUTPUT_STREAM_TTL_SECONDS, type NativeOutputFrontier } from "@stanley2058/lilac-event-bus";
 import type { McpImageCheckpointReference } from "@stanley2058/lilac-utils/mcp-image-checkpoint";
 import {
   McpImageCheckpointRegistry,
@@ -4185,6 +4185,11 @@ export async function startBusAgentRunner(params: {
       nativeTerminalPublished = true;
       return true;
     };
+    let replayDeadline: number | undefined;
+    /** The journal and the store need the same one, also when the run ends without a final text. */
+    const finalReplayDeadline = (): number =>
+      (replayDeadline ??=
+        outputPublisher.getFinalReplayDeadline() ?? Date.now() + OUTPUT_STREAM_TTL_SECONDS * 1_000);
     const markActiveRunTerminal = (): void => {
       if (
         terminalMarkerAttempted ||
@@ -4197,11 +4202,10 @@ export async function startBusAgentRunner(params: {
       if (!run || run.checkpointWriter.abandoned) return;
       terminalMarkerAttempted = true;
       const outcome = { kind: requestTerminalKind } as const;
-      const finalReplayDeadline = outputPublisher.getFinalReplayDeadline();
       terminalMarkerOperation = (async () => {
         await flushRunCheckpointWriter(run);
         if (terminalPanic || run.checkpointWriter.abandoned) return;
-        markRunTerminal(run, outcome, finalReplayDeadline);
+        markRunTerminal(run, outcome, finalReplayDeadline());
       })();
     };
     const publishTerminalResponseText = async (
@@ -8137,7 +8141,6 @@ export async function startBusAgentRunner(params: {
         await params.questions?.cancelRequest(next.requestId);
         await Promise.all([...level1ToolsetReleases].map(releaseLevel1Toolset));
       }
-      const finalReplayDeadline = outputPublisher.getFinalReplayDeadline();
       if (!terminalPanic && shouldTerminalizeRequest)
         await publishNativeTerminal(requestTerminalKind);
       switch (
@@ -8190,7 +8193,7 @@ export async function startBusAgentRunner(params: {
           requestDeliveryId,
           outcome: { kind: requestTerminalKind },
           retained,
-          finalReplayDeadline,
+          finalReplayDeadline: finalReplayDeadline(),
           onStored: rememberNews,
           ...(next.requestClient === "native" && requestDeliveryId && nativeExecution
             ? {
