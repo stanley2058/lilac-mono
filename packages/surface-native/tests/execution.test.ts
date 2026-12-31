@@ -2100,7 +2100,7 @@ function rewindFixture() {
     historyGeneration: 0,
     revision: f.store.getThreadRecord(f.thread.id).unwrap().revision,
   };
-  return { ...f, rewindRequest: request };
+  return { ...f, rewound: input, rewindRequest: request };
 }
 
 test("retrying a completed DM rewind leaves a newer run alone", async () => {
@@ -2114,6 +2114,32 @@ test("retrying a completed DM rewind leaves a newer run alone", async () => {
     expect((await f.execution.rewind("owner", f.rewindRequest)).unwrap()).toEqual(first);
     expect(f.cancellations()).toBe(1);
     expect(f.store.getThreadRecord(f.thread.id).unwrap().activeRunId).toBe(active);
+  } finally {
+    f.close();
+  }
+});
+
+test("a page that lost its copy of a message learns after a rewind that Core had it", async () => {
+  const f = rewindFixture();
+  try {
+    (await f.execution.rewind("owner", f.rewindRequest)).unwrap();
+    const { historyGeneration } = f.store.getThreadRecord(f.thread.id).unwrap();
+    expect(historyGeneration).toBe(1);
+
+    const again = f.store
+      .acceptInput("owner", {
+        threadId: f.thread.id,
+        commandId: f.rewound.commandId!,
+        historyGeneration,
+        text: "rewind me",
+        mode: "prompt",
+        attachmentIds: [],
+        skillIds: [],
+      })
+      .unwrap();
+
+    expect(again.inputId).toBe(f.rewound.inputId);
+    expect(f.store.listPendingInputs(f.thread.id).unwrap()).toEqual([]);
   } finally {
     f.close();
   }

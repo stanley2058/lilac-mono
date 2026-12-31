@@ -146,7 +146,7 @@ function htmlPreviewKey(turnId: string, path: string): string {
 
 /**
  * What makes two sends the same message. A page that lost its copy sends the text again, and then the mode,
- * the model and the device are those of the new moment.
+ * the model, the device and the history are those of the new moment.
  */
 function inputPayload(input: NativeInput): object {
   const ofTheMoment = {
@@ -154,6 +154,7 @@ function inputPayload(input: NativeInput): object {
     modelId: undefined,
     reasoning: undefined,
     deviceId: undefined,
+    historyGeneration: undefined,
   };
   return { operation: "input", ...input, ...ofTheMoment };
 }
