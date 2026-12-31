@@ -1232,8 +1232,15 @@ test("each connection drops the kept threads that ended while the client was awa
   const kept = ["thread", "listed", "deleted", "unshared", "unreachable", "proxied", "settled"];
   for (const threadId of kept)
     await cache.commit(scope, threadId, { checkpoint, replace: true, put: [], remove: [] });
+  // The page keeps a store for a new conversation, which Core does not know yet.
+  client.thread("draft:new");
+  const send = spyOn(WebSocket.prototype, "send");
+  disposers.push(() => send.mockRestore());
   await client.start("thread");
   await done.promise;
+  const requests = await Promise.all(send.mock.calls.map(([frame]) => new Response(frame).text()));
+  expect(requests.some((request) => request.includes("settled"))).toBe(true);
+  expect(requests.filter((request) => request.includes("draft:new"))).toEqual([]);
   expect(checked.toSorted()).toEqual(["deleted", "proxied", "settled", "unreachable", "unshared"]);
   expect(events.filter((event) => event.kind === "removed")).toEqual([
     { kind: "removed", threadId: "deleted" },

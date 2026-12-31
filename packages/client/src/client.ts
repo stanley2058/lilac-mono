@@ -613,7 +613,8 @@ export class NativeClient {
       catch: captureFailure,
     });
     for (const threadId of new Set([...this.stores.keys(), ...cached.unwrapOr([])])) {
-      if (known.has(threadId) || threadId.startsWith("subagent:")) continue;
+      // Core does not know these as conversations.
+      if (known.has(threadId) || /^(?:draft|subagent):/u.test(threadId)) continue;
       const found = await Result.tryPromise({
         try: () => connection.threads.get({ threadId }),
         catch: isGone,
