@@ -72,6 +72,7 @@ import {
   recordRequestLatencyStage,
 } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
 import {
+  AnswerWrites,
   answerValueOr,
   changedLanes,
   shortenLanes,
@@ -82,7 +83,10 @@ import {
   type EndedLane,
   type RelayAnswerStore,
 } from "./relay-answer";
-import type { StoredAnswer } from "@stanley2058/lilac-request-delivery/answer-store";
+import type {
+  AnswerStoreFailed,
+  StoredAnswer,
+} from "@stanley2058/lilac-request-delivery/answer-store";
 import {
   isTemporaryMaterializationFailure,
   materializeSurfaceOutputAttachment,
@@ -528,6 +532,23 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
    * for longer than that.
    */
   const readOutputs = new Map<string, ReadOutput>();
+  const answerWrites = params.answers
+    ? new AnswerWrites({
+        store: params.answers,
+        logger,
+        repeatLater: (requestId, attempt) =>
+          scheduleOnce(`store ${requestId}`, continueDelayMs(attempt), () => {
+            answerWrites?.repeat(requestId, attempt + 1);
+          }),
+      })
+    : undefined;
+  const cancelAnswer = (requestId: string): void => {
+    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+    answerWrites?.add(requestId, {
+      write: (store) => store.cancel(requestId),
+      isOutdated: (current) => (current?.run ?? 0) > (answer?.run ?? Infinity),
+    });
+  };
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
     for (const [rid, terminal] of terminalLifecycleByRequestId) {
@@ -600,7 +621,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       const relay = activeRelays.get(requestId);
       if (relay && relay.sessionId !== sessionId) return correlationError();
-      answerValueOr(params.answers?.cancel(requestId), undefined, logger, requestId);
+      cancelAnswer(requestId);
       if (!relay) {
         logger.debug("relay.event.ignored", {
           requestId,
@@ -1190,27 +1211,36 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
     const isUnstored = input.run === undefined;
-    const beginUnnumberedRun = () =>
-      params.answers?.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt });
+    const beginUnnumberedRun = (store: RelayAnswerStore) =>
+      store.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt });
     /** The run that output without a number belongs to, or the one that repeats it once that has begun. */
-    const findUnnumberedRun = () =>
-      answerValueOr(beginUnnumberedRun(), undefined, logger, requestId);
-    let run = input.run;
-    let isRunRefused = false;
-    const storeRun = () => {
-      const begun = beginUnnumberedRun();
-      isRunRefused = begun?.match({ ok: () => false, err: () => true }) ?? false;
-      run = answerValueOr(begun, undefined, logger, requestId)?.run;
+    const findUnnumberedRun = () => {
+      const begun = params.answers && beginUnnumberedRun(params.answers);
+      return answerValueOr(begun, undefined, logger, requestId);
     };
-    if (isUnstored) storeRun();
-    /** A store that has refused the run can take it later. It then gets all messages that the answer has. */
-    const openStore = (): RelayAnswerStore | undefined => {
-      if (isRunRefused) {
-        storeRun();
-        if (run !== undefined) messages.saveAll();
-      }
-      return run === undefined ? undefined : params.answers;
-    };
+    let { run, firstRun } = input;
+    if (isUnstored) {
+      answerWrites?.add(requestId, {
+        write: (store) =>
+          beginUnnumberedRun(store).map((begun) => {
+            run = begun?.run;
+            firstRun = begun?.firstRun;
+          }),
+        isOutdated: () => false,
+      });
+    }
+    /** Without a run, the answer has settled, or belongs to another delivery of the request. */
+    const writeAnswer = (
+      write: (store: RelayAnswerStore) => ResultType<void, AnswerStoreFailed>,
+    ): void =>
+      answerWrites?.add(requestId, {
+        write: (store) => (run === undefined ? Result.ok(undefined) : write(store)),
+        isOutdated: (answer) =>
+          answer !== null && firstRun !== undefined && answer.firstRun !== firstRun,
+      });
+    /** A store that has refused the run can still take it. */
+    const mayHaveRun = (): boolean =>
+      answerWrites !== undefined && (run !== undefined || !answerWrites.repeat(requestId));
     const store = run === undefined ? undefined : params.answers;
     const read = store?.get(requestId);
     const isUnread = read?.match({ ok: () => false, err: () => true }) ?? false;
@@ -1241,12 +1271,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     const linkedRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     const messages = openAnswerMessages({
-      openStore,
+      write: writeAnswer,
       stored,
       requestId,
       toRef: (messageId) => ({ ...sessionRef, messageId }) as MsgRef,
       onRemoved: unlinkOutputRef,
-      logger,
     });
     /** A write of the process before this one can still arrive: an edit of a message, or one that posts it again. */
     const lateWritesUntil =
@@ -1596,7 +1625,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
       // The run can have ended without the output that ends the answer.
       const goOnLater = async () => {
-        if (openStore()) comeBack();
+        if (mayHaveRun()) comeBack();
       };
       void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay, goOnLater]);
     };
@@ -1857,16 +1886,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** Whether the surface takes no message at all, so that coming back to the answer is of no use. */
     let isRefused = false;
     /** Records that the surface shows the end of the answer, or comes back to it later. */
-    const settleAnswer = async (attempt = 0): Promise<void> => {
-      const store = openStore();
-      if (isRunRefused) {
-        const settleLater = () => {
-          if (!activeRelays.has(requestId)) void settleAnswer(attempt + 1);
-        };
-        scheduleOnce(`settle ${requestId}`, continueDelayMs(attempt), settleLater);
-        return;
-      }
-      if (!store) return;
+    const settleAnswer = (): void => {
+      if (!mayHaveRun()) return;
       const now = Date.now();
       if (lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
       const isLinked = linkShownMessages();
@@ -1876,14 +1897,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         comeBack((input.ended?.attempt ?? 0) + 1, recheckDelayMs);
         return;
       }
-      const shownRun = Math.max(outputRun ?? 0, run ?? 0);
-      answerValueOr(store.settle({ requestId, run: shownRun }), undefined, logger, requestId);
+      writeAnswer((store) => store.settle({ requestId, run: Math.max(outputRun ?? 0, run ?? 0) }));
       readOutputs.delete(requestId);
     };
 
     const endAnswer = async () => {
       await relayStop();
-      await settleAnswer();
+      settleAnswer();
     };
 
     const abortForCancel = () =>
@@ -2578,7 +2598,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             replyTo: nextReplyTo?.messageId ?? null,
             afterCursor: lastCursor,
           };
-          answerValueOr(openStore()?.recordMove(move), undefined, logger, requestId);
+          writeAnswer((store) => store.recordMove(move));
           await switchOutputLane(
             nextReplyTo,
             reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor",
@@ -2771,6 +2791,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     if (ingressStopped || startingRelays.has(requestId)) return;
     const relay = activeRelays.get(requestId);
     if (relay) return await endLostWait(requestId, relay);
+    // The record can lack a message that the surface shows.
+    const isStored = answerWrites?.repeat(requestId) ?? true;
+    if (!isStored) return scheduleContinuation(requestId, attempt + 1);
     const answer = findUnsettledAnswer(requestId);
     if (answer === null) {
       readOutputs.delete(requestId);

@@ -7,7 +7,7 @@ import type {
 import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
-import type { Result } from "better-result";
+import { Result } from "better-result";
 
 export type RelayAnswerStore = Pick<
   SqliteAnswerStore,
@@ -39,16 +39,71 @@ export function answerValueOr<T>(
   });
 }
 
+type AnswerWrite = {
+  readonly write: (store: RelayAnswerStore) => Result<void, AnswerStoreFailed>;
+  /** Whether the store has another answer by now, which must not get the write. */
+  readonly isOutdated: (answer: StoredAnswer | null) => boolean;
+};
+
+/** The writes that the store has refused, by request. They are repeated in their order, before any other one. */
+export class AnswerWrites {
+  readonly #refused = new Map<string, AnswerWrite[]>();
+
+  constructor(
+    private readonly context: {
+      readonly store: RelayAnswerStore;
+      readonly logger: Logger;
+      /** Has to call {@link repeat} for the request. */
+      readonly repeatLater: (requestId: string, attempt: number) => void;
+    },
+  ) {}
+
+  add(requestId: string, write: AnswerWrite): void {
+    const refused = this.#refused.get(requestId);
+    if (refused) {
+      refused.push(write);
+      this.repeat(requestId);
+      return;
+    }
+    if (this.#takes(requestId, write)) return;
+    this.#refused.set(requestId, [write]);
+    this.context.repeatLater(requestId, 0);
+  }
+
+  /** Whether the store has all that it was given. */
+  repeat(requestId: string, attempt = 0): boolean {
+    const refused = this.#refused.get(requestId);
+    if (!refused) return true;
+    const { store, logger, repeatLater } = this.context;
+    const answer = answerValueOr(store.get(requestId), undefined, logger, requestId);
+    while (answer !== undefined && refused[0]) {
+      if (!refused[0].isOutdated(answer) && !this.#takes(requestId, refused[0])) break;
+      refused.shift();
+    }
+    if (refused.length === 0) {
+      this.#refused.delete(requestId);
+      return true;
+    }
+    repeatLater(requestId, attempt);
+    return false;
+  }
+
+  #takes(requestId: string, { write }: AnswerWrite): boolean {
+    const { store, logger } = this.context;
+    const written = write(store).map(() => true);
+    return answerValueOr(written, false, logger, requestId);
+  }
+}
+
 /** The messages of an answer. They outlive Core only when a store has numbered the run. */
 export function openAnswerMessages(input: {
-  readonly openStore: () => RelayAnswerStore | undefined;
+  readonly write: (write: AnswerWrite["write"]) => void;
   readonly stored: StoredAnswer | null;
   readonly requestId: string;
   readonly toRef: (messageId: string) => MsgRef;
   readonly onRemoved: (ref: MsgRef) => void;
-  readonly logger: Logger;
 }): AnswerMessages {
-  const { openStore, stored, requestId, toRef, logger } = input;
+  const { write, stored, requestId, toRef } = input;
   const messages = (stored?.messages ?? []).map(({ messageId, ...message }) => ({
     ...message,
     ...(messageId === null ? {} : { ref: toRef(messageId) }),
@@ -56,15 +111,10 @@ export function openAnswerMessages(input: {
   return new AnswerMessages(messages, {
     save: ({ ref, ...message }) => {
       const messageId = ref?.messageId ?? null;
-      answerValueOr(
-        openStore()?.saveMessage(requestId, { ...message, messageId }),
-        undefined,
-        logger,
-        requestId,
-      );
+      write((store) => store.saveMessage(requestId, { ...message, messageId }));
     },
     remove: ({ key, ref }) => {
-      answerValueOr(openStore()?.removeMessage(key), undefined, logger, requestId);
+      write((store) => store.removeMessage(key));
       if (ref) input.onRemoved(ref);
     },
   });

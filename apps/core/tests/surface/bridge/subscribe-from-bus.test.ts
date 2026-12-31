@@ -1462,6 +1462,124 @@ describe("bridgeBusToAdapter", () => {
       await relay.bridge.stop();
     });
 
+    describe("when the store refuses a write", () => {
+      const diskIsFull = () =>
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "The disk is full" }));
+      const refOf = (messageId: string): MsgRef => ({
+        platform: "discord",
+        channelId: sessionId,
+        messageId,
+      });
+      /** Longer than the relay waits before each of its first attempts. */
+      const passRetries = () => jest.advanceTimersByTime(60_000);
+
+      it.each(["saveMessage", "removeMessage", "recordMove", "settle"] as const)(
+        "repeats it before the answer counts as settled (%s)",
+        async (write) => {
+          const answer = await startStoredAnswer(`discord:chan:refused_${write}`);
+          const { adapter, answers, bridge, run, publishOutput, publishReanchor } = answer;
+          jest.useFakeTimers();
+          const refused = spyOn(answers, write).mockImplementation(diskIsFull);
+          const messages = adapter.lastStart!.opts!.messages!;
+          for (const id of ["m_1", "m_2"]) messages.adopt(`kept:${id}`, refOf(id));
+          messages.removedRef(refOf("m_2"));
+          await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+          await publishReanchor();
+          await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Above.Below." });
+          expect(finishedAnswers(adapter)).toEqual(["Below."]);
+          passRetries();
+          expect(answer.settledRun()).toBe(0);
+
+          refused.mockRestore();
+          passRetries();
+          jest.useRealTimers();
+          await bridge.stop();
+          const stored = answers.get(`discord:chan:refused_${write}`).unwrap();
+          expect(stored).toMatchObject({ settledRun: run, moves: [{}] });
+          expect(stored?.messages.map(({ messageId }) => messageId)).toEqual(["m_1"]);
+        },
+      );
+
+      it("repeats the cancel of an answer that has no relay", async () => {
+        const requestId = "discord:chan:refused_cancel";
+        const answer = await startStoredAnswer(requestId);
+        const { answers, bridge, bus } = answer;
+        await bridge.stop();
+        const restartedBridge = await answer.startBridge(new FakeAdapter());
+        jest.useFakeTimers();
+        const refused = spyOn(answers, "cancel").mockImplementation(diskIsFull);
+        await bus.publish(
+          lilacEventTypes.CmdRequestMessage,
+          interruptRequest({ cancel: true, requiresActive: false }),
+          { headers: discordHeaders(requestId) },
+        );
+        expect(refused).toHaveBeenCalled();
+        expect(answers.get(requestId).unwrap()?.cancelled).toBe(false);
+
+        refused.mockRestore();
+        passRetries();
+        jest.useRealTimers();
+        expect(answers.get(requestId).unwrap()?.cancelled).toBe(true);
+        await restartedBridge.stop();
+      });
+
+      it("comes back to the answer only when the store has all of its messages", async () => {
+        const answer = await startStoredAnswer("discord:chan:refused_record");
+        const { adapter, answers, bridge, run, publishOutput } = answer;
+        jest.useFakeTimers();
+        const refused = spyOn(answers, "saveMessage").mockImplementation(diskIsFull);
+        const messages = adapter.lastStart!.opts!.messages!;
+        messages.adopt("final:0", refOf("m_1"));
+        messages.recheckIn(0);
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+        answer.endRequest();
+        passRetries();
+        expect(adapter.starts).toHaveLength(1);
+
+        const startOutput = adapter.startOutput.bind(adapter);
+        const continued = Promise.withResolvers<void>();
+        using _started = spyOn(adapter, "startOutput").mockImplementation((...input) => {
+          continued.resolve();
+          return startOutput(...input);
+        });
+        refused.mockRestore();
+        passRetries();
+        jest.useRealTimers();
+        await continued.promise;
+        expect(adapter.lastStart!.opts!.messages!.find("final:0")?.ref).toEqual(refOf("m_1"));
+        await bridge.stop();
+      });
+
+      it("does not give a message to a later answer of the request", async () => {
+        const requestId = "discord:chan:refused_for_another";
+        const { answers, beginRun } = createTestAnswers();
+        const relay = await startRelay(requestId, { answers });
+        await relay.publishReply(beginRun({ requestId, sessionId, delivery: "one" }));
+        jest.useFakeTimers();
+        const refused = spyOn(answers, "saveMessage").mockImplementation(diskIsFull);
+        relay.adapter.lastStart!.opts!.messages!.adopt("final:0", refOf("m_1"));
+        beginRun({ requestId, sessionId, delivery: "two" });
+
+        refused.mockRestore();
+        passRetries();
+        jest.useRealTimers();
+        expect(answers.get(requestId).unwrap()?.messages).toEqual([]);
+        await relay.bridge.stop();
+      });
+
+      it("posts the last text of a run that had no number at first", async () => {
+        const answer = await startStoredAnswer("discord:chan:numbered_late");
+        const { adapter, bridge, publishOutput } = answer;
+        const { run } = answer.begin();
+        await publishOutput(EvtAgentOutputDeltaText, { delta: "Do" });
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+
+        expect(finishedAnswers(adapter)).toEqual(["Done."]);
+        expect(answer.settledRun()).toBe(run);
+        await bridge.stop();
+      });
+    });
+
     it("comes back to an answer whose run the store had refused", async () => {
       const requestId = "discord:chan:refused_run";
       const { answers, setDelivery } = createTestAnswers();
