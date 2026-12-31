@@ -75,8 +75,9 @@ export function holdsEarlierConversation(snapshot: TranscriptSnapshot): boolean 
 }
 
 /**
- * What a compacted run adds to a prompt that has the conversation before it from another row. When recent messages
- * stand between the summary and the turn, the summary has nothing of the turn. Otherwise it can have the first steps.
+ * What a compacted run adds to a prompt that has the conversation before it from another row. When an earlier turn
+ * stands between the summary and the turn, the summary has nothing of the turn. Otherwise it can have the first steps.
+ * Messages of users say nothing, because a compaction keeps the newest ones even when it summarizes the work on them.
  */
 export function ownTurnOfACompactedRun(snapshot: TranscriptSnapshot): StoredMessageV1[] {
   const { requestId, sessionId, messages } = snapshot;
@@ -84,7 +85,8 @@ export function ownTurnOfACompactedRun(snapshot: TranscriptSnapshot): StoredMess
   const start = isWakeRequest(requestId)
     ? findPromptOfAWake(messages)
     : messages.findIndex((message) => discordInputMessageIds([message]).has(origin ?? ""));
-  return start > 1 ? messages.slice(start) : messages;
+  const hasEarlierTurn = messages.slice(1, Math.max(1, start)).some(({ role }) => role !== "user");
+  return hasEarlierTurn ? messages.slice(start) : messages;
 }
 
 /** A compaction keeps the newest input word for word, so its ID tells how far a checkpoint goes. */

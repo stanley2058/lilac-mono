@@ -304,6 +304,28 @@ describe("each message is in a prompt once", () => {
       ]);
     });
 
+    it("has the summary of the late one behind the messages that it answered together", async () => {
+      save({
+        request: 0,
+        answeredAt: 3,
+        isCompacted: true,
+        messages: [
+          summary,
+          input(-1, "ask-old"),
+          input(0, "ask-first"),
+          answer("say-other"),
+          answer("say-late"),
+        ],
+      });
+      expect(await compose(chat)).toEqual([
+        ...newer,
+        "Condensed",
+        "say-other",
+        "say-late",
+        "ask-newest",
+      ]);
+    });
+
     it("takes the conversation of a later wake, which does not say how far it goes", async () => {
       save({
         request: `${requestAt(1)}:wake:one`,
