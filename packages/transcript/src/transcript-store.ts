@@ -782,7 +782,7 @@ export type TranscriptStore = {
     blob: BlobRefV1;
     mediaType: string;
     filename: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError>;
+  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError | TranscriptStoreSqliteDriverFailure>;
 
   deleteCoreOwnedBlobIfUnreferenced?(input: { ownerId: string }): BlobRefV1 | null;
 
@@ -1876,7 +1876,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     blob: BlobRefV1;
     mediaType: string;
     filename: string;
-  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError> {
+  }): ResultType<CoreOwnedBlob, CoreOwnedBlobIntegrityError | TranscriptStoreSqliteDriverFailure> {
     return Result.gen(function* (this: SqliteTranscriptStore) {
       const input = inputValue;
       const ownerId = input.blob.objectId;
@@ -1897,18 +1897,20 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       }
 
       const createdAt = Date.now();
-      this.db.run(
-        `INSERT OR IGNORE INTO core_owned_blobs (
-         owner_id, blob_ref_json, media_type, filename, byte_length, created_ts
-       ) VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          ownerId,
-          JSON.stringify(input.blob),
-          input.mediaType,
-          input.filename,
-          input.blob.byteLength,
-          createdAt,
-        ],
+      yield* this.readFromSqlite("put-core-owned-blob", () =>
+        this.db.run(
+          `INSERT OR IGNORE INTO core_owned_blobs (
+           owner_id, blob_ref_json, media_type, filename, byte_length, created_ts
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            ownerId,
+            JSON.stringify(input.blob),
+            input.mediaType,
+            input.filename,
+            input.blob.byteLength,
+            createdAt,
+          ],
+        ),
       );
       const stored = yield* this.readCoreOwnedBlob(ownerId);
       if (this.isCoreOwnedBlobDeletionClaimed(ownerId)) {

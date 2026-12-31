@@ -1711,6 +1711,24 @@ describe("SqliteTranscriptStore", () => {
     expect(ids(true)).toEqual(["older-build", "first-run"]);
   });
 
+  it("returns the failure of an owned blob that SQLite refuses", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    temp.runRaw(
+      "CREATE TRIGGER refuse BEFORE INSERT ON core_owned_blobs BEGIN SELECT RAISE(ABORT, 'database is full'); END",
+    );
+    expect(
+      store.putCoreOwnedBlob({
+        blob: durableBlob("refused", "refused"),
+        mediaType: "text/plain",
+        filename: "refused.txt",
+      }),
+    ).toMatchObject({
+      status: "error",
+      error: { _tag: "TranscriptStoreSqliteDriverFailure", operation: "put-core-owned-blob" },
+    });
+  });
+
   it("keeps the first admitted surface projection and its owned blob immutable", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();
