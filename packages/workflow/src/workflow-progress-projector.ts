@@ -267,6 +267,8 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
    */
   private readonly unheardWrites = new Map<string, boolean>();
   private readonly recheckAt = new Map<string, number>();
+  /** How often in a row the projection of a run has failed without a stored date for the next attempt. */
+  private readonly unstoredFailures = new Map<string, number>();
   private readonly actions = new Map<string, CachedActions>();
   private readonly actionRotationTimers = new Map<string, WorkflowProgressScheduledTimeout>();
   private readonly projectionInFlight = new Map<
@@ -674,8 +676,8 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     const previous = this.projectionInFlight.get(runId);
     let projection: Promise<WorkflowProgressProjectionResult<MsgRef | null>>;
     projection = (async () => {
-      if (previous) await previous;
-      return await this.projectRun(runId, requireMessage, verifyExisting);
+      if (previous) await Promise.allSettled([previous]);
+      return await this.projectUntilStored(runId, requireMessage, verifyExisting);
     })();
     this.projectionInFlight.set(runId, projection);
     return await projection.finally(() => {
@@ -683,6 +685,35 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         this.projectionInFlight.delete(runId);
       }
     });
+  }
+
+  private async projectUntilStored(
+    runId: string,
+    requireMessage: boolean,
+    verifyExisting: boolean,
+  ): Promise<WorkflowProgressProjectionResult<MsgRef | null>> {
+    const projection = this.projectRun(runId, requireMessage, verifyExisting);
+    const [settled] = await Promise.allSettled([projection]);
+    const isStored =
+      settled.status === "fulfilled" && settled.value.match({ ok: () => true, err: () => false });
+    if (isStored) this.unstoredFailures.delete(runId);
+    else this.retryUnstored(runId);
+    return await projection;
+  }
+
+  /** The store can refuse the card of a run together with the date of the next attempt, also after the card was sent. */
+  private retryUnstored(runId: string): void {
+    if (this.timers.has(runId)) return;
+    const isGone = this.input.store.getRun(runId).match({
+      ok: (run) => run === null,
+      err: () => false,
+    });
+    if (isGone) return;
+    const now = this.input.now?.() ?? Date.now();
+    const failures = (this.unstoredFailures.get(runId) ?? 0) + 1;
+    this.unstoredFailures.set(runId, failures);
+    this.unheardWrites.set(runId, true);
+    this.scheduleProjectionAt(runId, retryAt(now, failures), now);
   }
 
   /** The run can have left its state and come back to it since the last draw. */

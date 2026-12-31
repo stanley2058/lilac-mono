@@ -558,6 +558,46 @@ describe("WorkflowProgressProjector", () => {
     expect(adapter.edits).toBe(0);
     expect(store.listSurfaceBindings().unwrap()).toHaveLength(1);
   });
+  it.each([
+    { refused: "upsertSurfaceBinding", dueAgain: null },
+    { refused: "commitSurfaceProjection", dueAgain: 0 },
+    { refused: "getRun", dueAgain: null },
+  ] as const)("draws the card of an ended run after the store refused $refused", async (row) => {
+    const clock = { now: 100 };
+    const scheduler = new FakeProjectionScheduler(clock);
+    const adapter = new ProjectionAdapter();
+    await using fixture = createProjectorFixture({
+      adapter,
+      now: () => clock.now,
+      scheduleTimeout: scheduler.scheduleTimeout,
+      coalesceMs: 0,
+      minEditIntervalMs: 0,
+    });
+    const { store, projector } = fixture;
+    createInvocation(store);
+    store.cancelRunAndChildren({ runId: "run-1", now: 50, detail: "Cancelled" });
+    const full = new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_FULL", message: "full" });
+    const refused = spyOn(store, row.refused).mockImplementation(() => {
+      if (row.refused === "getRun") return Result.err(full);
+      throw full;
+    });
+    projector.requestProjection("run-1");
+    scheduler.advanceTo(100);
+    await scheduler.whenScheduledAt(1_100);
+    scheduler.advanceTo(1_100);
+    await scheduler.whenScheduledAt(3_100);
+    refused.mockRestore();
+    expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef ?? null).toBeNull();
+
+    scheduler.advanceTo(3_100);
+    await projector.stop();
+
+    expect(store.getSurfaceBinding("run-1").unwrap()).toMatchObject({
+      messageRef: { platform: "discord" },
+      nextAttemptAt: row.dueAgain,
+    });
+    expect(new Set(adapter.cardKeys).size).toBe(1);
+  });
   it("coalesces repeated wakeups into one changed-state edit", async () => {
     const adapter = new ProjectionAdapter();
     const edited = Promise.withResolvers<void>();
