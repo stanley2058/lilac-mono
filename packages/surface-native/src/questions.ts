@@ -21,6 +21,13 @@ function questionFailure(error: { message: string }): QuestionUnavailable {
   return new QuestionUnavailable({ message: error.message });
 }
 
+function incompleteQuestion() {
+  return nativeSurfaceError(
+    "send-message",
+    nativeFailure("invalid", "Native questions require a complete question call"),
+  );
+}
+
 export class NativeQuestions {
   private readonly syncStops = new Set<() => void>();
 
@@ -28,13 +35,9 @@ export class NativeQuestions {
 
   readonly port: SurfaceQuestionPort<"native"> = {
     begin: (input) => this.begin(input),
-    present: async () =>
-      Result.err(
-        nativeSurfaceError(
-          "send-message",
-          nativeFailure("invalid", "Native questions require a complete question call"),
-        ),
-      ),
+    present: async () => Result.err(incompleteQuestion()),
+    presentEnd: async () => Result.err(incompleteQuestion()),
+    update: async () => Result.ok(undefined),
     finish: async () => Result.ok(undefined),
     subscribeAnswers: async () => ({
       stop: async () => {

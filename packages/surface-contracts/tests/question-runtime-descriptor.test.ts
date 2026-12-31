@@ -9,6 +9,9 @@ import { SurfaceRuntimeRegistry } from "../src/runtime-descriptor";
 const questionPort: SurfaceQuestionPort<"discord"> = {
   present: async () =>
     Result.ok({ platform: "discord", channelId: "channel", messageId: "message" }),
+  presentEnd: async () =>
+    Result.ok({ platform: "discord", channelId: "channel", messageId: "message" }),
+  update: async () => Result.ok(undefined),
   finish: async () => Result.ok(undefined),
   subscribeAnswers: async () => ({ stop: async () => undefined }),
 };

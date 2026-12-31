@@ -110,11 +110,14 @@ and closes an unfinished tool call before delivering a late completion as a gene
 
 Core no longer deletes the message cache tables it used in `discord-surface.db` until February 2026.
 
-### Cards of workflow runs
+### Cards of workflow runs and questions
 
 Workflow database version 30 adds a trigger that marks the card of a run as due whenever the run changes. The
 upgrade also marks the cards that an older Core may have left behind the end of their run, and Core redraws them
 at its first start.
+
+Questions in `request-delivery.db` get the column `card_due`. Older builds can open the file and ignore the
+column. Core does not repair the cards of questions that ended before the upgrade.
 
 ### Shorter transcript retention
 

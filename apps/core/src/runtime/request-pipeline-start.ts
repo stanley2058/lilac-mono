@@ -437,7 +437,7 @@ export async function startRequestPipeline(
     connected: pipeline.connectedAdapters,
   });
   logger.debug("Surface adapters connected");
-  if (parts.createQuestions) await pipeline.questions!.finishStartupRecovery();
+  if (parts.createQuestions) pipeline.questions!.finishStartupRecovery();
 
   await startWorkflowProducers(pipeline, parts, progressPorts);
   await startRouter(pipeline, surfaces, parts);

@@ -3,7 +3,6 @@ import type { Generation } from "../../engine/simulation";
 import type { ChatAnswer } from "../../models/chat";
 import type { SimulatedCore } from "../../models/core";
 import { OPTIONS, type SimulatedQuestions } from "../../models/questions";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { CoreState } from "./state";
 import { GAPS, type Users } from "./users";
 
@@ -138,10 +137,7 @@ export class QuestionUsers {
     const same = this.cards.filter(
       ({ question, part }) => question === card.question && part === card.part,
     );
-    if (!KNOWN_FAULTS.has("card-is-sent-twice")) return same.at(-1) ?? card;
-    // Only one of them works, and nothing tells which.
-    const at = same.findIndex(({ message }) => message.id === card.message.id);
-    return same.at(Math.max(at, 0) - 1) ?? card;
+    return same.at(-1) ?? card;
   }
 
   /** Presses an option, and again when the card does not change. */

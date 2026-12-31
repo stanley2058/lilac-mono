@@ -9,7 +9,7 @@ import { SqliteQuestionStore } from "../src/question-store";
 
 const temporaryDirectories: string[] = [];
 
-async function createStore() {
+async function createStore(onCreated: (dbPath: string) => void = () => undefined) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-question-store-"));
   temporaryDirectories.push(directory);
   const dbPath = path.join(directory, "request-delivery.db");
@@ -23,6 +23,7 @@ async function createStore() {
     "delivery-1",
   ]);
   owner.close();
+  onCreated(dbPath);
   return new SqliteQuestionStore({ dbPath, now: () => 1_000 });
 }
 
@@ -58,7 +59,7 @@ afterEach(async () => {
 });
 
 describe("SQLite question store", () => {
-  it("maps display indexes back to stable option IDs and consumes each prompt token", async () => {
+  it("maps display indexes back to stable option IDs and takes each prompt token once", async () => {
     const store = await createStore();
     const created = store.create({
       questionCallId: "call-1",
@@ -104,10 +105,15 @@ describe("SQLite question store", () => {
         userId: "user-1",
         answer: { kind: "option", optionIndex: 2 },
       }),
-    ).toEqual(expect.objectContaining({ status: "ok", value: { disposition: "not-found" } }));
+    ).toEqual(
+      expect.objectContaining({
+        status: "ok",
+        value: { disposition: "stale", questionCallId: "call-1" },
+      }),
+    );
 
     expect(
-      store.replaceTokens("call-1", [
+      store.addTokens("call-1", [
         {
           tokenSha256: "custom-token",
           questionIndex: 1,
@@ -166,7 +172,15 @@ describe("SQLite question store", () => {
       userId: "user-2",
       answer: { kind: "option", optionIndex: 1 },
     });
-    const wrongMessage = store.applyAnswer({
+    const otherSession = store.applyAnswer({
+      tokenSha256: "bound-token",
+      platform: "discord",
+      channelId: "channel-2",
+      messageId: "message-1",
+      userId: "user-1",
+      answer: { kind: "option", optionIndex: 1 },
+    });
+    const otherCopy = store.applyAnswer({
       tokenSha256: "bound-token",
       platform: "discord",
       channelId: "channel-1",
@@ -178,11 +192,58 @@ describe("SQLite question store", () => {
     expect(wrongUser).toEqual(
       expect.objectContaining({ status: "ok", value: { disposition: "unauthorized" } }),
     );
-    expect(wrongMessage).toEqual(
-      expect.objectContaining({ status: "ok", value: { disposition: "stale" } }),
-    );
+    expect(otherSession.unwrap()).toEqual({ disposition: "unauthorized" });
+    expect(otherCopy.unwrap()).toMatchObject({
+      disposition: "accepted",
+      call: { messageId: "message-1" },
+    });
 
     store.close();
+  });
+
+  it("keeps a card due until it shows what its question has become", async () => {
+    const store = await createStore();
+    const created = store
+      .create({
+        questionCallId: "call-4",
+        requestDeliveryId: "delivery-1",
+        requestId: "request-1",
+        toolCallId: "tool-call-4",
+        sessionId: "channel-1",
+        userId: "user-1",
+        questionInput: questions,
+        tokens: [],
+      })
+      .unwrap();
+    const due = () =>
+      store
+        .listDueCards()
+        .unwrap()
+        .calls.map(({ state }) => state);
+    expect(due()).toEqual([]);
+
+    store.interruptPending().unwrap();
+    expect(due()).toEqual(["interrupted"]);
+    store.markCardShown(created).unwrap();
+    expect(due()).toEqual(["interrupted"]);
+    store.markCardShown({ ...created, state: "interrupted" }).unwrap();
+    expect(due()).toEqual([]);
+    store.close();
+  });
+
+  it("opens the questions of a release without due cards", async () => {
+    let dbPath = "";
+    const store = await createStore((created) => {
+      dbPath = created;
+    });
+    store.close();
+    const older = new Database(dbPath);
+    older.run("ALTER TABLE agent_question_calls DROP COLUMN card_due");
+    older.close();
+
+    const reopened = new SqliteQuestionStore({ dbPath });
+    expect(reopened.listDueCards().unwrap().calls).toEqual([]);
+    reopened.close();
   });
 
   it("rejects an answer that it could not read back and keeps the prompt open", async () => {

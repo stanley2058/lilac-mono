@@ -163,16 +163,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Core can wake a session only when that has a transcript. A first request that is cancelled after a crash, before its
   // run goes on, leaves none, so nobody hears of the end of a service job that it had started.
   "job-of-cancelled-run-wakes-nobody",
-  // A question can have several parts. When Discord refuses to show the next one, for example because the answer to
-  // the one before came later than 3 s after the press, the question is cancelled and the whole request fails.
-  "late-answer-fails-request",
-  // Core tries once to take the buttons off the card of a question that has ended. When it ends before that, or when
-  // Discord cannot be reached, or refuses because the answer to the press comes too late, they stay for ever and do
-  // nothing. The same happens when Core has ended before it heard that Discord has the card.
-  "ended-question-keeps-buttons",
-  // Core sends the card of a question again when it has not heard that Discord has the first one. The first card stays
-  // as it is, with buttons that do nothing.
-  "card-is-sent-twice",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
@@ -1330,29 +1320,6 @@ export function hasNoHistory(state: JobState, deliveryId: string | null): boolea
   if (!KNOWN_FAULTS.has("job-of-cancelled-run-wakes-nobody")) return false;
   const request = state.requests.get(deliveryId ?? "");
   return request?.outcome?.kind === "cancelled" && !state.hasTranscript(request.channel);
-}
-
-/** Whether the request had a question that was cancelled between two of its answers. */
-export function failedWithItsQuestion(state: CoreState, request: Request): boolean {
-  if (!KNOWN_FAULTS.has("late-answer-fails-request")) return false;
-  if (state.parameters.extra !== "questions") return false;
-  const cancelled = state.records.read(
-    `SELECT 1 FROM agent_question_calls
-     WHERE request_delivery_id = ? AND mode = 'deferred' AND state = 'cancelled' AND answers_json <> '[]'`,
-    request.id,
-  );
-  return cancelled.length > 0;
-}
-
-/** Whether Core has missed its only chance to take the buttons off the card of a question that it has ended. */
-export function isLeftAlone(
-  { chat }: CoreState,
-  message: string,
-  endedBy: Generation | undefined,
-): boolean {
-  if (!KNOWN_FAULTS.has("ended-question-keeps-buttons") || !endedBy) return false;
-  if (chat.rest.unchanged.has(message)) return true;
-  return !endedBy.alive || !chat.server.get(message)!.isKnown;
 }
 
 /** Whether the runner never hears of what this agent is to do, because it subscribed after it. */

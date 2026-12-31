@@ -13,7 +13,11 @@ import {
 } from "@stanley2058/lilac-surface-contracts/question-domain";
 import { QUESTION_INACTIVITY_TIMEOUT_MS, QuestionService } from "../src/question-service";
 import { SqliteQuestionStore } from "../src/question-store";
-import { SurfaceUnavailable } from "@stanley2058/lilac-surface-contracts/adapter";
+import {
+  SurfaceMessageNotFound,
+  type SurfaceOperationError,
+  SurfaceUnavailable,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { BUILTIN_SURFACE_PROTOCOLS } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type {
   SurfaceQuestionAnswerHandler,
@@ -54,13 +58,13 @@ async function createStore(
   return create(dbPath);
 }
 
-class ReplaceFailingQuestionStore extends SqliteQuestionStore {
-  override replaceTokens(_questionCallId: string, _tokens: readonly QuestionActionToken[]) {
+class TokenFailingQuestionStore extends SqliteQuestionStore {
+  override addTokens(_questionCallId: string, _tokens: readonly QuestionActionToken[]) {
     return Result.err(
       new QuestionStoreFailed({
-        operation: "replace-tokens",
+        operation: "add-tokens",
         code: "SQLITE_IOERR",
-        message: "Question store SQLite replace-tokens failed",
+        message: "Question store SQLite add-tokens failed",
       }),
     );
   }
@@ -93,7 +97,13 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
   interactionUpdateStarted: (() => void) | null = null;
   finishGate: Promise<void> | null = null;
   finishStarted: (() => void) | null = null;
-  pendingUpdateFailure: SurfaceUnavailable | null = null;
+  /** What Discord answers from now on, or nothing when it does what it is asked. */
+  interactionFailure: SurfaceOperationError | null = null;
+  presentFailure: SurfaceOperationError | null = null;
+  editFailure: SurfaceOperationError | null = null;
+  /** What each message shows, by what Core has edited. */
+  readonly edits: Array<{ readonly messageId: string; readonly shows: string }> = [];
+  readonly recovered: string[] = [];
 
   async present(input: {
     readonly sessionRef: SessionRefFor<"discord">;
@@ -101,6 +111,7 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     readonly prompt: SurfaceQuestionPrompt;
   }) {
     this.prompts.push(input.prompt);
+    if (this.presentFailure) return Result.err(this.presentFailure);
     this.presentations.push({
       sessionRef: input.sessionRef,
       ...(input.replyTo ? { replyTo: input.replyTo } : {}),
@@ -112,6 +123,29 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     this.finishes.push(input);
     this.finishStarted?.();
     if (this.finishGate) await this.finishGate;
+    return this.edit(input.messageRef.messageId, input.state);
+  }
+
+  async update(input: {
+    readonly messageRef: MsgRefFor<"discord">;
+    readonly update: SurfaceQuestionInteractionUpdate;
+  }) {
+    const { update } = input;
+    return this.edit(
+      input.messageRef.messageId,
+      update.state === "pending" ? `part ${update.prompt.ordinal}` : update.state,
+    );
+  }
+
+  async presentEnd(input: { readonly questionCallId: string }) {
+    if (this.editFailure) return Result.err(this.editFailure);
+    this.recovered.push(input.questionCallId);
+    return Result.ok(cardContext.messageRef);
+  }
+
+  private edit(messageId: string, shows: string) {
+    if (this.editFailure) return Result.err(this.editFailure);
+    this.edits.push({ messageId, shows });
     return Result.ok(undefined);
   }
 
@@ -129,6 +163,15 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
         this.activityHandler = null;
       },
     };
+  }
+
+  async finished(count: number): Promise<void> {
+    if (this.finishes.length >= count) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.finishStarted = () => {
+      if (this.finishes.length >= count) resolve();
+    };
+    await promise;
   }
 
   private currentPrompt(): SurfaceQuestionPrompt | undefined {
@@ -163,10 +206,8 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
   private async updateInteraction(update: SurfaceQuestionInteractionUpdate) {
     this.interactionUpdateStarted?.();
     if (this.interactionUpdateGate) await this.interactionUpdateGate;
-    if (update.state === "pending" && this.pendingUpdateFailure) {
-      return Result.err(this.pendingUpdateFailure);
-    }
     this.interactionUpdates.push(update);
+    if (this.interactionFailure) return Result.err(this.interactionFailure);
     return Result.ok(undefined);
   }
 }
@@ -252,6 +293,10 @@ afterEach(async () => {
   );
 });
 
+async function flushMicrotasks(): Promise<void> {
+  for (let index = 0; index < 50; index += 1) await Promise.resolve();
+}
+
 describe("question service", () => {
   it("starts when an open question cannot be read", async () => {
     let dbPath = "";
@@ -286,7 +331,8 @@ describe("question service", () => {
     const service = createService(store, port, (_message, context) => warnings.push(context));
 
     expect((await service.start()).isOk()).toBe(true);
-    await service.finishStartupRecovery();
+    service.finishStartupRecovery();
+    await port.finished(1);
 
     expect(warnings).toEqual([
       expect.objectContaining({ questionCallId: "unreadable", errorTag: "QuestionStoreCorrupt" }),
@@ -595,7 +641,7 @@ describe("question service", () => {
 
   it("cancels the card and settles the tool call when next-question token rotation fails", async () => {
     const { store, port, service } = await startedService(
-      (dbPath) => new ReplaceFailingQuestionStore({ dbPath }),
+      (dbPath) => new TokenFailingQuestionStore({ dbPath }),
     );
     const pending = service.ask(askInput("tool-call-rotation"));
     await Promise.resolve();
@@ -616,30 +662,175 @@ describe("question service", () => {
     store.close();
   });
 
-  it("cancels the card and settles the tool call when the next-question card update fails", async () => {
-    const store = await createStore((dbPath) => new SqliteQuestionStore({ dbPath }));
-    const port = new TestQuestionPort();
-    port.pendingUpdateFailure = new SurfaceUnavailable({
-      platform: "discord",
-      operation: "edit-message",
-      message: "Discord is unavailable",
-    });
-    const service = createService(store, port);
-    expect((await service.start()).status).toBe("ok");
+  const unavailable = new SurfaceUnavailable({
+    platform: "discord",
+    operation: "edit-message",
+    message: "Discord is unavailable",
+  });
+  const gone = new SurfaceMessageNotFound({
+    platform: "discord",
+    operation: "edit-message",
+    message: "Unknown message",
+  });
+  const press = (port: TestQuestionPort, token: string, messageId: string) =>
+    port.handler!(
+      {
+        ...cardContext,
+        messageRef: { ...cardContext.messageRef, messageId },
+        token,
+        answer: { kind: "option", optionIndex: 1 },
+      },
+      async () => Result.ok(undefined),
+    );
+
+  it("shows the next question with an edit when its interaction is too old", async () => {
+    const { store, port, service } = await startedService();
     const pending = service.ask(askInput("tool-call-update"));
     await Promise.resolve();
+    port.interactionFailure = unavailable;
 
-    const handled = await port.answerOption(1);
+    expect((await port.answerOption(1)).unwrap()).toBe("accepted");
+    await flushMicrotasks();
+    expect(port.edits).toEqual([{ messageId: "card-1", shows: "part 2" }]);
 
-    expect(handled).toMatchObject({
-      status: "error",
-      error: { _tag: "SurfaceQuestionAnswerHandlingFailed" },
-    });
+    port.interactionFailure = null;
+    expect((await port.answerOption(1)).unwrap()).toBe("accepted");
+    expect((await pending).unwrap()).toHaveLength(2);
+
+    await service.stop();
+    store.close();
+  });
+
+  it("ends the question and settles the tool call when its card is gone for good", async () => {
+    const { store, port, service } = await startedService();
+    const pending = service.ask(askInput("tool-call-update"));
+    await Promise.resolve();
+    port.interactionFailure = unavailable;
+    port.editFailure = gone;
+
+    expect((await port.answerOption(1)).unwrap()).toBe("accepted");
     expect(await pending).toMatchObject({
       status: "error",
       error: { _tag: "QuestionPresentationFailed", operation: "update" },
     });
-    expect(port.finishes).toEqual([expect.objectContaining({ state: "cancelled" })]);
+
+    await flushMicrotasks();
+    expect(store.listDueCards().unwrap().calls).toEqual([]);
+    await service.stop();
+    store.close();
+  });
+
+  it("goes on with the card of an ended question until Discord shows the end", async () => {
+    jest.useFakeTimers();
+    const { store, port, service } = await startedService();
+    const controller = new AbortController();
+    const pending = service.ask(askInput("tool-call-outage", { signal: controller.signal }));
+    await Promise.resolve();
+    port.editFailure = unavailable;
+    controller.abort();
+    expect((await pending).isErr()).toBe(true);
+    expect(store.listDueCards().unwrap().calls).toHaveLength(1);
+
+    jest.advanceTimersByTime(1_000);
+    await flushMicrotasks();
+    port.editFailure = null;
+    jest.advanceTimersByTime(2_000);
+    await flushMicrotasks();
+    expect(port.edits).toEqual([{ messageId: "card-1", shows: "cancelled" }]);
+    expect(store.listDueCards().unwrap().calls).toHaveLength(1);
+
+    // Discord can have carried out one of the first two after this one.
+    jest.advanceTimersByTime(120_000);
+    await flushMicrotasks();
+    expect(port.edits).toHaveLength(2);
+    expect(store.listDueCards().unwrap().calls).toEqual([]);
+
+    await service.stop();
+    store.close();
+  });
+
+  it("ends the card of an answered question at the next start", async () => {
+    const { store, port, service } = await startedService();
+    const handle = (
+      await service.begin(askInput("tool-call-1", { questions: singleQuestionInput }))
+    ).unwrap();
+    port.interactionFailure = unavailable;
+    port.editFailure = unavailable;
+    (await port.answerOption(1)).unwrap();
+    expect((await handle.completion).isOk()).toBe(true);
+    await service.stop();
+
+    const nextPort = new TestQuestionPort();
+    const next = createService(store, nextPort);
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.edits).toEqual([{ messageId: "card-1", shows: "answered" }]);
+
+    await next.stop();
+    store.close();
+  });
+
+  it("finds the card of a question that nobody has heard back from, and ends it", async () => {
+    const { store, port, service } = await startedService();
+    port.presentFailure = unavailable;
+    const begun = await service.begin(askInput("tool-call-unheard"));
+    expect(begun).toMatchObject({ error: { _tag: "QuestionPresentationFailed" } });
+    await flushMicrotasks();
+
+    expect(port.recovered).toHaveLength(1);
+    expect(port.edits).toEqual([{ messageId: "card-1", shows: "cancelled" }]);
+    // The tool call has failed, so its answer must not turn up later.
+    expect(service.listDeferred("request-1").unwrap()).toEqual([]);
+
+    await service.stop();
+    store.close();
+  });
+
+  it("does not look for a card that Discord has refused", async () => {
+    const { store, port, service } = await startedService();
+    port.presentFailure = gone;
+    expect((await service.begin(askInput("tool-call-refused"))).isErr()).toBe(true);
+    await flushMicrotasks();
+
+    expect(port.recovered).toEqual([]);
+    expect(store.listDueCards().unwrap().calls).toEqual([]);
+    await service.stop();
+    store.close();
+  });
+
+  it("takes an answer on any copy of the card and brings all of them up to date", async () => {
+    const { store, port, service } = await startedService();
+    const pending = service.ask(askInput("tool-call-copy"));
+    await Promise.resolve();
+    const [first] = port.prompts[0]!.options;
+
+    expect((await press(port, first!.token, "copy")).unwrap()).toBe("accepted");
+    await flushMicrotasks();
+    expect(port.edits).toContainEqual({ messageId: "card-1", shows: "part 2" });
+
+    expect((await press(port, first!.token, "copy")).unwrap()).toBe("stale");
+    await flushMicrotasks();
+    expect(port.edits.at(-1)).toMatchObject({ shows: "part 2" });
+
+    await service.stop();
+    expect((await pending).isErr()).toBe(true);
+    store.close();
+  });
+
+  it("draws the card of an ended question again when someone presses it", async () => {
+    const { store, port, service } = await startedService();
+    const handle = (
+      await service.begin(askInput("tool-call-1", { questions: singleQuestionInput }))
+    ).unwrap();
+    const [option] = port.prompts[0]!.options;
+    (await port.answerOption(1)).unwrap();
+    expect((await handle.completion).isOk()).toBe(true);
+    expect(port.edits).toEqual([]);
+
+    expect((await press(port, option!.token, "card-1")).unwrap()).toBe("stale");
+    await flushMicrotasks();
+    expect(port.edits).toEqual([{ messageId: "card-1", shows: "answered" }]);
 
     await service.stop();
     store.close();

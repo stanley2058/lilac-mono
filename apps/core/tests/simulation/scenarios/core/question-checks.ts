@@ -1,7 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import type { SimulatedQuestions, StoredAnswer } from "../../models/questions";
 import { Deadlines } from "./deadline";
-import { isFailedStart, isLaterRun, isLeftAlone, joinedAnEndedOne } from "./known-faults";
+import { isFailedStart, isLaterRun, joinedAnEndedOne } from "./known-faults";
 import type { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
 
@@ -15,7 +15,12 @@ type QuestionRow = {
   readonly current: number;
   readonly answers: string;
   readonly messageId: string | null;
+  readonly isDue: number;
 };
+
+/** As in question-cards.ts: the longest wait between two attempts, and the wait for an edit that comes late. */
+const TRIES_WITHIN_MS = 60_000;
+const RECHECKS_AFTER_MS = 2 * 60_000;
 
 /** What a user has said with an answer that Core keeps. */
 function valueOf({ answer }: StoredAnswer): string {
@@ -49,7 +54,7 @@ export function questionChecks(
     return state.records.read<QuestionRow>(
       `SELECT question_call_id AS id, tool_call_id AS toolCallId, request_delivery_id AS deliveryId,
          request_id AS requestId, mode, state, current_index AS current, answers_json AS answers,
-         message_id AS messageId
+         message_id AS messageId, card_due AS isDue
        FROM agent_question_calls ORDER BY created_at, question_call_id`,
     );
   };
@@ -154,6 +159,23 @@ export function questionChecks(
     );
   };
 
+  /** Since when a delayed edit has hidden what the card of a question says. */
+  const outdated = new Map<string, number>();
+  const followEdits = (): void => {
+    for (const id of outdated.keys()) if (!state.chat.rest.outdated.has(id)) outdated.delete(id);
+    for (const id of state.chat.rest.outdated)
+      if (!outdated.has(id)) outdated.set(id, simulation.now);
+  };
+  /** Until when Core has another attempt at a card that it knows to be due. */
+  const triesBefore = (row: QuestionRow | undefined, ...messages: readonly string[]): number => {
+    if (!row?.isDue) return 0;
+    const rechecks = messages.flatMap((id) => outdated.get(id) ?? []);
+    return Math.max(
+      simulation.disturbedUntil + TRIES_WITHIN_MS,
+      ...rechecks.map((at) => at + RECHECKS_AFTER_MS),
+    );
+  };
+
   /** The question of each message that has had its buttons. */
   const offered = new Map<string, string>();
   const requireTidyCards = (): void => {
@@ -161,16 +183,17 @@ export function questionChecks(
     for (const { message, question } of cards) offered.set(message.id, question);
     for (const [id, question] of offered) {
       const row = known.get(question);
-      const isTidy =
-        row?.state === "pending" ||
-        !cards.some(({ message }) => message.id === id) ||
-        (row !== undefined && isLeftAlone(state, id, ended.get(row.id)));
-      deadlines.require(`offer ${id}`, isTidy, () =>
-        violation(
-          "ended-question-offers-nothing",
-          `${row?.mode} ${row?.state}${row?.messageId ? "" : " unbound"}`,
-          `${question} is ${row?.state}, but ${id} still has its buttons`,
-        ),
+      const isTidy = row?.state === "pending" || !cards.some(({ message }) => message.id === id);
+      deadlines.require(
+        `offer ${id}`,
+        isTidy,
+        () =>
+          violation(
+            "ended-question-offers-nothing",
+            `${row?.mode} ${row?.state}${row?.messageId ? "" : " unbound"}`,
+            `${question} is ${row?.state}, but ${id} still has its buttons`,
+          ),
+        triesBefore(row, id),
       );
     }
     for (const [name, row] of known) {
@@ -186,12 +209,16 @@ export function questionChecks(
       const shown = cards.some(
         ({ question, part }) => question === name && part === row.current + 1,
       );
-      deadlines.require(`show ${name}`, !isOpen || isGone || shown, () =>
-        violation(
-          "open-question-can-be-answered",
-          row.mode,
-          `${name}.${row.current + 1} waits for an answer, but no card in the chat takes one`,
-        ),
+      deadlines.require(
+        `show ${name}`,
+        !isOpen || isGone || shown,
+        () =>
+          violation(
+            "open-question-can-be-answered",
+            row.mode,
+            `${name}.${row.current + 1} waits for an answer, but no card in the chat takes one`,
+          ),
+        triesBefore(row, ...[...offered.keys()].filter((id) => offered.get(id) === name)),
       );
     }
   };
@@ -211,6 +238,7 @@ export function questionChecks(
       }
       requireTrueNews();
       if (!live?.alive) return;
+      followEdits();
       requireTidyCards();
       // Whatever waits for a user is not stuck.
       if ([...known.values()].some((row) => row.state === "pending"))

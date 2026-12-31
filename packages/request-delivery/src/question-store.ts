@@ -146,17 +146,30 @@ export function decodeQuestionCallRow(
 }
 
 export type ApplyQuestionAnswerResult =
-  | { readonly disposition: "not-found" | "stale" | "unauthorized" }
+  | { readonly disposition: "not-found" | "unauthorized" }
+  | { readonly disposition: "stale"; readonly questionCallId: string }
   | { readonly disposition: "accepted"; readonly call: QuestionCall };
 
 export type ValidateQuestionActivityResult =
-  | { readonly disposition: "not-found" | "stale" | "unauthorized" }
-  | { readonly disposition: "accepted"; readonly questionCallId: string };
+  | { readonly disposition: "not-found" | "unauthorized" }
+  | { readonly disposition: "accepted" | "stale"; readonly questionCallId: string };
 
-export type InterruptedQuestions = {
+export type StoredQuestions = {
   readonly calls: readonly QuestionCall[];
   readonly unreadable: readonly QuestionStoreCorrupt[];
 };
+
+function decodeQuestionCallRows(rows: readonly QuestionCallRow[]): StoredQuestions {
+  const calls: QuestionCall[] = [];
+  const unreadable: QuestionStoreCorrupt[] = [];
+  for (const row of rows) {
+    decodeQuestionCallRow(row).match({
+      ok: (call) => calls.push(call),
+      err: (error) => unreadable.push(error),
+    });
+  }
+  return { calls, unreadable };
+}
 
 export class SqliteQuestionStore {
   readonly #database: Database;
@@ -184,6 +197,7 @@ export class SqliteQuestionStore {
         state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'cancelled', 'interrupted', 'expired')),
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
+        card_due INTEGER NOT NULL DEFAULT 0,
         UNIQUE (request_delivery_id, tool_call_id),
         FOREIGN KEY (request_delivery_id) REFERENCES request_delivery_records(request_delivery_id)
           ON DELETE CASCADE
@@ -210,8 +224,20 @@ export class SqliteQuestionStore {
         definition: "platform IN ('discord', 'native')",
       }),
     );
+    this.#addCardDue();
     this.#database.run(
       "CREATE INDEX IF NOT EXISTS agent_question_calls_request_idx ON agent_question_calls(request_id, mode)",
+    );
+  }
+
+  /** 1 while the surface can show something else than this row. A build that does not know the column leaves it at 0. */
+  #addCardDue(): void {
+    const column = this.#database
+      .query("SELECT 1 FROM pragma_table_info('agent_question_calls') WHERE name = 'card_due'")
+      .get();
+    if (column) return;
+    this.#database.run(
+      "ALTER TABLE agent_question_calls ADD COLUMN card_due INTEGER NOT NULL DEFAULT 0",
     );
   }
 
@@ -317,18 +343,56 @@ export class SqliteQuestionStore {
     );
   }
 
+  /** The ended questions whose cards can still show something else. */
+  listDueCards(): ResultType<StoredQuestions, QuestionStoreFailed> {
+    return captureStoreOperation("list-due-cards", () =>
+      decodeQuestionCallRows(
+        this.#database
+          .query<QuestionCallRow, []>(
+            "SELECT * FROM agent_question_calls WHERE card_due = 1 AND state <> 'pending' ORDER BY created_at",
+          )
+          .all(),
+      ),
+    );
+  }
+
+  markCardDue(questionCallId: string): ResultType<void, QuestionStoreFailed> {
+    return captureStoreOperation("mark-card-due", () => {
+      this.#database
+        .query<never, [string]>(
+          "UPDATE agent_question_calls SET card_due = 1 WHERE question_call_id = ?",
+        )
+        .run(questionCallId);
+    });
+  }
+
+  /** The card stays due when the question has changed since `shown` was read. */
+  markCardShown(
+    shown: Pick<QuestionCall, "questionCallId" | "state" | "currentIndex">,
+  ): ResultType<void, QuestionStoreFailed> {
+    return captureStoreOperation("mark-card-shown", () => {
+      this.#database
+        .query<never, [string, string, number]>(
+          `UPDATE agent_question_calls SET card_due = 0
+           WHERE question_call_id = ? AND state = ? AND current_index = ?`,
+        )
+        .run(shown.questionCallId, shown.state, shown.currentIndex);
+    });
+  }
+
   bindMessage(questionCallId: string, messageId: string): ResultType<void, QuestionStoreFailed> {
     return captureStoreOperation("bind-message", () => {
       this.#database
         .query<never, [string, number, string]>(
           `UPDATE agent_question_calls SET message_id = ?, updated_at = ?
-           WHERE question_call_id = ? AND state = 'pending'`,
+           WHERE question_call_id = ?`,
         )
         .run(messageId, this.#now(), questionCallId);
     });
   }
 
-  replaceTokens(
+  /** The buttons of the earlier parts keep their tokens, so that a press on one of them still finds its question. */
+  addTokens(
     questionCallId: string,
     tokens: readonly QuestionActionToken[],
   ): ResultType<void, QuestionStoreFailed> {
@@ -336,13 +400,10 @@ export class SqliteQuestionStore {
     return runBunSqliteTransaction(
       this.#database,
       () => {
-        this.#database
-          .query<never, [string]>("DELETE FROM agent_question_tokens WHERE question_call_id = ?")
-          .run(questionCallId);
         for (const token of tokens) this.#insertToken(questionCallId, token, now);
         return Result.ok(undefined);
       },
-      (cause) => storeFailure("replace-tokens", cause),
+      (cause) => storeFailure("add-tokens", cause),
     );
   }
 
@@ -350,7 +411,6 @@ export class SqliteQuestionStore {
     readonly tokenSha256: string;
     readonly platform: QuestionPlatform;
     readonly channelId: string;
-    readonly messageId: string;
     readonly userId: string;
   }): ResultType<ValidateQuestionActivityResult, QuestionStoreError> {
     const selected = captureStoreOperation("validate-activity", () => {
@@ -368,7 +428,7 @@ export class SqliteQuestionStore {
       if (!token || !row) return Result.ok({ disposition: "not-found" as const });
       return decodeQuestionCallRow(row).map((call): ValidateQuestionActivityResult => {
         if (call.state !== "pending" || token.question_index !== call.currentIndex) {
-          return { disposition: "stale" };
+          return { disposition: "stale", questionCallId: call.questionCallId };
         }
         if (
           call.platform !== input.platform ||
@@ -377,7 +437,6 @@ export class SqliteQuestionStore {
         ) {
           return { disposition: "unauthorized" };
         }
-        if (call.messageId !== input.messageId) return { disposition: "stale" };
         return { disposition: "accepted", questionCallId: call.questionCallId };
       });
     });
@@ -408,8 +467,9 @@ export class SqliteQuestionStore {
         const decoded = decodeQuestionCallRow(row);
         if (decoded.isErr()) return Result.err(decoded.error);
         const call = decoded.value;
+        const stale = { disposition: "stale", questionCallId: call.questionCallId } as const;
         if (call.state !== "pending" || token.question_index !== call.currentIndex) {
-          return Result.ok({ disposition: "stale" });
+          return Result.ok(stale);
         }
         if (
           call.platform !== input.platform ||
@@ -418,18 +478,15 @@ export class SqliteQuestionStore {
         ) {
           return Result.ok({ disposition: "unauthorized" });
         }
-        if (call.messageId !== input.messageId) {
-          return Result.ok({ disposition: "stale" });
-        }
-        if (token.kind !== input.answer.kind) return Result.ok({ disposition: "stale" });
+        if (token.kind !== input.answer.kind) return Result.ok(stale);
         if (
           input.answer.kind === "option" &&
           (token.option_index !== input.answer.optionIndex || token.option_index === null)
         ) {
-          return Result.ok({ disposition: "stale" });
+          return Result.ok(stale);
         }
         const question = call.input.questions[call.currentIndex];
-        if (!question) return Result.ok({ disposition: "stale" });
+        if (!question) return Result.ok(stale);
         let answer: QuestionAnswer;
         if (input.answer.kind === "custom") {
           answer = {
@@ -438,7 +495,7 @@ export class SqliteQuestionStore {
           };
         } else {
           const option = question.options[input.answer.optionIndex - 1];
-          if (!option) return Result.ok({ disposition: "stale" });
+          if (!option) return Result.ok(stale);
           answer = {
             questionId: question.id,
             answer: { kind: "option", optionId: option.id },
@@ -463,18 +520,18 @@ export class SqliteQuestionStore {
         const state: QuestionCallState = answered ? "answered" : "pending";
         const currentIndex = answered ? call.currentIndex : call.currentIndex + 1;
         this.#database
-          .query<never, [number, string, string, number, string]>(
+          .query<never, [number, string, string, string, number, string]>(
+            // Someone can press a card before Core has heard that the surface shows it.
             `UPDATE agent_question_calls
-             SET current_index = ?, answers_json = ?, state = ?, updated_at = ?
+             SET current_index = ?, answers_json = ?, state = ?,
+               message_id = COALESCE(message_id, ?), updated_at = ?, card_due = 1
              WHERE question_call_id = ? AND state = 'pending'`,
           )
-          .run(currentIndex, answersJson, state, now, call.questionCallId);
-        this.#database
-          .query<never, [string]>("DELETE FROM agent_question_tokens WHERE question_call_id = ?")
-          .run(call.questionCallId);
+          .run(currentIndex, answersJson, state, input.messageId, now, call.questionCallId);
+        const messageId = call.messageId ?? input.messageId;
         return Result.ok({
           disposition: "accepted",
-          call: { ...call, currentIndex, answers, state, updatedAt: now },
+          call: { ...call, currentIndex, answers, messageId, state, updatedAt: now },
         });
       },
       (cause) => storeFailure("apply-answer", cause),
@@ -486,51 +543,23 @@ export class SqliteQuestionStore {
     state: Extract<QuestionCallState, "cancelled" | "interrupted" | "expired">,
   ): ResultType<void, QuestionStoreFailed> {
     return captureStoreOperation("transition-pending", () => {
-      const now = this.#now();
       this.#database
         .query<never, [string, number, string]>(
-          `UPDATE agent_question_calls SET state = ?, updated_at = ?
+          `UPDATE agent_question_calls SET state = ?, updated_at = ?, card_due = 1
            WHERE question_call_id = ? AND state = 'pending'`,
         )
-        .run(state, now, questionCallId);
-      this.#database
-        .query<never, [string]>("DELETE FROM agent_question_tokens WHERE question_call_id = ?")
-        .run(questionCallId);
+        .run(state, this.#now(), questionCallId);
     });
   }
 
-  interruptPending(): ResultType<InterruptedQuestions, QuestionStoreFailed> {
-    return runBunSqliteTransaction(
-      this.#database,
-      () => {
-        const rows = this.#database
-          .query<QuestionCallRow, []>(
-            "SELECT * FROM agent_question_calls WHERE state = 'pending' ORDER BY created_at",
-          )
-          .all();
-        const now = this.#now();
-        const calls: QuestionCall[] = [];
-        const unreadable: QuestionStoreCorrupt[] = [];
-        for (const row of rows) {
-          decodeQuestionCallRow(row).match({
-            ok: (call) => calls.push({ ...call, state: "interrupted", updatedAt: now }),
-            err: (error) => unreadable.push(error),
-          });
-        }
-        this.#database.run(
-          "UPDATE agent_question_calls SET state = 'interrupted', updated_at = ? WHERE state = 'pending'",
-          [now],
-        );
-        this.#database.run(
-          `DELETE FROM agent_question_tokens
-           WHERE question_call_id IN (
-             SELECT question_call_id FROM agent_question_calls WHERE state = 'interrupted'
-           )`,
-        );
-        return Result.ok({ calls, unreadable });
-      },
-      (cause) => storeFailure("interrupt-pending", cause),
-    );
+  interruptPending(): ResultType<void, QuestionStoreFailed> {
+    return captureStoreOperation("interrupt-pending", () => {
+      this.#database.run(
+        `UPDATE agent_question_calls SET state = 'interrupted', updated_at = ?, card_due = 1
+         WHERE state = 'pending'`,
+        [this.#now()],
+      );
+    });
   }
 
   #selectCall(questionCallId: string): QuestionCallRow | null {

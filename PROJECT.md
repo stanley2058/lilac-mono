@@ -126,6 +126,7 @@ Every handler returns `Result<void, TaggedError>` and supplies an explicit deliv
 - Durable consumers need a stable `subscriptionId`. A new group starts at the current stream end; `startFrom: "beginning"` applies only when the group is first created.
 - Publication takes a finite Redis fencing claim before its final durable-state reread, so an expired or superseded producer cannot append a request.
 - `requestDeliveryId` is a UUID admission identity, separate from the free-form `request_id`. `packages/event-bus/request-delivery-id.ts` derives stable UUIDs from producer identities, such as the GitHub delivery header plus the operation name.
+- The card of a workflow run or question is due in the transaction that changes the run or question, and stays due until the surface shows the stored state. A create carries a `cardKey`, so a repeated one returns the first message where the surface supports that. A button is accepted by its token, user, and channel, on any copy of the card.
 - Workflow cancellation keeps its original outbox key for ownership and deletion and converts it to a UUID only at publication. A failed publication keeps the intent.
 
 ## Tools, Plugins, And Skills

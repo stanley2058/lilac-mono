@@ -78,9 +78,18 @@ describe("Discord question port", () => {
         opts: {
           replyTo: { platform: "discord", channelId: "channel", messageId: "turn" },
           notifyReply: true,
+          cardKey: '["question-card","question-1"]',
         },
       },
     ]);
+
+    await port.presentEnd({
+      sessionRef: { platform: "discord", channelId: "channel" },
+      questionCallId: "question-1",
+      state: "interrupted",
+    });
+    expect(sends[1]?.opts).toEqual({ silent: true, cardKey: '["question-card","question-1"]' });
+    expect(sends[1]?.content).toMatchObject({ text: "**Question interrupted**", actions: [] });
   });
 
   it("renders cancelled, expired, and interrupted terminal cards", async () => {
