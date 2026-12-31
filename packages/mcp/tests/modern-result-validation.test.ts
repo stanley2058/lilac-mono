@@ -446,9 +446,11 @@ describe("modern MCP result validation", () => {
     const chunks = Array.from({ length: Math.ceil(body.length / 4096) }, (_, index) =>
       body.slice(index * 4096, (index + 1) * 4096),
     );
-    const started = performance.now();
+    // CPU time, because a busy machine stretches the time on the clock.
+    const started = process.cpuUsage();
     expect((await passStream(chunks)) === body).toBe(true);
-    expect(performance.now() - started).toBeLessThan(2_000);
+    const { user, system } = process.cpuUsage(started);
+    expect((user + system) / 1_000).toBeLessThan(2_000);
   });
 
   it("rejects discovery results that do not contain a mutually supported version", async () => {
