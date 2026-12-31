@@ -1614,6 +1614,7 @@ describe("request-composition active channel burst rules", () => {
         updatedTs: 0,
         messages: [{ role: "user", content: "PERSISTED_CHECKPOINT" }],
         contextMeta: { type: "compaction", formatVersion: 1 },
+        promptMessageIds: ["old-user"],
       };
     });
 

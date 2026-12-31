@@ -221,6 +221,7 @@ describe("each message is in a prompt once", () => {
       answeredAt: 4,
       isCompacted: true,
       messages: [summary, input(1, "ask-joined"), input(2, "ask-second"), answer("say-second")],
+      prompt: [0, 1, 2],
     });
     expect(
       await compose([
@@ -294,6 +295,7 @@ describe("each message is in a prompt once", () => {
       save({
         request: 1,
         answeredAt: 2,
+        storedAt: 2,
         isCompacted: true,
         messages: [
           summary,
@@ -368,6 +370,8 @@ describe("each message is in a prompt once", () => {
         answeredAt: 3,
         isCompacted: true,
         messages: [summary, { role: "user", content: "news-job" }, answer("say-late")],
+        composedAt: 2.5,
+        prompt: [-1, 0, 1, 2],
       });
       expect(await compose(chat)).toEqual(["Condensed", "news-job", "say-late", "ask-newest"]);
     });
@@ -383,14 +387,16 @@ describe("each message is in a prompt once", () => {
       said(5, "say-second", "bot"),
     ];
     // Message 3 missed the run of message 1. Message 4 joined that of message 2, which began before.
-    beforeEach(() =>
+    const saveRun = (row: Partial<Parameters<typeof save>[0]> = {}) =>
       save({
         request: 2,
         answeredAt: 5,
         isCompacted: true,
         messages: [summary, input(4, "ask-fourth"), answer("say-second")],
-      }),
-    );
+        prompt: [1, 2, 4],
+        ...row,
+      });
+    beforeEach(() => saveRun());
 
     it("has that message with its late answer", async () => {
       save({ request: 3, answeredAt: 6, messages: [answer("say-third")] });
@@ -443,47 +449,57 @@ describe("each message is in a prompt once", () => {
       );
     });
 
-    describe("when the row tells what the run had", () => {
-      const saveRow = (prompt: readonly number[]) =>
-        save({
-          request: 2,
-          answeredAt: 5,
-          isCompacted: true,
-          messages: [summary, input(4, "ask-fourth"), answer("say-second")],
-          prompt,
-        });
+    it.each([
+      ["still waits in the run, which ended", { requests: { 2: 2, 3: 2, 4: 2 }, unread: [3] }],
+      ["joined an earlier run that failed", { requests: { 2: 2, 3: 1, 4: 2 } }],
+      ["is for a request that is forgotten", {}],
+    ])("has a message that %s", async (_, options) => {
+      expect(await compose([...chat, said(7, "ask-newest")], options)).toEqual([
+        ...summarized,
+        "ask-third",
+        "ask-newest",
+      ]);
+    });
 
-      it.each([
-        ["still waits in the run, which ended", { 2: 2, 3: 2, 4: 2 }],
-        ["joined an earlier run that failed", { 2: 2, 3: 1, 4: 2 }],
-        ["is for a request that is forgotten", {}],
-      ])("has a message that %s", async (_, requests) => {
-        saveRow([1, 2, 4]);
-        expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
+    it.each([
+      ["the run", { prompt: [1, 2, 3, 4], requests: { 2: 2, 3: 2, 4: 2 } }],
+      ["the run, also when only its request tells so", { requests: { 2: 2, 3: 2, 4: 2 } }],
+      ["an earlier run that the summary has", { prompt: [1, 2, 3, 4], requests: { 2: 2, 3: 1 } }],
+      ["a request that is forgotten", { prompt: [1, 2, 3, 4] }],
+    ])("does not repeat a message that joined %s", async (_, row) => {
+      const {
+        prompt = [1, 2, 4],
+        requests,
+      }: { prompt?: number[]; requests?: Record<number, number> } = row;
+      saveRun({ prompt });
+      expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
+        ...summarized,
+        "ask-newest",
+      ]);
+    });
+
+    describe("when that is the run of a batch, whose ID names no message", () => {
+      it("has that message", async () => {
+        saveRun({ request: "req:batch" });
+        expect(await compose([...chat, said(7, "ask-newest")])).toEqual([
           ...summarized,
           "ask-third",
           "ask-newest",
         ]);
       });
 
-      it("does not repeat a message that joined the run", async () => {
-        saveRow([1, 2, 3, 4]);
-        expect(await compose([...chat, said(7, "ask-newest")])).toEqual([
+      it("has what came during the run, also before the newest eight messages", async () => {
+        saveRun({ request: "req:batch", answeredAt: 13 });
+        const during = [5, 6, 7, 8, 9, 10, 11, 12].map((minute) =>
+          said(minute, `ask-during${minute}`),
+        );
+        const end = [said(13, "say-second", "bot"), said(14, "ask-newest")];
+        expect(await compose([...chat.slice(0, 4), ...during, ...end])).toEqual([
           ...summarized,
+          ...during.map(({ text }) => text),
           "ask-newest",
         ]);
       });
-    });
-
-    it.each([
-      ["the run", { 2: 2, 3: 2, 4: 2 }],
-      ["an earlier run that the summary has", { 2: 2, 3: 1, 4: 2 }],
-      ["a request that is forgotten", {}],
-    ])("does not repeat a message that joined %s", async (_, requests) => {
-      expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
-        ...summarized,
-        "ask-newest",
-      ]);
     });
   });
 
@@ -504,7 +520,11 @@ describe("each message is in a prompt once", () => {
       said(7, "ask-newest"),
     ];
     const summarized = ["Condensed", "ask-second", "say-second"];
-    const saveBoth = (first: { storedAt: number; answeredAt: number }, composedAt?: number) => {
+    const saveBoth = (
+      first: { storedAt: number; answeredAt: number },
+      composedAt: number,
+      prompt: readonly number[] = [1, 2],
+    ) => {
       save({ request: 1, ...first, messages: [answer("say-first")] });
       save({
         request: 2,
@@ -513,6 +533,7 @@ describe("each message is in a prompt once", () => {
         composedAt,
         isCompacted: true,
         messages: [summary, input(2, "ask-second"), answer("say-second")],
+        prompt,
       });
     };
 
@@ -522,19 +543,19 @@ describe("each message is in a prompt once", () => {
     });
 
     it("does not repeat the answer that the prompt of the summarizing run had", async () => {
-      saveBoth({ storedAt: 3, answeredAt: 3 }, 4);
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 4, [1, 2, 3]);
       expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
     });
 
     it("does not repeat that answer when a run that a crash repeated has stored it again", async () => {
-      saveBoth({ storedAt: 3, answeredAt: 3 }, 4);
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 4, [1, 2, 3]);
       save({ request: 1, storedAt: 4.5, messages: [answer("say-first")] });
       expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
     });
 
-    it("takes the answer as summarized when an older version stored no time", async () => {
-      saveBoth({ storedAt: 3, answeredAt: 3 });
-      expect(await compose(above)).toEqual([...summarized, "ask-newest"]);
+    it("has the answer when the prompt of the summarizing run did not have it yet", async () => {
+      saveBoth({ storedAt: 3, answeredAt: 3 }, 4);
+      expect(await compose(above)).toEqual([...summarized, "say-first", "ask-newest"]);
     });
 
     it("does not repeat the work that a message got with it because it missed that run", async () => {
@@ -551,6 +572,7 @@ describe("each message is in a prompt once", () => {
         composedAt: 4,
         isCompacted: true,
         messages: [summary, input(1, "ask-first"), answer("say-first")],
+        prompt: [1],
       });
       const chat = [
         said(1, "ask-first"),
@@ -578,7 +600,7 @@ describe("each message is in a prompt once", () => {
       { name: "has the late answer", linkedAt: 4.5, expected: ["say-first"] },
     ])("$name when a deleted post was linked at $linkedAt", async ({ linkedAt, expected }) => {
       const post = { platform: "discord", channelId: CHANNEL, messageId: idAt(1.5) } as const;
-      saveBoth({ storedAt: 3, answeredAt: 6 }, 4);
+      saveBoth({ storedAt: 3, answeredAt: 6 }, 4, [1, 1.5, 2]);
       setSystemTime(new Date(STARTED_AT + linkedAt * 60_000));
       transcripts.linkSurfaceMessagesToRequest({
         requestId: requestAt(1),
@@ -669,37 +691,39 @@ describe("each message is in a prompt once", () => {
         added: ["ask-oldest", "ask-between"],
       },
       { name: "repeats nothing that its prompt had", prompt: [1, 2, 3, 4, 5], added: [] },
-      { name: "repeats nothing when an older version stored the row", added: [] },
+      {
+        name: "has what an older version did not list, because nothing else tells",
+        added: ["ask-oldest", "ask-first", "say-first", "ask-between"],
+      },
     ])("$name", async ({ prompt, added }) => {
       saveAll(prompt);
       expect(await compose(chat, { requests })).toEqual([...summarized, ...added, "ask-newest"]);
     });
 
-    it("does not repeat a message that joined an earlier run which the prompt had", async () => {
-      saveAll([1, 2, 3, 5]);
-      expect(await compose(chat, { requests: { ...requests, 4: 2 } })).toEqual([
-        ...summarized,
-        "ask-newest",
+    it("tells that the next prompt has what joined an earlier run", async () => {
+      save({
+        request: 2,
+        answeredAt: 5,
+        messages: [input(4, "ask-between"), answer("say-first")],
+      });
+      const { promptMessageIds } = await composeAll([
+        said(2, "ask-first"),
+        said(5, "say-first", "bot"),
+        said(8, "ask-newest"),
       ]);
-    });
-
-    it("repeats nothing that can have been cut off a full list", async () => {
-      const newest = Array.from({ length: 999 }, (_, index) => 4.5 + index / 10_000);
-      saveAll([...newest, 5]);
-      expect(await compose(chat, { requests })).toEqual([...summarized, "ask-newest"]);
-      saveAll([...newest.slice(1), 5]);
-      expect(await compose(chat, { requests })).toContain("ask-between");
+      expect(promptMessageIds).toEqual([2, 4, 5, 8].map(idAt));
     });
 
     it("tells what the next prompt covers, with what the summary does", async () => {
       saveAll([1, 2, 3, 4, 5]);
       const { promptMessageIds } = await composeAll(chat, { requests });
-      expect(promptMessageIds).toEqual([1, 2, 3, 4, 5, 8].map(idAt));
+      expect(promptMessageIds).toEqual([1, 2, 3, 4, 5, 7, 8].map(idAt));
     });
 
-    it("does not tell what the next prompt covers when the summary does not", async () => {
+    it("tells what the next prompt has itself when the summary does not tell what it covers", async () => {
       saveAll();
-      expect((await composeAll(chat, { requests })).promptMessageIds).toBeUndefined();
+      const { promptMessageIds } = await composeAll(chat.slice(3), { requests });
+      expect(promptMessageIds).toEqual([4, 5, 7, 8].map(idAt));
     });
   });
 
@@ -775,11 +799,13 @@ describe("each message is in a prompt once", () => {
   });
 
   it("puts the summarized conversation of an ended request in the place of what it covers", async () => {
-    save({ request: 0, answeredAt: 1, messages: [answer("say-first")] });
+    save({ request: 0, answeredAt: 1, storedAt: 1, messages: [answer("say-first")] });
     save({
       request: 2,
       isCompacted: true,
       messages: [summary, input(2, "ask-second"), answer("say-second"), input(4, "ask-newest")],
+      composedAt: 1.5,
+      prompt: [0, 1, 2],
     });
     expect(
       await compose(

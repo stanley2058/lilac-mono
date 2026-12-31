@@ -1,0 +1,52 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 1,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "anytime",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "full",
+    "conduct": "varied",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "calm:talk-calm": "edit",
+    "cpu:core#1@core#1<gateway/1.ready arrives": 7,
+    "redis-full:core#1>redis/20.xgroup-create(evt.workflow) answered": 1000,
+    "cpu:core#1@core#1>redis/11 closed here": 7,
+    "talk:talk-3": "burst",
+    "reply:core#2>redis.xadd(evt.adapter)": 4800,
+    "cpu:core#2@core#2/interval(250)": 1,
+    "cpu:core#2@core#2/interval(250)~4": 7,
+    "stop:core@core#2>redis/3 waited 250 ms~11": 29400,
+    "reply:core#3>redis.trim-before(evt.adapter 1798761605779-9)": 29999,
+    "reply:core#3<discord/list(channel-1).response": 4800,
+    "crash:core@core#3/interval(500)~68": 100,
+    "speech:core#4>model-2": "too long"
+  },
+  "observed": {
+    "revision": "5b51878eeee91a0b9421f5aaea3273df53f42332",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "continue",
+      "detail": "The prompt for channel-1/message-31 does not have channel-1/message-24, but channel-1/message-26 channel-1/message-27 channel-1/message-30 channel-1/message-29 channel-1/message-25 channel-1/message-23 channel-1/message-22 channel-1/message-21 channel-1/message-1 channel-1/message-28 channel-1/message-31"
+    },
+    "traceHash": "3243bec363e7f864"
+  }
+}

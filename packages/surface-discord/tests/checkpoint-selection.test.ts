@@ -12,7 +12,11 @@ import {
 
 type ChainItem = { messageId: string; authorId: string };
 
-function checkpoint(requestId: string, text: string): TranscriptSnapshot {
+function checkpoint(
+  requestId: string,
+  text: string,
+  promptMessageIds: string[] = [],
+): TranscriptSnapshot {
   return {
     requestId,
     sessionId: "chan",
@@ -21,6 +25,8 @@ function checkpoint(requestId: string, text: string): TranscriptSnapshot {
     updatedTs: 0,
     messages: [{ role: "user", content: text }],
     contextMeta: { type: "compaction", formatVersion: 1 },
+    promptComposedTs: 0,
+    promptMessageIds,
   };
 }
 
@@ -65,7 +71,7 @@ function select(
 describe("selectNewestReachableCheckpoint", () => {
   it("uses the newest checkpoint and appends only descendants", () => {
     const older = checkpoint("older", "OLDER_CHECKPOINT");
-    const newer = checkpoint("newer", "NEWER_CHECKPOINT");
+    const newer = checkpoint("newer", "NEWER_CHECKPOINT", ["u1", "old", "u2"]);
     const result = select(
       [
         { messageId: "u1", authorId: "user" },
@@ -129,7 +135,7 @@ describe("selectNewestReachableCheckpoint", () => {
     expect(result.descendants.map(({ messageId }) => messageId)).toEqual(["11", "20", "21", "40"]);
   });
 
-  it("leaves out a late answer to a message that the checkpoint has", () => {
+  it("leaves out the answers that the prompt of the checkpoint had", () => {
     const turn = (requestId: string, messages: TranscriptSnapshot["messages"] = []) => ({
       ...checkpoint(requestId, ""),
       messages,
@@ -148,7 +154,7 @@ describe("selectNewestReachableCheckpoint", () => {
         "21": turn("discord:chan:10"),
         "22": turn("discord:chan:10:wake:one", [{ role: "user", content: meta("21") }]),
         "23": turn("discord:chan:wake:two"),
-        "30": checkpoint("compacted", meta("20")),
+        "30": checkpoint("compacted", meta("20"), ["20", "21", "23"]),
       },
       { currentMessageIds: ["40"] },
     );
@@ -165,7 +171,7 @@ describe("selectNewestReachableCheckpoint", () => {
       { messageId: "40", authorId: "user" },
     ];
     const answered = { "11": checkpoint("older", meta("10")) };
-    const endedTurn = checkpoint("ended", meta("20"));
+    const endedTurn = checkpoint("ended", meta("20"), ["10", "11", "20"]);
     const more = { currentMessageIds: ["40"], endedTurn };
 
     const result = select(chain, answered, more);

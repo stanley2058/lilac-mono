@@ -1558,7 +1558,11 @@ describe("durable request delivery", () => {
       })
       .unwrap();
     store.recordPublication({ requestDeliveryId, streamId: "1-0", recordedAt: 2 }).unwrap();
-    await coordinator({ store, blobStore: blobs }).terminalize({
+    const delivery = coordinator({ store, blobStore: blobs });
+    await delivery.handleDelivery(requestDeliveryId, "1-0");
+    expect(delivery.loadAccepted(requestDeliveryId).unwrap()).not.toBeNull();
+    expect(store.findInputMessage("m1").unwrap()).toMatchObject({ isUnread: true });
+    await delivery.terminalize({
       requestDeliveryId,
       outcome,
       transportCommitRequired: false,

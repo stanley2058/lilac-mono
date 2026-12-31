@@ -296,7 +296,7 @@ const terminalOutcomeCodec: RequestDeliveryValueCodec<RequestDeliveryTerminalOut
 
 /** A run that fails or is cancelled gives its input no code, except to what joined it. */
 function isUnreadInput({ state, outcome_kind, outcome_code }: RequestInputMessageRow): boolean {
-  if (state !== "terminal") return state === "prepared";
+  if (state !== "terminal") return true;
   if (outcome_kind === "completed" || outcome_code === null) return false;
   return outcome_code !== "coalesced-into-active-run";
 }

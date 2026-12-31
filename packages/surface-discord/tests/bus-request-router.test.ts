@@ -1109,6 +1109,31 @@ describe("Discord authenticated-origin publication", () => {
       },
     );
 
+    it("tells which messages its prompt has, with those behind a summary", async () => {
+      const row = {
+        requestId: "discord:channel:origin",
+        messages: [
+          {
+            role: "user",
+            content: "<context-compaction>\nCondensed history.\n</context-compaction>",
+          },
+          {
+            role: "user",
+            content: formatSurfaceMetadataLine({ platform: "discord", message_id: "12" }),
+          },
+          { role: "assistant", content: "Done." },
+        ],
+        promptMessageIds: ["10", "11", "12"],
+      };
+      const { router, published } = await startRouter(
+        new FakeAdapter({ "channel:origin": origin }),
+        row,
+      );
+      expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+      await router.stop();
+      expect(published[0]?.data.raw).toMatchObject({ promptMessageIds: ["10", "11", "12"] });
+    });
+
     it("keeps the origin's row when its request answered after the skip", async () => {
       const answered = {
         requestId: "discord:channel:origin",

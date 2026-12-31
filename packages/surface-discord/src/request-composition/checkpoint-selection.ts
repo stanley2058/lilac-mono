@@ -13,7 +13,7 @@ import {
 import { discordInputMessageIds } from "../discord-input";
 import { compareSnowflakes, requestOriginId } from "../discord-message-position";
 import { findPromptOfAWake, isWakeRequest } from "../wake-history";
-import { hadWorkOf, promptHad, type PromptEvidence } from "./turn-order";
+import type { PromptEvidence } from "./turn-order";
 
 const logger = createLogger({ module: "request-composition:checkpoint" });
 
@@ -90,72 +90,60 @@ export function ownTurnOfACompactedRun(snapshot: TranscriptSnapshot): StoredMess
   return hasEarlierTurn ? messages.slice(start) : messages;
 }
 
+function sortedInputIds(messages: readonly StoredMessageV1[]): string[] {
+  return [...discordInputMessageIds(messages)].toSorted(compareSnowflakes);
+}
+
 /** A compaction keeps the newest input word for word, so its ID tells how far a checkpoint goes. */
-function newestInputId(snapshot: TranscriptSnapshot): string | undefined {
-  return [...discordInputMessageIds(snapshot.messages)].toSorted(compareSnowflakes).at(-1);
+function newestInputId({ messages }: TranscriptSnapshot): string | undefined {
+  return sortedInputIds(messages).at(-1);
 }
 
-/** An answer can come long after the input of its turn, so its own ID does not tell what it answers. */
-function newestTurnInputId(turn: TranscriptSnapshot): string | undefined {
-  const origin = requestOriginId(turn.requestId, turn.sessionId);
-  return [...discordInputMessageIds(turn.messages), ...(origin ? [origin] : [])]
-    .toSorted(compareSnowflakes)
-    .at(-1);
-}
-
-/** What users wrote after this message is in the row only if it joined the run. */
+/** What users wrote after this message is in the row only if it joined the run. The ID of a batch names no message. */
 function newestInputAtStart(snapshot: TranscriptSnapshot): string | undefined {
   const { requestId, sessionId, messages } = snapshot;
-  if (!isWakeRequest(requestId)) return requestOriginId(requestId, sessionId);
   const start = Math.max(0, findPromptOfAWake(messages));
-  return newestInputId({ ...snapshot, messages: messages.slice(0, start) });
+  const begin = isWakeRequest(requestId)
+    ? sortedInputIds(messages.slice(0, start)).at(-1)
+    : requestOriginId(requestId, sessionId);
+  return begin ?? sortedInputIds(messages)[0];
 }
 
 /**
- * Finds the messages that are older than the newest one of a compacted run, but that the run never had. When the row
- * does not list what it had, only the request of a message tells for what came after the start of the run.
+ * What a compacted run has, as far as a stored fact proves it. The place of a message in the chat proves nothing,
+ * because a message can wait, miss the run or join another one. Without proof it is repeated, because a message that
+ * is in no prompt is lost.
  */
-function leftOutFinder(input: {
+function provenCoverage(input: {
   checkpoint: TranscriptSnapshot;
-  snapshots: SurfaceSnapshots;
-  findRequestId: FindRequestId;
-}): (messageId: string) => boolean {
-  const { checkpoint, findRequestId } = input;
-  const start = newestInputAtStart(checkpoint);
-  if (start === undefined) return () => false;
-  const held = discordInputMessageIds(checkpoint.messages);
-  const requestIds = new Map(
-    [...input.snapshots.values()].flatMap((turn) => {
-      const origin = turn && requestOriginId(turn.requestId, turn.sessionId);
-      return origin && !isWakeRequest(turn.requestId) ? [[origin, turn.requestId] as const] : [];
-    }),
-  );
-  const beganLater = (requestId: string): boolean => {
-    const origin = requestOriginId(requestId, checkpoint.sessionId);
-    return origin !== undefined && compareSnowflakes(origin, start) > 0;
+  findRequestId?: FindRequestId;
+  promptEvidence?: PromptEvidence;
+}): {
+  hasTurn(turn: TranscriptSnapshot, messageId: string): boolean;
+  hasMessage(messageId: string): boolean;
+} {
+  const { checkpoint, findRequestId, promptEvidence = {} } = input;
+  const covered = new Set([
+    ...discordInputMessageIds(checkpoint.messages),
+    ...(checkpoint.promptMessageIds ?? []),
+  ]);
+  const origin = requestOriginId(checkpoint.requestId, checkpoint.sessionId);
+  const missedRequestId =
+    origin === undefined || isWakeRequest(checkpoint.requestId)
+      ? undefined
+      : promptEvidence.findMissedRequestId?.(origin);
+  const hasTurn = (turn: TranscriptSnapshot, messageId: string): boolean => {
+    const { promptComposedTs } = checkpoint;
+    if (turn.requestId === checkpoint.requestId) return true;
+    if (promptComposedTs === undefined || turn.updatedTs > promptComposedTs) return false;
+    if (turn.requestId === missedRequestId) return true;
+    const posts = promptEvidence.listPosts?.(turn.requestId, promptComposedTs);
+    return (posts ?? [messageId]).some((id) => covered.has(id));
   };
-  /** An earlier run that is in the prompt has the messages that joined it, also when its own summary took them. */
-  const hadRequest = (requestId: string): boolean => {
-    if (requestId === checkpoint.requestId) return true;
-    const origin = requestOriginId(requestId, checkpoint.sessionId);
-    return origin !== undefined && promptHad(checkpoint, origin) === true;
-  };
-  return (messageId) => {
-    if (messageId === start || held.has(messageId)) return false;
-    const had = promptHad(checkpoint, messageId);
-    if (had) return false;
-    const isOlder = compareSnowflakes(messageId, start) < 0;
-    if (!isOlder && had === false) return true;
-    if (isOlder && had === undefined) return false;
-    const requestId = requestIds.get(messageId) ?? findRequestId(messageId);
-    if (isOlder) return !requestId || !hadRequest(requestId);
-    if (requestId) return requestId !== checkpoint.requestId && beganLater(requestId);
-    // No request has the message. This says nothing once the requests of that time are forgotten.
-    return (
-      requestId === null &&
-      !input.snapshots.has(messageId) &&
-      typeof findRequestId(start) === "string"
-    );
+  return {
+    hasTurn,
+    hasMessage: (messageId) =>
+      covered.has(messageId) || findRequestId?.(messageId) === checkpoint.requestId,
   };
 }
 
@@ -178,7 +166,7 @@ function findFurthestCheckpoint(
   return furthest;
 }
 
-/** The compacted conversation behind these messages or the ended turn has every message up to this one. */
+/** What came after this message can be missing in the compacted conversation behind these messages or the ended turn. */
 export function lastCoveredMessageId(input: {
   messageIds: readonly string[];
   snapshots: SurfaceSnapshots;
@@ -187,8 +175,8 @@ export function lastCoveredMessageId(input: {
   const { endedTurn } = input;
   const { checkpoint } = findFurthestCheckpoint(input.messageIds, input.snapshots);
   if (endedTurn && holdsEarlierConversation(endedTurn) && goesFurther(endedTurn, checkpoint))
-    return newestInputAtStart(endedTurn) ?? newestInputId(endedTurn);
-  return checkpoint ? (newestInputAtStart(checkpoint) ?? newestInputId(checkpoint)) : undefined;
+    return newestInputAtStart(endedTurn);
+  return checkpoint ? newestInputAtStart(checkpoint) : undefined;
 }
 
 export function selectNewestReachableCheckpoint<T>(input: {
@@ -221,24 +209,12 @@ export function selectNewestReachableCheckpoint<T>(input: {
     return { checkpoint, checkpointMessages: [], checkpointAnchor: null, descendants: original };
   }
 
-  const newestCovered = newestInputId(checkpoint);
-  const isLeftOut = leftOutFinder({
-    checkpoint,
-    snapshots: input.snapshots,
-    findRequestId: input.findRequestId ?? (() => undefined),
-  });
-  const { promptComposedTs } = checkpoint;
+  const coverage = provenCoverage({ ...input, checkpoint });
   const descendants = original.filter((item, index) => {
     if (isCurrent(item)) return true;
     const turn = snapshotAt(index);
-    if (turn?.requestId === checkpoint.requestId) return false;
-    if (turn && hadWorkOf(checkpoint, turn, input.promptEvidence ?? {})) return false;
-    if (index > frontierIndex) return true;
-    // The prompt can be older than the answer above it.
-    if (turn && promptComposedTs !== undefined && turn.updatedTs > promptComposedTs) return true;
-    const newestInput = turn ? newestTurnInputId(turn) : input.getMessageId(item);
-    if (newestCovered === undefined || newestInput === undefined) return false;
-    return compareSnowflakes(newestInput, newestCovered) > 0 || isLeftOut(newestInput);
+    const messageId = input.getMessageId(item);
+    return !(turn ? coverage.hasTurn(turn, messageId) : coverage.hasMessage(messageId));
   });
   logger.info(
     "compaction checkpoint applied",

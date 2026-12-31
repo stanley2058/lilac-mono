@@ -1,5 +1,6 @@
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
-import { holdsEarlierConversation } from "./request-composition/checkpoint-selection";
+import { holdsEarlierConversation, holdsSummary } from "./request-composition/checkpoint-selection";
+import { discordInputMessageIds, joinPromptMessageIds } from "./discord-input";
 import { readWakeHistory } from "./wake-history";
 import { completedSkipReply, toolCallIds, discordSkippedReply } from "./skip-reply";
 import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
@@ -2361,7 +2362,8 @@ export async function startDiscordRequestRouter(
     const endsInSkip = Boolean(history && completedSkipReply(history.messages));
     const isCompactedWake = Boolean(endsInSkip && history && holdsEarlierConversation(history));
     const skippedRow = Boolean(skip && endsInSkip && !isCompactedWake);
-    const wakeHistory = history && !skippedRow ? [...history.messages] : [];
+    const wakeRow = skippedRow ? null : history;
+    const wakeHistory = [...(wakeRow?.messages ?? [])];
     if (skip && origin && !isCompactedWake && !toolCallIds(wakeHistory).includes(skip.toolCallId)) {
       const projection = params.transcriptStore
         ?.getCoreSurfaceProjection?.({
@@ -2408,6 +2410,16 @@ export async function startDiscordRequestRouter(
         triggerType: "reply",
         jobWake: true,
         chainMessageIds: originMessageId ? [originMessageId] : [],
+        promptMessageIds: joinPromptMessageIds(
+          discordInputMessageIds(wakeHistory),
+          (
+            wakeRow &&
+            params.transcriptStore?.listSurfaceMessagesForRequest?.({
+              requestId: wakeRow.requestId,
+            })
+          )?.map(({ messageId }) => messageId),
+          wakeRow && holdsSummary(wakeRow) ? wakeRow.promptMessageIds : [],
+        ),
         participantUserIds: [userId],
         ...(origin ? {} : { authenticatedActor: { platform: "discord", userId } }),
       },

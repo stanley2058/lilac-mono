@@ -108,17 +108,13 @@ export function discordInputKeyMessageIds(keys: Iterable<string>): string[] {
 }
 
 /** A row would grow with its conversation without a limit. */
-export const PROMPT_MESSAGE_LIMIT = 1_000;
+const PROMPT_MESSAGE_LIMIT = 1_000;
 
-/** The messages that are in a prompt, or in a summary that it has. Undefined when one of them does not tell. */
+/** The messages that are certain to be in a prompt, or in a summary that it has. A summary of an older version has no list. */
 export function joinPromptMessageIds(
   ...lists: readonly (Iterable<string> | undefined)[]
-): string[] | undefined {
-  const ids = new Set<string>();
-  for (const list of lists) {
-    if (!list) return undefined;
-    for (const id of list) ids.add(id);
-  }
+): string[] {
+  const ids = new Set(lists.flatMap((list) => [...(list ?? [])]));
   return [...ids].toSorted(compareSnowflakes).slice(-PROMPT_MESSAGE_LIMIT);
 }
 

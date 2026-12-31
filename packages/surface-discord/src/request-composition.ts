@@ -700,7 +700,7 @@ async function composeSelectedDiscordChain(input: {
       inputHandles: RequestCompositionResult["inputHandles"];
       mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
       corePrimaryLineage: CorePrimaryLineageV2;
-      promptMessageIds: string[] | undefined;
+      promptMessageIds: string[];
     },
     RequestCompositionError
   >
@@ -1189,7 +1189,7 @@ async function composeSelectedDiscordChain(input: {
         })),
         corePrimaryLineage,
         promptMessageIds: joinPromptMessageIds(
-          descendants.map(({ messageId }) => messageId),
+          input.chain.map(({ messageId }) => messageId),
           discordInputMessageIds(messages),
           ...summaries.map(({ promptMessageIds }) => promptMessageIds),
         ),
@@ -1202,7 +1202,7 @@ async function composeSelectedDiscordChain(input: {
       inputHandles: RequestCompositionResult["inputHandles"];
       mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
       corePrimaryLineage: CorePrimaryLineageV2;
-      promptMessageIds: string[] | undefined;
+      promptMessageIds: string[];
     },
     RequestCompositionPrimaryError
   > = outcome.value;

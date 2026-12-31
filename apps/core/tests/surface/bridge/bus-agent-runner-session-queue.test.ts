@@ -1,3 +1,4 @@
+import { discordInputKeys } from "@stanley2058/lilac-surface-discord/discord-input";
 import { describe, expect, it } from "bun:test";
 import {
   buildCoreLineageManifestV2,
@@ -17,6 +18,7 @@ import { AiSdkPiAgent, RunSuspended } from "@stanley2058/lilac-agent";
 import { mergeToSingleUserMessage } from "../../../src/surface/bridge/bus-agent-runner/controls";
 import {
   mergeQueuedForSameRequest,
+  readDiscordMessageIds,
   shouldCancelRunPolicyRequest,
   shouldCancelIdleOnlyGlobalRequest,
   unconsumedControlDisposition,
@@ -256,12 +258,30 @@ describe("the messages that a merged prompt covers", () => {
 
   it.each([
     { name: "are those of all parts", next: ["101", "99"], expected: ["99", "100", "101"] },
-    { name: "are not known when a part does not tell", next: undefined, expected: undefined },
+    {
+      name: "are those of the first when the next does not tell",
+      next: undefined,
+      expected: ["100", "101"],
+    },
   ])("$name", ({ next, expected }) => {
     const first = entry(["100", "101"]);
     mergeQueuedForSameRequest(first, [entry(next)], new Set());
     expect(first.promptMessageIds).toEqual(expected);
   });
+});
+
+it("counts no message as read that still waits for the model", () => {
+  const [read, queued, unread] = ["1", "2", "3"].map((id) => ({
+    storedMessages: [{ role: "user" as const, content: discordText(id, "said") }],
+  })) as unknown as Enqueued[];
+  const all = [read!, queued!, unread!].flatMap(({ storedMessages }) => storedMessages);
+  expect(
+    readDiscordMessageIds({
+      heldDiscordInput: discordInputKeys(all),
+      queuedControlEntries: new Map([["input", queued!]]),
+      unreadControls: [unread!],
+    }),
+  ).toEqual(["1"]);
 });
 
 describe("input that comes before the prompt of its request", () => {

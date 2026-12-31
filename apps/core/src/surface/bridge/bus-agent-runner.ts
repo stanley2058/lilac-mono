@@ -1,5 +1,4 @@
 import {
-  discordInputKeyMessageIds,
   discordInputKeys,
   discordInputMessageIds,
   joinPromptMessageIds,
@@ -408,6 +407,7 @@ import {
   missedDiscordInput,
   nextQueuedEntry,
   postponeEntry,
+  readDiscordMessageIds,
   removeQueuedEntriesByReference,
   settlesBefore,
   shouldCancelRunPolicyRequest,
@@ -3762,11 +3762,11 @@ export async function startBusAgentRunner(params: {
     };
     /** Set when a store does not take the result. The request then stays accepted, and nobody hears of an end. */
     let resultUnstored = false;
-    /** Only a summary hides which messages it has. What joined the run can be in it too. */
+    /** Only a summary hides which messages it has. */
     const coveredMessages = ([first]: readonly StoredMessageV1[]) => {
       if (first === undefined || !isCompactionSummaryMessage(first)) return {};
-      const joined = discordInputKeyMessageIds(state.activeRun?.heldDiscordInput ?? []);
-      return { promptMessageIds: joinPromptMessageIds(next.promptMessageIds, joined) };
+      const read = state.activeRun ? readDiscordMessageIds(state.activeRun) : [];
+      return { promptMessageIds: joinPromptMessageIds(next.promptMessageIds, read) };
     };
     const saveTranscript = (
       store: NonNullable<typeof params.transcriptStore>,

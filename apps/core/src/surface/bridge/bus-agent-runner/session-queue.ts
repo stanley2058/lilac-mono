@@ -54,6 +54,7 @@ import type {
 import { joinCorePrimaryLineages } from "./lineage";
 import type { RunNews } from "./run-news";
 import {
+  discordInputKeyMessageIds,
   discordInputKeys,
   joinPromptMessageIds,
   withoutDiscordInput,
@@ -533,6 +534,18 @@ export function mergeQueuedControlsForRecovery(
   }
 
   return { storedMessages, reapplied, repeated, discarded };
+}
+
+/** What is queued for the model, and what it did not get to read, is held too, but no prompt had it. */
+export function readDiscordMessageIds(
+  run: Pick<
+    NonNullable<SessionQueue["activeRun"]>,
+    "heldDiscordInput" | "queuedControlEntries" | "unreadControls"
+  >,
+): string[] {
+  const waiting = [...run.unreadControls, ...run.queuedControlEntries.values()];
+  const unread = discordInputKeys(waiting.flatMap(({ storedMessages }) => storedMessages));
+  return discordInputKeyMessageIds([...run.heldDiscordInput].filter((key) => !unread.has(key)));
 }
 
 export function mergeQueuedForSameRequest(

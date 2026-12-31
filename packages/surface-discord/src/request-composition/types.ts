@@ -15,8 +15,8 @@ export type RequestCompositionResult = {
   messages: BusMessageV2[];
   inputHandles: readonly BlobHandleV1[];
   chainMessageIds: string[];
-  /** Undefined when the prompt begins with a summary that does not tell what it covers. */
-  promptMessageIds: string[] | undefined;
+  /** The messages in the chat that are certain to be in the prompt, also behind a summary. */
+  promptMessageIds: string[];
   mergedGroups: Array<{ authorId: string; messageIds: string[] }>;
   corePrimaryLineage: CorePrimaryLineageV2;
 };
