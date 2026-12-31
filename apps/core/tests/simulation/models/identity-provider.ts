@@ -81,6 +81,11 @@ export class IdentityProvider {
     return `__session=${this.#tokenAt(session, issuedAt)}`;
   }
 
+  /** The last token of a browser outlives its session by up to a minute, and Core accepts it until then. */
+  letsIn(browser: string): boolean {
+    return this.accepts(new Headers({ cookie: this.cookieOf(browser) ?? "" }));
+  }
+
   /** Whether a request with these headers can still pass for one of a session with the provider. */
   accepts(headers: Headers): boolean {
     const claims = this.#claimsOf(headers);

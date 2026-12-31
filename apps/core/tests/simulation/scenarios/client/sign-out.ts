@@ -305,8 +305,8 @@ export class SignOuts {
       running === 0 &&
       !goesOn &&
       this.#sessionOf(cookies.value(SESSION_COOKIE)) === undefined &&
-      // Core accepts a request of a user who is signed in at the provider, also without a session of its own.
-      !this.provider.isSignedIn(browserOf(tab.name)) &&
+      // Core accepts a request with a token of the provider, also without a session of its own.
+      !this.provider.letsIn(browserOf(tab.name)) &&
       endedAt > tab.usedSince &&
       !this.scene.isFrozen(tab);
     if (!isLate) return void this.#late.delete(tab);
