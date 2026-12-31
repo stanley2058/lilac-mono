@@ -83,6 +83,24 @@ test.each([
   },
 );
 
+test("a message is lost that Redis does not hear of until a stop has ended", async () => {
+  const history = await play(/^core#1 (?:receives|exits|logs disconnecting)|ended: /u, {
+    others: { stops: "anytime", messages: 2 },
+    decisions: {
+      "gap:message-2": 40_000,
+      "send:core#1>redis.xadd(evt.adapter)": 30_001,
+      "unsent:core#1>redis.xadd(evt.adapter)": "unsent",
+      "stop:core@core#1<gateway/1.create(message-1) arrives": 1_000,
+    },
+  });
+  expect(history.slice(0, 4)).toEqual([
+    "core#1 receives SIGTERM",
+    "core#1 logs disconnecting before every Discord event was published",
+    "core#1 exits: with 0",
+    "channel-1/message-2 ended: completed",
+  ]);
+});
+
 test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {
     others: { stops: "anytime" },

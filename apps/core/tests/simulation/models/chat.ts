@@ -343,21 +343,32 @@ function recordOutputs(adapter: DiscordAdapter, chat: SimulatedChat): void {
   };
 }
 
-/** As in discord-adapter.ts, an event that a handler fails to take is gone. */
+/** As in discord-adapter.ts, an event is gone that a handler fails to take, or that waits for Redis until Core ends. */
 function recordLosses(generation: Generation, adapter: DiscordAdapter, chat: SimulatedChat): void {
+  /** One entry for each handler that has not taken its event yet. */
+  const waiting = new Set<{ readonly name: string }>();
+  generation.onEnd(() => {
+    const redisHearsAt = generation.channels.get("redis>")?.at ?? 0;
+    if (redisHearsAt <= generation.simulation.now) return;
+    for (const { name } of waiting) chat.unheard.add(name);
+  });
   const subscribe = adapter.subscribe.bind(adapter);
   adapter.subscribe = (handler) =>
     subscribe(async (event: AdapterEvent) => {
+      if (event.type !== "adapter.message.created") return handler(event);
+      const name = chat.named(event.message.ref.messageId);
+      const entry = { name };
+      waiting.add(entry);
       try {
         await handler(event);
       } catch (error) {
-        if (!(error instanceof SimulationStopped) && event.type === "adapter.message.created") {
-          const name = chat.named(event.message.ref.messageId);
+        if (!(error instanceof SimulationStopped)) {
           generation.note(`drops ${name}`);
           chat.unheard.add(name);
         }
         throw error;
       }
+      waiting.delete(entry);
     });
 }
 
