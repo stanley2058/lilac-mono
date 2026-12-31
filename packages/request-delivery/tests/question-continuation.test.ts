@@ -41,6 +41,9 @@ describe("question continuations", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0]?.content).toContain('"respondentId":"u1"');
     expect(messages[0]?.content).toContain('"text":"Elsewhere"');
+    expect(messages[0]?.providerOptions).toEqual({
+      lilac: { generated: { version: 1, kind: "question_result", id: "q1" } },
+    });
     expect(continuation.drain([call], [])).toEqual([]);
   });
   test("recovery recognizes transcript results and checkpointed results after compaction", () => {

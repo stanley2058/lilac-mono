@@ -55,6 +55,9 @@ export class QuestionContinuation {
           answers: call.answers,
           respondentId: call.userId,
         })}\n</question_result>`,
+        providerOptions: {
+          lilac: { generated: { version: 1, kind: "question_result", id: call.questionCallId } },
+        },
       });
     }
     return results;
