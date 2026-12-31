@@ -331,7 +331,7 @@ async function recoverAgentRuns(
   pipeline.agentRunner = agentRunner;
   parts.deadLetters.attach(agentRunner.endDeadLetteredRequest);
   if (pipeline.native) await recoverNativeSurface(pipeline.native);
-  if (pipeline.jobs) startJobWakes(pipeline.jobs, pipeline);
+  if (pipeline.jobs) startJobWakes(pipeline.jobs, pipeline, requestDelivery.store);
   if (parts.schedulePort) pipeline.schedules?.start(parts.schedulePort());
   logger.debug("Bus agent runner started");
 

@@ -9,9 +9,12 @@ import { Result } from "better-result";
 import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-domain";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { JobStoreFailed, SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
+import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
+import { RequestDeliveryNotFound } from "@stanley2058/lilac-request-delivery/types";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
+import { startJobWakes } from "../../../src/runtime/job-wakes";
 import { runScheduleCheck } from "../../../src/runtime/schedule-check";
 import { createSchedulePort } from "../../../src/runtime/schedule-port";
 import { createScheduleTool } from "../../../src/tools/schedule";
@@ -53,10 +56,15 @@ const thinkThenSkip = (): ModelResponse => ({
 
 async function harness(
   reply: (call: number) => string | ModelResponse | Promise<string> = () => "NO_REPLY",
+  wakeRetryDelaysMs?: readonly number[],
 ) {
   const dir = mkdtempSync(path.join(tmpdir(), "lilac-native-jobs-"));
   const jobStore = new SqliteJobStore({ dbPath: path.join(dir, "jobs.db") });
-  const jobs = new JobService({ store: jobStore, logDir: path.join(dir, "logs") });
+  const jobs = new JobService({
+    store: jobStore,
+    logDir: path.join(dir, "logs"),
+    ...(wakeRetryDelaysMs ? { wakeRetryDelaysMs } : {}),
+  });
   const prompts: string[] = [];
   const fixture = await createNativeIntegrationFixture({
     jobs,
@@ -84,7 +92,7 @@ async function harness(
     originMessageId: null,
     runProfile: "primary",
   };
-  const startService = async (requestId = owner.requestId) =>
+  const startService = async (requestId = owner.requestId, command = "sleep 60") =>
     (
       await jobs.start({
         owner: { ...owner, requestId },
@@ -95,7 +103,7 @@ async function harness(
           kind: "process" as const,
           target: { kind: "local" as const },
           spec: {
-            args: ["bash", "-c", "sleep 60"],
+            args: ["bash", "-c", command],
             cwd: tmpdir(),
             env: process.env,
             inheritEnv: false,
@@ -103,7 +111,7 @@ async function harness(
           },
           cwd: tmpdir(),
           literalSecrets: [],
-          redactedCommand: "sleep 60",
+          redactedCommand: command,
         },
       })
     ).unwrap();
@@ -804,6 +812,50 @@ describe("a wake the agent answers", () => {
       const summary = await h.client.threads.get({ threadId: h.thread.id });
       expect(summary.displayStatus).toBe("completed");
     } finally {
+      await h.close();
+    }
+  });
+
+  test("comes once when its request is slow to reach the runner", async () => {
+    const h = await harness((call) => `Reply number ${call}.`, [1]);
+    const { bus, runner, runtime, store } = h.fixture;
+    const reached = Promise.withResolvers<void>();
+    const publish = bus.publish.bind(bus);
+    const slowPublish: typeof bus.publish = async (type, ...rest) => {
+      if (type === lilacEventTypes.CmdRequestMessage) await reached.promise;
+      return publish(type, ...rest);
+    };
+    try {
+      const requestId = await submitAs(h, "start");
+      await idle(h);
+      const publishing = spyOn(bus, "publish").mockImplementation(slowPublish);
+      const looks = Promise.withResolvers<void>();
+      const isSessionBusy = runner!.isSessionBusy.bind(runner);
+      const looking = spyOn(runner!, "isSessionBusy").mockImplementation((sessionId) => {
+        if (looking.mock.calls.length === 10) looks.resolve();
+        return isSessionBusy(sessionId);
+      });
+      const missing = new RequestDeliveryNotFound({ message: "Not a Discord request" });
+      startJobWakes(
+        h.jobs,
+        { agentRunner: runner!, native: runtime, router: null },
+        { state: () => Result.err(missing) },
+      );
+
+      const job = await h.startService(requestId, "exit 1");
+      await looks.promise;
+      expect(store.listPendingInputs(h.thread.id).unwrap()).toHaveLength(1);
+      reached.resolve();
+      await waitForStore(store, () => h.read(job.jobId)?.delivery === "acknowledged");
+      await idle(h);
+
+      expect(store.listPendingInputs(h.thread.id).unwrap()).toEqual([]);
+      expect(h.prompts).toHaveLength(2);
+      const synced = JSON.stringify(await h.client.threads.sync({ threadId: h.thread.id }));
+      expect(synced).toContain("Reply number 2.");
+      publishing.mockRestore();
+    } finally {
+      reached.resolve();
       await h.close();
     }
   });

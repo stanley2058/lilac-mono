@@ -168,6 +168,12 @@ export type JobWakePort = {
     readonly sessionId: string;
     readonly jobs: readonly JobRecord[];
   }) => Promise<ResultType<JobWakeDelivery, Error>>;
+  /** Whether the run of an accepted wake is still to come or has not ended. */
+  readonly isUnfinished: (input: {
+    readonly wakeId: string;
+    readonly sessionId: string;
+    readonly platform: JobRecord["platform"];
+  }) => ResultType<boolean, Error>;
 };
 
 type RequestedStop = {
@@ -1281,7 +1287,7 @@ export class JobService {
     this.#scheduleWake(sessionId);
   }
 
-  #untoldRetryDelayMs(wake: SessionWake): number {
+  #untoldRetryDelayMs(wake: Pick<SessionWake, "untold">): number {
     const delays = this.#wakeRetryDelaysMs;
     return delays[Math.min(wake.untold, delays.length) - 1] ?? 0;
   }
@@ -1305,6 +1311,11 @@ export class JobService {
     }
 
     const wake = this.#nextWake(sessionId, wakeable);
+    // Its run hears of all these jobs, however long its request takes to reach the runner.
+    if (!wake.isRepeat && this.#hasUnfinishedWake(port, sessionId, wakeable)) {
+      const last = this.#wakes.get(sessionId) ?? wake;
+      return this.#scheduleWake(sessionId, this.#untoldRetryDelayMs(last));
+    }
     const claimed = this.#store
       .claimWake({
         sessionId,
@@ -1376,6 +1387,30 @@ export class JobService {
     const storedId = wakeable.every((job) => job.wakeId !== null) ? wakeable[0]?.wakeId : null;
     if (!last && storedId) return { wakeId: storedId, refusals: 0, untold, isRepeat: true };
     return { wakeId: crypto.randomUUID(), refusals: 0, untold, isRepeat: false };
+  }
+
+  #hasUnfinishedWake(
+    port: JobWakePort,
+    sessionId: string,
+    wakeable: readonly JobRecord[],
+  ): boolean {
+    const wakeIds = new Set([
+      this.#wakes.get(sessionId)?.wakeId,
+      ...wakeable.map((job) => job.wakeId),
+    ]);
+    const platform = wakeable[0]?.platform;
+    if (!platform) return false;
+    return [...wakeIds].some(
+      (wakeId) =>
+        wakeId &&
+        port.isUnfinished({ wakeId, sessionId, platform }).match({
+          ok: (isUnfinished) => isUnfinished,
+          err: (error) => {
+            logger.warn("job wake could not be looked up", { sessionId, error: error.message });
+            return true;
+          },
+        }),
+    );
   }
 
   /** Once the delays run out, the event waits for the session's next run or the next restart. */

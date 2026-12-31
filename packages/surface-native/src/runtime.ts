@@ -1098,8 +1098,21 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       });
   }
 
+  /** The wake of a closed thread is not waited for, so that the next one learns of the closure. */
+  function isJobWakeUnfinished(input: {
+    readonly wakeId: string;
+    readonly threadId: string;
+  }): ResultType<boolean, Error> {
+    if (isThreadClosed(input.threadId)) return Result.ok(false);
+    const commandId = `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`;
+    return store
+      .listPendingInputs(input.threadId)
+      .map((inputs) => inputs.some((pending) => pending.commandId === commandId));
+  }
+
   return Result.ok({
     deliverJobWake,
+    isJobWakeUnfinished,
     isThreadClosed,
     canRunCommands,
     descriptor,

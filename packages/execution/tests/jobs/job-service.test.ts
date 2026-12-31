@@ -212,7 +212,10 @@ describe("JobService", () => {
     const intervals = spyOn(globalThis, "setInterval");
     try {
       retained.startWakes({
-        port: { deliver: async () => Result.ok<JobWakeDelivery>("accepted") },
+        port: {
+          deliver: async () => Result.ok<JobWakeDelivery>("accepted"),
+          isUnfinished: () => Result.ok(false),
+        },
         isSessionBusy: () => true,
       });
       const retentionTick = intervals.mock.calls[0]?.[0];
@@ -935,14 +938,20 @@ describe("JobService", () => {
       );
     }
 
-    function wakeService(input: { busy?: () => boolean; outcome?: JobWakeDelivery }): {
+    function wakeService(input: {
+      busy?: () => boolean;
+      outcome?: JobWakeDelivery;
+      isUnfinished?: (wakeId: string) => ResultType<boolean, Error>;
+      wakeRetryDelaysMs?: readonly number[];
+    }): {
       service: JobService;
       delivered: Delivered[];
       next: () => Promise<Delivered>;
     } {
       const delivered: Delivered[] = [];
       const waiters: ((value: Delivered) => void)[] = [];
-      const created = createService();
+      const { wakeRetryDelaysMs } = input;
+      const created = createService(wakeRetryDelaysMs ? { wakeRetryDelaysMs } : {});
       created.startWakes({
         isSessionBusy: input.busy ?? (() => false),
         port: {
@@ -952,6 +961,7 @@ describe("JobService", () => {
             waiters.shift()?.(entry);
             return Result.ok(input.outcome ?? "accepted");
           },
+          isUnfinished: ({ wakeId }) => input.isUnfinished?.(wakeId) ?? Result.ok(false),
         },
       });
       return {
@@ -1083,6 +1093,7 @@ describe("JobService", () => {
             delivered.resolve();
             return Result.ok("accepted");
           },
+          isUnfinished: () => Result.ok(false),
         },
       });
 
@@ -1119,6 +1130,7 @@ describe("JobService", () => {
             if (attempts === 2) exhausted.resolve();
             return Result.ok("unavailable");
           },
+          isUnfinished: () => Result.ok(false),
         },
       });
 
@@ -1142,6 +1154,7 @@ describe("JobService", () => {
             if (wakes.length === 3) third.resolve();
             return Result.ok("accepted");
           },
+          isUnfinished: () => Result.ok(false),
         },
       });
 
@@ -1150,6 +1163,66 @@ describe("JobService", () => {
 
       expect(new Set(wakes).size).toBe(wakes.length);
       expect(store.get(job.jobId).unwrap()?.delivery).toBe("pending");
+    });
+
+    it("makes no other wake until the run of the last one has ended", async () => {
+      shortenWakeDebounce();
+      let answer: ResultType<boolean, Error> = Result.ok(true);
+      let looks = 0;
+      const looked = Promise.withResolvers<void>();
+      const failed = Promise.withResolvers<void>();
+      const wakes = wakeService({
+        wakeRetryDelaysMs: [1],
+        busy: () => {
+          looks += 1;
+          if (looks === 5) looked.resolve();
+          if (looks === 10) failed.resolve();
+          return false;
+        },
+        isUnfinished: () => answer,
+      });
+      const first = wakes.next();
+      (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      const { wakeId } = await first;
+
+      const later = (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      await untilEnded(wakes.service, later.jobId);
+      await looked.promise;
+      answer = Result.err(new Error("disk I/O error"));
+      await failed.promise;
+      expect(wakes.delivered.map((wake) => wake.wakeId)).toEqual([wakeId]);
+
+      const second = wakes.next();
+      answer = Result.ok(false);
+      expect((await second).jobIds).toContain(later.jobId);
+      expect(wakes.delivered[1]?.wakeId).not.toBe(wakeId);
+    });
+
+    it("waits after a restart for the wake of one job before it wakes for another", async () => {
+      shortenWakeDebounce();
+      const wakes = wakeService({});
+      const received = wakes.next();
+      (await start(wakes.service, "true", { mode: "service" })).unwrap();
+      const original = await received;
+      await wakes.service.close();
+      const unwoken = (await start(service, "true", { mode: "service" })).unwrap();
+      await untilEnded(service, unwoken.jobId);
+
+      const asked: string[] = [];
+      const again = Promise.withResolvers<void>();
+      const restarted = wakeService({
+        wakeRetryDelaysMs: [1],
+        isUnfinished: (wakeId) => {
+          asked.push(wakeId);
+          if (asked.length === 3) again.resolve();
+          return Result.ok(asked.length <= 3);
+        },
+      });
+      const next = restarted.next();
+      await again.promise;
+      expect(restarted.delivered).toEqual([]);
+      expect(new Set(asked)).toEqual(new Set([original.wakeId]));
+      expect((await next).wakeId).not.toBe(original.wakeId);
     });
 
     it("waits longer before each wake that follows an untold one", async () => {
@@ -1174,6 +1247,7 @@ describe("JobService", () => {
             if (count === 5) fifth.resolve();
             return Result.ok("accepted");
           },
+          isUnfinished: () => Result.ok(false),
         },
       });
 
