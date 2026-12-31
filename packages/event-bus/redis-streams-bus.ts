@@ -981,6 +981,8 @@ redis.call('SET', KEYS[1], '1', 'PX', 60000)
 redis.call('HSET', KEYS[2], ARGV[1], KEYS[1])
 return 1
 `;
+/** A read that Redis gets after the stop of its consumer creates the consumer again, without an owner. */
+const UNREGISTERED_CONSUMER_IDLE_MS = 60_000;
 const SUBSCRIPTION_MAINTAIN_SCRIPT = `
 if not redis.call('SET', KEYS[1], '1', 'PX', 60000, 'XX') then return {'expired'} end
 local page = redis.call('HSCAN', KEYS[2], ARGV[1], 'COUNT', 64)
@@ -1010,6 +1012,23 @@ for i = 1, #page[2], 2 do
       end
     end
     if removable then redis.call('HDEL', KEYS[2], field) end
+  end
+end
+local registered = {}
+for _, field in ipairs(redis.call('HKEYS', KEYS[2])) do
+  local identity = cjson.decode(field)
+  if identity[1] == ARGV[2] then registered[identity[2]] = true end
+end
+local groups = {}
+if redis.call('EXISTS', KEYS[3]) == 1 then groups = redis.call('XINFO', 'GROUPS', KEYS[3]) end
+for _, group in ipairs(groups) do
+  local consumers = {}
+  if group[2] == ARGV[2] then consumers = redis.call('XINFO', 'CONSUMERS', KEYS[3], ARGV[2]) end
+  for _, consumer in ipairs(consumers) do
+    local idle = consumer[4] == 0 and consumer[6] >= tonumber(ARGV[3])
+    if idle and not registered[consumer[2]] then
+      redis.call('XGROUP', 'DELCONSUMER', KEYS[3], ARGV[2], consumer[2])
+    end
   end
 end
 return {page[1], destroyed}
@@ -1550,6 +1569,8 @@ export class RedisStreamsBus implements RawBus {
           subscriptionRegistryKey,
           streamKey,
           maintenanceCursor,
+          group ?? "",
+          UNREGISTERED_CONSUMER_IDLE_MS,
         ),
       );
       if (!response.success)

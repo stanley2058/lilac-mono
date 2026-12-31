@@ -12,7 +12,8 @@ export type PendingEntry = {
 export type ConsumerGroup = {
   lastDelivered: StreamId;
   readonly pending: PendingEntry[];
-  readonly consumers: Set<string>;
+  /** By name, when it last asked for entries. */
+  readonly consumers: Map<string, number>;
 };
 
 /** What Redis answers with "-ERR ...". */
@@ -72,7 +73,7 @@ export class SimulatedStream {
       copy.groups.set(name, {
         lastDelivered,
         pending: pending.map((entry) => ({ ...entry })),
-        consumers: new Set(consumers),
+        consumers: new Map(consumers),
       });
     }
     return copy;
@@ -125,12 +126,12 @@ export class SimulatedStream {
       throw new RedisReplyError("BUSYGROUP Consumer Group name already exists");
     }
     const lastDelivered = start === "$" ? this.lastId : parseStreamId(start);
-    this.groups.set(name, { lastDelivered, pending: [], consumers: new Set() });
+    this.groups.set(name, { lastDelivered, pending: [], consumers: new Map() });
   }
 
   deliver(group: ConsumerGroup, consumer: string, count: number, now: number): StreamEntry[] {
     const entries = this.after(streamIdText(group.lastDelivered), count);
-    if (entries.length > 0) group.consumers.add(consumer);
+    if (entries.length > 0) group.consumers.set(consumer, now);
     for (const { id } of entries) {
       group.pending.push({ id, consumer, deliveredAt: now, deliveries: 1 });
       group.lastDelivered = parseStreamId(id);
@@ -147,7 +148,7 @@ export class SimulatedStream {
       group.pending.splice(at, 1);
       return undefined;
     }
-    group.consumers.add(consumer);
+    group.consumers.set(consumer, now);
     Object.assign(pending, { consumer, deliveredAt: now, deliveries: pending.deliveries + 1 });
     return entry;
   }

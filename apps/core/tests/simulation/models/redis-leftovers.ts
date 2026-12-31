@@ -25,8 +25,6 @@ export type LeftoverOptions = {
    * those of a Core that ended before it trimmed.
    */
   readonly keptTopics?: readonly string[] | "all";
-  /** Consumers that may stay without an owner, or those that no registration names. */
-  readonly keptConsumers?: ReadonlySet<string> | "unregistered";
   /** Whether the receipt of a request may stay until it expires. */
   readonly keepsReceipt?: (requestDeliveryId: string) => boolean;
 };
@@ -48,7 +46,7 @@ export function leftovers(redis: SimulatedRedis, options: LeftoverOptions = {}):
     if (keyspace.typeOf(stream) !== "stream") return [];
     return [...keyspace.stream(stream)!.groups].map(([name, group]) => ({ stream, name, group }));
   });
-  const { keptTopics = [], keptConsumers } = options;
+  const { keptTopics = [] } = options;
   const isKept = (key: string): boolean =>
     keptTopics === "all" || keptTopics.some((topic) => redis.streamKey(topic) === key);
   const byId = new Map(
@@ -57,11 +55,9 @@ export function leftovers(redis: SimulatedRedis, options: LeftoverOptions = {}):
   return [
     ...groups.flatMap((group) => [
       ...openEntries(keyspace, group),
-      ...abandonedConsumers(keyspace, group)
-        .filter(({ name, isRegistered }) =>
-          keptConsumers === "unregistered" ? isRegistered : !keptConsumers?.has(name),
-        )
-        .map(() => `${group.stream} has a consumer of ${group.name} without an owner`),
+      ...abandonedConsumers(keyspace, group).map(
+        () => `${group.stream} has a consumer of ${group.name} without an owner`,
+      ),
     ]),
     ...keys.flatMap((key) => {
       if (key.startsWith(`${MANAGED_PREFIX}:`)) return managedState(keyspace, key, byId);
@@ -96,26 +92,23 @@ function openEntries(keyspace: RedisKeyspace, { stream, name, group }: Group): s
     .map(({ id }) => `${stream} ${id} is pending in ${name}`);
 }
 
-/** Maintenance removes a consumer without pending entries, some seconds after its owner has expired. */
+/**
+ * Maintenance removes a consumer without pending entries some seconds after its owner has expired, and one without
+ * a registration after a minute.
+ */
 function abandonedConsumers(
   keyspace: RedisKeyspace,
   { stream, name, group }: Group,
-): { readonly name: string; readonly isRegistered: boolean }[] {
-  const owners = new Map<string, string>();
-  for (const [registration, owner] of keyspace.hash(`${stream}${REGISTRY}`) ?? [])
-    owners.set(registration, owner);
-  return [...group.consumers]
-    .filter((consumer) => !group.pending.some((entry) => entry.consumer === consumer))
-    .flatMap((consumer) => {
-      const owner = [...owners].find(([registration]) => {
-        const [ownedGroup, ownedConsumer] = JSON.parse(registration) as [string, string];
-        return ownedGroup === name && ownedConsumer === consumer;
-      })?.[1];
-      const isRegistered = owner !== undefined;
-      return isRegistered && keyspace.typeOf(owner) !== undefined
-        ? []
-        : [{ name: consumer, isRegistered }];
-    });
+): readonly string[] {
+  const owned = new Set<string>();
+  for (const [registration, owner] of keyspace.hash(`${stream}${REGISTRY}`) ?? []) {
+    const [ownedGroup, consumer] = JSON.parse(registration) as [string, string];
+    if (ownedGroup === name && keyspace.typeOf(owner) !== undefined) owned.add(consumer);
+  }
+  return [...group.consumers.keys()].filter(
+    (consumer) =>
+      !owned.has(consumer) && !group.pending.some((entry) => entry.consumer === consumer),
+  );
 }
 
 function registrations(

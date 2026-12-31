@@ -12,8 +12,6 @@ const LOOK_FAILED = "router suppression hook failed; proceeding";
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // A read that arrives after its consumer was removed puts the name of the consumer back, and nothing removes it.
-  "unregistered-consumer-stays",
   // The router asks the workflows whether a message answers one of them. When their database fails once, it goes on as if
   // none had taken the message, so the message can answer a workflow and get an answer of the agent as well.
   "failed-look-answers-twice",
@@ -269,7 +267,6 @@ export function leftInRedis(state: CoreState): readonly string[] {
   const open = state.rows().filter((row) => row.state === "prepared");
   const left = leftovers(state.redis, {
     keptTopics: "all",
-    keptConsumers: KNOWN_FAULTS.has("unregistered-consumer-stays") ? "unregistered" : undefined,
     // A reply that comes after its claim leaves the receipt of a request that the runner has taken.
     keepsReceipt: (id) => !open.some((row) => row.id === id),
   });

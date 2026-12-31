@@ -2205,6 +2205,52 @@ describe("RedisStreamsBus", () => {
     }
   });
 
+  it.each([
+    { idleMs: 0, kept: ["busy", "live", "registered"] },
+    { idleMs: 60_000, kept: ["busy", "late", "live", "registered"] },
+  ])(
+    "removes an unregistered consumer that has read nothing for $idleMs ms",
+    async ({ idleMs, kept }) => {
+      const redis = new Redis(TEST_REDIS_URL);
+      const keyPrefix = `test:lilac-event-bus:${randomId("late-read")}`;
+      const stream = `${keyPrefix}:topic`;
+      const registry = `${stream}:subscription-owners:v1`;
+      const group = managedRedisPhysicalGroup("work", "late-read");
+      const raw = createRedisStreamsBus({ redis, keyPrefix });
+      const evaluate = redis.eval.bind(redis) as (...args: unknown[]) => Promise<unknown>;
+      const evaluating = spyOn(redis, "eval").mockImplementation(((...args: unknown[]) =>
+        evaluate(
+          ...(String(args[0]).includes("'CONSUMERS'") ? [...args.slice(0, -1), idleMs] : args),
+        )) as typeof redis.eval);
+      try {
+        await redis.xadd(stream, "*", "seed", "1");
+        await redis.xgroup("CREATE", stream, group, "0");
+        await redis.xreadgroup("GROUP", group, "busy", "COUNT", 1, "STREAMS", stream, ">");
+        await redis.xgroup("CREATECONSUMER", stream, group, "late");
+        await redis.xgroup("CREATECONSUMER", stream, group, "registered");
+        await redis.set(`${stream}:owner`, "1", "PX", 60_000);
+        await redis.hset(registry, JSON.stringify([group, "registered", false]), `${stream}:owner`);
+        const subscription = (
+          await raw.subscribe(
+            "topic",
+            { mode: "work", subscriptionId: "late-read", consumerId: "live" },
+            async () => ({ disposition: "commit" }),
+          )
+        ).unwrap();
+        const consumers = (await redis.xinfo("CONSUMERS", stream, group)) as unknown[][];
+        expect(
+          [...new Set([...consumers.map(([, name]) => String(name)), "live"])].toSorted(),
+        ).toEqual([...kept]);
+        (await subscription.stop()).unwrap();
+      } finally {
+        evaluating.mockRestore();
+        await raw.close();
+        await removeBusKeys(redis, keyPrefix);
+        await redis.quit();
+      }
+    },
+  );
+
   it("gives concurrent ephemeral subscriptions distinct independently destroyed groups", async () => {
     const redis = new Redis(TEST_REDIS_URL);
     const keyPrefix = `test:lilac-event-bus:${randomId("ephemeral-owner")}`;

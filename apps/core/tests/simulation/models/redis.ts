@@ -465,8 +465,9 @@ export class SimulatedRedis implements RedisServer {
         : [[key, entries.map(({ id, fields }) => [id, Object.entries(fields).flat()])]];
     if (group) {
       const { name, consumer } = group;
+      const askedAt = this.wallNow();
       const join = (keyspace: RedisKeyspace): void =>
-        void keyspace.group(key, name, "XREADGROUP").consumers.add(consumer);
+        void keyspace.group(key, name, "XREADGROUP").consumers.set(consumer, askedAt);
       join(this.keyspace);
       this.#record(join);
       const attempt = () => {

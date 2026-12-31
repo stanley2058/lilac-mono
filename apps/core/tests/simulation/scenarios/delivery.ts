@@ -10,7 +10,6 @@ import { redisOutages } from "../models/redis-client";
 import { RedisFaults } from "../models/redis-faults";
 import { leftovers } from "../models/redis-leftovers";
 import type { Production } from "../production";
-import { UnregisteredConsumers } from "./delivery-consumers";
 import { DeliveryLedger, type Ending } from "./delivery-ledger";
 import { TailReader } from "./delivery-tail";
 
@@ -29,13 +28,6 @@ const DURATIONS: Domain = [0, 500, 20_000, 70_000, 130_000];
 const ACTIONS: Domain = ["commit", "retry", "park-pending", "dead-letter"];
 /** Longer than an output stream lives, and longer than a receipt does. */
 const IDLE_MS: Readonly<Record<string, number>> = { day: 1.1 * DAY_MS, week: 8 * DAY_MS };
-/** Faults that are not fixed. A case excuses exactly them. Remove one here with its fix. */
-const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // A read that arrives after its consumer was removed puts the name of the consumer back, and nothing removes it
-  // again. A consumer that has stood still for longer than its registration lives, or whose registration Redis
-  // has lost, registers again within 10 s, and leaves its name when it ends before that.
-  "unregistered-consumer-stays",
-]);
 const FAILURE = {
   kind: "handler-error",
   errorTag: "Synthetic",
@@ -148,7 +140,6 @@ class DeliveryWorld implements World {
   #published = 0;
   #probes = 0;
   #probedAt = 0;
-  readonly #unregistered: UnregisteredConsumers;
 
   constructor(input: {
     readonly simulation: Simulation;
@@ -169,7 +160,6 @@ class DeliveryWorld implements World {
     this.#redis = new SimulatedRedis(simulation);
     this.#disturbances = new Disturbances(simulation, () => ["core", "peer", "publisher"]);
     const group = this.#eventBus.managedRedisPhysicalGroup("work", SUBSCRIPTION);
-    this.#unregistered = new UnregisteredConsumers(this.#redis, TOPIC, group);
     this.#ledger = new DeliveryLedger({
       simulation,
       redis: this.#redis,
@@ -179,10 +169,9 @@ class DeliveryWorld implements World {
       ordered: this.#ordered,
       isStopping: (generation) => this.#stopping.has(generation),
     });
-    this.#redis.onRestart(({ lost, before }) => {
+    this.#redis.onRestart(({ lost }) => {
       if (lost === 0) return;
       this.#ledger.forget();
-      this.#unregistered.forgotten(before);
     });
     const faults = new RedisFaults(simulation, this.#redis, {
       restarts: this.#trouble === "loses" ? "recent" : undefined,
@@ -417,7 +406,6 @@ class DeliveryWorld implements World {
 
   check(): void {
     this.#ledger.observe();
-    this.#unregistered.observe();
     this.#disturbances.observe();
     if (this.#idleMs > 0 && this.#published >= this.#total && this.outstanding().length === 0)
       this.#standStill();
@@ -463,9 +451,6 @@ class DeliveryWorld implements World {
     if (waiting.length > 0 || this.#probes === 0) return waiting;
     const left = leftovers(this.#redis, {
       keptTopics: [TAIL_TOPIC],
-      keptConsumers: KNOWN_FAULTS.has("unregistered-consumer-stays")
-        ? this.#unregistered.names
-        : undefined,
     });
     // A consumer that ends within 100 ms of a commit does not trim. The next commit does it.
     const waitsForTrim = left.some((text) => text.includes("settled entries"));

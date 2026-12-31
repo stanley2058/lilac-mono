@@ -215,6 +215,7 @@ export class RedisKeyspace {
       if (fields?.size === 0) this.#keys.delete(key!);
       return removed;
     },
+    HKEYS: ([key]) => [...(this.#value(key!, "hash")?.fields.keys() ?? [])],
     HSCAN: (args) => {
       const [key, cursor, option, count] = args;
       requireArguments("HSCAN", option === "COUNT" && args.length === 4, args);
@@ -315,7 +316,20 @@ export class RedisKeyspace {
     },
     XPENDING: (args) => this.#pending(args),
     XINFO: (args) => {
-      const [subject, key] = args;
+      const [subject, key, name] = args;
+      if (subject === "CONSUMERS") {
+        const { consumers, pending } = this.group(key!, name!, "XINFO");
+        return [...consumers]
+          .toSorted(([left], [right]) => (left < right ? -1 : 1))
+          .map(([consumer, askedAt]) => [
+            "name",
+            consumer,
+            "pending",
+            pending.filter((entry) => entry.consumer === consumer).length,
+            "idle",
+            this.now() - askedAt,
+          ]);
+      }
       requireArguments("XINFO", subject === "GROUPS" && args.length === 2, args);
       const stream = this.stream(key!);
       if (!stream) throw new RedisReplyError("ERR no such key");
