@@ -44,8 +44,10 @@ function answer(outputMode: "inline" | "preview", failures: NonNullable<Failures
     shown,
     recheckDelayMs: () => messages.recheckDelayMs(),
     /** Leaves what a later start of Core finds in the store. */
-    restart: () => {
-      messages = new AnswerMessages(messages.list());
+    restart: ({ afterMs = 0 } = {}) => {
+      messages = new AnswerMessages(
+        messages.list().map((message) => ({ ...message, createdAt: message.createdAt - afterMs })),
+      );
     },
   };
 }
@@ -143,6 +145,57 @@ describe.concurrent("the messages of a Discord answer", () => {
       attempts.map((options) => (options as { nonce?: string }).nonce);
     expect(new Set(noncesOf(sendAttempts)).size).toBeLessThan(sendAttempts.length);
     expect(shown()).toEqual(["Done."]);
+  });
+
+  describe("when Discord has forgotten the nonce of a message that no start has heard of", () => {
+    const afterAnOutage = async (outputMode: "inline" | "preview") => {
+      const started = answer(outputMode, { loseSendAnswerAt: 1 });
+      await show(started.output(), text("Half"));
+      expect(started.shown()).toHaveLength(1);
+      started.forgetNonces();
+      started.restart({ afterMs: 15 * 60_000 });
+      return started;
+    };
+
+    it.each(["inline", "preview"] as const)("goes on with it in %s mode", async (outputMode) => {
+      const { output, shown, createdMessageIds } = await afterAnOutage(outputMode);
+
+      const out = output();
+      await show(out, text("Half an"));
+      expect(createdMessageIds).toHaveLength(1);
+      await show(out, text("Done."));
+      (await out.finish()).unwrap();
+
+      expect(shown()).toEqual(["Done."]);
+    });
+
+    it("removes it when the answer has moved below a steer since", async () => {
+      const { output, shown } = await afterAnOutage("preview");
+
+      const below = output(1);
+      await show(below, text("Done."));
+      expect(shown()).toHaveLength(2);
+      (await below.finish()).unwrap();
+
+      expect(shown()).toEqual(["Done."]);
+    });
+
+    it("leaves the message of another request alone", async () => {
+      const { client, output, shown } = await afterAnOutage("preview");
+      const other = createTestOutput(client, {
+        outputMode: "preview",
+        opts: { requestId: "discord:chan:other" },
+      });
+      await show(other, text("Other"));
+
+      const out = output();
+      await show(out, text("Done."));
+      (await out.finish()).unwrap();
+
+      expect(shown()).toHaveLength(2);
+      expect(shown()[0]).toStartWith("Other");
+      expect(shown()[1]).toBe("Done.");
+    });
   });
 
   it("comes back for a preview that Discord did not delete", async () => {

@@ -9,6 +9,7 @@ import {
   Colors,
   type Client,
   type Channel,
+  ComponentType,
   EmbedBuilder,
   GuildPremiumTier,
   type Message,
@@ -219,10 +220,16 @@ type DiscordPartContent = Pick<MessageCreateOptions, "content" | "embeds" | "fil
 
 /** For how long Discord answers a repeated nonce with the first message. */
 const NONCE_LIFETIME_MS = 5 * 60_000;
+/** How far the clock of Core can be ahead of the one that Discord dates its messages with. */
+const CLOCK_DIFFERENCE_MS = 60_000;
 /** Discord can still apply an edit for this long after the client has given up on it. */
 const LATE_EDIT_LIMIT_MS = 75_000;
 /** After this time discord.js sends a request again, and Discord can still take the first one later. */
 const CLIENT_TIMEOUT_MS = 15_000;
+
+function hasForgottenNonce({ createdAt }: AnswerMessage): boolean {
+  return Date.now() - createdAt > NONCE_LIFETIME_MS;
+}
 
 /** A failure after which the message can exist all the same. */
 function isUncertainFailure(error: Error): boolean {
@@ -768,6 +775,14 @@ function showsContent(message: Message, { content, embeds = [], files = [] }: Di
   );
 }
 
+function offersToCancel(message: Message, cancelCustomId: string): boolean {
+  return message.components.some(
+    (row) =>
+      row.type === ComponentType.ActionRow &&
+      row.components.some(({ customId }) => customId === cancelCustomId),
+  );
+}
+
 function scheduleUnrefTimeout(callback: () => void, delayMs: number): () => void {
   const timeout = setTimeout(callback, delayMs);
   timeout.unref();
@@ -1042,8 +1057,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   /** Discord tells which message a lost answer was about when it gets the same creation again. */
-  private async findUnheardMessage({ key, createdAt }: AnswerMessage): Promise<MsgRef | null> {
-    if (Date.now() - createdAt > NONCE_LIFETIME_MS) return null;
+  private async findUnheardMessage(message: AnswerMessage): Promise<MsgRef | null> {
+    if (hasForgottenNonce(message)) return await this.findForgottenMessage(message);
+    const { key } = message;
     const { channelId } = this.deps.sessionRef;
     const channel = await this.fetchFinalChannel(channelId);
     const repeated = await captureDiscordCall<Message>(() =>
@@ -1062,6 +1078,40 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const ref = asDiscordMsgRef(channelId, repeated.value.id);
     this.messages.created(key, ref);
     return ref;
+  }
+
+  /**
+   * Finds a message that nobody has heard of after Discord has forgotten its nonce. Its Cancel button tells which
+   * one it is, because nobody could change it. Only the first live message has one.
+   */
+  private async findForgottenMessage({ key, createdAt }: AnswerMessage): Promise<MsgRef | null> {
+    const cancelCustomId = this.buildCancelCustomId();
+    if (!cancelCustomId) return null;
+    const { channelId } = this.deps.sessionRef;
+    const channel = await this.fetchFinalChannel(channelId);
+    if (!("messages" in channel)) return null;
+    const after = SnowflakeUtil.generate({ timestamp: createdAt - CLOCK_DIFFERENCE_MS }).toString();
+    const read = await captureDiscordCall(() =>
+      channel.messages.fetch({ after, limit: 100, cache: false }),
+    );
+    if (read.isErr()) {
+      if (!isUncertainFailure(read.error)) return null;
+      return adaptToolResultToHost(Result.err(read.error));
+    }
+    const recorded = new Set(this.messages.list().map(({ ref }) => ref?.messageId));
+    const found = read.value.find(
+      (message) => !recorded.has(message.id) && offersToCancel(message, cancelCustomId),
+    );
+    if (!found) return null;
+    const ref = asDiscordMsgRef(channelId, found.id);
+    this.messages.created(key, ref);
+    return ref;
+  }
+
+  private buildCancelCustomId(): string | null {
+    const { opts, sessionRef } = this.deps;
+    if (!opts?.requestId) return null;
+    return buildCancelCustomId({ sessionId: sessionRef.channelId, requestId: opts.requestId });
   }
 
   /** Null when the message is gone. */
@@ -1239,8 +1289,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     options: Parameters<Message["edit"]>[0],
   ): Promise<Message | null> {
     const recorded = this.messages.find(this.livePart(index));
-    if (!recorded?.ref) return null;
-    const message = await this.fetchRecoveredMessage(recorded.ref);
+    if (!recorded) return null;
+    const ref =
+      recorded.ref ??
+      (hasForgottenNonce(recorded) ? await this.findForgottenMessage(recorded) : null);
+    if (!ref) return null;
+    const message = await this.fetchRecoveredMessage(ref);
     if (!message) return null;
     const edited = await this.editShown(message, options);
     if (edited.kind === "edited") {
@@ -1375,12 +1429,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const channelResult = await fetchTextChannelResult(client, discordSessionRef.channelId);
     const channel = adaptToolResultToHost(channelResult);
     this.fileLimitBytes = discordFileLimitBytes(channel);
-    this.cancelCustomId = (() => {
-      const requestId = this.deps.opts?.requestId;
-      return requestId
-        ? buildCancelCustomId({ sessionId: discordSessionRef.channelId, requestId })
-        : null;
-    })();
+    this.cancelCustomId = this.buildCancelCustomId();
 
     const buildCancelComponents = (
       enabled: boolean,

@@ -1,4 +1,4 @@
-import type { Client } from "discord.js";
+import { Collection, type ActionRowBuilder, type ButtonBuilder, type Client } from "discord.js";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import { DiscordOutputStream } from "../../src/output/discord-output-stream";
 
@@ -22,6 +22,8 @@ export function createFakeDiscordClient(opts?: {
   client: Client;
   createdMessageIds: string[];
   deletedMessageIds: string[];
+  /** Discord knows a nonce for some minutes only. */
+  forgetNonces(): void;
   sendAttempts: unknown[];
   replyAttemptOptions: unknown[];
   operations: Array<{
@@ -42,6 +44,7 @@ export function createFakeDiscordClient(opts?: {
     readonly id: string;
     readonly channelId: string;
     readonly attachments: Map<string, { id: string }>;
+    components: readonly object[];
     edit(options: unknown): Promise<FakeMessage>;
     reply(options: unknown): Promise<FakeMessage>;
     delete(): Promise<void>;
@@ -105,6 +108,16 @@ export function createFakeDiscordClient(opts?: {
     appendNewAttachments(message, newFileCount);
   };
 
+  const componentsFromOptions = (options: unknown): readonly object[] | undefined => {
+    const { components } = options as { components?: readonly ActionRowBuilder<ButtonBuilder>[] };
+    return components?.map((row) => ({
+      type: row.data.type,
+      components: row.components.map(({ data }) => ({
+        customId: "custom_id" in data ? data.custom_id : null,
+      })),
+    }));
+  };
+
   const createMessage = (params?: {
     operation: "send" | "reply";
     options: unknown;
@@ -119,6 +132,7 @@ export function createFakeDiscordClient(opts?: {
       id,
       channelId,
       attachments,
+      components: componentsFromOptions(params?.options ?? {}) ?? [],
       edit: async (options) => {
         operations.push({ kind: "edit", messageId: id, options });
         opts?.onEdit?.(options);
@@ -128,6 +142,7 @@ export function createFakeDiscordClient(opts?: {
           throw new Error("edit failed");
         }
         applyEditAttachments(message, options);
+        message.components = componentsFromOptions(options) ?? message.components;
         return message;
       },
       reply: async (options) => {
@@ -178,10 +193,11 @@ export function createFakeDiscordClient(opts?: {
       return message;
     },
     messages: {
-      fetch: async (messageId: string) => {
+      fetch: async (messageId: string | { readonly after: string; readonly limit: number }) => {
         const failure = opts?.messageFetchFailures?.shift();
         if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
+        if (typeof messageId !== "string") return new Collection(messages);
         return messages.get(messageId) ?? null;
       },
     },
@@ -197,6 +213,7 @@ export function createFakeDiscordClient(opts?: {
     client: client as unknown as Client,
     createdMessageIds,
     deletedMessageIds,
+    forgetNonces: () => messagesByNonce.clear(),
     sendAttempts,
     replyAttemptOptions,
     operations,
