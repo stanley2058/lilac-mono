@@ -7,7 +7,7 @@ import { fileText, userFile } from "../../models/discord/cdn";
 import { MODELS } from "../../models/core-settings";
 import { fileFor, instruction, type Wish } from "../../models/language-model";
 import { missingOf } from "./answers";
-import { receptionOf } from "./reception";
+import { isWaitingForRequest, receptionOf } from "./reception";
 import type { CoreState } from "./state";
 import { GAPS, type Users } from "./users";
 
@@ -386,6 +386,9 @@ export class Talk {
     if (!message) return;
     const { simulation, chat } = this.state;
     this.#fateOf(message).deletedAt = simulation.now;
+    const name = `${message.channel}/${message.id}`;
+    const written = this.state.messageNamed(name);
+    if (written && isWaitingForRequest(this.state, written)) this.state.deletedEarly.add(name);
     simulation.note(`somebody deletes ${message.id}`);
     chat.delete(message.id);
   }

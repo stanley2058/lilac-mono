@@ -158,6 +158,8 @@ export class CoreState {
   readonly damaged = new Set<string>();
   /** The requests that a user has cancelled before Core had made them. */
   readonly cancelledEarly = new Set<string>();
+  /** The messages that a user has deleted while the router could still wait with them. */
+  readonly deletedEarly = new Set<string>();
   /** The requests of whose output Redis has lost something, or the notice that it begins, and the life of Core then. */
   readonly lostOutputs = new Map<string, Generation | undefined>();
   /** The deliveries whose stored request somebody has damaged while Core was down. */

@@ -178,13 +178,14 @@ function isUnansweredNotice({ text }: ChatMessage): boolean {
 
 /**
  * The record of a request names each message for the bot that it answers. Otherwise its user is told that none does, or
- * a user has cancelled it before.
+ * a user has cancelled or deleted it before.
  */
 export function unrouted(state: CoreState): readonly string[] {
-  const { messages, recorded, refused, consumed, cancelledEarly } = state;
+  const { messages, recorded, refused, consumed, cancelledEarly, deletedEarly } = state;
   return [...messages.values()]
     .filter(({ addressed }) => addressed)
     .filter(({ name }) => !refused.has(name) && !consumed.has(name))
+    .filter(({ name }) => !deletedEarly.has(name))
     .filter(({ name }) => !cancelledEarly.has(`discord:${name.replace("/", ":")}`))
     .filter((message) => !recorded.has(message.name) && !isReported(state, message))
     .filter((message) => !isDropped(state, message))

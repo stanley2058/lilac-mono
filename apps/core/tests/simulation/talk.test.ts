@@ -116,6 +116,15 @@ test("nobody misses a message that is deleted before a new session can read it",
   expect(facts.filter((fact) => fact.includes("channel-1/message-1 "))).toEqual([]);
 });
 
+test("nobody misses a message that is deleted while the router waits for more", async () => {
+  const facts = await play({
+    "act:message-1": "plain",
+    "talk:talk-1": "delete",
+    "gap:talk-1": 200,
+  });
+  expect(facts.filter((fact) => fact.includes("channel-1/message-1 "))).toEqual([]);
+});
+
 test("nobody misses an answer after Core has asked for the message again", async () => {
   const slow = [7, 8, 9, 10, 11].map((n) => [
     `send:core#1>discord/list(channel-1)~${n}.request`,

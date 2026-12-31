@@ -20,6 +20,7 @@ export type Arrival = {
   entry?: string;
   /** The life of Core whose router took this entry for handled. */
   handledBy?: Generation;
+  handledAt?: number;
   /** The life of Core that says in its log that it leaves the message without a request. */
   givenUpBy?: Generation;
 };
@@ -43,6 +44,10 @@ const LOGS_OF_UNREAD_CHANNEL: ReadonlySet<string> = new Set([
   "could not read what no gateway session told of",
   "could not read a direct channel",
 ]);
+
+/** As in production: how long the router collects a batch, and how long it asks a gate again that fails. */
+const BATCH_MS = 3_000;
+const GATE_MS = 30_000;
 
 /** Call it once the message is written, as that can be the moment at which Discord forgets the session. */
 export function receptionOf({ chat, core }: CoreState): Reception {
@@ -87,12 +92,34 @@ export function receptionChecks(state: CoreState): Check {
         if (!state.core || handlers.has(id)) continue;
         handlers.set(id, state.core);
         const arrival = arrivals.get(names.get(id) ?? "");
-        if (arrival?.entry === id) arrival.handledBy = state.core;
+        if (arrival?.entry !== id) continue;
+        arrival.handledBy = state.core;
+        arrival.handledAt = simulation.now;
       }
       for (const entry of logs.slice(readLogs)) noteGivenUp(entry);
       readLogs = logs.length;
     },
   };
+}
+
+/**
+ * Whether the router can still wait for more messages before it makes a request of this one. Another request can take
+ * the rest of its batch along, and then the batch waits once more. Until then, a user who deletes it withdraws it. So does
+ * one who deletes it before Core has heard of it.
+ */
+export function isWaitingForRequest(
+  { simulation, chat, live, parameters, arrivals }: CoreState,
+  { id, writtenAt }: Pick<Message, "id" | "writtenAt">,
+): boolean {
+  if (!chat.gateway.toldOf(id)) return true;
+  const heardAt = Math.max(
+    writtenAt,
+    simulation.disturbedUntil,
+    live?.generation.startedAt ?? 0,
+    arrivals.get(id)?.handledAt ?? 0,
+  );
+  const waitMs = 2 * BATCH_MS + (parameters.gate === "on" ? GATE_MS : 0);
+  return simulation.now <= heardAt + waitMs;
 }
 
 /** Whether a Redis without `appendfsync always` had the event of a message and lost it in a restart. */
