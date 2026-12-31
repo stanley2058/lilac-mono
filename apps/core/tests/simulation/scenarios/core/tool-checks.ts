@@ -6,7 +6,7 @@ import { EFFECT } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
 import type { AskedCall, EquippedRun } from "../../models/tools/steps";
 import { linesOf, LOG, madeIn, notedIn } from "../../models/tools/workspace";
-import { hasUnsentEnd, isRestrictedByRecovery, wasCutOff } from "./known-faults";
+import { hasUnsentEnd, wasCutOff } from "./known-faults";
 import type { Check, CoreState } from "./state";
 import { artifactsIn, judge, type Artifacts } from "./tool-results";
 
@@ -39,11 +39,6 @@ export function toolChecks(
   let checkedRuns = 0;
   let checkedCommands = 0;
   let checkedStops = 0;
-
-  const named = (run: EquippedRun): EquippedRun => ({
-    ...run,
-    requestId: state.chat.named(run.requestId),
-  });
 
   const violate = (invariant: string, operation: string, detail: string): void =>
     simulation.violation({ invariant, operation, detail });
@@ -228,7 +223,7 @@ export function toolChecks(
     check() {
       for (const run of steps.runs.slice(checkedRuns)) {
         checkedRuns += 1;
-        if (!run.isRestricted || isRestrictedByRecovery(state, named(run))) continue;
+        if (!run.isRestricted) continue;
         violate(
           "trusted-session-has-its-tools",
           "run",

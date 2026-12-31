@@ -351,10 +351,16 @@ describe("authenticated request projection", () => {
     });
   });
 
-  it("requires canonical request identity when persisted message proof exists", () => {
+  it.each([
+    ["the message itself", "discord:channel-1:message-1", true],
+    ["another message", "discord:channel-1:message-2", false],
+    ["another channel", "discord:channel-2:message-1", false],
+    ["no message, as that of a batch", "3f0c2b1e-8a57-4b58-9f0e-0f1a7e1f5a11", true],
+    ["a request that it waits for", "queued:discord:channel-1:message-2", true],
+  ])("trusts a persisted Discord message when the request ID names %s", (_, requestId, trusted) => {
     const projection = project(
       requestMessage({
-        requestId: "generic-request",
+        requestId,
         sessionId: "channel-1",
         requestClient: "discord",
         raw: {
@@ -373,7 +379,7 @@ describe("authenticated request projection", () => {
     if (!projection) throw new Error("Expected projection");
 
     expect(isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid(projection)).toBe(
-      false,
+      trusted,
     );
   });
 

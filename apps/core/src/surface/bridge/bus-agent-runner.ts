@@ -158,6 +158,7 @@ import {
 import {
   parseNativeRequestMetadata,
   AuthenticatedRequestProjectionInvalid,
+  isAuthenticatedRequestProjectionSemanticallyValid,
   isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid,
   projectAuthenticatedRequest,
   type AuthenticatedRequestProjection,
@@ -8724,7 +8725,12 @@ export async function startBusAgentRunner(params: {
       raw: preserveAgentRunnerRaw({ data: work.data }),
       store: params.durableWorkflowStore,
     });
-    if (!isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid(projection)) {
+    // A message that joins a request comes under the ID of that request, which names another message.
+    const isProven =
+      work.data.queue === "prompt"
+        ? isPersistedRecoveryAuthenticatedRequestProjectionSemanticallyValid
+        : isAuthenticatedRequestProjectionSemanticallyValid;
+    if (!isProven(projection)) {
       logger.warn(
         "accepted request recovery identity restricted",
         formatBridgeLogContext({

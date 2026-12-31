@@ -74,11 +74,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "cancel-leaves-withdrawn-text",
   // Discord does not delete the preview of an answer that has ended, and Core does not try again.
   "ended-preview-stays",
-  // A message that joins a request keeps its own identity, which is not the one that the ID of the request names. A
-  // Core that starts takes this for a forged one, so a run that begins with such a message is restricted: its agent
-  // cannot read or change files, and its commands run in the sandbox. The cancel of a request does the same to it when
-  // Core restores the cancel first.
-  "joined-message-is-restricted-after-start",
   // A crash or a stop cuts off a tool. The next Core tells the model so, but nobody else: the output of the request has the
   // start of the call and never its end, so the reply shows the tool as running until the answer replaces it. The same
   // happens when Redis does not take the end of a call, which Core only logs.
@@ -443,21 +438,6 @@ export function isSaidTwice(state: CoreState, result: string, expected: string):
     return value.split("\n\n").every((begun) => last.startsWith(begun)) ? last : value;
   });
   return once === expected;
-}
-
-/** Whether an earlier Core accepted something for the request besides the message that its ID names. */
-export function isRestrictedByRecovery(
-  { requests }: CoreState,
-  run: { readonly requestId: string; readonly generation: Generation },
-): boolean {
-  if (!KNOWN_FAULTS.has("joined-message-is-restricted-after-start")) return false;
-  return [...requests.values()].some(
-    ({ requestId, inputs, recorder }) =>
-      requestId === run.requestId &&
-      recorder !== run.generation &&
-      (inputs.length === 0 ||
-        inputs.some((name) => `discord:${name.replace("/", ":")}` !== requestId)),
-  );
 }
 
 /** Whether a crash cut the call off. A Core that stops in order says so itself. */

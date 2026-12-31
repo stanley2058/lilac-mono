@@ -31,8 +31,9 @@ function hasDurableDiscordMessageProof(projection: AuthenticatedRequestProjectio
   if (!messageRef && !originMessageRef) return true;
   if (!messageRef) return false;
   const request = parseRequestId(projection.requestId);
+  // The ID of a batch or of a request behind a running one names no message of its own.
+  if (request?.kind !== "discord_message") return messageRef.channelId === projection.sessionId;
   if (
-    request?.kind !== "discord_message" ||
     request.channelId !== projection.sessionId ||
     request.channelId !== messageRef.channelId ||
     request.messageId !== messageRef.messageId

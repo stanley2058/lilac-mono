@@ -2088,6 +2088,7 @@ describe("durable accepted runner recovery", () => {
   async function recoverDiscordWork(input: {
     provenMessageId: string;
     currentTurnUserId?: string;
+    queue?: "prompt" | "steer";
   }) {
     const sessionId = "recovered-authority-session";
     const requestId = `discord:${sessionId}:accepted-message`;
@@ -2118,7 +2119,7 @@ describe("durable accepted runner recovery", () => {
       requestId,
       sessionId,
       requestClient: "discord",
-      queue: "prompt",
+      queue: input.queue ?? "prompt",
       messages: [{ role: "user", content: "recover authority" }],
       raw: originRaw("discord", "recovered-authority-user", sessionId, input.provenMessageId),
     });
@@ -2274,6 +2275,13 @@ describe("durable accepted runner recovery", () => {
       channelId: sessionId,
       messageId: "accepted-message",
     });
+  });
+
+  it("trusts recovered Discord work that another message has joined", async () => {
+    const recovered = await recoverDiscordWork({ provenMessageId: "joining", queue: "steer" });
+
+    expect(recovered.issuedSafetyMode).toBe("trusted");
+    expect(recovered.issuedOrigin?.messageRef?.messageId).toBe("joining");
   });
 
   it("keeps recovered Discord work restricted when its durable message proof is invalid", async () => {
