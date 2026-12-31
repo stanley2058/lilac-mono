@@ -3493,6 +3493,34 @@ export async function startBusAgentRunner(params: {
       // queued and accepted so the next start recovers it instead of starting the model now.
       return keepForNextStart();
     }
+    let runSafetyMode: SessionSafetyMode | undefined;
+    const recoveredReply = next.recovery?.finishedReply;
+    const workflowHint = parseWorkflowRequestHintFromRaw(next.raw);
+    // Another attempt does not find what this one takes from the queue, so nothing below may postpone the request.
+    const openedNativeOutput = Result.try({
+      try: () =>
+        params.createNativeOutput?.({
+          getSafetyMode: () => runSafetyMode,
+          requestId: next.requestId,
+          sessionId: next.sessionId,
+          requestClient: next.requestClient,
+          raw: next.raw,
+          recovering: next.recovery !== undefined,
+          recoveryOutputFrontier: next.recovery?.nativeOutputFrontier,
+          recoveredTexts: next.recovery && recoveredTexts(next.recovery),
+          workflowRunId: workflowHint?.runId,
+          prompt: userInputText(next.messages),
+        }),
+      catch: captureError,
+    });
+    if (openedNativeOutput.isErr()) {
+      const { cause } = openedNativeOutput.error;
+      rethrowBusAgentRunnerPanic(cause);
+      return tryAgainLater(
+        new BusAgentRunnerIntakeFailed({ cause, message: "Native output could not be started" }),
+      );
+    }
+    const nativeOutput = openedNativeOutput.value;
     const recoveredCancel = takeRecoveredCancel(next, state.queue, reservedQueueEntries);
     if (recoveredCancel) retainRecoveredCancel(next, recoveredCancel);
     if (next.recovery && !recoveredCancel) {
@@ -3564,7 +3592,6 @@ export async function startBusAgentRunner(params: {
     const recoveredInputEnd = next.recovery
       ? corePrimaryLineageInputEnd(next.corePrimaryLineage)
       : undefined;
-    const workflowHint = parseWorkflowRequestHintFromRaw(next.raw);
     let workflowDispatchEpoch = workflowHint?.dispatchEpoch;
     let workflowPolicy: WorkflowRequestPolicy | null = null;
     let workflowRequestClaimed = false;
@@ -3663,32 +3690,6 @@ export async function startBusAgentRunner(params: {
         }),
       );
     };
-    let runSafetyMode: SessionSafetyMode | undefined;
-    const recoveredReply = next.recovery?.finishedReply;
-    const openedNativeOutput = Result.try({
-      try: () =>
-        params.createNativeOutput?.({
-          getSafetyMode: () => runSafetyMode,
-          requestId: next.requestId,
-          sessionId: next.sessionId,
-          requestClient: next.requestClient,
-          raw: next.raw,
-          recovering: next.recovery !== undefined,
-          recoveryOutputFrontier: next.recovery?.nativeOutputFrontier,
-          recoveredTexts: next.recovery && recoveredTexts(next.recovery),
-          workflowRunId: workflowHint?.runId,
-          prompt: userInputText(next.messages),
-        }),
-      catch: captureError,
-    });
-    if (openedNativeOutput.isErr()) {
-      const { cause } = openedNativeOutput.error;
-      rethrowBusAgentRunnerPanic(cause);
-      return tryAgainLater(
-        new BusAgentRunnerIntakeFailed({ cause, message: "Native output could not be started" }),
-      );
-    }
-    const nativeOutput = openedNativeOutput.value;
     let nativeStep = 0;
     let nativeHasText = Boolean(recoveredReply || next.recovery?.partialText);
     const nativeStepId = (): string => `${next.requestId}:step:${nativeStep}`;

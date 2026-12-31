@@ -2571,6 +2571,7 @@ describe("controls that a restart recovers", () => {
     readonly firstRaw?: unknown;
     readonly firstText?: string;
     readonly failFirstRun?: boolean;
+    readonly failFirstOutput?: boolean;
     readonly runComesLast?: boolean;
   }) {
     const terminalized: TerminalizedDelivery[] = [];
@@ -2578,6 +2579,7 @@ describe("controls that a restart recovers", () => {
     const prompts: string[] = [];
     const promptsAtCheckpoints: number[] = [];
     let agentsCreated = 0;
+    let outputsOpened = 0;
     const advance = (handle: AgentRunRecoveryHead["handle"]) =>
       Result.ok({ ...handle, sequence: handle.sequence + 1 });
     await using harness = await startScriptedRunner({
@@ -2596,6 +2598,11 @@ describe("controls that a restart recovers", () => {
         markTerminal: advance,
         resetRun: () => Result.ok(undefined),
         removeReconciled: () => Result.ok(undefined),
+      },
+      createNativeOutput: () => {
+        outputsOpened += 1;
+        if (input.failFirstOutput && outputsOpened === 1) throw new Error("the store is full");
+        return undefined;
       },
       createAgent: (options) => {
         agentsCreated += 1;
@@ -2658,6 +2665,7 @@ describe("controls that a restart recovers", () => {
     }
     if (input.runComesLast) (await resumeRun()).unwrap();
     harness.runner.activate();
+    if (input.failFirstOutput) await lifecycle.terminal;
     await harness.runner.waitForIdle();
     return {
       prompts,
@@ -2820,6 +2828,33 @@ describe("controls that a restart recovers", () => {
     expect(recovered.outcomes).toEqual({
       first: "completed",
       "control-0": "completed active-control-projection-recovered",
+    });
+  });
+
+  it("reads a recovered steer although the first attempt to resume its run was put off", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      failFirstOutput: true,
+      controls: [{ queue: "steer", text: "recovered steer" }],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toMatch(/first request.*recovered steer/u);
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "completed active-control-projection-recovered",
+    });
+  });
+
+  it("stops a recovered run although the first attempt to take its cancel was put off", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      failFirstOutput: true,
+      controls: [{ queue: "interrupt", raw: { cancel: true, requiresActive: true } }],
+    });
+    expect(recovered.prompts).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "completed active-cancel-applied",
     });
   });
 

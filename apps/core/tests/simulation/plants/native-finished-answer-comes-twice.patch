@@ -6,8 +6,8 @@ diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/su
 index f837fec3c..99f470483 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -3575,5 +3575,5 @@ export async function startBusAgentRunner(params: {
-     const nativeOutput = openedNativeOutput.value;
+@@ -3692,5 +3692,5 @@ export async function startBusAgentRunner(params: {
+     };
      let nativeStep = 0;
 -    let nativeHasText = Boolean(recoveredReply || next.recovery?.partialText);
 +    let nativeHasText = Boolean(!recoveredReply && next.recovery?.partialText);
