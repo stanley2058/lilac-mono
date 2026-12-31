@@ -787,10 +787,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const { run, firstRun } = msg.data;
       const relayed = relayedByRequestId.get(requestId);
       const isRepeated = relayed && (run === undefined || run <= (relayed.run ?? 0));
-      const isSettled =
-        run !== undefined &&
-        run <= (answerValueOr(params.answers?.get(requestId), null, logger)?.settledRun ?? 0);
-      if (isSettled || (relayed && (isRepeated || activeRelay))) {
+      const answer = answerValueOr(params.answers?.get(requestId), null, logger);
+      const isSettled = run !== undefined && run <= (answer?.settledRun ?? 0);
+      const isContinued = answer?.ended === true && startingRelays.has(requestId);
+      if (isSettled || isContinued || (relayed && (isRepeated || activeRelay))) {
         if (relayed && !isRepeated) relayed.run = run;
         logger.debug("relay.event.ignored", {
           requestId,
@@ -802,6 +802,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         });
         return Result.ok(undefined);
       }
+      using _starting = markStarting(requestId);
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
       const { start } = outputStart.value;
@@ -2345,15 +2346,18 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   }
 
+  /** Until it is disposed, a continuation and a reply event of an ended answer start no other relay. */
+  function markStarting(requestId: string): Disposable {
+    startingRelays.add(requestId);
+    return { [Symbol.dispose]: () => startingRelays.delete(requestId) };
+  }
+
   /** Its output can already be complete, so the relay may end while it starts. */
   async function launchRelay(
     input: RelayInput,
     signal: AbortSignal | undefined,
   ): ReturnType<typeof startRelay> {
     const { requestId, run } = input;
-    using cleanup = new DisposableStack();
-    startingRelays.add(requestId);
-    cleanup.defer(() => startingRelays.delete(requestId));
     const started = await startRelayWhenConnected(input, signal);
     return started.map((relay) => {
       if (!relay.hasEnded()) activeRelays.set(requestId, relay);
@@ -2386,6 +2390,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     if (!answer) return;
     if (!answer.ended) return scheduleContinuation(requestId, attempt + 1);
     const { sessionId, run, firstRun, cancelled } = answer;
+    using _starting = markStarting(requestId);
     const continued = await captureBusToAdapterEffect("continue-answer", async () => {
       const output = adaptToolResultToHost(
         await findRunOutputStart(requestId, { replyTs: 0, firstRun }),

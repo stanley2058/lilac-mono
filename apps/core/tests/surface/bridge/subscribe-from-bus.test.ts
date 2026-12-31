@@ -1146,6 +1146,52 @@ describe("bridgeBusToAdapter", () => {
       await laterBridge.stop();
     });
 
+    it("posts the end once when its reply event comes while the continuation starts", async () => {
+      const answer = await startStoredAnswer("discord:chan:continued_first");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await answer.redeliverRequestEvent(0);
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      expect(restarted.starts).toHaveLength(1);
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      expect(answer.settledRun()).toBe(1);
+    });
+
+    it("posts the end once when a continuation comes while its reply event is handled", async () => {
+      const answer = await startStoredAnswer("discord:chan:handled_first");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+      jest.useFakeTimers();
+      const restarted = new FakeAdapter();
+      const restartedBridge = await answer.startBridge(restarted);
+      const release = Promise.withResolvers<void>();
+      const fetchTopic = answer.bus.fetchTopic.bind(answer.bus);
+      const fetched = spyOn(answer.bus, "fetchTopic").mockImplementationOnce(
+        async (topic, options) => {
+          await release.promise;
+          return fetchTopic(topic, options);
+        },
+      );
+
+      const handled = answer.redeliverRequestEvent(0);
+      expect(fetched).toHaveBeenCalledTimes(1);
+      answer.endRequest();
+      jest.advanceTimersByTime(60_000);
+      jest.useRealTimers();
+      release.resolve();
+      await handled;
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+      fetched.mockRestore();
+
+      expect(restarted.starts).toHaveLength(1);
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+    });
+
     it("posts the end that a crash has left when a late cancel holds the request open", async () => {
       const answer = await startStoredAnswer("discord:chan:held_open");
       await answer.bridge.stop();
@@ -1348,8 +1394,9 @@ describe("bridgeBusToAdapter", () => {
 
     it("does not end the answer with the text of a run that a later one repeats", async () => {
       const requestId = "discord:chan:repeated";
-      const { answers, beginRun } = createTestAnswers();
+      const { answers, beginRun, setDelivery } = createTestAnswers();
       for (const delivery of ["one", "one"]) beginRun({ requestId, sessionId: "chan", delivery });
+      setDelivery(requestId, "accepted");
       const { adapter, bridge, publishReply, publishOutput } = await startRelay(requestId, {
         answers,
       });
