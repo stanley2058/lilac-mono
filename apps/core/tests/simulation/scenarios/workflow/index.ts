@@ -123,12 +123,13 @@ export const workflow: Scenario = {
     let finaleActed = false;
     let suspendedUntil = 0;
     let stopping: Generation | undefined;
+    let hanging: Generation | undefined;
 
     /** Since when a Core runs that no fault has touched. */
     const undisturbedSince = (): number | undefined => {
       const { core } = users;
       if (faultFree === undefined || !core?.generation.alive) return undefined;
-      if (core.generation === stopping) return undefined;
+      if (core.generation === stopping || core.generation === hanging) return undefined;
       const { pausedUntil } = core.generation;
       return Math.max(faultFree, core.readyAt, pausedUntil, simulation.disturbedUntil);
     };
@@ -221,7 +222,10 @@ export const workflow: Scenario = {
       simulateSpawn(generation, sandbox(generation));
       generation.task("startup", () => start(generation));
     });
-    blobs.onHang = (generation) => generation.after("restart", HANG_MS, () => process.restart());
+    blobs.onHang = (generation) => {
+      hanging = generation;
+      generation.after("restart", HANG_MS, () => process.restart());
+    };
     const fail = (generation: Generation, error: unknown): void => {
       if (error instanceof SimulationStopped) throw error;
       if (!generation.alive) return;
