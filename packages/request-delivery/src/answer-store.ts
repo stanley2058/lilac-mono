@@ -268,12 +268,13 @@ export class SqliteAnswerStore {
     });
   }
 
-  /** Keeps the answer of a request that has not ended. */
+  /** Keeps an answer whose end the surface may not show, because somebody still has to come back to it. */
   deleteExpired(input: { readonly startedBefore: number }): ResultType<number, AnswerStoreFailed> {
     return transaction(this.#database, "delete-expired", () => {
       const expired = this.#database
         .query<AnswerRow, [number]>(
-          "SELECT * FROM answer_runs WHERE started_at < ? ORDER BY started_at, request_id LIMIT 1000",
+          `SELECT * FROM answer_runs WHERE started_at < ? AND settled_run >= run
+           ORDER BY started_at, request_id LIMIT 1000`,
         )
         .all(input.startedBefore)
         .filter((row) => this.#hasEnded(row.request_id));

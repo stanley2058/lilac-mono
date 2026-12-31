@@ -73,17 +73,21 @@ describe("the runs of an answer", () => {
     expect(beginUnstored()).toBeUndefined();
   });
 
-  test("keeps the runs of a request that has not ended", () => {
+  test("keeps the runs of a request that has not ended, or whose end may not be shown", () => {
     const { answers, beginRun, setDelivery } = createTestAnswers();
-    for (const requestId of ["ended", "open"]) beginRun({ requestId, now: 1 });
+    for (const requestId of ["ended", "open", "unshown"]) beginRun({ requestId, now: 1 });
     beginRun({ requestId: "new", now: 5 });
+    for (const requestId of ["ended", "open", "new"])
+      answers.settle({ requestId, run: 1 }).unwrap();
     setDelivery("ended", "terminal");
+    setDelivery("unshown", "terminal");
     setDelivery("open", "accepted");
 
     expect(answers.deleteExpired({ startedBefore: 5 }).unwrap()).toBe(1);
 
     expect(answers.get("ended").unwrap()).toBeNull();
     expect(answers.get("open").unwrap()).not.toBeNull();
+    expect(answers.get("unshown").unwrap()).not.toBeNull();
     expect(answers.get("new").unwrap()).not.toBeNull();
   });
 });
