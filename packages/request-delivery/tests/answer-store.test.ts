@@ -41,6 +41,24 @@ describe("the runs of an answer", () => {
     expect(answers.get("request").unwrap()).toMatchObject({ run: 2, settledRun: 2 });
   });
 
+  test("stores a run later that could not be stored when it began", () => {
+    const { answers, beginRun, setDelivery } = createTestAnswers();
+    const target = { requestId: "request", platform: "discord", sessionId: "channel", now: 1 };
+    const beginUnstored = () => answers.beginUnstoredRun(target).unwrap();
+    setDelivery("request", "accepted");
+
+    expect(beginUnstored()).toEqual({ run: 1, firstRun: 1 });
+    expect(beginUnstored()).toEqual({ run: 1, firstRun: 1 });
+    expect(answers.listUnsettled("discord").unwrap()).toHaveLength(1);
+    expect(beginRun({ delivery: "one" })).toEqual({ run: 2, firstRun: 1 });
+
+    setDelivery("request", "accepted", undefined, "two");
+    expect(beginUnstored()).toBeUndefined();
+    setDelivery("request", "terminal", "completed");
+    answers.settle({ requestId: "request", run: 2 }).unwrap();
+    expect(beginUnstored()).toBeUndefined();
+  });
+
   test("keeps the runs of a request that has not ended", () => {
     const { answers, beginRun, setDelivery } = createTestAnswers();
     for (const requestId of ["ended", "open"]) beginRun({ requestId, now: 1 });

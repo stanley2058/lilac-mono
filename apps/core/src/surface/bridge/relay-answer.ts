@@ -11,7 +11,14 @@ import type { Result } from "better-result";
 
 export type RelayAnswerStore = Pick<
   SqliteAnswerStore,
-  "get" | "listUnsettled" | "settle" | "cancel" | "recordMove" | "saveMessage" | "removeMessage"
+  | "get"
+  | "listUnsettled"
+  | "beginUnstoredRun"
+  | "settle"
+  | "cancel"
+  | "recordMove"
+  | "saveMessage"
+  | "removeMessage"
 >;
 
 /** A failure costs only what a later start of Core knows, so it does not end the relay. */

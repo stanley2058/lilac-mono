@@ -1151,6 +1151,39 @@ describe("bridgeBusToAdapter", () => {
       await laterBridge.stop();
     });
 
+    it("comes back to an answer whose run the store had refused", async () => {
+      const requestId = "discord:chan:refused_run";
+      const { answers, setDelivery } = createTestAnswers();
+      setDelivery(requestId, "accepted");
+      const relay = await startRelay(requestId, { answers });
+      await relay.publishReply({});
+      expect(relay.adapter.lastStart?.opts?.mayBePosted).toBe(true);
+      const messageId = "m_preview";
+      relay.adapter.lastStart!.opts!.messages!.adopt("preview:0:0", {
+        platform: "discord",
+        channelId: sessionId,
+        messageId,
+      });
+      await relay.bridge.stop();
+      await relay.bus.publish(
+        EvtAgentOutputResponseText,
+        { finalText: "Done." },
+        { headers: discordHeaders(requestId) },
+      );
+      setDelivery(requestId, "terminal", "completed");
+
+      const restarted = new FakeAdapter();
+      restarted.postsWholeText = true;
+      const restartedBridge = await relay.startBridge(restarted);
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      const recorded = restarted.lastStart!.opts!.messages!.list();
+      expect(recorded.map(({ ref }) => ref?.messageId)).toContain(messageId);
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
+    });
+
     it("tells the output when an earlier relay can have posted the answer", async () => {
       const isInDoubt = (adapter: FakeAdapter) => adapter.starts.at(-1)!.opts?.mayBePosted;
       const { answers, beginRun, setDelivery } = createTestAnswers();

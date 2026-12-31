@@ -154,6 +154,35 @@ export class SqliteAnswerStore {
     });
   }
 
+  /**
+   * Stores the run that {@link beginRun} could not, now that the surface gets its first message. Undefined when the
+   * request has an answer that is settled or belongs to another delivery.
+   */
+  beginUnstoredRun(input: {
+    readonly requestId: string;
+    readonly platform: string;
+    readonly sessionId: string;
+    readonly now: number;
+  }): ResultType<AnswerRun | undefined, AnswerStoreFailed> {
+    return transaction(this.#database, "begin-unstored-run", () => {
+      const { requestId, platform, sessionId, now } = input;
+      const deliveryId = this.#lastDeliveryOf(requestId);
+      const stored = this.#select(requestId);
+      if (stored) {
+        const goesOn = stored.settled_run < stored.run && stored.request_delivery_id === deliveryId;
+        return Result.ok(goesOn ? { run: stored.run, firstRun: stored.first_run } : undefined);
+      }
+      this.#database.run(
+        `INSERT INTO answer_runs (
+           request_id, platform, session_id, request_delivery_id, run, first_run, started_at
+         ) VALUES (?, ?, ?, ?, 1, 1, ?)`,
+        [requestId, platform, sessionId, deliveryId, now],
+      );
+      this.#forgetMessages(requestId);
+      return Result.ok({ run: 1, firstRun: 1 });
+    });
+  }
+
   get(requestId: string): ResultType<StoredAnswer | null, AnswerStoreFailed> {
     return transaction(this.#database, "get", () => {
       const row = this.#select(requestId);
@@ -263,6 +292,16 @@ export class SqliteAnswerStore {
   #forgetMessages(requestId: string): void {
     this.#database.run("DELETE FROM answer_moves WHERE request_id = ?", [requestId]);
     this.#database.run("DELETE FROM answer_messages WHERE request_id = ?", [requestId]);
+  }
+
+  #lastDeliveryOf(requestId: string): string | null {
+    const last = this.#database
+      .query<{ id: string }, [string]>(
+        `SELECT request_delivery_id AS id FROM request_delivery_records
+         WHERE request_id = ? ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(requestId);
+    return last?.id ?? null;
   }
 
   #hasEnded(requestId: string): boolean {

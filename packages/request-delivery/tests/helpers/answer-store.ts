@@ -7,7 +7,8 @@ export function createTestAnswers() {
   const database = new Database(":memory:");
   database.run(`
     CREATE TABLE request_delivery_records (
-      request_id TEXT NOT NULL, state TEXT NOT NULL, terminal_at INTEGER, terminal_outcome_json TEXT
+      request_delivery_id TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL,
+      created_at INTEGER NOT NULL, terminal_at INTEGER, terminal_outcome_json TEXT
     ) STRICT;
   `);
   const answers = new SqliteAnswerStore(database);
@@ -31,9 +32,15 @@ export function createTestAnswers() {
       })
       .unwrap();
   /** Replaces the only delivery of the request. */
-  const setDelivery = (requestId: string, state: "accepted" | "terminal", outcome?: string) => {
+  const setDelivery = (
+    requestId: string,
+    state: "accepted" | "terminal",
+    outcome?: string,
+    delivery = "one",
+  ) => {
     database.run("DELETE FROM request_delivery_records WHERE request_id = ?", [requestId]);
-    database.run("INSERT INTO request_delivery_records VALUES (?, ?, ?, ?)", [
+    database.run("INSERT INTO request_delivery_records VALUES (?, ?, ?, 1, ?, ?)", [
+      delivery,
       requestId,
       state,
       state === "terminal" ? 1 : null,

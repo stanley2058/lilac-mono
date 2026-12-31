@@ -1084,7 +1084,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return refs;
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
-    const store = input.run === undefined ? undefined : params.answers;
+    const isUnstored = input.run === undefined;
+    const run =
+      input.run ??
+      answerValueOr(
+        params.answers?.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt }),
+        undefined,
+        logger,
+        requestId,
+      )?.run;
+    const store = run === undefined ? undefined : params.answers;
     const read = store?.get(requestId);
     const isUnread = read?.match({ ok: () => false, err: () => true }) ?? false;
     const stored = answerValueOr(read, null, logger, requestId);
@@ -1092,7 +1101,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** Then an earlier relay can have posted a message without a record of it. */
     const mayBePosted =
       params.answers !== undefined &&
-      (read === undefined ||
+      (isUnstored ||
         isUnread ||
         goesOn ||
         stored?.ended === true ||
@@ -1700,8 +1709,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
         return;
       }
-      const run = Math.max(outputRun ?? 0, input.run ?? 0);
-      answerValueOr(store.settle({ requestId, run }), undefined, logger, requestId);
+      const shownRun = Math.max(outputRun ?? 0, run ?? 0);
+      answerValueOr(store.settle({ requestId, run: shownRun }), undefined, logger, requestId);
     };
 
     const endAnswer = async () => {
