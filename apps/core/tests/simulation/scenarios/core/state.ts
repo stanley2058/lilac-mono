@@ -131,6 +131,8 @@ export class CoreState {
   readonly logs: LogEntry[] = [];
   /** The messages that are in a request, as its subject or for context. */
   readonly routed = new Set<string>();
+  /** The messages that Core has recorded as what a request answers. */
+  readonly recorded = new Set<string>();
   /** The messages that the gate of the router has refused. */
   readonly refused = new Set<string>();
   /** The messages that the model has decided not to answer. */

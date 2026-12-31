@@ -144,14 +144,17 @@ function isUnansweredNotice({ text }: ChatMessage): boolean {
   return text.startsWith("I could not start on this message.");
 }
 
-/** A message for the bot is in a request, or its user is told that it is not, or a user has cancelled it before. */
+/**
+ * The record of a request names each message for the bot that it answers. Otherwise its user is told that none does, or
+ * a user has cancelled it before.
+ */
 export function unrouted(state: CoreState): readonly string[] {
-  const { messages, routed, refused, consumed, cancelledEarly } = state;
+  const { messages, recorded, refused, consumed, cancelledEarly } = state;
   return [...messages.values()]
     .filter(({ addressed }) => addressed)
     .filter(({ name }) => !refused.has(name) && !consumed.has(name))
     .filter(({ name }) => !cancelledEarly.has(`discord:${name.replace("/", ":")}`))
-    .filter((message) => !routed.has(message.name) && !isReported(state, message))
+    .filter((message) => !recorded.has(message.name) && !isReported(state, message))
     .filter((message) => !isDropped(state, message))
     .map(({ name }) => `${name} is in no request`);
 }

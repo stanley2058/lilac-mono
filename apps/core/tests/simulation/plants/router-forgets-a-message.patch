@@ -1,0 +1,16 @@
+scenario: core
+cases: 200
+The router records only the last of the messages that one request answers. `work-settles-in-one-life` must notice that
+the others are in no record.
+
+diff --git a/packages/surface-discord/src/discord-request-router/publish.ts b/packages/surface-discord/src/discord-request-router/publish.ts
+index 7418cd0e5..022c76459 100644
+--- a/packages/surface-discord/src/discord-request-router/publish.ts
++++ b/packages/surface-discord/src/discord-request-router/publish.ts
+@@ -363,5 +363,5 @@ async function publishComposition(
+       messages: composition.messages,
+       inputHandles: composition.inputHandles,
+-      inputMessageIds: [...new Set(request.inputMessageIds)].filter((id) => messageIds.has(id)),
++      inputMessageIds: [...new Set(request.inputMessageIds)].filter((id) => messageIds.has(id)).slice(-1),
+       corePrimaryLineage: composition.corePrimaryLineage,
+       originMessage: origin.value,

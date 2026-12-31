@@ -42,6 +42,7 @@ export function requestChecks(state: CoreState): Check {
     // A prompt can have messages of other requests between its own.
     const inputs = answered.length > 0 ? answered : named.slice(start).flat();
     for (const name of named.flat()) routed.add(name);
+    for (const name of answered) state.recorded.add(name);
     const outcomeOf = (id: string, request: Request): Outcome | undefined => {
       const last = current.get(id)?.outcome;
       return request.outcome ?? (last ? (JSON.parse(last) as Outcome) : undefined);
