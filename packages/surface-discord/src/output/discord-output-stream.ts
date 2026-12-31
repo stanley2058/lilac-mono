@@ -898,6 +898,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private renderedTextCacheOutput = "";
 
   private earlier = new EarlierMessages((options) => this.readChannel(options));
+  /** What a final reply of an earlier start can show, once the text says that the answer is cancelled. */
+  private textBeforeCancel: string | null = null;
   /** Set when one creation can have given two messages. */
   private hasDoubled = false;
   /** Set while an earlier message with the same text is still there, so that only one of the two is done. */
@@ -1133,11 +1135,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   /**
-   * Finds a message that nobody has heard of after Discord has forgotten its nonce. Its Cancel button tells which
-   * one it is, because nobody could change it. Only the first live message has one.
+   * Finds a message that nobody has heard of after Discord has forgotten its nonce. A live message has a Cancel button,
+   * because nobody could change it. A final reply has none, so its text tells which one it is.
    */
-  private async findForgottenMessage({ key, createdAt }: AnswerMessage): Promise<MsgRef | null> {
-    const found = await this.findUnrecordedLiveMessage(createdAt);
+  private async findForgottenMessage(message: AnswerMessage): Promise<MsgRef | null> {
+    const { key, part, createdAt } = message;
+    const isFinal = part?.startsWith("final:") ?? false;
+    const live = isFinal ? null : await this.findUnrecordedLiveMessage(createdAt);
+    const found = live ?? (await this.findUnrecordedFinal(createdAt));
     if (!found) return null;
     const ref = asDiscordMsgRef(this.deps.sessionRef.channelId, found.id);
     this.messages.created(key, ref);
@@ -1152,6 +1157,18 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       (message) => !recorded.has(message.id) && offersToCancel(message, cancelCustomId),
       createdAt,
     );
+  }
+
+  /** Only the last part of an answer can be short. Other short messages can be ones that the agent has sent itself. */
+  private async findUnrecordedFinal(createdAt: number): Promise<Message | null> {
+    const text = lettersOf(this.textBeforeCancel ?? this.getRenderedText("terminal"));
+    const recorded = new Set(this.messages.list().map(({ ref }) => ref?.messageId));
+    return await this.findEarlier((message) => {
+      const shown = lettersOf(shownText(message));
+      if (recorded.has(message.id) || !isDone(message) || !shown) return false;
+      const isLong = shownText(message).length >= LONG_TEXT_CHARS;
+      return text.endsWith(shown) || (isLong && text.includes(shown));
+    }, createdAt);
   }
 
   /** Whether an earlier start of Core can have posted this part although nothing says which message it is. */
@@ -1274,9 +1291,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private async keepEarlierAnswer(): Promise<boolean | null> {
     const kept = await captureDiscordCall(async () => {
       const done: { readonly key: string; readonly message: Message }[] = [];
-      for (const { key, part, ref } of this.messages.list()) {
+      for (const recorded of this.messages.list()) {
+        const { key, part } = recorded;
         const canBeDone = part === null || /^(?:final|kept):/u.test(part);
-        if (!ref || !canBeDone) continue;
+        if (!canBeDone) continue;
+        const isForgotten = !recorded.ref && hasForgottenNonce(recorded);
+        const ref = isForgotten ? await this.findForgottenMessage(recorded) : recorded.ref;
+        if (!ref) continue;
         const message = await this.retryFinal(() => this.fetchPosted(ref));
         if (message && isDone(message)) done.push({ key, message });
       }
@@ -2556,6 +2577,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** An answer that failed to post must not appear after all, so only its cancel shows. */
   private setUnseenCancelText(): void {
+    this.textBeforeCancel = this.getRenderedText("terminal");
     const unseenText = this.finishing ? "" : this.textAcc.trimEnd();
     this.textAcc = unseenText ? `${unseenText}\n\nCancelled.` : "Cancelled.";
     this.previewTextAcc = this.textAcc;

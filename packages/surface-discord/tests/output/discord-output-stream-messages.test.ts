@@ -26,6 +26,7 @@ function answer(
   let messages = new AnswerMessages();
   let mayBePosted = false;
   let mode = outputMode;
+  let withoutPreview = false;
   const output = (lane = 0, replyTo?: MsgRef, resumeAt?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode: mode,
@@ -34,6 +35,7 @@ function answer(
       opts: {
         messages,
         mayBePosted,
+        withoutPreview,
         lane,
         replyTo,
         ...(resumeAt ? { resumeAt } : {}),
@@ -57,6 +59,9 @@ function answer(
     failures,
     output,
     shown,
+    hidePreviews: () => {
+      withoutPreview = true;
+    },
     recheckDelayMs: () => messages.recheckDelayMs(),
     /** A later start of Core finds nothing in the store, and knows only that. A transcript can name messages. */
     restartWithoutRecords: (linked: readonly MsgRef[] = []) => {
@@ -232,6 +237,85 @@ describe.concurrent("the messages of a Discord answer", () => {
       (await out.finish()).unwrap();
 
       expect(shown()).toEqual(["Done."]);
+    });
+
+    describe.each(["plain", "embed"] as const)("and it is the final %s reply", (finalStyle) => {
+      const long = `${"first ".repeat(700)}\n\n${"second ".repeat(250)}`;
+      const afterAnOutageOf = async (value: string, hasPreview = true, sent?: string) => {
+        const started = answer("preview", {}, finalStyle);
+        if (sent !== undefined) {
+          const ofAgent = createTestOutput(started.client, { outputMode: "inline" });
+          (await ofAgent.sendPlain(sent, [])).unwrap();
+        }
+        if (!hasPreview) started.hidePreviews();
+        const first = started.output();
+        await show(first, text(value));
+        started.failures.loseSendAnswerAt = started.sendAttempts.length + 1;
+        // Core stops before the reply is tried again.
+        started.failures.onSend = (attempt) => {
+          if (attempt > started.failures.loseSendAnswerAt!) throw new Error("Core has stopped");
+        };
+        expect((await first.finish()).isErr()).toBe(true);
+        expect(started.shown()).toHaveLength((hasPreview ? 2 : 1) + (sent === undefined ? 0 : 1));
+        started.failures.onSend = undefined;
+        started.forgetNonces();
+        started.restart({ afterMs: 15 * 60_000 });
+        return started;
+      };
+
+      it("keeps the whole of a short answer when a user cancels", async () => {
+        const { output, shown, recheckDelayMs } = await afterAnOutageOf("Done and dusted.");
+
+        const again = output();
+        await show(again, text("Done and dusted."));
+        (await again.abort("cancel")).unwrap();
+
+        expect(shown()).toEqual(["Done and dusted."]);
+        expect(recheckDelayMs()).toBeNull();
+      });
+
+      it("removes the first part of a long answer when a user cancels", async () => {
+        const { output, shown, createdMessageIds, deletedMessageIds, recheckDelayMs } =
+          await afterAnOutageOf(long);
+
+        const again = output();
+        await show(again, text(long));
+        (await again.abort("cancel")).unwrap();
+
+        expect(shown()).toHaveLength(1);
+        expect(deletedMessageIds).toEqual([createdMessageIds[1]!]);
+        expect(recheckDelayMs()).toBeNull();
+      });
+
+      it("keeps its record until Discord lets a cancel look for it", async () => {
+        const started = await afterAnOutageOf("Done and dusted.", false);
+
+        started.failures.messageFetchFailures = [
+          Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+        ];
+        const again = started.output();
+        await show(again, text("Done and dusted."));
+        (await again.abort("cancel")).unwrap();
+        expect(started.recheckDelayMs()).not.toBeNull();
+
+        started.restart();
+        const last = started.output();
+        await show(last, text("Done and dusted."));
+        (await last.abort("cancel")).unwrap();
+        expect(started.shown()).toEqual(["Done and dusted."]);
+        expect(started.recheckDelayMs()).toBeNull();
+      });
+
+      it("leaves what an agent has sent itself when a user cancels", async () => {
+        const { output, shown } = await afterAnOutageOf(long, true, "first");
+
+        const again = output();
+        await show(again, text(long));
+        (await again.abort("cancel")).unwrap();
+
+        expect(shown()).toHaveLength(2);
+        expect(shown()).toContain("first");
+      });
     });
 
     it("finds it below the message it replies to when many others came since", async () => {
