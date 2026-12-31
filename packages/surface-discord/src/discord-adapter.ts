@@ -211,6 +211,11 @@ function isDiscordConnectionFailure(error: Error): boolean {
   return error.name === "AbortError" || isNetworkFailure(error);
 }
 
+/** discord.js throws a plain error for a request on a client that was destroyed in the meantime. */
+function isDiscordClientDestroyed(error: Error): boolean {
+  return error.message.startsWith("Expected token to be set for this request");
+}
+
 class DiscordLoginFailed extends TaggedError("DiscordLoginFailed")<{
   readonly message: string;
   readonly transient: boolean;
@@ -233,7 +238,10 @@ export function classifyDiscordSurfaceError(
   if (error instanceof DiscordAdapterUnavailable) {
     return new SurfaceUnavailable({ platform: "discord", operation, message: error.message });
   }
-  if (error instanceof Error && isDiscordConnectionFailure(error)) {
+  if (
+    error instanceof Error &&
+    (isDiscordConnectionFailure(error) || isDiscordClientDestroyed(error))
+  ) {
     return new SurfaceUnavailable({
       platform: "discord",
       operation,

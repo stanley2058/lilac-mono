@@ -3053,6 +3053,29 @@ describe("DiscordAdapter reactions", () => {
 });
 
 describe("DiscordAdapter.editMsg", () => {
+  it("reports an edit as unavailable when the client is destroyed before it is done", async () => {
+    const client = new Client({ intents: [] });
+    client.token = "token";
+    client.rest.setToken("token");
+    const adapter = createTestDiscordAdapter();
+    (adapter as unknown as { client: unknown }).client = {
+      user: { id: "bot" },
+      channels: {
+        fetch: async () => {
+          await client.destroy();
+          return { messages: { fetch: () => client.rest.get("/channels/c1/messages/m1") } };
+        },
+      },
+    };
+
+    const edited = await adapter.editMsg(
+      { platform: "discord", channelId: "c1", messageId: "m1" },
+      { text: "Question interrupted" },
+    );
+
+    expect(edited.isErr() && edited.error).toBeInstanceOf(SurfaceUnavailable);
+  });
+
   it("replaces only the embed description for single-embed bot messages", async () => {
     const editCalls: Array<Record<string, unknown>> = [];
     const fetchCalls: unknown[] = [];
