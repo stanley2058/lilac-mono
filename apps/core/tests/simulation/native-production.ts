@@ -247,9 +247,10 @@ export type NativeProduction = {
       entry: PendingEntry,
       prepare: () => Promise<NativeInput | undefined>,
       submit: (input: NativeInput) => Promise<SubmitOutcome>,
-      update: (patch: PendingPatch) => void,
+      update: (patch: PendingPatch) => Promise<void> | void,
       editable: boolean,
     ): Promise<SubmitOutcome | undefined>;
+    storedOrLate(stored: Promise<void> | void): Promise<void>;
     patchPendingInputs(
       inputs: PendingEntries,
       threadId: string,
@@ -271,7 +272,7 @@ export type NativeProduction = {
       before: readonly PendingEntry[],
       after: readonly PendingEntry[],
       uploads: readonly Attachment[],
-    ): void;
+    ): Promise<void>;
   };
   readonly draftThread: {
     prepareDraftSend(

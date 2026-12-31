@@ -47,30 +47,43 @@ function awaitsTurn(entry: PendingInput, input: NativeInput, receipt: NativeInpu
   return !!entry.optimisticSlotIds;
 }
 
+/** A browser database can hang, and must not hold a message back. */
+const STORE_LIMIT_MS = 2_000;
+
+/** Waits until the browser has what goes out, so that a later page never takes it for unsent. */
+export async function storedOrLate(stored: Promise<void> | void): Promise<void> {
+  if (!stored) return;
+  const late = Promise.withResolvers<void>();
+  const timer = setTimeout(late.resolve, STORE_LIMIT_MS);
+  await Promise.race([stored, late.promise]);
+  clearTimeout(timer);
+}
+
 export async function deliverPendingInput(
   entry: PendingInput,
   prepare: () => Promise<NativeInput | undefined>,
   submit: (input: NativeInput) => Promise<CommandOutcome>,
-  update: (patch: Partial<PendingInput> | null) => void,
+  /** Returns when the browser has stored the change. */
+  update: (patch: Partial<PendingInput> | null) => Promise<void> | void,
   editable: boolean,
 ): Promise<CommandOutcome | undefined> {
   if (!editable) {
-    update({
+    void update({
       state: entry.state === "uncertain" ? "uncertain" : "rejected",
       error: "You no longer have permission to send to this conversation.",
     });
     return;
   }
   if (entry.state !== "preparing" || entry.error !== undefined)
-    update({ state: "preparing", error: undefined });
+    void update({ state: "preparing", error: undefined });
   const retained = entry.state === "uncertain" ? entry.input : undefined;
   const input = retained ?? (await prepare());
   if (!input) return;
-  update({ input });
+  await storedOrLate(update({ input }));
   const outcome = await submit(input);
   switch (outcome.kind) {
     case "accepted":
-      update(
+      void update(
         awaitsTurn(entry, input, outcome.receipt)
           ? {
               state: "accepted",
@@ -82,10 +95,10 @@ export async function deliverPendingInput(
       );
       return outcome;
     case "uncertain":
-      update({ state: "uncertain", error: UNCERTAIN_SEND_ERROR });
+      void update({ state: "uncertain", error: UNCERTAIN_SEND_ERROR });
       return outcome;
     case "rejected":
-      update({ input: undefined, state: "rejected", error: outcome.error.message });
+      void update({ input: undefined, state: "rejected", error: outcome.error.message });
       return outcome;
   }
 }

@@ -7,9 +7,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // with the two newest starts of the output only. When neither has output yet, it takes the old one, and no
   // later start removes it from the answer.
   "old-output-stays-in-the-answer",
-  // A page stores a message before it sends it, and does not wait until the store has what it sends. When the
-  // page ends in between, the next page says that the message was not sent.
-  "sent-message-is-shown-as-unsent",
   // Core announces a deletion only to the clients that are connected, and only for conversations that are in
   // the list. A page keeps the others that it opened before in its memory and in the browser. The same happens when
   // the owner stops sharing a conversation.

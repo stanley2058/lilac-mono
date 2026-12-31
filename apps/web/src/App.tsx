@@ -85,7 +85,7 @@ import type { AppProps, ComposerSubmission } from "./types";
 import { resolveAttachmentIds } from "./uploads";
 import { readyUploadReference, referencedAttachment } from "./attachment-reference";
 import { Chat, type Draft, type PendingInput } from "./components/Chat";
-import { UNCERTAIN_SEND_ERROR } from "./pending-input";
+import { storedOrLate, UNCERTAIN_SEND_ERROR } from "./pending-input";
 import {
   restoredCreation,
   restoredInput,
@@ -444,7 +444,7 @@ function Workspace(props: AppProps) {
       const cache = props.draftCache;
       if (!cache) return;
       const after = draftStore.getState().pending.get(id) ?? [];
-      storePendingChange(cache, props.scope, id, before, after, pool.get(id));
+      return storePendingChange(cache, props.scope, id, before, after, pool.get(id));
     },
     [showPending, draftStore, props.draftCache, props.scope, pool],
   );
@@ -893,7 +893,7 @@ function Workspace(props: AppProps) {
           rpc.threads.sync({ threadId: created.id }),
         ]);
         if (attachmentIds.some((resourceId) => !resourceId)) {
-          patch({
+          void patch({
             state: "rejected",
             error: "A file could not be prepared. Retry this message to retry its upload.",
           });
@@ -922,20 +922,21 @@ function Workspace(props: AppProps) {
       (error) => patch({ state: "rejected", error }),
     );
     if (!prepared || pool.signal.aborted) return;
-    patch({ input: prepared });
+    await storedOrLate(patch({ input: prepared }));
+    if (pool.signal.aborted) return;
     const outcome = await client.submit(prepared);
     if (pool.signal.aborted) return;
     if (outcome.kind === "accepted") {
       pool.markPublished(prepared.attachmentIds);
       if (outcome.receipt.turnId) {
-        patch({ state: "accepted", receipt: outcome.receipt });
+        void patch({ state: "accepted", receipt: outcome.receipt });
         return;
       }
       for (const file of files) pool.release(created.id, file.key);
-      patch(null);
+      void patch(null);
       return;
     }
-    patch(
+    void patch(
       outcome.kind === "uncertain"
         ? { state: "uncertain", error: UNCERTAIN_SEND_ERROR }
         : { state: "rejected", error: outcome.error.message },
@@ -1010,7 +1011,7 @@ function Workspace(props: AppProps) {
     setThreads((items) => items.filter((item) => item.id !== id));
     void refreshSidebar(queries);
     drafts.current.delete(id);
-    patchPending(id, () => []);
+    void patchPending(id, () => []);
     setConfirmDelete(undefined);
     if (activeRef.current && selectedRef.current === id) createThread();
   }

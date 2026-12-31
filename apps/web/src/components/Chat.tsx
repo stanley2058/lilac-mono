@@ -151,7 +151,11 @@ export type ChatProps = Pick<ChatCommon, "catalog" | "onError"> & {
   header: ReactNode;
   draft?: Draft;
   onDraft: (id: string, draft: Draft) => void;
-  onPending: (id: string, update: (pending: PendingInput[]) => PendingInput[]) => void;
+  /** Returns when the browser has stored the change. */
+  onPending: (
+    id: string,
+    update: (pending: PendingInput[]) => PendingInput[],
+  ) => Promise<void> | void;
   foreground: boolean;
   autoFocus?: boolean;
 };
@@ -443,7 +447,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
     if (!sendingEntry?.receipt) return;
     for (const attachment of sendingEntry.submission.attachments)
       pool.release(threadId, attachment.key);
-    commitPending((entries) =>
+    void commitPending((entries) =>
       entries.filter((entry) => entry.commandId !== sendingEntry.commandId),
     );
   });
@@ -573,27 +577,26 @@ export const Chat = memo(function Chat(props: ChatProps) {
     });
   }, [client, threadId, online, local, unread, latestVisible, readableTurnId, props.foreground]);
 
-  const setPending = (commandId: string, patch: Partial<PendingInput> | null) => {
+  const setPending = (commandId: string, patch: Partial<PendingInput> | null) =>
     commitPending((entries) =>
       patch
         ? entries.map((entry) => (entry.commandId === commandId ? { ...entry, ...patch } : entry))
         : entries.filter((entry) => entry.commandId !== commandId),
     );
-  };
   async function prepareInput(entry: PendingInput): Promise<NativeInput | undefined> {
     const [ids, { resolveComposerAttachments }] = await Promise.all([
       resolveAttachmentIds(pool, threadId, entry.submission.attachments, true),
       loadComposerEditor(),
     ]);
     if (currentId.current === threadId && !canEdit.current) {
-      setPending(entry.commandId, {
+      void setPending(entry.commandId, {
         state: "rejected",
         error: "You no longer have permission to send to this conversation.",
       });
       return;
     }
     if (ids.some((id) => !id)) {
-      setPending(entry.commandId, {
+      void setPending(entry.commandId, {
         state: "rejected",
         error: "A file could not be prepared. Retry this message to retry its upload.",
       });
@@ -601,7 +604,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
     }
     const checkpoint = store.checkpoint;
     if (!checkpoint) {
-      setPending(entry.commandId, {
+      void setPending(entry.commandId, {
         state: "rejected",
         error: "Connect to this thread before sending",
       });
@@ -614,7 +617,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
           !canUseStagedUpload(attachmentStaging(item), threadId, checkpoint.historyGeneration),
       )
     ) {
-      setPending(entry.commandId, {
+      void setPending(entry.commandId, {
         state: "rejected",
         error: "Reattach or remove the missing files before sending.",
       });
@@ -622,7 +625,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
     }
     const questionReply = entry.submission.questionReply;
     if (questionReply && !(await questionStillOpen(questionReply))) {
-      setPending(entry.commandId, {
+      void setPending(entry.commandId, {
         state: "rejected",
         error: "This question closed before your answer arrived.",
         submission: { ...entry.submission, questionReply: undefined },
@@ -684,7 +687,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
       (patch) => {
         awaitingProjection = patch?.state === "accepted";
         if (patch?.input) sent = patch.input;
-        setPending(entry.commandId, patch);
+        return setPending(entry.commandId, patch);
       },
       currentId.current !== threadId || canEdit.current,
     );
@@ -733,7 +736,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
       if (entry.state === "uncertain") pool.release(threadId, key);
       else pool.remove(threadId, key);
     }
-    setPending(entry.commandId, null);
+    void setPending(entry.commandId, null);
   }
   function removeQueued(inputId: string) {
     const checkpoint = store.checkpoint;
@@ -775,7 +778,7 @@ export const Chat = memo(function Chat(props: ChatProps) {
       optimisticSlotIds: serverActive ? undefined : [...store.slotIds],
       state: "preparing",
     };
-    commitPending((entries) => [...entries, entry]);
+    void commitPending((entries) => [...entries, entry]);
     void deliver(entry);
   }
   /** Sends the message again, or puts it into the field when the browser no longer has its files. */

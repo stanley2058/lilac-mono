@@ -148,26 +148,29 @@ export type SendCache = Partial<
 >;
 
 /** Brings the stored sends of one thread in line with a change of its pending ones. */
-export function storePendingChange(
+export async function storePendingChange(
   cache: SendCache,
   scope: CacheScope,
   threadId: string,
   before: readonly PendingInput[],
   after: readonly PendingInput[],
   uploads: readonly Attachment[],
-): void {
+): Promise<void> {
+  const writes: (Promise<void> | undefined)[] = [];
   const previous = new Map(before.map((entry) => [entry.commandId, entry]));
   for (const entry of after) {
     const old = previous.get(entry.commandId);
     if (old === entry) continue;
     if (entry.state === "accepted") {
-      void cache.deleteSend?.(scope, threadId, entry.commandId);
+      writes.push(cache.deleteSend?.(scope, threadId, entry.commandId));
       continue;
     }
     const send = storedSend(entry, uploads);
-    if (old) void cache.updateSend?.(scope, threadId, send);
-    else void cache.createSend?.(scope, threadId, send);
+    const store = old ? cache.updateSend : cache.createSend;
+    writes.push(store?.call(cache, scope, threadId, send));
   }
   const kept = new Set(after.map((entry) => entry.commandId));
-  for (const id of previous.keys()) if (!kept.has(id)) void cache.deleteSend?.(scope, threadId, id);
+  for (const id of previous.keys())
+    if (!kept.has(id)) writes.push(cache.deleteSend?.(scope, threadId, id));
+  await Promise.all(writes);
 }

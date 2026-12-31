@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import type { CacheScope, CommandOutcome } from "@stanley2058/lilac-client";
 import type { NativeInput } from "@stanley2058/lilac-client-protocol";
@@ -96,7 +96,7 @@ function page(cache: WebNativeCache) {
   const patch = (update: (entries: PendingInput[]) => PendingInput[]) => {
     const before = pending.get("thread") ?? [];
     pending = patchPendingInputs(pending, "thread", update);
-    storePendingChange(cache, scope, "thread", before, pending.get("thread") ?? [], []);
+    return storePendingChange(cache, scope, "thread", before, pending.get("thread") ?? [], []);
   };
   return {
     entries: () => pending.get("thread") ?? [],
@@ -121,9 +121,49 @@ function page(cache: WebNativeCache) {
 }
 
 describe("a page that ends during a send", () => {
+  test("has stored what it sends before Core gets it", async () => {
+    const { cache } = tabs.open();
+    const written: (NativeInput | undefined)[] = [];
+    const update = cache.updateSend.bind(cache);
+    spyOn(cache, "updateSend").mockImplementation(async (...args) => {
+      await update(...args);
+      written.push(args[2].input);
+    });
+    const sending = page(cache);
+    void sending.add(entry());
+    let known: typeof written = [];
+    await sending.deliver(entry(), async (): Promise<CommandOutcome> => {
+      known = [...written];
+      return { kind: "uncertain", commandId: "command" };
+    });
+    expect(known).toEqual([payload]);
+  });
+
+  test("sends although the browser database hangs", async () => {
+    jest.useFakeTimers();
+    const submit = mock(async (): Promise<CommandOutcome> => ({
+      kind: "uncertain",
+      commandId: "command",
+    }));
+    const delivery = deliverPendingInput(
+      entry(),
+      async () => payload,
+      submit,
+      () => new Promise<void>(() => {}),
+      true,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(submit).not.toHaveBeenCalled();
+    jest.runAllTimers();
+    jest.useRealTimers();
+    await delivery;
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   test("before the payload was ready, the send was not made", async () => {
     const first = tabs.open();
-    page(first.cache).add(entry());
+    void page(first.cache).add(entry());
     first.close();
     const [restored] = await restore(tabs.open().cache);
     expect(restored?.threadId).toBe("thread");
@@ -140,7 +180,7 @@ describe("a page that ends during a send", () => {
   test("without a receipt, a retry repeats the exact payload and then clears the entry", async () => {
     const first = tabs.open();
     const before = page(first.cache);
-    before.add(entry());
+    void before.add(entry());
     const sending = Promise.withResolvers<void>();
     void before.deliver(entry(), () => {
       sending.resolve();
@@ -154,7 +194,7 @@ describe("a page that ends during a send", () => {
     expect(waiting).toMatchObject({ state: "uncertain", input: payload });
 
     const after = page(second.cache);
-    after.add(waiting);
+    void after.add(waiting);
     const sent: NativeInput[] = [];
     await after.deliver(waiting, async (input) => {
       sent.push(input);
@@ -173,7 +213,7 @@ describe("a page that ends during a send", () => {
   test("after a refusal, the reason stays and a retry prepares a new payload", async () => {
     const first = tabs.open();
     const before = page(first.cache);
-    before.add(entry());
+    void before.add(entry());
     await before.deliver(entry(), async () => ({
       kind: "rejected",
       error: { kind: "conflict", message: "Thread history is changing" },
@@ -189,15 +229,15 @@ describe("a page that ends during a send", () => {
   test("a receipt or the user's removal leaves nothing behind", async () => {
     const first = tabs.open();
     const accepted = page(first.cache);
-    accepted.add(entry());
+    void accepted.add(entry());
     await accepted.deliver(entry(), async () => ({
       kind: "accepted",
       receipt: { inputId: "input", messageId: "message", turnId: "turn", state: "queued" },
     }));
     expect(accepted.entries()[0]?.state).toBe("accepted");
     const removed = page(first.cache);
-    removed.add(entry({ commandId: "removed" }));
-    removed.remove();
+    void removed.add(entry({ commandId: "removed" }));
+    void removed.remove();
     first.close();
     expect(await restore(tabs.open().cache)).toEqual([]);
   });
@@ -237,6 +277,27 @@ describe("the draft that a send came from", () => {
     const second = tabs.open().cache;
     expect((await second.readDraft(scope, "thread")).text).toBe("");
     expect(await restore(second)).toEqual([]);
+  });
+
+  test("does not come back over a newer one when the send is stored again", async () => {
+    const { cache } = tabs.open({ draftWriteDelayMs: 60_000 });
+    const original = IDBObjectStore.prototype.put;
+    let isFull = true;
+    const put = spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (!isFull || this.name !== "drafts") return original.apply(this, args);
+      isFull = false;
+      void cache.saveDraft(scope, "thread", { text: "Newer", skillIds: [] });
+      void cache.flushDrafts();
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    void cache.saveDraft(scope, "thread", { text: "Older", skillIds: [] });
+    await cache.createSend(scope, "thread", storedSend(entry(), []));
+    await cache.flushDrafts();
+    put.mockRestore();
+    expect((await tabs.open().cache.readDraft(scope, "thread")).text).toBe("Newer");
   });
 
   test("a send never lists as a draft", async () => {
@@ -279,27 +340,6 @@ describe("files", () => {
 
   test("an unconfirmed send names its files already, until Core refuses it", () => {
     const input = { ...payload, attachmentIds: ["resource"] };
-  test("does not come back over a newer one when the send is stored again", async () => {
-    const { cache } = tabs.open({ draftWriteDelayMs: 60_000 });
-    const original = IDBObjectStore.prototype.put;
-    let isFull = true;
-    const put = spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
-      this: IDBObjectStore,
-      ...args
-    ) {
-      if (!isFull || this.name !== "drafts") return original.apply(this, args);
-      isFull = false;
-      void cache.saveDraft(scope, "thread", { text: "Newer", skillIds: [] });
-      void cache.flushDrafts();
-      throw new DOMException("quota", "QuotaExceededError");
-    });
-    void cache.saveDraft(scope, "thread", { text: "Older", skillIds: [] });
-    await cache.createSend(scope, "thread", storedSend(entry(), []));
-    await cache.flushDrafts();
-    put.mockRestore();
-    expect((await tabs.open().cache.readDraft(scope, "thread")).text).toBe("Newer");
-  });
-
     const restored = restoredInput(storedSend(withFile("uploading", { input }), []));
     expect(restored.state).toBe("uncertain");
     expect(canRetryInput(restored)).toBe(true);

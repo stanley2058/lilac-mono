@@ -146,12 +146,12 @@ export class NativePage {
   }
 
   /** `patchPending` in `App` */
-  #commit(threadId: string, update: (entries: PendingEntry[]) => PendingEntry[]): void {
+  #commit(threadId: string, update: (entries: PendingEntry[]) => PendingEntry[]): Promise<void> {
     const { native, cache, scope } = this.input;
     const before = this.#pending.get(threadId) ?? [];
     this.#show(threadId, update);
     const after = this.#pending.get(threadId) ?? [];
-    native.storedSend.storePendingChange(
+    return native.storedSend.storePendingChange(
       cache,
       scope,
       threadId,
@@ -161,8 +161,8 @@ export class NativePage {
     );
   }
 
-  #patch(threadId: string, commandId: string, patch: PendingPatch): void {
-    this.#commit(threadId, (entries) =>
+  #patch(threadId: string, commandId: string, patch: PendingPatch): Promise<void> {
+    return this.#commit(threadId, (entries) =>
       patch
         ? entries.map((entry) => (entry.commandId === commandId ? { ...entry, ...patch } : entry))
         : entries.filter((entry) => entry.commandId !== commandId),
@@ -205,7 +205,7 @@ export class NativePage {
     };
     this.input.events.sends(entry, isBusy(threadId) ? mode : "prompt");
     this.files.empty(threadId);
-    this.#commit(threadId, (entries) => [...entries, entry]);
+    void this.#commit(threadId, (entries) => [...entries, entry]);
     await this.#deliver(threadId, entry);
     return undefined;
   }
@@ -223,7 +223,7 @@ export class NativePage {
       const { attachments } = entry.submission;
       if (entry.state === "uncertain") this.files.release(threadId, attachments);
       else for (const { key } of attachments) this.files.pool.remove(threadId, key);
-      return this.#patch(threadId, entry.commandId, null);
+      return void this.#patch(threadId, entry.commandId, null);
     }
     this.#creations.delete(threadId);
     void this.input.cache.deleteSend(this.input.scope, threadId, entry.commandId);
@@ -352,7 +352,7 @@ export class NativePage {
       attachmentIds: [...ids],
       skillIds: [],
     };
-    patch({ input });
+    await this.input.native.pendingInput.storedOrLate(patch({ input }));
     const outcome = await this.#submit(input);
     if (outcome.kind === "accepted") {
       this.files.release(threadId, attachments);
@@ -360,7 +360,7 @@ export class NativePage {
     }
     if (outcome.kind === "uncertain")
       return patch({ state: "uncertain", error: "Send not confirmed." });
-    patch({ state: "rejected", error: outcome.error?.message ?? "" });
+    void patch({ state: "rejected", error: outcome.error?.message ?? "" });
   }
 }
 

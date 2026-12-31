@@ -1,7 +1,6 @@
 import type { BrowserProfile } from "../../models/browser-storage";
 import type { UploadReference } from "../../web-production";
 import type { Deletions } from "./deletions";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Scene } from "./scene";
 
 const DATABASE = "lilac-native-v1";
@@ -139,7 +138,6 @@ export class PageChecks {
         if (sent.isMistaken || !history.inputs.some((input) => input.commandId === commandId))
           continue;
         sent.isMistaken = true;
-        if (KNOWN_FAULTS.has("sent-message-is-shown-as-unsent")) continue;
         simulation.violation({
           invariant: "a-sent-message-is-not-shown-as-unsent",
           operation: "restored message",
