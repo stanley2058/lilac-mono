@@ -86,7 +86,7 @@ export function fixture(
   };
   const uploaded = new Map<string, number>();
   const execution = createNativeExecution({
-    uploadedBytes: (id) => uploaded.get(id) ?? 0,
+    uploadProgress: (id) => uploaded.get(id) ?? 0,
     store,
     transcriptStore: transcripts,
     blobStore,

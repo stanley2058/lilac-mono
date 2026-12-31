@@ -84,8 +84,8 @@ export function createNativeExecution(options: {
     deliveryId: string,
   ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
   jobs?: Pick<JobService, "stopSession" | "discardRequestJobs" | "holdWakes">;
-  /** The most that any try of this upload has sent. */
-  uploadedBytes?: (uploadId: string) => number;
+  /** Grows while an upload makes progress. */
+  uploadProgress?: (uploadId: string) => number;
   warn?: (message: string, error: Error) => void;
 }) {
   const { store } = options;
@@ -99,7 +99,7 @@ export function createNativeExecution(options: {
     string,
     Promise<ResultType<{ text: string; historyGeneration: number }, Error>>
   >();
-  const uploadWaits = new Map<string, { readonly bytes: number; readonly since: number }>();
+  const uploadWaits = new Map<string, { readonly progress: number; readonly since: number }>();
   let accepting = true;
 
   /** A row that does not decode counts as one that retention has deleted. */
@@ -758,14 +758,14 @@ export function createNativeExecution(options: {
     });
   }
 
-  /** Whether no try of any file of this input came further than an earlier one for the whole limit. */
+  /** Whether no file of this input made progress for the whole limit. */
   function isUploadStalled(input: NativeInputRecord): boolean {
-    const uploadedBytes = options.uploadedBytes ?? (() => 0);
-    const bytes = input.attachmentIds.reduce((sum, id) => sum + uploadedBytes(id), 0);
+    const uploadProgress = options.uploadProgress ?? (() => 0);
+    const progress = input.attachmentIds.reduce((sum, id) => sum + uploadProgress(id), 0);
     const now = performance.now();
     const wait = uploadWaits.get(input.id);
-    if (wait && bytes <= wait.bytes) return now - wait.since >= UPLOAD_STALL_LIMIT_MS;
-    uploadWaits.set(input.id, { bytes, since: now });
+    if (wait && progress <= wait.progress) return now - wait.since >= UPLOAD_STALL_LIMIT_MS;
+    uploadWaits.set(input.id, { progress, since: now });
     return false;
   }
 
@@ -1106,6 +1106,7 @@ export function createNativeExecution(options: {
       const pending = (yield* store.listPendingMutations()).filter(
         ({ id }) => !mutatingThreads.has(id),
       );
+      if (!pending.length) return Result.ok(undefined);
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       for (const thread of pending)

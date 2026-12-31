@@ -128,8 +128,12 @@ export interface NativeResourceReferences {
   >;
 }
 
+const NOTHING_SENT = { furthest: 0, total: 0 };
+const REPEATED_FILES = 2;
+
 export class NativeResourceService {
-  readonly #uploaded = new Map<string, number>();
+  /** What the tries of each unfinished upload have sent since Core started. */
+  readonly #sent = new Map<string, { readonly furthest: number; readonly total: number }>();
   readonly #active = new Map<
     string,
     { controller: AbortController; completion: Promise<NativeResult<NativeUploadRecord>> }
@@ -385,7 +389,7 @@ export class NativeResourceService {
             result.mapError(() => nativeFailure("invalid", "Uploaded bytes are unavailable")),
           ),
       );
-      this.#uploaded.delete(upload.id);
+      this.#sent.delete(upload.id);
       return this.dependencies.native.settleUpload(upload.id, {
         attempt: upload.attempt,
         historyGeneration: upload.historyGeneration,
@@ -395,13 +399,20 @@ export class NativeResourceService {
     }, this);
   }
 
-  /** The most that any try of this upload has sent since Core started. */
-  uploadedBytes(uploadId: string): number {
-    const uploaded = this.#uploaded.get(uploadId);
-    if (uploaded !== undefined) return uploaded;
-    return this.dependencies.native
-      .getUpload(uploadId)
-      .match({ ok: ({ state, size }) => (state === "ready" ? size : 0), err: () => 0 });
+  /**
+   * Grows while an upload makes progress. A later try repeats bytes of an earlier one, which counts
+   * for two files' worth of them. Past that only a try that comes further counts, so that an upload
+   * which always breaks off ends.
+   */
+  uploadProgress(uploadId: string): number {
+    return this.dependencies.native.getUpload(uploadId).match({
+      ok: ({ state, size }) => {
+        if (state === "ready") return (1 + REPEATED_FILES) * size;
+        const { furthest, total } = this.#sent.get(uploadId) ?? NOTHING_SENT;
+        return furthest + Math.min(total, REPEATED_FILES * size);
+      },
+      err: () => 0,
+    });
   }
 
   #uploadStream(
@@ -428,8 +439,11 @@ export class NativeResourceService {
             );
             return;
           }
-          if (transferred > this.uploadedBytes(upload.id))
-            this.#uploaded.set(upload.id, transferred);
+          const { furthest, total } = this.#sent.get(upload.id) ?? NOTHING_SENT;
+          this.#sent.set(upload.id, {
+            furthest: Math.max(furthest, transferred),
+            total: total + chunk.byteLength,
+          });
           controller.enqueue(chunk);
         },
       }),

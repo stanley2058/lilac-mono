@@ -290,6 +290,35 @@ describe("native resources", () => {
     expect((await f.service.upload("alice", upload.id, f.source())).status).toBe("error");
   });
 
+  test("a later try counts as progress, but not for ever", async () => {
+    const f = await fixture();
+    const { id, size } = f.reserve();
+    const progress = () => f.service.uploadProgress(id);
+    const breakOffAfter = async (bytes: number) => {
+      const source = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(f.bytes.slice(0, bytes));
+          controller.close();
+        },
+      });
+      expect((await f.service.upload("alice", id, source)).isErr()).toBe(true);
+      return progress();
+    };
+    const first = await breakOffAfter(5);
+    const second = await breakOffAfter(4);
+    expect(second).toBeGreaterThan(first);
+
+    const seen: number[] = [];
+    for (let tries = 0; tries < 10; tries += 1) seen.push(await breakOffAfter(5));
+    expect(seen.at(-1)).toBe(seen.at(-2)!);
+    expect(await breakOffAfter(6)).toBeGreaterThan(seen.at(-1)!);
+
+    const last = progress();
+    (await f.service.upload("alice", id, f.source())).unwrap();
+    expect(progress()).toBeGreaterThan(last);
+    expect(progress()).toBe(3 * size);
+  });
+
   test("shutdown propagates failed-state persistence failures", async () => {
     const f = await fixture();
     const upload = f.reserve();
