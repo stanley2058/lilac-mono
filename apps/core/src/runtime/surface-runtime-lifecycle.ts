@@ -214,6 +214,7 @@ export async function stopSurfaceOutputs(input: {
 export async function disconnectSurfaceAdapters(input: {
   readonly registry: SurfaceRuntimeRegistry;
   readonly connected: ConnectedSurfaceAdapters;
+  readonly deadlineAtMs: number;
   readonly runCleanup: CleanupRunner;
 }): Promise<void> {
   for (const descriptor of reverseEntries(input.registry)) {
@@ -225,7 +226,7 @@ export async function disconnectSurfaceAdapters(input: {
         resource: "adapter",
         operation: "disconnect",
       }),
-      () => adapter.disconnect(),
+      () => adapter.disconnect({ deadlineMs: Math.max(0, input.deadlineAtMs - Date.now()) }),
     );
     input.connected.delete(descriptor.platform);
   }

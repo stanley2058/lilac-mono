@@ -310,6 +310,7 @@ describe("surface runtime lifecycle", () => {
     await disconnectSurfaceAdapters({
       registry,
       connected: handles.connected,
+      deadlineAtMs: Date.now(),
       runCleanup: async (label, cleanup) => {
         calls.push(label);
         await cleanup?.();
@@ -466,6 +467,7 @@ describe("surface runtime lifecycle", () => {
     await disconnectSurfaceAdapters({
       registry,
       connected: handles.connected,
+      deadlineAtMs: Date.now(),
       runCleanup,
     });
 

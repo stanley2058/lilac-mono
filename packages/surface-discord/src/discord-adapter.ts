@@ -137,6 +137,8 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/question";
 
 const INGRESS_SETTLE_LIMIT_MS = 300;
+/** What the log of the events that are left behind needs before the caller gives up. */
+const INGRESS_REPORT_MS = 10;
 const MESSAGE_RETRY_LIMIT_MS = 30_000;
 /** What Core asks Discord for when a gateway session begins. */
 const MISSED_MESSAGES = {
@@ -1181,7 +1183,7 @@ export class DiscordAdapter
     return client;
   }
 
-  async disconnect(): Promise<void> {
+  async disconnect({ deadlineMs = Infinity }: { deadlineMs?: number } = {}): Promise<void> {
     this.logger.info("disconnecting");
     this.connectAbort?.abort(new Error("Discord adapter disconnected"));
     this.presence.stop();
@@ -1195,7 +1197,7 @@ export class DiscordAdapter
       Promise.resolve().then(() => c?.destroy()),
       this.tableImageRenderer.close(),
     ]);
-    await this.settleIngress(closing);
+    await this.settleIngress(closing, deadlineMs - INGRESS_REPORT_MS);
     const [destroyed, rendererClosed] = await closing;
     this.client = null;
     const store = this.store;
@@ -2775,15 +2777,20 @@ export class DiscordAdapter
    * Discord tells no later session of an event that this one has received. Without a network the connection closes too
    * late for a stop that has to say what it leaves behind, so the limit includes that time.
    */
-  private async settleIngress(closing: Promise<unknown>): Promise<void> {
+  private async settleIngress(closing: Promise<unknown>, availableMs: number): Promise<void> {
+    if (availableMs <= 0) return this.reportOpenIngress();
     const limit = Promise.withResolvers<void>();
-    const timer = setTimeout(limit.resolve, INGRESS_SETTLE_LIMIT_MS);
+    const timer = setTimeout(limit.resolve, Math.min(INGRESS_SETTLE_LIMIT_MS, availableMs));
     const settle = async () => {
       await closing;
       while (this.ingress.size > 0) await Promise.all(this.ingress.keys());
     };
     await Promise.race([settle(), limit.promise]);
     clearTimeout(timer);
+    this.reportOpenIngress();
+  }
+
+  private reportOpenIngress(): void {
     if (this.ingress.size === 0) return;
     this.logger.warn("disconnecting before every Discord event was published", {
       openCount: this.ingress.size,

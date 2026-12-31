@@ -568,6 +568,25 @@ describe("a stop of the request pipeline", () => {
 
     expect(routerLeavesMs).toBe(STOP_LEAVES_MS.drain);
   });
+
+  it("tells the adapters how much time is left for them", async () => {
+    const pipeline = createRequestPipeline();
+    const parts = await everyPart([], pipeline);
+    expect((await startRequestPipeline(pipeline, parts)).isOk()).toBe(true);
+    const adapter = new SurfaceAdapterStub();
+    const disconnect = spyOn(adapter, "disconnect");
+    pipeline.connectedAdapters.set("discord", adapter);
+    jest.useFakeTimers();
+    try {
+      pipeline.workflowActions = { stop: async () => void jest.setSystemTime(Date.now() + 1_000) };
+      await stop(pipeline, [], false);
+    } finally {
+      jest.useRealTimers();
+    }
+
+    const leftMs = STOP_DEADLINE_MS - 1_000 - STOP_LEAVES_MS.connections;
+    expect(disconnect).toHaveBeenCalledWith({ deadlineMs: leftMs });
+  });
 });
 
 describe("request delivery maintenance", () => {

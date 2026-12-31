@@ -2872,6 +2872,32 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it.each([30, 0])(
+      "names them before a caller gives up that waits for %i ms",
+      async (deadlineMs) => {
+        await withGateway(async ({ adapter, client, write }) => {
+          const { logger } = adapter as unknown as { logger: Logger };
+          const named = Promise.withResolvers<unknown>();
+          spyOn(logger, "warn").mockImplementation((_, context) => named.resolve(context));
+          const released = Promise.withResolvers<void>();
+          await adapter.subscribe(() => released.promise);
+          const message = write("told");
+          client.emit("messageCreate", message as OmitPartialGroupDMChannel<Message>);
+
+          jest.useFakeTimers();
+          try {
+            const disconnected = adapter.disconnect({ deadlineMs });
+            jest.advanceTimersByTime(Math.max(0, deadlineMs - 1));
+            expect(await named.promise).toEqual({ openCount: 1, messageIds: [message.id] });
+            released.resolve();
+            await disconnected;
+          } finally {
+            jest.useRealTimers();
+          }
+        });
+      },
+    );
+
     it("names them although the gateway connection does not close", async () => {
       await withGateway(async ({ adapter, client, write }) => {
         const { logger } = adapter as unknown as { logger: Logger };

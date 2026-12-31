@@ -225,7 +225,8 @@ export type StartTypingOpts = {
 
 export interface SurfaceAdapter {
   connect(): Promise<void>;
-  disconnect(): Promise<void>;
+  /** The caller waits for no longer than `deadlineMs`. */
+  disconnect(options?: { readonly deadlineMs: number }): Promise<void>;
   getSelf(): Promise<SurfaceSelf>;
 
   resolveSessionAlias?(alias: string): Promise<SurfaceOperationResult<SessionRef>>;

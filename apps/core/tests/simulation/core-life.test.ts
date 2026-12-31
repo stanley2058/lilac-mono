@@ -105,6 +105,16 @@ test.each([
       [`stop:core@${ARRIVES}`]: 1_000,
     },
   ],
+  [
+    "Redis does not hear of while Core starts",
+    { redis: "outages", extra: "cards", workflow: "none", users: "anytime" },
+    {
+      "hurry:message-1@core#1 starting": 10,
+      "gap:message-2": 40_000,
+      "send:core#1>redis.register-subscription(evt.adapter:subscription-owner:uuid:uuid)~2": 61_000,
+      "stop:core@core#1>redis/4.xread(evt.adapter)~9 answered": 29_400,
+    },
+  ],
 ])("a message is lost that %s until a stop has ended", async (_, others, decisions) => {
   const history = await play(/^core#1 (?:receives|exits|logs disconnecting)/u, {
     others: { stops: "anytime", messages: 2, ...others },

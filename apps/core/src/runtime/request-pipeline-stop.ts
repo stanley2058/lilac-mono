@@ -345,6 +345,7 @@ async function stopIngressAndRelease(
       registry,
       runCleanup: safe,
       connected: pipeline.connectedAdapters,
+      deadlineAtMs: deadlineOf(input, "connections"),
     });
     await stopSurfaceAdapterIngress({
       registry,

@@ -258,8 +258,8 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
     await this.adapter.connect();
   }
 
-  async disconnect(): Promise<void> {
-    await this.adapter.disconnect();
+  async disconnect(options?: { readonly deadlineMs: number }): Promise<void> {
+    await this.adapter.disconnect(options);
   }
 
   async getSelf() {
