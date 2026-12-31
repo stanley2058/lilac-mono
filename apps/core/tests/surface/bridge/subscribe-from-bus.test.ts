@@ -1069,7 +1069,10 @@ describe("bridgeBusToAdapter", () => {
 
     async function startStoredAnswer(
       requestId: string,
-      { postsWholeText = false }: { postsWholeText?: boolean } = {},
+      {
+        postsWholeText = false,
+        transcriptStore,
+      }: { postsWholeText?: boolean; transcriptStore?: TranscriptStore } = {},
     ) {
       const { answers, beginRun, setDelivery } = createTestAnswers();
       const begin = () => beginRun({ requestId, sessionId, delivery: "one" });
@@ -1077,10 +1080,11 @@ describe("bridgeBusToAdapter", () => {
       setDelivery(requestId, "accepted");
       const adapter = new FakeAdapter();
       adapter.postsWholeText = postsWholeText;
-      const relay = await startRelay(requestId, { answers, adapter });
+      const relay = await startRelay(requestId, { answers, adapter, transcriptStore });
       await relay.publishReply({ run, firstRun });
       return {
         ...relay,
+        answers,
         begin,
         run,
         settledRun: () => answers.get(requestId).unwrap()?.settledRun,
@@ -1145,6 +1149,41 @@ describe("bridgeBusToAdapter", () => {
       expect(later.starts).toEqual([]);
       await laterBridge.stop();
     });
+
+    it.each([
+      { recorded: ["m_1"], resumed: undefined, discarded: ["m_2", "m_3"] },
+      { recorded: [], resumed: "m_3", discarded: ["m_1", "m_2"] },
+    ])(
+      "discards messages that only the transcript knows, with $recorded.length recorded",
+      async (input) => {
+        const requestId = `discord:chan:unrecorded_${input.recorded.length}`;
+        const linked = ["m_1", "m_2", "m_3"].map((messageId): MsgRef => {
+          return { platform: "discord", channelId: "chan", messageId };
+        });
+        const { transcriptStore } = recordingTranscriptStore({
+          listSurfaceMessagesForRequest: () => linked,
+        });
+        const answer = await startStoredAnswer(requestId, { transcriptStore });
+        await answer.bridge.stop();
+        for (const { key } of answer.answers.get(requestId).unwrap()!.messages) {
+          answer.answers.removeMessage(key).unwrap();
+        }
+        for (const messageId of input.recorded) {
+          const message = { key: messageId, part: "final:0", createdAt: 1, messageId };
+          answer.answers.saveMessage(requestId, message).unwrap();
+        }
+        await answer.publishUnread("Done.");
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        const { messages, resumeAt } = restarted.starts[0]!.opts!;
+        const discarded = messages!.list().filter(({ part }) => part === null);
+        expect(discarded.map(({ ref }) => ref?.messageId)).toEqual([...input.discarded]);
+        expect(resumeAt?.messageId).toBe(input.resumed);
+      },
+    );
 
     it("posts the end once when its reply event comes while the continuation starts", async () => {
       const answer = await startStoredAnswer("discord:chan:continued_first");

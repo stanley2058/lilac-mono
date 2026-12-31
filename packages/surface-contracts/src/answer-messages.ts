@@ -55,6 +55,20 @@ export class AnswerMessages {
     this.#save({ key: newKey(), part, createdAt: Date.now(), ref });
   }
 
+  /**
+   * Discards the messages that the storage has no record of. One whose creation is recorded without its outcome can be
+   * any of them, so then all stay.
+   */
+  discardUnrecorded(refs: readonly MsgRef[]): void {
+    const recorded = this.list();
+    if (recorded.some(({ ref }) => !ref)) return;
+    const recordedIds = new Set(recorded.map(({ ref }) => ref?.messageId));
+    for (const ref of refs) {
+      if (recordedIds.has(ref.messageId)) continue;
+      this.#save({ key: newKey(), part: null, createdAt: Date.now(), ref });
+    }
+  }
+
   created(key: string, ref: MsgRef): void {
     const message = this.#messages.get(key);
     if (message) this.#save({ ...message, ref });

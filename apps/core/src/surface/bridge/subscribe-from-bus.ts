@@ -1113,9 +1113,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** The files that wait for the end of the answer, because an output that is given up loses its own. */
     let files: SurfaceAttachment[] = [];
     let missingFiles: string[] = [];
-    let recoveredOutputRefs =
-      input.outputStart || messages.list().length > 0 ? [] : resolveRecoveredOutputRefs();
+    const linkedRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
+    let recoveredOutputRefs = messages.list().length > 0 ? [] : linkedRefs;
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
+    // The database can have refused the record of a message, and only the transcript then knows it.
+    if (input.firstRun === 1 && platform === "discord") {
+      messages.discardUnrecorded(linkedRefs.filter((ref) => ref !== recoveredOutputRef));
+    }
 
     let relayStream = createRelayStreamState();
     /** The newest run whose output has come. A file of a tool has no number and belongs to that run. */

@@ -34,3 +34,19 @@ it("records a message before it exists, and keeps it until it is removed", () =>
 it("gives a key that fits into a Discord nonce", () => {
   expect(new AnswerMessages().claim("final:0").key.length).toBeLessThanOrEqual(25);
 });
+
+it("discards a message without a record, unless it can be one whose creation is recorded", () => {
+  const messages = new AnswerMessages();
+  messages.created(messages.claim("final:0").key, refOf("m_1"));
+  const { key } = messages.claim("final:1");
+
+  messages.discardUnrecorded([refOf("m_1"), refOf("m_2")]);
+  expect(messages.list()).toHaveLength(2);
+
+  messages.removed(key);
+  messages.discardUnrecorded([refOf("m_1"), refOf("m_2")]);
+  expect(messages.list()).toMatchObject([
+    { part: "final:0", ref: refOf("m_1") },
+    { part: null, ref: refOf("m_2") },
+  ]);
+});
