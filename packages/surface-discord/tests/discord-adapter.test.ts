@@ -2654,6 +2654,36 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("receives direct messages before it knows their channel", async () => {
+      await withGateway(async ({ client, heard, settle }) => {
+        const { actions } = client as unknown as {
+          actions: { MessageCreate: { handle(data: object): void } };
+        };
+        for (const channel_id of ["direct", "direct-unlisted"]) {
+          for (const content of ["first", "second"]) {
+            const d = {
+              id: SnowflakeUtil.generate().toString(),
+              channel_id,
+              author: { id: "user", username: "user", discriminator: "0", avatar: null },
+              content: `${content} to ${channel_id}`,
+              timestamp: new Date().toISOString(),
+              edited_timestamp: null,
+              type: MessageType.Default,
+              attachments: [],
+              embeds: [],
+              mentions: [],
+              mention_roles: [],
+            };
+            // As discord.js handles what the gateway sends.
+            client.emit("raw", { t: "MESSAGE_CREATE", d }, 0);
+            actions.MessageCreate.handle(d);
+          }
+        }
+        await settle();
+        expect(heard).toEqual(["first to direct", "second to direct"]);
+      });
+    });
+
     it("receives missed ones although a newer one comes before the session is ready", async () => {
       jest.useFakeTimers();
       try {

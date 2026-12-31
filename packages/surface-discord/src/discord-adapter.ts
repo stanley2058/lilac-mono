@@ -5,6 +5,7 @@ import {
   ActivityType,
   ApplicationCommandType,
   ApplicationCommandOptionType,
+  ChannelType,
   ComponentType,
   type AutocompleteInteraction,
   type ButtonInteraction,
@@ -210,6 +211,22 @@ export function captureDiscordSurfaceError(cause: unknown): Error | Panic {
 function isDiscordConnectionFailure(error: Error): boolean {
   // discord.js aborts a request that Discord does not answer in time.
   return error.name === "AbortError" || isNetworkFailure(error);
+}
+
+/** What the adapter reads of a new message before discord.js does. */
+type RawMessage = {
+  readonly channel_id?: string;
+  readonly guild_id?: string;
+  readonly author?: { readonly id: string };
+};
+
+/**
+ * A session names no direct channel, and discord.js drops a message without a word when it does not know the
+ * channel. It creates one from the author only when it gets the type too, which it leaves out itself.
+ */
+function knowDirectChannel(client: Client, { channel_id: id, guild_id, author }: RawMessage): void {
+  if (!id || guild_id || client.channels.cache.has(id)) return;
+  client.channels["_add"]({ id, type: ChannelType.DM, recipients: author ? [author] : [] });
 }
 
 /** discord.js throws a plain error for a request on a client that was destroyed in the meantime. */
@@ -1085,6 +1102,7 @@ export class DiscordAdapter
       if (t === "READY") this.heardBeforeSession = this.heardUntil;
       this.noteGatewayEvent("raw");
       this.refreshGatewayPing(client);
+      if (t === "MESSAGE_CREATE" && d) knowDirectChannel(client, d);
     });
 
     client.on("messageCreate", (msg) => {
