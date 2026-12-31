@@ -250,6 +250,25 @@ test("expired subscriptions are removed", async () => {
   f.db.close();
 });
 
+test("an expired subscription stays when the store refuses to remove it", async () => {
+  const f = fixture(async () => {
+    throw new WebPushError("gone", 410, {}, "", "https://fcm.googleapis.com/x");
+  });
+  f.db.run(
+    "CREATE TRIGGER refuse BEFORE DELETE ON native_push_subscriptions BEGIN SELECT RAISE(ABORT, 'database is full'); END",
+  );
+  await Promise.resolve();
+  f.finish("failed");
+  await Promise.resolve();
+  await f.push.stop();
+  expect(f.push.unsubscribe("alice", f.subscription.endpoint)).toMatchObject({
+    status: "error",
+    error: { code: "sqlite" },
+  });
+  expect(f.db.query("SELECT endpoint FROM native_push_subscriptions").all()).toHaveLength(1);
+  f.db.close();
+});
+
 test.each(["focused", "other-thread", "other-user", "cleared", "expired"] as const)(
   "push across devices with %s presence",
   async (mode) => {

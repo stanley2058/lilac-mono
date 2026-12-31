@@ -144,10 +144,12 @@ export class NativePush {
   }
 
   unsubscribe(userId: string, endpoint: string) {
-    this.db
-      .query("DELETE FROM native_push_subscriptions WHERE endpoint=? AND user_id=?")
-      .run(endpoint, userId);
-    return Result.ok({ ok: true as const });
+    return nativeStoreTransaction(this.db, () => {
+      this.db
+        .query("DELETE FROM native_push_subscriptions WHERE endpoint=? AND user_id=?")
+        .run(endpoint, userId);
+      return Result.ok({ ok: true as const });
+    });
   }
 
   private clearPresence(key: string) {
