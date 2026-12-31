@@ -50,6 +50,7 @@ import {
   SurfaceSessionMismatch,
   SurfaceUnavailable,
   SurfaceInvalidInput,
+  type SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
@@ -406,6 +407,44 @@ describe("Discord relay messages", () => {
     refuse("UPDATE");
     expect((await send()).unwrap()).toMatchObject({ messageId: "relay-1" });
     expect(sends).toHaveLength(1);
+    store.close();
+  });
+
+  it.each([
+    ["discord_sessions", "listSessions"],
+    ["discord_relay_messages", "readMsg"],
+    ["discord_message_relations", "planMergeBlockEndingAt"],
+  ] as const)("returns a failure when %s cannot be read in %s", async (table, operation) => {
+    const { adapter, store } = relayAdapter();
+    const { db } = store as unknown as { db: Database };
+    Object.assign(adapter, {
+      fetchRequestScopedDiscordMessage: async () => botMessage({ id: "m1", content: "hi" }),
+    });
+    const ref = { platform: "discord", channelId: "c1", messageId: "m1" } as const;
+    const calls = {
+      listSessions: () => adapter.listSessions(),
+      readMsg: () => adapter.readMsg(ref),
+      planMergeBlockEndingAt: () => adapter.planMergeBlockEndingAt(ref),
+    };
+    const call = () =>
+      Result.gen(async function* () {
+        return Result.ok(yield* Result.await<unknown, SurfaceOperationError>(calls[operation]()));
+      });
+    db.run(`ALTER TABLE ${table} RENAME TO unreadable`);
+    expect(await call()).toMatchObject({
+      status: "error",
+      error: { _tag: "SurfaceUnavailable", message: "The Discord store could not be read" },
+    });
+    db.run(`ALTER TABLE unreadable RENAME TO ${table}`);
+    expect((await call()).isOk()).toBe(true);
+    store.close();
+  });
+
+  it("knows no relay source while the store cannot be read", () => {
+    const { adapter, store } = relayAdapter();
+    const { db } = store as unknown as { db: Database };
+    db.run("DROP TABLE discord_relay_messages");
+    expect(adapter.relaySourcesForChannel("c1")).toEqual([]);
     store.close();
   });
 

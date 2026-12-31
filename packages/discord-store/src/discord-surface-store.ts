@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
+import { readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import { Result } from "better-result";
 
@@ -100,6 +101,17 @@ export class DiscordSurfaceStore {
       err: ({ cause }) => {
         rethrowPanic(cause);
         this.logger.warn("Discord cache write failed", { operation, errorMessage: cause.message });
+      },
+    });
+  }
+
+  /** A name only replaces an id in a text, so a failed read must not cost the text. */
+  private readName<T>(operation: string, read: () => Awaited<T>): T | null {
+    return readBunSqlite<T | null>(read).match({
+      ok: (name) => name,
+      err: ({ code }) => {
+        this.logger.warn("Discord name read failed", { operation, code });
+        return null;
       },
     });
   }
@@ -426,18 +438,22 @@ export class DiscordSurfaceStore {
   }
 
   getUserIdByUsername(username: string): string | null {
-    const row = this.db
-      .query<{ user_id: string }, [string]>(
-        "SELECT user_id FROM discord_user_ids_by_username WHERE username_lc = ?",
-      )
-      .get(username.toLowerCase());
+    const row = this.readName("getUserIdByUsername", () =>
+      this.db
+        .query<{ user_id: string }, [string]>(
+          "SELECT user_id FROM discord_user_ids_by_username WHERE username_lc = ?",
+        )
+        .get(username.toLowerCase()),
+    );
     return row?.user_id ?? null;
   }
 
   getUserName(userId: string): DbDiscordUserName | null {
-    return this.db
-      .query<DbDiscordUserName, [string]>("SELECT * FROM discord_user_names WHERE user_id = ?")
-      .get(userId);
+    return this.readName("getUserName", () =>
+      this.db
+        .query<DbDiscordUserName, [string]>("SELECT * FROM discord_user_names WHERE user_id = ?")
+        .get(userId),
+    );
   }
 
   upsertChannelName(input: { channelId: string; name?: string; updatedTs: number }) {
@@ -456,11 +472,13 @@ export class DiscordSurfaceStore {
   }
 
   getChannelName(channelId: string): DbDiscordChannelName | null {
-    return this.db
-      .query<DbDiscordChannelName, [string]>(
-        "SELECT * FROM discord_channel_names WHERE channel_id = ?",
-      )
-      .get(channelId);
+    return this.readName("getChannelName", () =>
+      this.db
+        .query<DbDiscordChannelName, [string]>(
+          "SELECT * FROM discord_channel_names WHERE channel_id = ?",
+        )
+        .get(channelId),
+    );
   }
 
   upsertRoleName(input: { guildId: string; roleId: string; name?: string; updatedTs: number }) {

@@ -37,6 +37,21 @@ describe("discord surface store message relations", () => {
     expect(store.getChannelName("channel")?.name).toBe("general");
     store.close();
   });
+  it("keeps the id of a name that cannot be read", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const { db } = store as unknown as { db: Database };
+    for (const table of [
+      "discord_user_names",
+      "discord_user_ids_by_username",
+      "discord_channel_names",
+    ])
+      db.run(`DROP TABLE ${table}`);
+    expect(store.getUserName("user")).toBeNull();
+    expect(store.getUserIdByUsername("name")).toBeNull();
+    expect(store.getChannelName("channel")).toBeNull();
+    store.close();
+  });
+
   it("binds a relay at the next read of its message after a refused write", () => {
     const store = new DiscordSurfaceStore(":memory:");
     const { db } = store as unknown as { db: Database };

@@ -249,6 +249,17 @@ function discordLoginFailure({ cause }: CapturedError): DiscordLoginFailed {
   });
 }
 
+const STORE_UNREADABLE = "The Discord store could not be read";
+
+function readDiscordStore<T>(
+  operation: SurfaceOperation,
+  read: () => Awaited<T>,
+): ResultType<T, SurfaceUnavailable> {
+  return readBunSqlite<T>(read).mapError(
+    () => new SurfaceUnavailable({ platform: "discord", operation, message: STORE_UNREADABLE }),
+  );
+}
+
 export function classifyDiscordSurfaceError(
   operation: SurfaceOperation,
   error: unknown,
@@ -266,6 +277,9 @@ export function classifyDiscordSurfaceError(
       operation,
       message: messageOverride ?? error.message,
     });
+  }
+  if (error instanceof Error && classifyBunSqliteError(error)) {
+    return new SurfaceUnavailable({ platform: "discord", operation, message: STORE_UNREADABLE });
   }
   const parsed = discordOperationErrorSchema.safeParse(error);
   if (!parsed.success) return null;
@@ -366,6 +380,7 @@ import type { MarkdownTableRenderOptions } from "./output/markdown-table-rendere
 import type { DiscordMarkdownMathRenderOptions } from "./output/discord-markdown-math-renderer";
 import { type CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import { classifyBunSqliteError, readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import { captureError, type CapturedError } from "@stanley2058/lilac-utils/error-capture";
 import type { DiscordCancelTarget } from "./discord-request-router";
 import { getSessionMode, resolveSessionConfigId } from "./discord-request-router/common";
@@ -1241,8 +1256,8 @@ export class DiscordAdapter
     const storeResult = this.storeResult("list-sessions");
     if (storeResult.isErr()) return Result.err(storeResult.error);
     const store = storeResult.value;
-    const sessions = store.listSessions(opts?.limit);
-    return Result.ok(
+    const read = readDiscordStore("list-sessions", () => store.listSessions(opts?.limit));
+    return read.map((sessions) =>
       sessions.map((s) => ({
         ref: asDiscordSessionRef({
           channelId: s.channel_id,
@@ -1735,7 +1750,15 @@ export class DiscordAdapter
   }
 
   relaySourcesForChannel(channelId: string): readonly DiscordRelaySource[] {
-    const rows = this.store?.listRelaySourcesForChannel(channelId) ?? [];
+    const rows = readBunSqlite(() => this.store?.listRelaySourcesForChannel(channelId) ?? []).match(
+      {
+        ok: (sources) => sources,
+        err: ({ code }) => {
+          this.logger.warn("Discord relay sources could not be read", { channelId, code });
+          return [];
+        },
+      },
+    );
     return rows.flatMap((row) =>
       row.source_platform === "native"
         ? [
@@ -2079,11 +2102,15 @@ export class DiscordAdapter
     const store = this.store;
     if (!store) return discordUnavailable("plan-merge-block");
 
-    const list = store.listMessageRelationsBeforeOrAt({
-      channelId: relation.channel_id,
-      messageId: relation.message_id,
-      limit: lookbackLimit,
-    });
+    const listed = readDiscordStore("plan-merge-block", () =>
+      store.listMessageRelationsBeforeOrAt({
+        channelId: relation.channel_id,
+        messageId: relation.message_id,
+        limit: lookbackLimit,
+      }),
+    );
+    if (listed.isErr()) return Result.err(listed.error);
+    const list = listed.value;
 
     const targetIndex = list.findIndex((m) => m.message_id === relation.message_id);
     if (targetIndex < 0) {
@@ -2357,7 +2384,11 @@ export class DiscordAdapter
     }
 
     const guildId = "guildId" in ch ? ch.guildId : null;
-    if (!this.isAllowedChannel(cfg, { channelId: discordRef.channelId, guildId, channel: ch })) {
+    const allowed = readDiscordStore("list-session-participants", () =>
+      this.isAllowedChannel(cfg, { channelId: discordRef.channelId, guildId, channel: ch }),
+    );
+    if (allowed.isErr()) return Result.err(allowed.error);
+    if (!allowed.value) {
       return Result.err(
         new SurfacePermissionDenied({
           platform: "discord",
@@ -2627,13 +2658,18 @@ export class DiscordAdapter
     const store = this.store;
     if (!store) return discordUnavailable(operation);
 
-    const existing = store.getMessageRelation(msgRef.channelId, msgRef.messageId);
-    if (existing) return Result.ok(existing);
+    const readRelation = () =>
+      readDiscordStore(operation, () =>
+        store.getMessageRelation(msgRef.channelId, msgRef.messageId),
+      );
+    const existing = readRelation();
+    if (existing.isErr()) return Result.err(existing.error);
+    if (existing.value) return Result.ok(existing.value);
 
     const read = await this.readMsg(msgRef);
     if (read.isErr()) return Result.err(read.error);
 
-    return Result.ok(store.getMessageRelation(msgRef.channelId, msgRef.messageId));
+    return readRelation();
   }
 
   private noteGatewayRestored() {
@@ -3961,7 +3997,10 @@ export class DiscordAdapter
     const cfg = this.cfg;
     const store = this.store;
     if (!cfg || !store) return discordUnavailable(operation);
+    return readDiscordStore(operation, () => this.recordSurfaceMessage(store, msg));
+  }
 
+  private recordSurfaceMessage(store: DiscordSurfaceStore, msg: Message): SurfaceMessage {
     const channelId = msg.channelId;
     const guildId = msg.guildId;
 
@@ -4032,7 +4071,7 @@ export class DiscordAdapter
     const relay = this.relayFor(msg);
     const author = this.surfaceAuthor(msg, relay);
 
-    return Result.ok({
+    return {
       ref: asDiscordMsgRef(channelId, msg.id),
       session: sessionRef,
       userId: author.userId,
@@ -4063,7 +4102,7 @@ export class DiscordAdapter
           ...(relay ? { relay } : {}),
         },
       },
-    });
+    };
   }
 
   /** The outage can outlast a session, so the first value counts. */
