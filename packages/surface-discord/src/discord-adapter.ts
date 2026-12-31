@@ -4066,7 +4066,10 @@ export class DiscordAdapter
     await mapWithConcurrency({
       items: channels,
       concurrency: MISSED_MESSAGES.concurrency,
-      run: (channel) => this.receiveMissedIn(channel, since),
+      run: (channel) =>
+        this.settleDiscordCallback("missed messages", () => this.receiveMissedIn(channel, since), {
+          channelId: channel.id,
+        }),
     });
   }
 
@@ -4076,7 +4079,13 @@ export class DiscordAdapter
       (id) => client.channels.cache.get(id)?.isDMBased() ?? true,
     );
     await Promise.all(
-      direct.map((id) => callOr(() => this.fetchDirectChannel(client, id), undefined)),
+      direct.map((channelId) =>
+        this.settleDiscordCallback(
+          "missed messages",
+          () => this.fetchDirectChannel(client, channelId),
+          { channelId },
+        ),
+      ),
     );
   }
 
@@ -4122,7 +4131,13 @@ export class DiscordAdapter
       count: missed.length,
       mayHaveMore: recent.length === MISSED_MESSAGES.perChannel,
     });
-    for (const message of missed) await this.receiveMessage(message, Date.now());
+    for (const message of missed) {
+      await this.superviseIngress(
+        "missed messages",
+        () => this.receiveMessage(message, Date.now()),
+        { channelId: channel.id, messageId: message.id },
+      );
+    }
   }
 
   private async newestMessages(channel: TextBasedChannel, since: number): Promise<Message[]> {

@@ -2773,6 +2773,22 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("receives those of a channel although others cannot be read", async () => {
+      await withGateway(async ({ config, client, heard, write, begin }) => {
+        const broken = ["c2", "c3", "c4", "c5"];
+        config.surface.discord.allowedChannelIds.push(...broken);
+        client.channels.cache.delete("c1");
+        for (const channelId of broken) {
+          write("missed there", { channelId });
+          const channel = client.channels.cache.get(channelId) as TextChannel;
+          spyOn(channel.messages, "fetch").mockRejectedValue(new TypeError("unexpected answer"));
+        }
+        write("missed");
+        await begin();
+        expect(heard).toEqual(["missed"]);
+      });
+    });
+
     it("names those that it could not publish before it disconnects", async () => {
       await withGateway(async ({ adapter, client, write }) => {
         const { logger } = adapter as unknown as { logger: Logger };
