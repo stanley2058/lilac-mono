@@ -839,6 +839,69 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(recheckDelayMs()).toBeNull();
   });
 
+  describe.each(["inline", "preview"] as const)("a cancelled answer in %s mode", (mode) => {
+    const files = [1, 2].map((index): SurfaceOutputPart => ({
+      type: "attachment.add",
+      attachment: makeAttachment(index),
+    }));
+
+    /** The relay looks at the answer again, with all that its run has written. */
+    async function cancel(started: ReturnType<typeof answer>, count = files.length) {
+      const { output, operations, deletedMessageIds } = started;
+      const before = operations.length;
+      const out = output();
+      await show(out, text("Half"), ...files.slice(0, count));
+      (await out.abort("cancel")).unwrap();
+      const recheckDelayMs = started.recheckDelayMs();
+      started.restartIn(mode);
+      const added = operations
+        .slice(before)
+        .filter(({ messageId }) => !deletedMessageIds.includes(messageId))
+        .flatMap(({ options }) => uploadedFileNames(options));
+      return { added, comesBack: recheckDelayMs !== null };
+    }
+
+    it("gets its files once, however often the relay comes back to it", async () => {
+      const started = answer(mode);
+      expect((await cancel(started)).added).toEqual(["image-1.png", "image-2.png"]);
+      expect((await cancel(started)).added).toEqual([]);
+      expect((await cancel(started)).added).toEqual([]);
+      expect(started.shown()).toHaveLength(1);
+    });
+
+    it("gets the file that it does not have yet when the relay comes back", async () => {
+      const started = answer(mode);
+      expect((await cancel(started, 1)).added).toEqual(["image-1.png"]);
+      expect((await cancel(started)).added).toEqual(["image-2.png"]);
+      expect((await cancel(started)).added).toEqual([]);
+    });
+
+    it.each<[string, NonNullable<Failures>]>([
+      [
+        "takes no file",
+        { failReplyAt: 1, replyFailure: Object.assign(new Error("Unavailable"), { status: 503 }) },
+      ],
+      ["does not say whether it has them", { loseReplyAnswerAt: 1 }],
+    ])("brings the relay back for its files when Discord %s", async (_name, failure) => {
+      const failures: NonNullable<Failures> = { failEditWithFiles: true, ...failure };
+      const started = answer(mode, failures);
+      expect((await cancel(started)).comesBack).toBe(true);
+
+      failures.failEditWithFiles = false;
+      expect(await cancel(started)).toEqual({
+        added: ["image-1.png", "image-2.png"],
+        comesBack: false,
+      });
+      expect((await cancel(started)).added).toEqual([]);
+    });
+
+    it("does not bring the relay back when Discord refuses its files for good", async () => {
+      const replyFailure = Object.assign(new Error("refused"), { status: 403, code: 50_013 });
+      const started = answer(mode, { failEditWithFiles: true, failReplyAt: 1, replyFailure });
+      expect((await cancel(started)).comesBack).toBe(false);
+    });
+  });
+
   it("ends no second inline answer before the unrecorded one is gone", async () => {
     const messageFetchFailures: Error[] = [];
     const goneAtTheEnd: boolean[] = [];

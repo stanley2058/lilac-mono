@@ -2023,13 +2023,20 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return [asDiscordMsgRef(this.deps.sessionRef.channelId, msg.id)];
   }
 
-  private async attachPendingAttachmentsToFinalMessage(target: Message): Promise<MsgRef[]> {
-    const created = await this.attachPendingFiles(target);
+  /**
+   * The final reply of preview mode has only the files of this output. Any other message can have some from an
+   * earlier start of Core.
+   */
+  private async attachPendingAttachmentsToFinalMessage(
+    target: Message,
+    mayHaveFiles = !this.isPreviewMode(),
+  ): Promise<MsgRef[]> {
+    const created = await this.attachPendingFiles(target, mayHaveFiles);
     const notice = await this.postSkippedAttachmentNotice(this.lastMsg ?? target);
     return [...created, ...notice];
   }
 
-  /** Leaves out the files that an earlier start of Core has attached to an inline message. */
+  /** Leaves out the files that an earlier start of Core has attached to the message. */
   private dropAttachedFiles(target: Message): boolean {
     const pending = this.pendingAttachments;
     const attached = [...target.attachments.values()].map(({ name }) => name);
@@ -2041,8 +2048,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return this.pendingAttachments.length < pending.length;
   }
 
-  private async attachPendingFiles(target: Message): Promise<MsgRef[]> {
-    const wasAttached = !this.isPreviewMode() && this.dropAttachedFiles(target);
+  private async attachPendingFiles(target: Message, mayHaveFiles: boolean): Promise<MsgRef[]> {
+    const wasAttached = mayHaveFiles && this.dropAttachedFiles(target);
     if (this.pendingAttachments.length === 0) return [];
     if (wasAttached) return this.flushPendingAttachments(target);
 
@@ -2554,6 +2561,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.previewTextAcc = this.textAcc;
   }
 
+  private async attachFilesOfAborted(target: Message): Promise<void> {
+    const attached = await captureDiscordCall(() =>
+      this.attachPendingAttachmentsToFinalMessage(target, true),
+    );
+    attached.tapError((error) => {
+      this.noteDisplayFailure(error);
+      // An abort does not wait for another attempt, so a later output attaches them.
+      if (discordRetryAfterMs(error) !== null) this.messages.recheckIn(0);
+    });
+  }
+
   private async abortOutput(reason?: string): Promise<void> {
     this.ending = true;
     const isReanchor = reason === "reanchor" || reason === "reanchor_interrupt";
@@ -2641,11 +2659,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const { sessionRef } = this.deps;
       if (isDiscordSessionRef(sessionRef) && this.pendingAttachments.length > 0) {
         const replyTo = this.lastMsg ?? this.firstMsg;
-        if (replyTo) {
-          await this.displayBestEffort(async () => {
-            await this.attachPendingAttachmentsToFinalMessage(replyTo);
-          });
-        }
+        if (replyTo) await this.attachFilesOfAborted(replyTo);
       }
     }
     const replaced = new Set<string>();
