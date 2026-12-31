@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { unaskedOf } from "./scenarios/core/leftover-checks";
+import { leftovers, unaskedOf } from "./scenarios/core/leftover-checks";
+import type { CoreState } from "./scenarios/core/state";
 
 const message = (id: string, files: readonly string[], text = "") => ({
   id,
@@ -28,5 +29,42 @@ describe("unaskedOf", () => {
     ];
     const ids = ["reply-1", "reply-2", "reply-3", "reply-4"];
     expect(unaskedOf(messages, ["one.txt"])).toEqual(ids);
+  });
+});
+
+describe("leftovers", () => {
+  const requestId = "discord:channel-1:message-1";
+  const PREVIEW = { attachments: [], components: [], content: "", embeds: [], flags: 1 << 12 };
+  const names = ["channel-1/message-1", "channel-1/message-2"];
+  const leftAfter = (unanswered: readonly string[], joined = names) =>
+    leftovers({
+      parameters: { channels: 1 },
+      unanswered: new Set(unanswered),
+      requests: new Map(
+        joined.map((name) => [
+          name,
+          { requestId, inputs: [name], outcome: { kind: "completed" }, texts: [] },
+        ]),
+      ),
+      lostOutputs: new Map(),
+      damaged: new Set(),
+      outputsOf: () => [{ text: "" }],
+      filesOf: () => [],
+      chat: {
+        answers: [{ id: "reply-1", requestId, text: "", complete: false }],
+        harmed: new Set(),
+        leftoversIn: () => [],
+        server: new Map([["reply-1", { payload: PREVIEW }]]),
+      },
+    } as unknown as CoreState);
+
+  it("finds the preview of a silent run, also when other messages joined it", () => {
+    const found = ["reply-1 is left over as a preview"];
+    expect(leftAfter(names.slice(0, 1), names.slice(0, 1))).toEqual(found);
+    expect(leftAfter(names)).toEqual(found);
+  });
+
+  it("leaves the answer to a message before the one that needs none", () => {
+    expect(leftAfter(names.slice(1))).toEqual([]);
   });
 });

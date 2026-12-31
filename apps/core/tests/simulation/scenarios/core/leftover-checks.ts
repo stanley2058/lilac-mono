@@ -1,7 +1,7 @@
 import { cancelButtonOf, isPreview, isUnfinished, saysRestIsLost } from "../../models/discord/view";
 import { withoutLostFiles } from "./answers";
 import { isUnread } from "./losses";
-import type { CoreState, Request } from "./state";
+import type { CoreState } from "./state";
 
 /** What the chat has of a request whose agent has decided not to answer. */
 type SilentMessage = {
@@ -29,11 +29,15 @@ function falselyLost(state: CoreState): readonly string[] {
     .filter((id) => saysRestIsLost(chat.server.get(id)!));
 }
 
-/** The run of a request whose agent has decided not to answer. */
-function silentRunOf(state: CoreState, requestId: string): Request | undefined {
-  const requests = [...state.requests.values()].filter((other) => other.requestId === requestId);
-  if (requests.length !== 1 || requests[0]!.outcome?.kind !== "completed") return undefined;
-  return state.outputsOf(requestId).at(-1)?.text === "" ? requests[0] : undefined;
+/** Whether the agent of a request has decided not to answer. The messages that joined its run have the same request. */
+function isSilent(state: CoreState, requestId: string): boolean {
+  const joined = [...state.requests.values()].filter((other) => other.requestId === requestId);
+  if (!joined.every(({ outcome }) => outcome?.kind === "completed")) return false;
+  // An earlier run can have answered one of several.
+  const isForNone = joined.every(({ inputs }) =>
+    inputs.every((name) => state.unanswered.has(name)),
+  );
+  return (joined.length === 1 || isForNone) && state.outputsOf(requestId).at(-1)?.text === "";
 }
 
 /**
@@ -62,7 +66,7 @@ function answersForNobody(state: CoreState): readonly string[] {
   const { chat } = state;
   if (state.unanswered.size === 0) return [];
   return [...new Set([...state.requests.values()].map(({ requestId }) => requestId))]
-    .filter((requestId) => silentRunOf(state, requestId))
+    .filter((requestId) => isSilent(state, requestId))
     .flatMap((requestId) => {
       const messages = chat.answers
         .filter((answer) => answer.requestId === requestId)
