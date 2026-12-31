@@ -69,6 +69,7 @@ export function fixture(
   let cancellationWait: (() => Promise<void>) | undefined;
   type PublicationFailure = EventPublishContractInvalid | EventPublishTransportFailed;
   let publicationFailure: PublicationFailure | undefined;
+  let publicationWait: (() => Promise<void>) | undefined;
   let failsPublication = (_headers: Record<string, string>) => true;
   const warnings: { message: string; error: Error }[] = [];
   const bus: Pick<LilacBus, "publish"> = {
@@ -76,6 +77,7 @@ export function fixture(
       if (type === lilacEventTypes.CmdRequestMessage) {
         published.push({ data: data as CmdRequestMessageData, headers: options?.headers ?? {} });
       }
+      await publicationWait?.();
       if (publicationFailure && failsPublication(options?.headers ?? {}))
         return Result.err(publicationFailure);
       return Result.ok({
@@ -189,6 +191,9 @@ export function fixture(
     finish,
     cancellations: () => cancellations,
     stoppedRequests,
+    waitForPublication: (wait?: () => Promise<void>) => {
+      publicationWait = wait;
+    },
     waitForCancellation: (wait?: () => Promise<void>) => {
       cancellationWait = wait;
     },

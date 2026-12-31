@@ -980,7 +980,8 @@ export function createNativeExecution(options: {
       if (!input || input.state === "target-ended") return Result.ok(undefined);
       yield* completeInput(input, "cancelled");
       activeCompactions.delete(input.requestId);
-      await admitNext(input.threadId);
+      // The stop admits the next message itself. Until then the agent runs, so nothing may hold the stop up.
+      if (!cancelingThreads.has(input.threadId)) await admitNext(input.threadId);
       return Result.ok(undefined);
     });
   }

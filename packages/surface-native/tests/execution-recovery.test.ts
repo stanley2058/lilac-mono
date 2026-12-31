@@ -348,3 +348,33 @@ test("a message takes the end that its request has already, and gets no other on
   expect(f.store.getInput(first.inputId).unwrap().state).toBe("failed");
   f.close();
 });
+
+test("a stop does not wait for a message whose publication hangs", async () => {
+  const f = deliveries();
+  f.submit("first");
+  await f.kick();
+  const outage = Promise.withResolvers<void>();
+  const hangs = Promise.withResolvers<void>();
+  f.waitForPublication(() => {
+    hangs.resolve();
+    return outage.promise;
+  });
+  const input = f.submit("more", "steer");
+  const publication = f.execution.kick(f.thread.id);
+  await hangs.promise;
+  const steer = f.request();
+  const stopped = Promise.withResolvers<void>();
+  f.waitForCancellation(async () => {
+    (await f.execution.runnerLifecycle.rejected(steer.requestDeliveryId!)).unwrap();
+    stopped.resolve();
+  });
+
+  const stop = f.execution.cancel("owner", f.thread.id);
+  await stopped.promise;
+  outage.resolve();
+  (await stop).unwrap();
+  (await publication).unwrap();
+
+  expect(f.store.getInput(input.inputId).unwrap().state).toBe("canceled");
+  f.close();
+});
