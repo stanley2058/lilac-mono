@@ -331,6 +331,58 @@ describe("session queue admission", () => {
       blobs.gate.resolve(undefined);
     }
   });
+  it.each([
+    ["before its first turn", 1],
+    ["between two turns", 3],
+  ] as const)("reads a message that joins the run %s", async (_, joinsAt) => {
+    const waiting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let looks = 0;
+    let isPending = true;
+    const jobs = idleJobs({
+      hasPendingEvents: () => isPending,
+      pendingEvents: async () => {
+        looks += 1;
+        if (looks < joinsAt) return [];
+        if (looks === joinsAt) {
+          isPending = false;
+          waiting.resolve(undefined);
+          await release.promise;
+          isPending = true;
+        }
+        return [{ job: { jobId: "job-1", status: "exited", exitCode: 0 } }];
+      },
+      acknowledgeEvents: (jobIds: readonly string[]) => {
+        if (jobIds.length > 0) isPending = false;
+      },
+    });
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      jobs,
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return level1TextStep("done");
+      },
+    });
+    const requestId = "github:joining:request";
+    const lifecycle = await harness.observe(requestId);
+    const publish = (queue: "prompt" | "steer", text: string) =>
+      harness.publish({ requestId, sessionId: "joining", queue, text });
+    try {
+      await publish("prompt", "first message");
+      await waiting.promise;
+      await publish("steer", "joined message");
+      release.resolve(undefined);
+      await expect(lifecycle.terminal).resolves.toBe("resolved");
+      await harness.runner.waitForIdle();
+      expect(prompts.at(-1)).toContain("first message");
+      expect(prompts.at(-1)).toContain("joined message");
+      expect(prompts.at(-1)).toContain("job-1");
+    } finally {
+      release.resolve(undefined);
+    }
+  });
+
   it("does not start the model when run setup outlives the drain deadline", async () => {
     const setupEntered = Promise.withResolvers<void>();
     const releaseSetup = Promise.withResolvers<void>();

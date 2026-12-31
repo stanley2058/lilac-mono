@@ -102,14 +102,16 @@ export async function applyToRunningAgent(
     activeRun?.setCurrentTurnContext(entry.currentTurnUserId, entry.currentTurnMessageRef);
   }
 
-  const hasBufferedCompletions =
+  /** Whether the run itself starts the agent next, which it cannot do once a message has. */
+  const isStartedByRun =
+    activeRun?.started === false ||
     (liveParent?.snapshot().hasPendingCompletions ?? false) ||
     (activeRun?.hasPendingJobEvents?.() ?? false);
 
   if (!agent.state.isStreaming) {
     switch (entry.queue) {
       case "steer": {
-        if (hasBufferedCompletions) {
+        if (isStartedByRun) {
           queueWhileIdle("steer");
           return "applied";
         }
@@ -118,7 +120,7 @@ export async function applyToRunningAgent(
       }
       case "followUp":
       case "prompt": {
-        if (hasBufferedCompletions) {
+        if (isStartedByRun) {
           queueWhileIdle("followUp");
           return "applied";
         }
@@ -130,7 +132,7 @@ export async function applyToRunningAgent(
           cancelRun();
           return "applied";
         }
-        if (hasBufferedCompletions) {
+        if (isStartedByRun) {
           queueWhileIdle("steer");
           return "applied";
         }

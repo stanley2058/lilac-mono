@@ -6837,6 +6837,8 @@ export async function startBusAgentRunner(params: {
               const drained = await drainDeferredCompletions({
                 modelInputMessages: lastBoundaryModelInputMessages,
               });
+              // A message that joined meanwhile has started the agent, which gets the rest at its next boundary.
+              if (agent.state.isStreaming) continue;
               const decision = drained.unwrapOr({ append: [], forceNextTurn: false });
               if (decision.append.length > 0) agent.appendMessages(decision.append);
               if (cancelledByRequestId.has(headers.request_id)) break;
@@ -6854,6 +6856,7 @@ export async function startBusAgentRunner(params: {
             // The agent has gone idle, so it has seen every event already in its history.
             const jobEvents = await drainJobEvents(agent.state.messages);
             if (cancelledByRequestId.has(headers.request_id)) break;
+            if (agent.state.isStreaming) continue;
             if (jobEvents.append.length > 0) {
               agent.appendMessages(jobEvents.append);
               await waitForRunAtHost(agent.continue());

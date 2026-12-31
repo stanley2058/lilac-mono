@@ -1,14 +1,11 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
 import {
-  beganWithoutIt,
   goesOnInAStop,
   followsASilentWake,
   isCancelledByMistake,
   isCutOffMessage,
   isRoutedAgain,
-  isPassedByJoining,
-  isStartedByJoining,
   ranAgain,
   repeatsAWait,
 } from "./known-faults";
@@ -115,7 +112,6 @@ export function requestChecks(state: CoreState): Check {
     if (inputs.length === 0) return;
     const isExcused = (): boolean =>
       ranAgain(state, request) ||
-      isStartedByJoining(state, request) ||
       goesOnInAStop(state, requestId) ||
       followsASilentWake(state, request.id) ||
       repeatsAWait(state, request);
@@ -158,8 +154,6 @@ export function requestChecks(state: CoreState): Check {
     if (failedTogether) return;
     const unread = inputs.find((name) => state.readBy(name).length === 0);
     if (unread === undefined || isCutOffMessage(state, requestId)) return;
-    if (beganWithoutIt(state, request, unread) || isStartedByJoining(state, request)) return;
-    if (isPassedByJoining(state, request, unread)) return;
     simulation.violation({
       invariant: "completed-input-was-read",
       operation: `${queue} ${outcome.code}`,

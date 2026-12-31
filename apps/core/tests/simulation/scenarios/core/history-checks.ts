@@ -2,7 +2,6 @@ import type { ModelCall } from "../../models/language-model";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, type SummaryCall } from "../../models/model-summaries";
-import { beganWithoutIt } from "./known-faults";
 import {
   hasCutHistory,
   hasMiscountedHistory,
@@ -53,7 +52,6 @@ export class HistoryChecks implements Check {
     if (request?.queue !== "prompt") return;
     const missing = request.inputs.find((name) => !call.inputs.includes(name));
     if (missing === undefined || hasCutHistory(call)) return;
-    if (beganWithoutIt(this.state, request, missing)) return;
     if (isCutAtALoneResult(this.state, call) || hasMiscountedHistory(this.state, call)) return;
     this.#complain(
       "prompt-has-its-request",

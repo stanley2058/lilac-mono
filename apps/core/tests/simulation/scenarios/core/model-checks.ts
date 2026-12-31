@@ -1,11 +1,6 @@
 import type { ModelCall } from "../../models/language-model";
 import { REQUEST } from "../../models/model-prompt";
-import {
-  comesWithAnEndedOne,
-  followsASilentWake,
-  hasJoinedWithFile,
-  isStartedByJoining,
-} from "./known-faults";
+import { comesWithAnEndedOne, followsASilentWake, hasJoinedWithFile } from "./known-faults";
 import { comesWithALateAnswer, isKeptByEarlierRun, isKeptWithFile } from "./model-faults";
 import type { Check, CoreState } from "./state";
 
@@ -63,11 +58,6 @@ export function modelChecks(state: CoreState): Check {
         candidate.inputs[0]?.startsWith(`${channel}/`),
     );
     if (!other) return;
-    // The run has failed, but the agent that the message started goes on.
-    const earlier = state.requests.get(other.deliveryId);
-    const later = state.requests.get(call.deliveryId);
-    if (earlier && isStartedByJoining(state, earlier)) return;
-    if (later && isStartedByJoining(state, later)) return;
     simulation.violation({
       invariant: "one-run-for-each-session",
       operation: "model call",

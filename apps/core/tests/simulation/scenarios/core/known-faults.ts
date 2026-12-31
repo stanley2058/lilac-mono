@@ -2,7 +2,7 @@ import type { Generation } from "../../engine/simulation";
 import { leftovers, MARKER } from "../../models/redis-leftovers";
 import type { ModelCall } from "../../models/language-model";
 import type { SubagentPrompt } from "../../models/subagents";
-import type { Cancel, CoreState, JobState, Message, Request, RunRequest, RunState } from "./state";
+import type { Cancel, CoreState, JobState, Message, Request, RunState } from "./state";
 
 /** Core writes it before it reads the journal. When that fails, it throws the journal away and logs nothing. */
 const PREPARES_JOURNAL = "request-delivery.db INSERT agent_run_wal_metadata";
@@ -202,11 +202,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Redis stores the file of an answer twice when its reply is lost and the client sends the entry again. The answer
   // then has the file twice.
   "file-is-sent-twice",
-  // A message joins a request while its run still waits, for example for a slow file of another message. The agent starts
-  // with that message alone, and the run fails when it begins: "Agent is already processing". All its messages get none.
-  // The agent goes on all the same, next to the one of the next request. When the message with the file had joined a run
-  // that goes on after a crash, the run completes, and nobody ever reads that message.
-  "joining-message-starts-the-run",
   // Redis is gone or full when a run begins, so the event is lost that starts the reply. The run fails and publishes its
   // error, but nothing reads it, so its user never hears of it. What an earlier life has shown of the answer stays.
   "failed-run-is-not-announced",
@@ -775,46 +770,6 @@ export function isUnannounced(state: CoreState, { id, requestId, outcome, writer
   return state
     .outputsOf(requestId)
     .some((output) => output.id === id && output.text === "Error: Event publish failed");
-}
-
-/** Whether a message that joined the request has started its agent before the run did. */
-export function isStartedByJoining(state: CoreState, { requestId }: Request): boolean {
-  if (!KNOWN_FAULTS.has("joining-message-starts-the-run")) return false;
-  return state
-    .outputsOf(requestId)
-    .some(({ text }) => text.includes("Agent is already processing"));
-}
-
-/** Whether the run began with a message that joined it, and has never read this one of its own. */
-export function beganWithoutIt(state: RunState, { id, requestId }: RunRequest, name: string) {
-  if (!KNOWN_FAULTS.has("joining-message-starts-the-run")) return false;
-  const joined = [...state.requests.values()]
-    .filter((other) => other.requestId === requestId && other.id !== id)
-    .flatMap(({ inputs }) => inputs);
-  return state.model.calls.some(
-    ({ deliveryId, inputs }) =>
-      deliveryId === id && !inputs.includes(name) && inputs.some((input) => joined.includes(input)),
-  );
-}
-
-/**
- * Whether the agent began with a message that joined after this one, which still waited for its file. The stored progress
- * of the run says that it has this one, so the next life of Core does not bring it again.
- */
-export function isPassedByJoining(state: CoreState, request: Request, name: string): boolean {
-  if (!KNOWN_FAULTS.has("joining-message-starts-the-run")) return false;
-  const { id, requestId, recordedAt, outcome } = request;
-  if (outcome?.code !== "active-control-projection-recovered") return false;
-  const later = [...state.requests.values()]
-    .filter((other) => other.requestId === requestId && other.id !== id)
-    .filter((other) => other.recordedAt >= recordedAt)
-    .flatMap(({ inputs }) => inputs);
-  return state.model.calls.some(
-    ({ deliveryId, inputs }) =>
-      state.requests.get(deliveryId)?.requestId === requestId &&
-      !inputs.includes(name) &&
-      inputs.some((input) => later.includes(input)),
-  );
 }
 
 /** Whether Discord has not taken the last text of a part of the answer, before the rest of it moved below a message. */
