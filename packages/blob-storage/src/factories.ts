@@ -29,6 +29,16 @@ export type BlobStorePreflight = {
   readonly status: "ready" | "absent";
 };
 
+const LOCAL_LAYOUT_DIRECTORIES = [
+  "reservations",
+  "temporary",
+  "expiry",
+  "content",
+  "content/durable",
+  "content/expires",
+];
+const LAYOUT_MARKER_DRAFT = /^layout\.json\.[0-9a-f-]{36}\.tmp$/u;
+
 export async function createLocalBlobStore(
   options: LocalBlobStoreOptions,
 ): Promise<ResultType<BlobStore, BlobStoreCreateError>> {
@@ -96,13 +106,13 @@ export async function preflightLocalBlobStore(
   }
   const markerExists = await Bun.file(path.join(root, "layout.json")).exists();
   if (!markerExists) {
-    const entries = await captureAdapterOperation({
+    const unfinished = await captureAdapterOperation({
       adapter: "local",
       operation: "preflight unmarked root",
-      run: async () => fs.readdir(root),
+      run: () => isUnfinishedLocalLayout(root),
     });
-    return entries.andThen((values) =>
-      values.length === 0
+    return unfinished.andThen((canBeLaidOut) =>
+      canBeLaidOut
         ? Result.ok({ status: "absent" as const })
         : Result.err(
             new BlobAdapterLayoutInvalid({
@@ -299,17 +309,24 @@ async function validateExistingLocalPathComponents(
   return Result.ok(undefined);
 }
 
+/** The marker is written last, so a process that ended before that leaves only empty directories. */
+async function isUnfinishedLocalLayout(root: string): Promise<boolean> {
+  const present = [""];
+  for (const directory of present) {
+    for (const entry of await fs.readdir(path.join(root, directory), { withFileTypes: true })) {
+      const relative = path.posix.join(directory, entry.name);
+      if (entry.isFile() && LAYOUT_MARKER_DRAFT.test(relative)) continue;
+      if (!entry.isDirectory() || !LOCAL_LAYOUT_DIRECTORIES.includes(relative)) return false;
+      present.push(relative);
+    }
+  }
+  return true;
+}
+
 async function validateExistingLocalLayout(
   root: string,
 ): Promise<ResultType<void, BlobStoreCreateError>> {
-  for (const relative of [
-    "reservations",
-    "temporary",
-    "expiry",
-    "content",
-    "content/durable",
-    "content/expires",
-  ]) {
+  for (const relative of LOCAL_LAYOUT_DIRECTORIES) {
     const inspected = await Result.tryPromise({
       try: async () => fs.lstat(path.join(root, relative)),
       catch: classifyLocalFileCause,

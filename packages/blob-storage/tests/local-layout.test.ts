@@ -35,6 +35,31 @@ test("local factory rejects relative roots and unmarked nonempty roots", async (
   expect(failure(await createLocalBlobStore({ root }))).toBeInstanceOf(BlobAdapterLayoutInvalid);
 });
 
+test("local factory finishes the layout that an earlier start left without its marker", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "lilac-blob-unfinished-"));
+  await mkdir(path.join(root, "reservations"));
+  await mkdir(path.join(root, "content/durable"), { recursive: true });
+  await writeFile(path.join(root, `layout.json.${crypto.randomUUID()}.tmp`), "{");
+  expect(
+    (await preflightLocalBlobStore({ root })).match({
+      ok: (value) => value.status,
+      err: () => "error",
+    }),
+  ).toBe("absent");
+  expect((await createLocalBlobStore({ root })).isOk()).toBe(true);
+  expect(await readFile(path.join(root, "layout.json"), "utf8")).toContain("lilac-blob-storage");
+});
+
+test("local factory rejects an unmarked layout that holds an object or a link", async () => {
+  const stored = await mkdtemp(path.join(tmpdir(), "lilac-blob-unmarked-object-"));
+  await mkdir(path.join(stored, "content/durable"), { recursive: true });
+  await writeFile(path.join(stored, "content/durable/object"), "stored");
+  const linked = await mkdtemp(path.join(tmpdir(), "lilac-blob-unmarked-link-"));
+  await symlink(stored, path.join(linked, "content"));
+  for (const root of [stored, linked])
+    expect(failure(await createLocalBlobStore({ root }))).toBeInstanceOf(BlobAdapterLayoutInvalid);
+});
+
 test("local preflight is read-only for an absent root", async () => {
   const parent = await mkdtemp(path.join(tmpdir(), "lilac-blob-preflight-"));
   const root = path.join(parent, "absent");

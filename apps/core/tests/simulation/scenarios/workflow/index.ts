@@ -1,9 +1,8 @@
-import { rmSync } from "node:fs";
 import path from "node:path";
 import { Panic } from "better-result";
 import { DEFAULT_EXIT_TIMEOUT_MS } from "../../../../src/runtime/process-handlers";
 import type { Domain } from "../../engine/decisions";
-import { running, simulateSpawn } from "../../engine/globals";
+import { simulateSpawn } from "../../engine/globals";
 import { SimulatedProcess } from "../../engine/process";
 import type { Parameters, Scenario, World } from "../../engine/run-case";
 import { SimulationStopped, type Generation } from "../../engine/simulation";
@@ -49,7 +48,6 @@ const LONG_WORK_MS = 38_000;
 const FORCED_EXIT_MS = DEFAULT_EXIT_TIMEOUT_MS;
 /** How far ahead users set a timestamp. */
 const TIMESTAMP_MS = 20_000;
-const UNFINISHED_BLOBS = "Existing local blob storage root is nonempty and has no layout marker";
 const PAUSED_DISPATCH = "Live workflow dispatch has an invalid durable policy identity";
 const GAPS: Domain = [0, 10, 500, 20_000, 65_000];
 
@@ -238,10 +236,6 @@ export const workflow: Scenario = {
       if (!generation.alive) return;
       if (Panic.is(error)) requireKnownPanic(error, generation);
       const reason = error instanceof Error ? error.message : String(error);
-      if (reason === UNFINISHED_BLOBS && KNOWN_FAULTS.has("unfinished-blob-directory-stays")) {
-        simulation.note("excuses unfinished-blob-directory-stays by deleting the directory");
-        running.exit(() => rmSync(blobDirectory, { recursive: true }));
-      }
       programs.requireStartup(generation, reason);
       generation.after("exit", 0, () => process.exit(reason));
     };
