@@ -5,7 +5,7 @@ import {
   discordMessageTs,
 } from "./discord-message-position";
 import { mapWithConcurrency } from "./map-with-concurrency";
-import { collectSkipReplyKeys, skipReplyKey, discordSkippedReply } from "./skip-reply";
+import { discordSkippedReply, toolCallIds } from "./skip-reply";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "@stanley2058/lilac-transcript/surface-projection-messages";
 import { isDeepStrictEqual } from "node:util";
@@ -802,7 +802,7 @@ async function composeSelectedDiscordChain(input: {
     const includedSkips = new Set(
       skipsByMessageId.size
         ? [...transcriptSnapshotByMessageId.values(), input.checkpointSelection.checkpoint].flatMap(
-            (snapshot) => collectSkipReplyKeys(snapshot?.messages ?? []),
+            (snapshot) => toolCallIds(snapshot?.messages ?? []),
           )
         : [],
     );
@@ -855,7 +855,7 @@ async function composeSelectedDiscordChain(input: {
       const appendSurfaceMessage = (messageId: string) => {
         if (!joinedIncludedRequest(messageId)) pendingSurfaceIds.push(messageId);
         const skipped = skipsByMessageId.get(messageId);
-        if (!skipped || includedSkips.has(skipReplyKey(skipped))) return;
+        if (!skipped || includedSkips.has(skipped.toolCallId)) return;
         flushSurface();
         segmentInputs.push({ atoms: [], canonicalMessages: skipped.messages });
         lineageComplete = false;

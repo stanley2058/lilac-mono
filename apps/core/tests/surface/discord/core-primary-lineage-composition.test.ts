@@ -958,6 +958,78 @@ describe("Core primary lineage composition", () => {
     },
   );
 
+  it("does not add a stored skip whose call was interrupted in the row of its request", async () => {
+    const { store } = await createStore();
+    try {
+      const root = surfaceMessage({ id: "101", text: "Original question", ts: 1000 });
+      const answer = surfaceMessage({ id: "102", text: "Answer", ts: 2000, userId: "bot" });
+      const followup = surfaceMessage({ id: "103", text: "<@bot> Any update?", ts: 3000 });
+      const messages = [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "skipped",
+              toolName: "skip_reply",
+              input: { reason: "Someone else answered." },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "skipped",
+              toolName: "skip_reply",
+              output: { type: "error-text", value: "The tool call was interrupted." },
+            },
+          ],
+        },
+        { role: "assistant", content: "Answer" },
+      ] satisfies StoredMessageV1[];
+      store
+        .saveRequestTranscript({
+          requestClient: "discord",
+          sessionId: "channel",
+          requestId: "discord:channel:101",
+          finalText: "Answer",
+          messages,
+        })
+        .unwrap();
+      store.linkSurfaceMessagesToRequest({
+        requestId: "discord:channel:101",
+        created: [answer.ref],
+        last: answer.ref,
+      });
+      store
+        .saveDiscordSkippedReply("channel", "101", {
+          requestId: "discord:channel:101",
+          toolCallId: "skipped",
+          reason: "Someone else answered.",
+        })
+        .unwrap();
+      const composed = await composeRecentChannelMessages(
+        new MutableAdapter([root, answer, followup]),
+        {
+          platform: "discord",
+          botUserId: "bot",
+          botName: "lilac",
+          transcriptStore: store,
+          currentMessageIds: ["103"],
+          sessionId: "channel",
+          limit: 10,
+          triggerType: "mention",
+          triggerMsgRef: followup.ref,
+        },
+      );
+      expect(composed.messages.slice(1, -1)).toEqual(messages);
+    } finally {
+      store.close();
+    }
+  });
+
   it("replays a saved skipped turn with the work before its skip", async () => {
     const { store } = await createStore();
     try {

@@ -80,17 +80,16 @@ export function completedSkipReply(
   if (reason) return { reason, toolCallId: call.toolCallId };
 }
 
-export function skipReplyKey(decision: { toolCallId: string; reason: string }): string {
+function skipReplyKey(decision: { toolCallId: string; reason: string }): string {
   return JSON.stringify([decision.toolCallId, decision.reason]);
 }
 
-export function collectSkipReplyKeys(messages: readonly StoredMessageV1[]): string[] {
-  const keys: string[] = [];
-  for (let end = 2; end <= messages.length; end++) {
-    const decision = completedSkipReply(messages, end);
-    if (decision) keys.push(skipReplyKey(decision));
-  }
-  return keys;
+/** After a crash the call of a stored skip can be in a row with an interrupted result. */
+export function toolCallIds(messages: readonly StoredMessageV1[]): string[] {
+  return messages.flatMap((message) => {
+    if (message.role !== "assistant" || typeof message.content === "string") return [];
+    return message.content.flatMap((part) => (part.type === "tool-call" ? [part.toolCallId] : []));
+  });
 }
 
 function discordInputMessageId(message: ModelMessage | StoredMessageV1) {

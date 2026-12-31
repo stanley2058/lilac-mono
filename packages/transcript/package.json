@@ -18,6 +18,7 @@
     "./resource/store": "./src/resource/store.ts",
     "./resource/transient": "./src/resource/transient.ts",
     "./stored-message-materialization": "./src/stored-message-materialization.ts",
+    "./stored-tool-exchanges": "./src/stored-tool-exchanges.ts",
     "./surface-projection-messages": "./src/surface-projection-messages.ts",
     "./transcript-persistence-codec": "./src/transcript-persistence-codec.ts",
     "./transcript-store": "./src/transcript-store.ts"

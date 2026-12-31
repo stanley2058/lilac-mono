@@ -5,7 +5,6 @@ import {
   isCancelledByMistake,
   isRoutedAgain,
   ranAgain,
-  repeatsAWait,
 } from "./known-faults";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
@@ -107,8 +106,7 @@ export function requestChecks(state: CoreState): Check {
     if (inputs.length === 0) return;
     const isExcused = (): boolean =>
       ranAgain(state, request) ||
-      followsASilentWake(state, request.id) ||
-      repeatsAWait(state, request);
+      followsASilentWake(state, request.id);
     if (outcome.kind === "failed" && isExcused()) {
       for (const name of inputs) failedAgain.add(name);
       return;

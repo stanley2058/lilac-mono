@@ -1,10 +1,5 @@
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
-import {
-  collectSkipReplyKeys,
-  completedSkipReply,
-  skipReplyKey,
-  discordSkippedReply,
-} from "./skip-reply";
+import { completedSkipReply, toolCallIds, discordSkippedReply } from "./skip-reply";
 import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
@@ -2150,7 +2145,7 @@ export async function startDiscordRequestRouter(
     // own input and saved turn replace it below.
     const skippedRow = Boolean(skip && history && completedSkipReply(history.messages));
     const wakeHistory = history && !skippedRow ? [...history.messages] : [];
-    if (skip && origin && !collectSkipReplyKeys(wakeHistory).includes(skipReplyKey(skip))) {
+    if (skip && origin && !toolCallIds(wakeHistory).includes(skip.toolCallId)) {
       const projection = params.transcriptStore
         ?.getCoreSurfaceProjection?.({
           requestClient: "discord",

@@ -90,7 +90,10 @@ export function verifyCorePrimaryLineageReferences(input: {
   return { ...freshOnly, verifiedHistory: verifyCompleteHistory(lineage, input.transcriptStore) };
 }
 
-function verifyCompleteHistory(lineage: CoreLineageManifestV2, transcriptStore: TranscriptStore) {
+export function verifyCompleteHistory(
+  lineage: CoreLineageManifestV2,
+  transcriptStore: TranscriptStore,
+) {
   // A deferred batch can hold replies after the current start, and the saved provider state
   // describes those too.
   const historicalEnd = lineage.segments.at(-1)?.canonicalEnd ?? 0;

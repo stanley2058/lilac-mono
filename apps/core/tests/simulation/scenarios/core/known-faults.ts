@@ -200,10 +200,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
-  // Core stores at once that an agent has put its answer off, and the tool call itself only later. After a crash in
-  // between, the history has the call as an interrupted one, and Core adds the one that it stored, because it takes them
-  // for two. From then on each request of the channel fails as soon as its agent has used a tool.
-  "interrupted-wait-is-repeated",
   // The runner takes one command after the other. When a message with a file joins a run, it first waits until it has the
   // file, for up to 15 s without a byte. A cancel that comes meanwhile waits too, also that of a run in another channel,
   // which works on and can even complete.
@@ -570,21 +566,6 @@ export function followsASilentWake(state: CoreState, deliveryId: string): boolea
       !outcome.code &&
       // An attempt that failed can have told of its error first.
       (state.outputsOf(requestId).findLast((output) => output.id === id)?.text ?? "") === "",
-  );
-}
-
-/** Whether the history of the channel has the same decision not to answer twice. */
-export function repeatsAWait(state: CoreState, { requestId, channel }: Request): boolean {
-  if (!KNOWN_FAULTS.has("interrupted-wait-is-repeated")) return false;
-  const isRefused = state
-    .outputsOf(requestId)
-    .some(({ text }) => text.includes("Canonical history repeats a tool call"));
-  if (!isRefused) return false;
-  return [...state.requests.values()].some(
-    (earlier) =>
-      earlier.channel === channel &&
-      (state.waiting.has(earlier.requestId) ||
-        earlier.inputs.some((name) => state.unanswered.has(name))),
   );
 }
 

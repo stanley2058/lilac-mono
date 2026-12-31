@@ -376,6 +376,7 @@ import {
   resolveTerminalCorePrimaryLineage,
   validateCorePrimaryLineageAtRunnerIntake,
 } from "./bus-agent-runner/lineage";
+import { repairLoadedHistory } from "./bus-agent-runner/history-repair";
 import {
   type AgentRunnerRetainedRequestDelivery,
   type Enqueued,
@@ -3339,6 +3340,21 @@ export async function startBusAgentRunner(params: {
       next.storedMessages = projectAssistantTextHistory(next.storedMessages);
       next.messages = projectAssistantTextHistory(next.messages);
     }
+    const repairedHistory = next.recovery
+      ? null
+      : repairLoadedHistory({
+          messages: next.storedMessages,
+          corePrimaryLineage: next.corePrimaryLineage,
+          transcriptStore: params.transcriptStore,
+          logger,
+          requestId: next.requestId,
+          sessionId,
+        });
+    if (repairedHistory) {
+      next.storedMessages = repairedHistory.messages;
+      next.messages = [];
+      next.corePrimaryLineage = repairedHistory.corePrimaryLineage;
+    }
     if (next.messages.length === 0 && next.storedMessages.length > 0) {
       const materialized = await materializeStoredMessagesV1({
         messages: next.storedMessages,
@@ -4703,8 +4719,14 @@ export async function startBusAgentRunner(params: {
             }
             const latest = decoded.value;
             if (!latest || latest.messages.length === 0) return;
-            seededStoredMessages = [...latest.messages];
-            seededSessionTranscript = latest;
+            const repaired = repairLoadedHistory({
+              messages: latest.messages,
+              logger,
+              requestId: next.requestId,
+              sessionId: next.sessionId,
+            });
+            seededStoredMessages = repaired?.messages ?? [...latest.messages];
+            seededSessionTranscript = { ...latest, messages: seededStoredMessages };
             seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
             logger.info(
               "subagent continuation seeded from transcript",
