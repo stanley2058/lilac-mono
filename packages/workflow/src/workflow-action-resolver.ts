@@ -12,7 +12,11 @@ import {
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
 
-import { DurableWorkflowStore, type WorkflowActionOutboxEntry } from "./durable-workflow-store";
+import {
+  captureTemporaryStoreFailure,
+  DurableWorkflowStore,
+  type WorkflowActionOutboxEntry,
+} from "./durable-workflow-store";
 import { workflowConsumerId } from "./workflow-consumer-id";
 import { sha256 } from "./workflow-definition";
 import { findWorkflowProgressPort } from "./workflow-progress-projector";
@@ -304,8 +308,13 @@ export async function startWorkflowActionResolver(input: {
         });
       }
     };
-    await drain().finally(() => {
+    const drained = await captureTemporaryStoreFailure(drain).finally(() => {
       draining = false;
+    });
+    drained.match({
+      ok: () => undefined,
+      err: (error) =>
+        logger.warn("Workflow action outbox write failed", formatTaggedErrorForLog(error)),
     });
   };
   async function reportFailedAction({

@@ -7,7 +7,11 @@ import {
 import { normalizeRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { Result, type Result as ResultType } from "better-result";
 
-import type { DurableWorkflowReadError, DurableWorkflowStore } from "./durable-workflow-store";
+import {
+  captureTemporaryStoreFailure,
+  type DurableWorkflowReadError,
+  type DurableWorkflowStore,
+} from "./durable-workflow-store";
 import type { WorkflowRun } from "./workflow-domain";
 import type { WorkflowProgressCardService } from "./workflow-progress-projector";
 
@@ -64,9 +68,14 @@ export async function cancelWorkflowRun(input: {
     const { store, bus, run, now } = input;
     if (["succeeded", "failed", "cancelled"].includes(run.state))
       return Result.ok({ run, changed: false });
-    const cancelled = store.cancelRunAndChildren({ runId: run.runId, now, detail: input.detail });
+    const cancelled = yield* Result.await(
+      captureTemporaryStoreFailure(async () =>
+        store.cancelRunAndChildren({ runId: run.runId, now, detail: input.detail }),
+      ),
+    );
     const changed = cancelled?.state === "cancelled";
-    if (bus) await sendPendingCancellations(store, bus);
+    // The run is cancelled already, and the engine sends what is left.
+    if (bus) await captureTemporaryStoreFailure(() => sendPendingCancellations(store, bus));
     if (changed && cancelled) {
       if (bus)
         yield* Result.await(

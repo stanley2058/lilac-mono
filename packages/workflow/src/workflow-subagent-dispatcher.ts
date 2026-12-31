@@ -527,11 +527,15 @@ export class WorkflowSubagentDispatcher {
           !hasDispatchedAgentOperation &&
           (this.input.now?.() ?? Date.now()) >= preDispatchDeadline
         ) {
-          const cancelled = this.input.store.cancelRunAndChildren({
-            runId,
-            now: this.input.now?.() ?? Date.now(),
-            detail: "Subagent idle timeout before agent dispatch",
-          });
+          const cancelled = yield* Result.await(
+            captureSubagentExternal(() =>
+              this.input.store.cancelRunAndChildren({
+                runId,
+                now: this.input.now?.() ?? Date.now(),
+                detail: "Subagent idle timeout before agent dispatch",
+              }),
+            ),
+          );
           if (cancelled?.state === "cancelled") {
             yield* Result.await(
               captureSubagentExternal(async () =>
@@ -562,11 +566,15 @@ export class WorkflowSubagentDispatcher {
       if (!current || ["succeeded", "failed", "cancelled"].includes(current.state)) {
         return Result.ok(undefined);
       }
-      const cancelled = this.input.store.cancelRunAndChildren({
-        runId,
-        now: this.input.now?.() ?? Date.now(),
-        detail,
-      });
+      const cancelled = yield* Result.await(
+        captureSubagentExternal(() =>
+          this.input.store.cancelRunAndChildren({
+            runId,
+            now: this.input.now?.() ?? Date.now(),
+            detail,
+          }),
+        ),
+      );
       if (cancelled?.state === "cancelled") {
         yield* Result.await(
           captureSubagentExternal(async () =>

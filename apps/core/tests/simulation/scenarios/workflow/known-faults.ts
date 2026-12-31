@@ -9,15 +9,4 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A message counts for the waits of running runs only. The answer to a question of a paused run is read once
   // and forgotten, also when the run resumes in time, so the wait goes on until its deadline.
   "paused-run-misses-its-reply",
-  // When the program of a run cannot start, the engine keeps the run and goes on refreshing its claim. The run
-  // stays "running" without a program until Core restarts, which the case then does. At the start of Core, the same
-  // error ends all of Core.
-  "unstarted-run-stays",
-  // One failed request to the blob storage for the source of a run or for the answer of a step ends the run as
-  // failed, and so does an upload that expires. The engine asks again only when it stores the result of a run.
-  "failed-blob-request-ends-run",
-  // When the result of a run cannot be stored, the engine goes on with the run once its claim is a minute old by the
-  // clock. When somebody sets the clock back meanwhile, the claim lies ahead of it. So the run stands still for as long
-  // as the clock was set back, or until Core starts again.
-  "clock-set-back-holds-a-claim",
 ]);

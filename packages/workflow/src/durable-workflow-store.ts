@@ -31,6 +31,7 @@ import {
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
 import {
   adaptToolResultToHost,
+  captureToolOperation,
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
@@ -108,6 +109,46 @@ export class DurableWorkflowInvariantViolation extends TaggedError(
 
 export type DurableWorkflowReadError = PersistedDataError | DurableWorkflowSqliteDriverFailure;
 
+const TEMPORARY_SQLITE_FAILURE = /^SQLITE_(?:BUSY|LOCKED|FULL|IOERR|CANTOPEN|NOMEM|PROTOCOL)/u;
+
+/** Whether the database could not do its work now, so that the same statement can succeed later. */
+export function isTemporaryWorkflowStoreFailure(error: Error): boolean {
+  const code =
+    error instanceof DurableWorkflowSqliteDriverFailure
+      ? error.code
+      : classifyBunSqliteError(error)?.code;
+  return code !== undefined && TEMPORARY_SQLITE_FAILURE.test(code);
+}
+
+/** Turns a temporary failure into a result. Handlers and timers use it, because what they throw ends Core. */
+export async function captureTemporaryStoreFailure<T>(
+  run: () => Promise<T>,
+): Promise<ResultType<T, DurableWorkflowSqliteDriverFailure>> {
+  const [settled] = await Promise.allSettled([(async () => await run())()]);
+  if (settled.status === "fulfilled") return Result.ok(settled.value);
+  const cause = projectCapturedRuntimeError(
+    captureRuntimeError(settled.reason),
+    "Opaque durable workflow failure",
+  );
+  if (!isTemporaryWorkflowStoreFailure(cause)) return adaptToolResultToHost(Result.err(cause));
+  if (cause instanceof DurableWorkflowSqliteDriverFailure) return Result.err(cause);
+  return Result.err(classifyWorkflowSqliteDriverFailure(cause)!);
+}
+
+/** A claim that the database cannot refresh now is not lost. */
+function keepsClaim(refresh: () => boolean): boolean {
+  const refreshed = captureToolOperation<boolean, Error>({
+    run: refresh,
+    fallback: "Opaque workflow claim failure",
+    mapError: (cause) => cause,
+  });
+  return adaptToolResultToHost(
+    refreshed.tryRecover((error) =>
+      isTemporaryWorkflowStoreFailure(error) ? Result.ok(true) : Result.err(error),
+    ),
+  );
+}
+
 function classifyWorkflowSqliteDriverFailure(
   cause: Error,
 ): DurableWorkflowSqliteDriverFailure | undefined {
@@ -140,6 +181,41 @@ const SUBAGENT_DESCENDANTS_SQL = `WITH RECURSIVE parents(run_row, parent_session
    JOIN descendants d ON p.parent_session_id=d.child_session_id
    JOIN workflow_runs r ON r.rowid=p.run_row
  )`;
+
+const REFUSED_RETRY_MS = 1_000;
+
+async function repeatWhileRefused<T>(run: () => T, retryMs: number): Promise<T> {
+  for (;;) {
+    const attempted = await captureTemporaryStoreFailure(async () => ({ value: run() }));
+    const answered = attempted.unwrapOr(null);
+    if (answered) return answered.value;
+    await Bun.sleep(retryMs);
+  }
+}
+
+export type WorkflowRequestTake = {
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly platform: string;
+  readonly runId: string;
+  readonly operationId: string;
+  readonly dispatchEpoch: string;
+  readonly ownerId: string;
+};
+
+export type WorkflowRequestEnd = {
+  readonly requestId: string;
+  readonly runId: string;
+  readonly operationId: string;
+  readonly dispatchEpoch: string;
+  readonly ownerId: string;
+  readonly state: "resolved" | "failed" | "cancelled";
+  readonly detail?: string;
+  readonly output?: WorkflowOperation["output"];
+  readonly resultArtifact?: WorkflowArtifactReference | null;
+  readonly usage?: WorkflowOperation["usage"];
+  readonly now: number;
+};
 
 export type SubagentFollowUp = { readonly firstRunId: string; readonly previousRunId: string };
 
@@ -1758,14 +1834,25 @@ export class DurableWorkflowStore {
   }
 
   refreshRunClaim(runId: string, claimerId: string, now: number): boolean {
-    return (
-      this.db
-        .query(
-          `UPDATE workflow_runs SET claimed_at = ?, updated_at = ?
-           WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
-        )
-        .run(now, now, runId, claimerId).changes === 1
+    return keepsClaim(
+      () =>
+        this.db
+          .query(
+            `UPDATE workflow_runs SET claimed_at = ?, updated_at = ?
+             WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
+          )
+          .run(now, now, runId, claimerId).changes === 1,
     );
+  }
+
+  /** Lets the engine start the program of an open run again at once, whatever its clock says. */
+  releaseRunClaim(runId: string, claimerId: string): void {
+    this.db
+      .query(
+        `UPDATE workflow_runs SET claimed_at = 0
+         WHERE run_id = ? AND state = 'running' AND claimed_by = ?`,
+      )
+      .run(runId, claimerId);
   }
 
   createOperation(operationInput: WorkflowOperation, runOwnerId: string): boolean {
@@ -2084,19 +2171,34 @@ export class DurableWorkflowStore {
     });
   }
 
-  recordWorkflowRequestTerminal(input: {
-    requestId: string;
-    runId: string;
-    operationId: string;
-    dispatchEpoch: string;
-    ownerId: string;
-    state: "resolved" | "failed" | "cancelled";
-    detail?: string;
-    output?: WorkflowOperation["output"];
-    resultArtifact?: WorkflowArtifactReference | null;
-    usage?: WorkflowOperation["usage"];
-    now: number;
-  }): boolean {
+  /** Claims the request of an agent for its runner. Null if the runner may not run it. */
+  takeWorkflowRequest(
+    input: WorkflowRequestTake,
+    retryMs = REFUSED_RETRY_MS,
+  ): Promise<AuthorizedWorkflowRequest | null> {
+    return repeatWhileRefused(() => {
+      const authorized = this.authorizeWorkflowRequest(input);
+      const claimed =
+        authorized?.policy.runId === input.runId &&
+        authorized.policy.operationId === input.operationId &&
+        authorized.policy.dispatchEpoch === input.dispatchEpoch &&
+        this.claimWorkflowRequest({ ...input, now: Date.now() });
+      return claimed ? authorized : null;
+    }, retryMs);
+  }
+
+  /**
+   * Repeats the write while the database refuses it. Without the receipt, the engine could not know what became of the
+   * agent, and nobody else would write it later.
+   */
+  recordWorkflowRequestEnd(
+    input: WorkflowRequestEnd,
+    retryMs = REFUSED_RETRY_MS,
+  ): Promise<boolean> {
+    return repeatWhileRefused(() => this.recordWorkflowRequestTerminal(input), retryMs);
+  }
+
+  recordWorkflowRequestTerminal(input: WorkflowRequestEnd): boolean {
     const output = input.output ?? null;
     const usage = input.usage ?? null;
     if (input.state === "resolved" && output === null && !input.resultArtifact) return false;
@@ -2310,13 +2412,14 @@ export class DurableWorkflowStore {
   }
 
   refreshWorkflowRequestClaim(requestId: string, ownerId: string, now: number): boolean {
-    return (
-      this.db
-        .query(
-          `UPDATE workflow_request_dispatches SET owner_heartbeat_at = ?, updated_at = ?
-           WHERE request_id = ? AND owner_id = ? AND active = 1`,
-        )
-        .run(now, now, requestId, ownerId).changes === 1
+    return keepsClaim(
+      () =>
+        this.db
+          .query(
+            `UPDATE workflow_request_dispatches SET owner_heartbeat_at = ?, updated_at = ?
+             WHERE request_id = ? AND owner_id = ? AND active = 1`,
+          )
+          .run(now, now, requestId, ownerId).changes === 1,
     );
   }
 
@@ -2729,31 +2832,37 @@ export class DurableWorkflowStore {
   }
 
   refreshWorkflowWaitResolverLease(ownerId: string, now: number): boolean {
-    return (
-      this.db
-        .query(
-          `UPDATE workflow_wait_resolver_lease SET heartbeat_at = ?
-           WHERE singleton = 1 AND owner_id = ?`,
-        )
-        .run(now, ownerId).changes === 1
+    return keepsClaim(
+      () =>
+        this.db
+          .query(
+            `UPDATE workflow_wait_resolver_lease SET heartbeat_at = ?
+             WHERE singleton = 1 AND owner_id = ?`,
+          )
+          .run(now, ownerId).changes === 1,
     );
   }
 
   isWorkflowWaitResolverLeaseOwner(ownerId: string): boolean {
-    return (
-      this.db
-        .query<{ owned: number }, [string]>(
-          `SELECT 1 AS owned FROM workflow_wait_resolver_lease
-           WHERE singleton = 1 AND owner_id = ?`,
-        )
-        .get(ownerId)?.owned === 1
+    return keepsClaim(
+      () =>
+        this.db
+          .query<{ owned: number }, [string]>(
+            `SELECT 1 AS owned FROM workflow_wait_resolver_lease
+             WHERE singleton = 1 AND owner_id = ?`,
+          )
+          .get(ownerId)?.owned === 1,
     );
   }
 
+  /** A lease that stays does not hold up its owner, and others take it over once it is old. */
   releaseWorkflowWaitResolverLease(ownerId: string): void {
-    this.db.run("DELETE FROM workflow_wait_resolver_lease WHERE singleton = 1 AND owner_id = ?", [
-      ownerId,
-    ]);
+    keepsClaim(
+      () =>
+        this.db
+          .query("DELETE FROM workflow_wait_resolver_lease WHERE singleton = 1 AND owner_id = ?")
+          .run(ownerId).changes === 1,
+    );
   }
 
   prepareWaitExpiryBarrier(input: {
@@ -2964,7 +3073,7 @@ export class DurableWorkflowStore {
       .query(
         `UPDATE workflow_waits SET state = 'claimed', claimed_by = ?, claimed_at = ?, updated_at = ?
          WHERE run_id = ? AND operation_id = ? AND (
-           state = 'pending' OR (state = 'claimed' AND claimed_at IS NOT NULL AND claimed_at <= ?)
+           state = 'pending' OR (state = 'claimed' AND (claimed_by = ? OR claimed_at <= ?))
           ) AND EXISTS (
             SELECT 1 FROM workflow_runs
             WHERE workflow_runs.run_id = workflow_waits.run_id
@@ -2977,6 +3086,7 @@ export class DurableWorkflowStore {
         input.now,
         input.runId,
         input.operationId,
+        input.claimerId,
         staleBefore,
         input.runOwnerId,
       );

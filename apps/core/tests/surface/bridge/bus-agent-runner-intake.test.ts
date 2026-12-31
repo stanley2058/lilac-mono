@@ -3,7 +3,10 @@ import {
   createNativeOutputPublisher,
   NativeOutputPublishFailed,
 } from "@stanley2058/lilac-surface-native/output";
-import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import {
+  DurableWorkflowSqliteDriverFailure,
+  DurableWorkflowStore,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
@@ -1767,6 +1770,72 @@ describe("storage errors at intake", () => {
       }
     },
   );
+
+  it("runs a workflow agent whose claim the database refused once", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-refused-claim-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const claimed = spyOn(store, "claimWorkflowRequest").mockImplementationOnce(() => {
+      throw new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_FULL", message: "full" });
+    });
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("found it"),
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
+    try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
+      const run = () => store.getRun(runId).unwrap();
+      await waitFor(() => !["queued", "running"].includes(run()?.state ?? ""));
+
+      expect(run()).toMatchObject({ state: "succeeded", result: "found it" });
+      expect(claimed).toHaveBeenCalledTimes(2);
+    } finally {
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { what: "that fails before its claim", refusesIntake: false },
+    { what: "that intake cannot take in while its claim is refused", refusesIntake: true },
+  ])("stores the end of a workflow agent $what", async ({ refusesIntake }) => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-unclaimed-end-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    spyOn(store, "claimWorkflowRequest").mockImplementationOnce(() => {
+      throw new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_FULL", message: "full" });
+    });
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("must not run"),
+      ...(refusesIntake
+        ? { requestDelivery: failingDelivery(() => true).requestDelivery }
+        : {
+            workflowLiveParentBridge: {
+              registerParent: () => {
+                throw new Error("no parent");
+              },
+            } as unknown as WorkflowLiveParentBridge,
+          }),
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
+    try {
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
+      await waitFor(() => store.getRun(runId).unwrap()?.state === "failed");
+
+      const requestId = store.listOperations(runId).unwrap()[0]?.requestId ?? "";
+      expect(store.getWorkflowRequestTerminalReceipt(requestId).unwrap()).toMatchObject({
+        state: "failed",
+        detail: refusesIntake ? failureText : expect.stringContaining("no parent"),
+      });
+    } finally {
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("ends a workflow agent only for a cancel of its own dispatch", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "workflow-stale-cancel-"));

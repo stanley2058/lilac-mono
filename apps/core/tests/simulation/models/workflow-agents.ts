@@ -124,11 +124,15 @@ export class AgentLedger {
   }
 
   /** The life can end right after `store`, so the receipt is known before. Returns what `store` does. */
-  stores(work: AcceptedWork, receipt: Receipt, store: () => boolean): boolean {
+  async stores(
+    work: AcceptedWork,
+    receipt: Receipt,
+    store: () => Promise<boolean>,
+  ): Promise<boolean> {
     const requestId = work.headers.request_id;
     const before = this.receipts.get(requestId);
     this.receipts.set(requestId, receipt);
-    if (store()) {
+    if (await store()) {
       if (receipt.state !== "cancelled") this.#settled.add(`${work.runId} ${work.operationId}`);
       return true;
     }

@@ -18,7 +18,9 @@ The workflow program is replayed from its immutable source after restart. Comple
 
 ## Pause, Cancellation, And Failure
 
-Pausing aborts active local execution and preserves durable state for replay. Resuming queues the run again. An agent that ended during the pause keeps its result. An agent that the pause stopped starts again with a new request, and a generated message tells it that an earlier start may have done part of the work and that it must check the current state first. When the engine cannot know how an agent ended without a pause, the run is blocked for manual reconciliation.
+Pausing aborts active local execution and preserves durable state for replay. Resuming queues the run again. An agent that ended during the pause keeps its result. An agent that the pause stopped starts again with a new request, and a generated message tells it that an earlier start may have done part of the work and that it must check the current state first. When the engine cannot know how an agent ended without a pause, the run is blocked for manual reconciliation. A subagent has no card that could ask a person, so its step fails instead and its parent hears of it.
+
+A failure that passes does not decide how a step or a run ends: a storage request or database write that is refused, or a program that the host has no room to start. The engine repeats the storage request, or starts the program again and replays the journal. The program never sees such a failure. A stored object that is absent, expired, or damaged fails at once.
 
 Cancellation marks the run and children cancelled, cancels waits, deactivates dispatches, publishes child interruption, and forcibly terminates the local workflow subprocess.
 

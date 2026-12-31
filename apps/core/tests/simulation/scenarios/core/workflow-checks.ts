@@ -76,8 +76,7 @@ export function workflowChecks(
 
   /** Whether Core asks somebody to cancel the run, because it does not know in time what became of an agent. */
   const isUnclear = (row: RunRow): boolean =>
-    isUnclearWhetherIdle(state, row) ||
-    (needsAttention(row.detail) && (simulation.databaseErrors.size > 0 || isLeftByItsModel()));
+    isUnclearWhetherIdle(state, row) || (needsAttention(row.detail) && isLeftByItsModel());
 
   return {
     get ended() {

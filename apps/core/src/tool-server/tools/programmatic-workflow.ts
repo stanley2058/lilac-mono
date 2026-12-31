@@ -114,8 +114,6 @@ function workflowInvocationFailure(error: CreateWorkflowInvocationError): Server
 function workflowArtifactFailure(error: WorkflowArtifactReadError): ServerToolFailure {
   if (Panic.is(error)) return preserveToolPanic(error);
   switch (error._tag) {
-    case "WorkflowArtifactAbsent":
-      return workflowFailure("not_found", error.message);
     case "WorkflowArtifactInvalidId":
     case "WorkflowArtifactFileTooLarge":
       return workflowFailure("usage", error.message);

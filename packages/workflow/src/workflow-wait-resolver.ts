@@ -1,4 +1,5 @@
 import {
+  type DecodedLilacMessageForTopic,
   type DeliveryDisposition,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
@@ -19,7 +20,11 @@ import {
   adaptToolResultToHost,
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
-import { DurableWorkflowStore, type DurableWorkflowReadError } from "./durable-workflow-store";
+import {
+  captureTemporaryStoreFailure,
+  DurableWorkflowStore,
+  type DurableWorkflowReadError,
+} from "./durable-workflow-store";
 
 const WORKFLOW_WAIT_RESOLVER_LEASE_HEARTBEAT_MS = 1_000;
 
@@ -172,50 +177,11 @@ export class WorkflowWaitResolver {
           offset: checkpoint ? { type: "cursor", cursor: checkpoint } : { type: "begin" },
           batch: { maxWaitMs: 500 },
         },
-        async (message, context): Promise<ResultType<void, WorkflowWaitResolverDeliveryError>> => {
-          if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost());
-          }
-          if (message.type === lilacEventTypes.EvtAdapterMessageCreated) {
-            const resolved = await this.resolveAdapterEvent(message.data, context.cursor);
-            if (resolved.isErr()) return Result.err(resolved.error);
-          } else if (message.type === lilacEventTypes.EvtWorkflowWaitResolverBarrier) {
-            this.input.store.markWaitExpiryBarrierProcessed(
-              message.data.barrierId,
-              context.cursor,
-              this.now(),
-            );
-          }
-          if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost());
-          }
-          if (
-            !this.input.store.advanceWorkflowWaitResolverCheckpoint({
-              ownerId: this.workerId,
-              topic: "evt.adapter",
-              cursor: context.cursor,
-              now: this.now(),
-            })
-          ) {
-            return Result.err(
-              new WorkflowWaitResolverCheckpointNotAdvanced({
-                message: "Workflow wait resolver checkpoint was not advanced",
-              }),
-            );
-          }
-          if (!this.ensureLeaseOwnership(this.now())) {
-            return Result.err(this.leaseLost());
-          }
-          const trimmed = await this.captureWorkflowWaitResolverTrim(context.cursor);
-          trimmed.match({
-            ok: () => undefined,
-            err: (error) =>
-              this.logger.error(
-                "Workflow adapter stream reclamation failed",
-                formatTaggedErrorForLog(error),
-              ),
-          });
-          return Result.ok(undefined);
+        async (message, context) => {
+          const handled = await captureTemporaryStoreFailure(() =>
+            this.handleAdapterEvent(message, context.cursor),
+          );
+          return handled.andThen((outcome) => outcome);
         },
         workflowWaitResolverDeliveryPolicy,
       ),
@@ -234,6 +200,51 @@ export class WorkflowWaitResolver {
       );
     }
     return settled.value;
+  }
+
+  private async handleAdapterEvent(
+    message: DecodedLilacMessageForTopic<"evt.adapter">,
+    cursor: string,
+  ): Promise<ResultType<void, WorkflowWaitResolverDeliveryError>> {
+    if (!this.ensureLeaseOwnership(this.now())) {
+      return Result.err(this.leaseLost());
+    }
+    if (message.type === lilacEventTypes.EvtAdapterMessageCreated) {
+      const resolved = await this.resolveAdapterEvent(message.data, cursor);
+      if (resolved.isErr()) return Result.err(resolved.error);
+    } else if (message.type === lilacEventTypes.EvtWorkflowWaitResolverBarrier) {
+      this.input.store.markWaitExpiryBarrierProcessed(message.data.barrierId, cursor, this.now());
+    }
+    if (!this.ensureLeaseOwnership(this.now())) {
+      return Result.err(this.leaseLost());
+    }
+    if (
+      !this.input.store.advanceWorkflowWaitResolverCheckpoint({
+        ownerId: this.workerId,
+        topic: "evt.adapter",
+        cursor,
+        now: this.now(),
+      })
+    ) {
+      return Result.err(
+        new WorkflowWaitResolverCheckpointNotAdvanced({
+          message: "Workflow wait resolver checkpoint was not advanced",
+        }),
+      );
+    }
+    if (!this.ensureLeaseOwnership(this.now())) {
+      return Result.err(this.leaseLost());
+    }
+    const trimmed = await this.captureWorkflowWaitResolverTrim(cursor);
+    trimmed.match({
+      ok: () => undefined,
+      err: (error) =>
+        this.logger.error(
+          "Workflow adapter stream reclamation failed",
+          formatTaggedErrorForLog(error),
+        ),
+    });
+    return Result.ok(undefined);
   }
 
   private async captureWorkflowWaitResolverTrim(
@@ -358,7 +369,8 @@ export class WorkflowWaitResolver {
     let attempt = 0;
     while (!this.stopping) {
       attempt += 1;
-      const activated = await this.activateSubscriptionResult();
+      const captured = await captureTemporaryStoreFailure(() => this.activateSubscriptionResult());
+      const activated = captured.andThen((outcome) => outcome);
       if (this.stopping) return Result.ok(undefined);
       if (activated.isErr()) {
         this.logger.warn("Workflow wait resolver subscription recovery failed", {
@@ -455,7 +467,8 @@ export class WorkflowWaitResolver {
   }
 
   async reconcileTimers(): Promise<void> {
-    const reconciled = await this.reconcileTimersResult();
+    const captured = await captureTemporaryStoreFailure(() => this.reconcileTimersResult());
+    const reconciled = captured.andThen((outcome) => outcome);
     reconciled.match({
       ok: () => undefined,
       err: (error) =>

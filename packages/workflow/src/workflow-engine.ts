@@ -33,6 +33,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 import {
   createLogger,
+  errorCode,
   formatTaggedErrorForLog,
   isPanic,
   type DurableResolvedModelRequest,
@@ -40,10 +41,13 @@ import {
 
 import {
   adaptToolResultToHost,
+  captureToolOperation,
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
+  captureTemporaryStoreFailure,
   DurableWorkflowStore,
+  isTemporaryWorkflowStoreFailure,
   type DurableWorkflowReadError,
   type WorkflowRequestTerminalReceipt,
 } from "./durable-workflow-store";
@@ -75,10 +79,10 @@ import {
   type CompiledWorkflowSource,
 } from "./workflow-source-compiler";
 import {
-  adaptWorkflowArtifactResultToException,
   readWorkflowSourceArtifact,
   readWorkflowValueArtifact,
   WORKFLOW_INLINE_VALUE_BYTES,
+  WorkflowArtifactIoFailed,
   writeWorkflowValueArtifact,
 } from "./workflow-artifact-store";
 import {
@@ -100,48 +104,66 @@ async function cancelWorkflowSandboxForEngineHost(sandbox: WorkflowSandboxRun): 
   adaptToolResultToHost(cancelled);
 }
 
-async function loadWorkflowValueArtifact(input: {
-  readonly blobStore: BlobStore;
-  readonly reference: WorkflowArtifactReference;
-  readonly maxBytes: number;
-}): Promise<JsonValue> {
-  const loaded = await readWorkflowValueArtifact(input);
-  return adaptWorkflowArtifactResultToException(loaded);
-}
-
 type AgentRequestResult = {
   state: "resolved" | "failed" | "cancelled" | "timed_out";
   output: string;
   detail: string | null;
   usage: WorkflowUsage | null;
   source?: "receipt" | "terminal_receipt" | "terminal_without_receipt";
+  /** Set when the engine could not follow the agent. It says nothing about the agent. */
+  interruption?: WorkflowExecutionFailed;
 };
 
 class WorkflowExecutionFailed extends TaggedError("WorkflowExecutionFailed")<{
   readonly message: string;
+  /** Whether the same work can succeed later, so that it must not decide how a step or a run ends. */
+  readonly temporary: boolean;
 }> {}
 
 type WorkflowExecutionResult<T> = ResultType<T, WorkflowExecutionFailed>;
 
-function workflowExecutionFailure(message: string): WorkflowExecutionFailed {
-  return new WorkflowExecutionFailed({ message });
+/** What `spawn` reports while the host has no room for another process. */
+const TEMPORARY_SPAWN_FAILURES = new Set(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
+
+function isTemporaryFailure(error: Error): boolean {
+  if (error instanceof WorkflowExecutionFailed || error instanceof WorkflowArtifactIoFailed)
+    return error.temporary;
+  if (isTemporaryWorkflowStoreFailure(error)) return true;
+  return TEMPORARY_SPAWN_FAILURES.has(errorCode(error) ?? "");
+}
+
+function workflowExecutionFailure(cause: Error | string): WorkflowExecutionFailed {
+  if (typeof cause === "string")
+    return new WorkflowExecutionFailed({ message: cause, temporary: false });
+  return new WorkflowExecutionFailed({
+    message: boundedError(cause),
+    temporary: isTemporaryFailure(cause),
+  });
 }
 
 function signalWorkflowExecutionFailureToHost(result: WorkflowExecutionResult<void>): void {
   adaptToolResultToHost(result);
 }
 
+function captureStoreCall<T>(run: () => Awaited<T>): WorkflowExecutionResult<T> {
+  return captureToolOperation<T, WorkflowExecutionFailed>({
+    run,
+    fallback: "Opaque workflow store failure",
+    mapError: workflowExecutionFailure,
+  });
+}
+
 async function captureWorkflowExternal<T>(
   operation: () => Promise<T>,
 ): Promise<WorkflowExecutionResult<T>> {
-  const [settled] = await Promise.allSettled([operation()]);
+  const [settled] = await Promise.allSettled([(async () => await operation())()]);
   if (settled.status === "rejected") {
     if (isPanic(settled.reason)) preserveToolPanic(settled.reason);
     const cause =
       settled.reason instanceof Error
         ? settled.reason
         : new Error("Opaque workflow operation failure");
-    return Result.err(workflowExecutionFailure(boundedError(cause)));
+    return Result.err(workflowExecutionFailure(cause));
   }
   return Result.ok(settled.value);
 }
@@ -220,6 +242,7 @@ class WorkflowTerminalReceiptReconciliationFailed extends TaggedError(
   "WorkflowTerminalReceiptReconciliationFailed",
 )<{
   readonly message: string;
+  readonly temporary?: boolean;
 }> {}
 
 class WorkflowIdleCancellationPublishFailed extends TaggedError(
@@ -262,6 +285,7 @@ function toWorkflowTerminalReceiptReconciliationFailed(
     case "DurableWorkflowSqliteDriverFailure":
       return new WorkflowTerminalReceiptReconciliationFailed({
         message: `Workflow terminal receipt could not be read: ${error.message}`,
+        temporary: isTemporaryWorkflowStoreFailure(error),
       });
   }
 }
@@ -561,7 +585,7 @@ export class WorkflowEngine {
       }
     }, this.input.runClaimHeartbeatMs ?? WORKFLOW_LEASE_HEARTBEAT_MS);
     this.leaseTimer.unref?.();
-    await this.requestTick();
+    await this.tickUnlessRefused();
     this.timer = setInterval(() => {
       void runWorkflowTimerTick(() => this.requestTick()).then((tick) => {
         tick.match({
@@ -574,6 +598,15 @@ export class WorkflowEngine {
       });
     }, this.input.pollMs ?? 250);
     this.timer.unref?.();
+  }
+
+  /** The timer ticks again soon, so a database that refuses one tick must not end Core. */
+  private async tickUnlessRefused(): Promise<void> {
+    const ticked = await captureTemporaryStoreFailure(() => this.requestTick());
+    ticked.match({
+      ok: () => undefined,
+      err: (error) => this.logger.error("Workflow tick failed", formatTaggedErrorForLog(error)),
+    });
   }
 
   /**
@@ -651,7 +684,7 @@ export class WorkflowEngine {
           );
         }
         for (const notify of this.waiters) notify();
-        await this.requestTick();
+        await this.tickUnlessRefused();
         return Result.ok(undefined);
       },
       applyWorkflowEventDeliveryPolicy,
@@ -743,6 +776,52 @@ export class WorkflowEngine {
     });
   }
 
+  private async repeatWhile<T, E extends Error>(
+    isTemporary: (error: E) => boolean,
+    operation: () => Promise<ResultType<T, E>>,
+    ended: () => boolean,
+  ): Promise<ResultType<T, E>> {
+    for (let failures = 1; ; failures += 1) {
+      const attempted = await operation();
+      const failed = attempted.match({ ok: () => false, err: isTemporary });
+      if (!failed || this.stopping || ended()) return attempted;
+      await waitToRepeat(failures, this.shutdown.signal, this.unavailableRetryMs);
+      if (this.stopping || ended()) return attempted;
+    }
+  }
+
+  private async loadValue(
+    reference: WorkflowArtifactReference,
+    maxBytes: number,
+    signal: AbortSignal,
+  ): Promise<WorkflowExecutionResult<JsonValue>> {
+    const loaded = await this.repeatWhile(
+      isTemporaryFailure,
+      () => readWorkflowValueArtifact({ blobStore: this.input.blobStore, reference, maxBytes }),
+      () => signal.aborted,
+    );
+    return loaded.mapError((error) => workflowExecutionFailure(error));
+  }
+
+  private async storeValue(
+    value: JsonValue,
+    maxBytes: number,
+    signal: AbortSignal | undefined,
+  ): Promise<WorkflowExecutionResult<WorkflowArtifactReference>> {
+    const stored = await this.repeatWhile(
+      isTemporaryFailure,
+      () =>
+        writeWorkflowValueArtifact({
+          blobStore: this.input.blobStore,
+          workflowStore: this.input.store,
+          value,
+          maxBytes,
+        }),
+      () => signal?.aborted === true,
+    );
+    return stored.mapError((error) => workflowExecutionFailure(error));
+  }
+
   /** Announces what the store already holds. */
   private readonly publish: LilacBus["publish"] = (type, data, options) =>
     this.repeatWhileUnavailable(() => this.input.bus.publish(type, data, options));
@@ -775,6 +854,15 @@ export class WorkflowEngine {
     for (const error of await sendPendingCancellations(this.input.store, this.input.bus)) {
       this.logger.error("Workflow cancellation publication failed", formatTaggedErrorForLog(error));
     }
+  }
+
+  private async drainCancellationsOrLog(): Promise<void> {
+    const drained = await captureWorkflowExternal(() => this.drainCancellations());
+    drained.match({
+      ok: () => undefined,
+      err: (error) =>
+        this.logger.error("Workflow cancellations were not read", formatTaggedErrorForLog(error)),
+    });
   }
 
   private async tick(): Promise<void> {
@@ -849,7 +937,7 @@ export class WorkflowEngine {
     if (!claimed) return;
     const controller = new AbortController();
     this.ownedClaims.set(claimed.runId, controller);
-    const sandboxResult = await this.createSandbox(claimed, controller.signal);
+    const sandboxResult = await this.createSandbox(claimed, controller);
     const sandboxOutcome = sandboxResult.match<
       | { readonly kind: "ok"; readonly sandbox: WorkflowSandboxRun }
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
@@ -858,7 +946,7 @@ export class WorkflowEngine {
       err: (error) => ({ kind: "error", error }),
     });
     if (sandboxOutcome.kind === "error") {
-      return this.failUnstartedRun(claimed, sandboxOutcome.error.message);
+      return this.settleUnstartedRun(claimed, sandboxOutcome.error);
     }
     const { sandbox } = sandboxOutcome;
     const promise = this.superviseRun(
@@ -878,17 +966,25 @@ export class WorkflowEngine {
   }
 
   /** The announcement can wait for Redis, and the other runs must not wait with it. */
-  private failUnstartedRun(run: WorkflowRun, detail: string): void {
+  private settleUnstartedRun(run: WorkflowRun, failure: WorkflowExecutionFailed): void {
     this.ownedClaims.delete(run.runId);
-    const finished = this.superviseRun(
-      run.runId,
-      this.finishRun(run, "failed", null, detail).then(signalWorkflowExecutionFailureToHost),
-    ).finally(() => this.finishing.delete(finished));
-    this.finishing.add(finished);
+    const settled = this.superviseRun(run.runId, this.failRun(run, failure)).finally(() =>
+      this.finishing.delete(settled),
+    );
+    this.finishing.add(settled);
   }
 
+  /** A temporary failure ends the launch only. */
+  private async failRun(run: WorkflowRun, failure: WorkflowExecutionFailed): Promise<void> {
+    if (failure.temporary) return signalWorkflowExecutionFailureToHost(Result.err(failure));
+    signalWorkflowExecutionFailureToHost(
+      await this.finishRun(run, "failed", null, failure.message),
+    );
+  }
+
+  /** A launch that fails has not ended its run, so the run starts again and replays its journal. */
   private superviseRun(runId: string, work: Promise<void>): Promise<void> {
-    return work.catch((error: Error) => {
+    return work.catch(async (error: Error) => {
       if (Panic.is(error)) {
         this.input.reportFatalError?.(error);
         return;
@@ -899,6 +995,24 @@ export class WorkflowEngine {
         runId,
         ...formatWorkflowErrorForLog(failure),
       });
+      await this.releaseRunClaim(runId);
+    });
+  }
+
+  private async releaseRunClaim(runId: string): Promise<void> {
+    // A run that fails at once each time must not start again without a pause.
+    await waitToRepeat(Number.POSITIVE_INFINITY, this.shutdown.signal, this.unavailableRetryMs);
+    if (this.stopping) return;
+    const released = await this.repeatWhile(
+      isTemporaryFailure,
+      () =>
+        captureWorkflowExternal(async () => this.input.store.releaseRunClaim(runId, this.workerId)),
+      () => false,
+    );
+    released.match({
+      ok: () => undefined,
+      err: (error) =>
+        this.logger.error("Workflow claim was not released", formatTaggedErrorForLog(error)),
     });
   }
 
@@ -911,16 +1025,16 @@ export class WorkflowEngine {
         reference: revision.snapshotArtifact,
         maxBytes: revision.limits.maxSourceBytes,
       })
-    ).mapError((error) => workflowExecutionFailure(error.message));
+    ).mapError((error) => workflowExecutionFailure(error));
   }
 
   private async createSandbox(
     run: WorkflowRun,
-    signal: AbortSignal,
+    launch: AbortController,
   ): Promise<WorkflowExecutionResult<WorkflowSandboxRun>> {
     const loadedRevision = this.input.store
       .getRevision(run.revisionId)
-      .mapError((error) => workflowExecutionFailure(error.message));
+      .mapError((error) => workflowExecutionFailure(error));
     if (loadedRevision.isErr()) return Result.err(loadedRevision.error);
     const revision = loadedRevision.value;
     if (!revision) {
@@ -945,7 +1059,7 @@ export class WorkflowEngine {
           Promise.resolve(this.input.compileSource!(source, revision.sourceSha256)),
         )
       : compileWorkflowSourceResult(source, revision.sourceSha256).mapError((error) =>
-          workflowExecutionFailure(error.message),
+          workflowExecutionFailure(error),
         );
     if (compilation.isErr()) return Result.err(compilation.error);
     const compiled = compilation.value;
@@ -956,9 +1070,8 @@ export class WorkflowEngine {
           source: compiled.source,
           callSites: compiled.callSites,
           args: run.args,
-          signal,
-          onCall: async (call) =>
-            await this.handleCall(run.runId, revision, call, semaphore, signal),
+          signal: launch.signal,
+          onCall: (call) => this.answerCall(run.runId, revision, call, semaphore, launch),
         }),
       ),
     );
@@ -1006,7 +1119,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (value) => ({ kind: "ok", value }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (validatedArgs.kind === "error") return Result.err(validatedArgs.error);
     if (
@@ -1033,48 +1146,73 @@ export class WorkflowEngine {
     sandbox: WorkflowSandboxRun,
     signal: AbortSignal,
   ): Promise<void> {
-    const fail = async (detail: string): Promise<void> => {
+    const fail = async (failure: WorkflowExecutionFailed): Promise<void> => {
       if (this.stopping) return;
       const currentResult = this.input.store.getRun(run.runId);
       const current = adaptToolResultToHost(currentResult);
       if (!current || current.state === "cancelled" || current.state === "paused") return;
-      signalWorkflowExecutionFailureToHost(await this.finishRun(run, "failed", null, detail));
+      await this.failRun(run, failure);
     };
     const started = await captureWorkflowExternal(() =>
       this.publishRun(run, "running", "queued", signal),
     );
     const startError = started.match({ ok: () => null, err: (error) => error });
-    if (startError) return await fail(startError.message);
+    if (startError) return await fail(startError);
     const sandboxResult = await sandbox.result;
+    if (signal.reason instanceof WorkflowExecutionFailed) return await fail(signal.reason);
     const sandboxOutcome = sandboxResult.match<
       | { readonly kind: "ok"; readonly value: JsonValue }
-      | { readonly kind: "error"; readonly message: string }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (value) => ({ kind: "ok", value }),
-      err: (error) => ({ kind: "error", message: error.message }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
-    if (sandboxOutcome.kind === "error") return await fail(sandboxOutcome.message);
+    if (sandboxOutcome.kind === "error") return await fail(sandboxOutcome.error);
     if (signal.aborted || this.stopping) return;
     const revisionResult = this.input.store.getRevision(run.revisionId);
     const revisionOutcome = revisionResult.match<
       | { readonly kind: "ok"; readonly revision: WorkflowRevision | null }
-      | { readonly kind: "error"; readonly message: string }
+      | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (revision) => ({ kind: "ok", revision }),
-      err: (error) => ({ kind: "error", message: error.message }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
-    if (revisionOutcome.kind === "error") return await fail(revisionOutcome.message);
+    if (revisionOutcome.kind === "error") return await fail(revisionOutcome.error);
     const { revision } = revisionOutcome;
-    if (!revision) return await fail("Workflow revision disappeared");
+    if (!revision) return await fail(workflowExecutionFailure("Workflow revision disappeared"));
     if (
       Buffer.byteLength(canonicalJson(sandboxOutcome.value), "utf8") >
       revision.limits.maxResultBytes
     ) {
-      return await fail(`Workflow result exceeds ${revision.limits.maxResultBytes} bytes`);
+      return await fail(
+        workflowExecutionFailure(`Workflow result exceeds ${revision.limits.maxResultBytes} bytes`),
+      );
     }
     signalWorkflowExecutionFailureToHost(
       await this.finishRun(run, "succeeded", sandboxOutcome.value, "Workflow completed"),
     );
+  }
+
+  /**
+   * The program must not hear of a temporary failure, because it would decide by it how the run goes on. Its launch ends
+   * instead, and the next one replays the call.
+   */
+  private async answerCall(
+    runId: string,
+    revision: WorkflowRevision,
+    call: WorkflowSandboxCall,
+    semaphore: Semaphore,
+    launch: AbortController,
+  ): Promise<WorkflowExecutionResult<JsonValue>> {
+    const captured = await captureWorkflowExternal(() =>
+      this.handleCall(runId, revision, call, semaphore, launch.signal),
+    );
+    return captured
+      .andThen((answered) => answered)
+      .mapError((error) => {
+        if (error.temporary) launch.abort(error);
+        return error;
+      });
   }
 
   private async handleCall(
@@ -1090,7 +1228,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (run) => ({ kind: "ok", run }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (runOutcome.kind === "error") return Result.err(runOutcome.error);
     const { run } = runOutcome;
@@ -1112,7 +1250,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (call) => ({ kind: "ok", call }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (decodedCallOutcome.kind === "error") return Result.err(decodedCallOutcome.error);
     const decodedCall = decodedCallOutcome.call;
@@ -1126,7 +1264,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (operation) => ({ kind: "ok", operation }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (existingOutcome.kind === "error") return Result.err(existingOutcome.error);
     const existing = existingOutcome.operation;
@@ -1142,12 +1280,11 @@ export class WorkflowEngine {
       }
       if (existing.state === "succeeded") {
         if (existing.resultArtifact) {
-          const loaded = await readWorkflowValueArtifact({
-            blobStore: this.input.blobStore,
-            reference: existing.resultArtifact,
-            maxBytes: revision.limits.maxOperationOutputBytes,
-          });
-          return loaded.mapError((error) => workflowExecutionFailure(error.message));
+          return await this.loadValue(
+            existing.resultArtifact,
+            revision.limits.maxOperationOutputBytes,
+            signal,
+          );
         }
         return Result.ok(existing.output);
       }
@@ -1275,7 +1412,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (wait) => ({ kind: "ok", wait }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (initialWaitOutcome.kind === "error") return Result.err(initialWaitOutcome.error);
     let wait = initialWaitOutcome.wait;
@@ -1370,7 +1507,7 @@ export class WorkflowEngine {
           | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
         >({
           ok: (wait) => ({ kind: "ok", wait }),
-          err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+          err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
         });
         if (concurrentlyCreatedOutcome.kind === "error") {
           return Result.err(concurrentlyCreatedOutcome.error);
@@ -1398,7 +1535,7 @@ export class WorkflowEngine {
       | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
     >({
       ok: (value) => ({ kind: "ok", operation: value }),
-      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+      err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
     });
     if (initialOperationOutcome.kind === "error") return Result.err(initialOperationOutcome.error);
     let current = initialOperationOutcome.operation ?? operation;
@@ -1429,7 +1566,7 @@ export class WorkflowEngine {
         | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
       >({
         ok: (value) => ({ kind: "ok", operation: value }),
-        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
       });
       if (transitionOutcome.kind === "error") return Result.err(transitionOutcome.error);
       current = transitionOutcome.operation ?? current;
@@ -1441,7 +1578,7 @@ export class WorkflowEngine {
         | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
       >({
         ok: (value) => ({ kind: "ok", wait: value }),
-        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
       });
       if (waitOutcome.kind === "error") return Result.err(waitOutcome.error);
       wait = waitOutcome.wait;
@@ -1462,7 +1599,7 @@ export class WorkflowEngine {
   ): Promise<WorkflowExecutionResult<JsonValue>> {
     const latestResult = this.input.store.getOperation(run.runId, operation.operationId);
     if (latestResult.isErr()) {
-      return Result.err(workflowExecutionFailure(latestResult.error.message));
+      return Result.err(workflowExecutionFailure(latestResult.error));
     }
     const latest = latestResult.value;
     if (wait.state === "resolved") {
@@ -1554,7 +1691,7 @@ export class WorkflowEngine {
         | { readonly kind: "error"; readonly error: WorkflowExecutionFailed }
       >({
         ok: (value) => ({ kind: "ok", operation: value }),
-        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error.message) }),
+        err: (error) => ({ kind: "error", error: workflowExecutionFailure(error) }),
       });
       if (updateOutcome.kind === "error") return Result.err(updateOutcome.error);
       current = updateOutcome.operation ?? current;
@@ -1586,7 +1723,7 @@ export class WorkflowEngine {
       let current =
         (yield* this.input.store
           .getOperation(run.runId, operation.operationId)
-          .mapError((error) => workflowExecutionFailure(error.message))) ?? operation;
+          .mapError((error) => workflowExecutionFailure(error))) ?? operation;
       const sessionId =
         run.completionTarget.kind === "live_parent"
           ? run.completionTarget.childSessionId
@@ -1609,7 +1746,9 @@ export class WorkflowEngine {
           );
         }
         adoptedTerminalReceipt = true;
-        return await captureWorkflowExternal(() => this.adoptTerminalReceipt(receipt, revision));
+        return await captureWorkflowExternal(() =>
+          this.adoptTerminalReceipt(receipt, revision, signal),
+        );
       };
       let result: AgentRequestResult;
       const handoff = yield* Result.await(
@@ -1751,16 +1890,18 @@ export class WorkflowEngine {
           );
         }
         if (!keepsDispatch) {
-          const dispatched = this.input.store.authorizeAgentDispatch({
-            requestId: reqId,
-            runId: run.runId,
-            operationId: operation.operationId,
-            runOwnerId: this.workerId,
-            sessionId,
-            platform: "unknown",
-            policy,
-            now: this.now(),
-          });
+          const dispatched = yield* captureStoreCall(() =>
+            this.input.store.authorizeAgentDispatch({
+              requestId: reqId,
+              runId: run.runId,
+              operationId: operation.operationId,
+              runOwnerId: this.workerId,
+              sessionId,
+              platform: "unknown",
+              policy,
+              now: this.now(),
+            }),
+          );
           if (!dispatched) {
             return Result.err(
               workflowExecutionFailure("Workflow dispatch authorization was rejected"),
@@ -1776,7 +1917,7 @@ export class WorkflowEngine {
           current =
             (yield* this.input.store
               .getOperation(run.runId, operation.operationId)
-              .mapError((error) => workflowExecutionFailure(error.message))) ?? current;
+              .mapError((error) => workflowExecutionFailure(error))) ?? current;
         }
         const request = {
           run,
@@ -1803,20 +1944,31 @@ export class WorkflowEngine {
               : this.waitForAgentRequest(request),
           ),
         );
+        if (result.interruption) return Result.err(result.interruption);
+        if (signal.aborted) {
+          return Result.err(workflowExecutionFailure("Workflow operation was interrupted"));
+        }
         adoptedTerminalReceipt ||=
           result.source === "receipt" || result.source === "terminal_receipt";
-        if (
+        const isAmbiguous =
           result.source === "terminal_without_receipt" ||
-          (result.source === "terminal_receipt" && result.state === "cancelled")
-        ) {
+          (result.source === "terminal_receipt" && result.state === "cancelled");
+        if (isAmbiguous && run.completionTarget.kind === "live_parent") {
+          // Nobody sees the card of a subagent. Its parent hears that the step failed, and decides.
+          if (result.state === "resolved") {
+            result = failedAgentRequest("The subagent ended, but its answer was not stored");
+          }
+        } else if (isAmbiguous) {
           ambiguousTerminalResult = true;
-          this.input.store.blockAmbiguousTerminalLifecycleOperation({
-            runId: run.runId,
-            operationId: operation.operationId,
-            requestId: reqId,
-            runOwnerId: this.workerId,
-            now: this.now(),
-          });
+          yield* captureStoreCall(() =>
+            this.input.store.blockAmbiguousTerminalLifecycleOperation({
+              runId: run.runId,
+              operationId: operation.operationId,
+              requestId: reqId,
+              runOwnerId: this.workerId,
+              now: this.now(),
+            }),
+          );
         }
       }
       if (ambiguousTerminalResult) {
@@ -1828,15 +1980,15 @@ export class WorkflowEngine {
       }
       let latest = yield* this.input.store
         .getOperation(run.runId, operation.operationId)
-        .mapError((error) => workflowExecutionFailure(error.message));
+        .mapError((error) => workflowExecutionFailure(error));
       if (this.stopping) {
         return Result.err(workflowExecutionFailure("Workflow engine stopped for durable recovery"));
       }
       const currentRun = yield* this.input.store
         .getRun(run.runId)
-        .mapError((error) => workflowExecutionFailure(error.message));
-      if (signal.aborted && currentRun?.state === "paused") {
-        return Result.err(workflowExecutionFailure("Workflow operation paused for durable replay"));
+        .mapError((error) => workflowExecutionFailure(error));
+      if (signal.aborted) {
+        return Result.err(workflowExecutionFailure("Workflow operation was interrupted"));
       }
       if (currentRun?.claimedBy !== this.workerId) {
         return Result.err(
@@ -1848,14 +2000,16 @@ export class WorkflowEngine {
         return Result.err(workflowExecutionFailure(latest?.error ?? "Agent operation ended"));
       }
       if (latest.state === "queued" && adoptedTerminalReceipt) {
-        const transitioned = this.input.store.transitionOperation({
-          runOwnerId: this.workerId,
-          runId: run.runId,
-          operationId: operation.operationId,
-          from: "queued",
-          to: "dispatched",
-          now: this.now(),
-        });
+        const transitioned = yield* captureStoreCall(() =>
+          this.input.store.transitionOperation({
+            runOwnerId: this.workerId,
+            runId: run.runId,
+            operationId: operation.operationId,
+            from: "queued",
+            to: "dispatched",
+            now: this.now(),
+          }),
+        );
         if (!transitioned) {
           return Result.err(
             workflowExecutionFailure("Receipt-backed operation could not resume its journal"),
@@ -1869,7 +2023,7 @@ export class WorkflowEngine {
         latest =
           (yield* this.input.store
             .getOperation(run.runId, operation.operationId)
-            .mapError((error) => workflowExecutionFailure(error.message))) ?? latest;
+            .mapError((error) => workflowExecutionFailure(error))) ?? latest;
       }
       let nextState: "succeeded" | "failed" | "cancelled" | "timed_out";
       switch (result.state) {
@@ -1902,25 +2056,20 @@ export class WorkflowEngine {
       let resultArtifact: WorkflowArtifactReference | null = null;
       if (result.state === "resolved" && outputBytes > WORKFLOW_INLINE_VALUE_BYTES) {
         resultArtifact = yield* Result.await(
-          writeWorkflowValueArtifact({
-            blobStore: this.input.blobStore,
-            workflowStore: this.input.store,
-            value: result.output,
-            maxBytes: revision.limits.maxOperationOutputBytes,
-          }).then((persisted) =>
-            persisted.mapError((error) => workflowExecutionFailure(error.message)),
-          ),
+          this.storeValue(result.output, revision.limits.maxOperationOutputBytes, signal),
         );
       }
       if (latest.state === "dispatched" && result.state === "resolved") {
-        this.input.store.transitionOperation({
-          runOwnerId: this.workerId,
-          runId: run.runId,
-          operationId: operation.operationId,
-          from: "dispatched",
-          to: "running",
-          now: this.now(),
-        });
+        yield* captureStoreCall(() =>
+          this.input.store.transitionOperation({
+            runOwnerId: this.workerId,
+            runId: run.runId,
+            operationId: operation.operationId,
+            from: "dispatched",
+            to: "running",
+            now: this.now(),
+          }),
+        );
         yield* Result.await(
           captureWorkflowExternal(() =>
             this.publishOperation(revision, operation, "running", "dispatched"),
@@ -1929,21 +2078,23 @@ export class WorkflowEngine {
       }
       const terminalOperation = yield* this.input.store
         .getOperation(run.runId, operation.operationId)
-        .mapError((error) => workflowExecutionFailure(error.message));
+        .mapError((error) => workflowExecutionFailure(error));
       const terminalFrom = terminalOperation?.state ?? latest.state;
-      const terminalized = this.input.store.terminalizeOperationAndExpireRequest({
-        runOwnerId: this.workerId,
-        runId: run.runId,
-        operationId: operation.operationId,
-        requestId: reqId,
-        from: terminalFrom,
-        to: nextState,
-        now: this.now(),
-        output: resultArtifact ? null : result.output || null,
-        resultArtifact,
-        error: result.state === "resolved" ? null : (result.detail ?? result.state),
-        usage: result.usage,
-      });
+      const terminalized = yield* captureStoreCall(() =>
+        this.input.store.terminalizeOperationAndExpireRequest({
+          runOwnerId: this.workerId,
+          runId: run.runId,
+          operationId: operation.operationId,
+          requestId: reqId,
+          from: terminalFrom,
+          to: nextState,
+          now: this.now(),
+          output: resultArtifact ? null : result.output || null,
+          resultArtifact,
+          error: result.state === "resolved" ? null : (result.detail ?? result.state),
+          usage: result.usage,
+        }),
+      );
       if (!terminalized) {
         return Result.err(
           workflowExecutionFailure("Agent operation terminal transition lost its fenced lease"),
@@ -1978,7 +2129,8 @@ export class WorkflowEngine {
   ): Promise<WorkflowExecutionResult<JsonValue>> {
     const dispatched = await this.dispatchAgent(run, revision, operation, input, signal, reconcile);
     const dispatchError = dispatched.match({ ok: () => null, err: (error) => error });
-    if (!dispatchError || this.stopping) return dispatched;
+    if (!dispatchError || dispatchError.temporary || this.stopping || signal.aborted)
+      return dispatched;
     const currentRunResult = this.input.store.getRun(run.runId);
     const currentRunOutcome = currentRunResult.match<
       { readonly kind: "ok"; readonly run: WorkflowRun | null } | { readonly kind: "error" }
@@ -1989,7 +2141,6 @@ export class WorkflowEngine {
     if (currentRunOutcome.kind === "error") return dispatched;
     const { run: currentRun } = currentRunOutcome;
     if (currentRun?.claimedBy !== this.workerId) return dispatched;
-    if (signal.aborted && currentRun?.state === "paused") return dispatched;
     const currentResult = this.input.store.getOperation(run.runId, operation.operationId);
     const currentOutcome = currentResult.match<
       | { readonly kind: "ok"; readonly operation: WorkflowOperation | null }
@@ -2001,8 +2152,7 @@ export class WorkflowEngine {
     if (currentOutcome.kind === "error") return dispatched;
     const current = currentOutcome.operation;
     if (current && !isTerminalOperation(current.state)) {
-      const state = signal.aborted ? "cancelled" : "failed";
-      if (current.state === "queued" && state === "failed") {
+      if (current.state === "queued") {
         this.input.store.transitionOperation({
           runOwnerId: this.workerId,
           runId: run.runId,
@@ -2027,12 +2177,12 @@ export class WorkflowEngine {
         runId: run.runId,
         operationId: operation.operationId,
         from,
-        to: state,
+        to: "failed",
         now: this.now(),
         error: dispatchError.message,
       });
       const published = await captureWorkflowExternal(() =>
-        this.publishOperation(revision, operation, state, from),
+        this.publishOperation(revision, operation, "failed", from),
       );
       const publicationError = published.match({ ok: () => null, err: (error) => error });
       if (publicationError) return Result.err(publicationError);
@@ -2073,6 +2223,8 @@ export class WorkflowEngine {
     let receiptTimer: ReturnType<typeof setTimeout> | null = null;
     let receiptUnsubscribe: (() => void) | null = null;
     let readingReceipt = false;
+    /** The agent has ended, so it can no longer be idle. */
+    let adopting = false;
     let settle: (value: AgentRequestResult) => void = () => {};
     const result = new Promise<AgentRequestResult>((resolve) => (settle = resolve));
     const finishResult = (value: AgentRequestResult): void => {
@@ -2113,8 +2265,11 @@ export class WorkflowEngine {
       receipt: WorkflowRequestTerminalReceipt,
       source: "receipt" | "terminal_receipt",
     ): Promise<ResultType<void, WorkflowTerminalReceiptReconciliationFailed>> => {
+      adopting = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      if (idleCancellationTimer) clearTimeout(idleCancellationTimer);
       const adopted = await captureWorkflowTerminalReceiptAdoption(() =>
-        this.adoptTerminalReceipt(receipt, input.revision),
+        this.adoptTerminalReceipt(receipt, input.revision, input.signal),
       );
       return adopted
         .mapError(
@@ -2158,7 +2313,8 @@ export class WorkflowEngine {
           err: (error) => ({ kind: "error", error }),
         });
         if (receiptOutcome.kind === "error") {
-          finishReceiptFailure("failed", receiptOutcome.error);
+          // The next poll reads it again.
+          if (!receiptOutcome.error.temporary) finishReceiptFailure("failed", receiptOutcome.error);
           return { status: "return", value: undefined } as const;
         }
         if (!receiptOutcome.receipt) return { status: "return", value: undefined } as const;
@@ -2199,7 +2355,7 @@ export class WorkflowEngine {
       return await new Promise<AgentRequestResult>(() => {});
     };
     const awaitIdleCancellation = (): void => {
-      if (settled || idleCancellationTimer) return;
+      if (settled || adopting || idleCancellationTimer) return;
       idleCancellationTimer = setTimeout(expireIdleCancellation, IDLE_CANCEL_QUIESCENCE_WAIT_MS);
       idleCancellationTimer.unref?.();
     };
@@ -2226,18 +2382,27 @@ export class WorkflowEngine {
     const idleCancellationDefect = idleCancellationStart.promise
       .then(() => publishIdleCancellation())
       .then(() => new Promise<AgentRequestResult>(() => {}));
+    /** Timers call it, where an error would end Core. An agent that may still wait gets another period. */
     const isQueuedInSession = (): boolean =>
-      !started && this.input.store.isWorkflowRequestQueuedInSession(input.requestId);
+      !started &&
+      captureStoreCall(() =>
+        this.input.store.isWorkflowRequestQueuedInSession(input.requestId),
+      ).unwrapOr(true);
     const expireIdleCancellation = (): void => {
-      const neverStarted =
-        !started &&
-        this.input.store.revokeIdleWorkflowRequest({
-          requestId: input.requestId,
-          dispatchEpoch: input.dispatchEpoch,
-          now: this.now(),
-          staleOwnerBefore: this.now() - WORKFLOW_REQUEST_LEASE_STALE_MS,
-        });
-      if (neverStarted) {
+      idleCancellationTimer = null;
+      const revoked = captureStoreCall(
+        () =>
+          !started &&
+          this.input.store.revokeIdleWorkflowRequest({
+            requestId: input.requestId,
+            dispatchEpoch: input.dispatchEpoch,
+            now: this.now(),
+            staleOwnerBefore: this.now() - WORKFLOW_REQUEST_LEASE_STALE_MS,
+          }),
+      );
+      if (revoked.match({ ok: () => false, err: (error) => error.temporary }))
+        return awaitIdleCancellation();
+      if (adaptToolResultToHost(revoked)) {
         return finishResult({
           state: "timed_out",
           output: "",
@@ -2255,7 +2420,7 @@ export class WorkflowEngine {
       });
     };
     const expireIdle = (queuedWhenArmed: boolean): void => {
-      if (settled || idleTimedOut) return;
+      if (settled || adopting || idleTimedOut) return;
       if (!promptSent || !hearsOutput) return armIdle();
       // The earlier child may have ended a moment ago, so this one still gets a full period.
       if (!started && (queuedWhenArmed || isQueuedInSession())) return armIdle();
@@ -2264,7 +2429,7 @@ export class WorkflowEngine {
     };
     const armIdle = (): void => {
       if (idleTimer) clearTimeout(idleTimer);
-      if (settled || input.signal.aborted) return;
+      if (settled || adopting || input.signal.aborted) return;
       const queuedWhenArmed = isQueuedInSession();
       idleTimer = setTimeout(
         () => expireIdle(queuedWhenArmed),
@@ -2348,6 +2513,7 @@ export class WorkflowEngine {
       readingReceipt = true;
       const outcome = await (async () => {
         const deadline = Date.now() + TERMINAL_RECEIPT_WAIT_MS;
+        let failures = 0;
         while (!settled && !this.stopping) {
           const receipt = readExactReceipt();
           const receiptOutcome = receipt.match<
@@ -2360,6 +2526,11 @@ export class WorkflowEngine {
             ok: (value) => ({ kind: "ok", receipt: value }),
             err: (error) => ({ kind: "error", error }),
           });
+          if (receiptOutcome.kind === "error" && receiptOutcome.error.temporary) {
+            failures += 1;
+            await waitToRepeat(failures, this.shutdown.signal, this.unavailableRetryMs);
+            continue;
+          }
           if (receiptOutcome.kind === "error") {
             finishReceiptFailure(terminalState, receiptOutcome.error);
             return { status: "return", value: Result.err(receiptOutcome.error) } as const;
@@ -2460,7 +2631,11 @@ export class WorkflowEngine {
         const handled = await captureWorkflowExternal(() => handleLifecycleMessage(event));
         handled.match({
           ok: () => undefined,
-          err: (error) => finishResult(failedAgentRequest(error.message)),
+          err: (error) =>
+            finishResult({
+              ...failedAgentRequest(error.message),
+              ...(error.temporary ? { interruption: error } : {}),
+            }),
         });
       });
     };
@@ -2571,7 +2746,7 @@ export class WorkflowEngine {
                 input.requestId,
               );
               terminal = await fetchedReceipt.match<Promise<AgentRequestResult>>({
-                ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision),
+                ok: (receipt) => this.adoptTerminalReceipt(receipt, input.revision, input.signal),
                 err: (error) => {
                   const failed = failedAgentRequest(error.message);
                   finishResult(failed);
@@ -2682,13 +2857,16 @@ export class WorkflowEngine {
   private async adoptTerminalReceipt(
     receipt: WorkflowRequestTerminalReceipt,
     revision: WorkflowRevision,
+    signal: AbortSignal,
   ): Promise<AgentRequestResult> {
     const storedOutput = receipt.resultArtifact
-      ? await loadWorkflowValueArtifact({
-          blobStore: this.input.blobStore,
-          reference: receipt.resultArtifact,
-          maxBytes: revision.limits.maxOperationOutputBytes,
-        })
+      ? adaptToolResultToHost(
+          await this.loadValue(
+            receipt.resultArtifact,
+            revision.limits.maxOperationOutputBytes,
+            signal,
+          ),
+        )
       : receipt.output;
     if (receipt.state === "resolved" && typeof storedOutput !== "string") {
       return failedAgentRequest("Resolved workflow terminal receipt has no adoptable text output");
@@ -2711,13 +2889,13 @@ export class WorkflowEngine {
     return Result.gen(async function* (this: WorkflowEngine) {
       const current = yield* this.input.store
         .getRun(original.runId)
-        .mapError((error) => workflowExecutionFailure(error.message));
+        .mapError((error) => workflowExecutionFailure(error));
       if (!current || current.state !== "running" || current.claimedBy !== this.workerId) {
         return Result.ok(undefined);
       }
       const revision = yield* this.input.store
         .getRevision(current.revisionId)
-        .mapError((error) => workflowExecutionFailure(error.message));
+        .mapError((error) => workflowExecutionFailure(error));
       if (!revision) {
         return Result.err(
           workflowExecutionFailure(`Workflow revision not found: ${current.revisionId}`),
@@ -2728,7 +2906,7 @@ export class WorkflowEngine {
       let finalDetail = detail;
       const operations = yield* this.input.store
         .listOperations(current.runId, { limit: 1_000 })
-        .mapError((error) => workflowExecutionFailure(error.message));
+        .mapError((error) => workflowExecutionFailure(error));
       const activeOperations = operations.filter(
         (operation) => !isTerminalOperation(operation.state),
       );
@@ -2740,52 +2918,47 @@ export class WorkflowEngine {
       const resultBytes = Buffer.byteLength(canonicalJson(finalResult), "utf8");
       let resultArtifact: WorkflowArtifactReference | null = null;
       if (finalState === "succeeded" && resultBytes > WORKFLOW_INLINE_VALUE_BYTES) {
-        resultArtifact = yield* Result.await(
-          writeWorkflowValueArtifact({
-            blobStore: this.input.blobStore,
-            workflowStore: this.input.store,
-            value: finalResult,
-            maxBytes: revision.limits.maxResultBytes,
-          }).then((persisted) =>
-            persisted.mapError((error) => workflowExecutionFailure(error.message)),
-          ),
-        );
+        const signal = this.ownedClaims.get(current.runId)?.signal;
+        const stored = await this.storeValue(finalResult, revision.limits.maxResultBytes, signal);
+        const failure = stored.match({ ok: () => null, err: (error) => error });
+        if (failure && !failure.temporary && !signal?.aborted)
+          return await this.finishRun(original, "failed", null, failure.message);
+        resultArtifact = yield* stored;
       }
-      const changed = this.input.store.terminalizeRun({
-        runId: current.runId,
-        from: "running",
-        to: finalState,
-        ownerId: this.workerId,
-        now: this.now(),
-        detail: finalDetail,
-        result: resultArtifact ? null : finalResult,
-        resultArtifact,
-      });
+      const changed = yield* captureStoreCall(() =>
+        this.input.store.terminalizeRun({
+          runId: current.runId,
+          from: "running",
+          to: finalState,
+          ownerId: this.workerId,
+          now: this.now(),
+          detail: finalDetail,
+          result: resultArtifact ? null : finalResult,
+          resultArtifact,
+        }),
+      );
       if (!changed) {
         return Result.err(
           workflowExecutionFailure("Workflow terminal transition lost its fenced lease"),
         );
       }
-      if (finalState === "failed") await this.drainCancellations();
-      const updated = yield* this.input.store
-        .getRun(current.runId)
-        .mapError((error) => workflowExecutionFailure(error.message));
-      if (!updated) return Result.ok(undefined);
+      // No later launch announces an ended run, so nothing that can fail may come before the announcement.
+      if (finalState === "failed") await this.drainCancellationsOrLog();
       yield* Result.await(
-        captureWorkflowExternal(() => this.publishRun(updated, finalState, "running")),
+        captureWorkflowExternal(() => this.publishRun(current, finalState, "running")),
       );
       const ready = await this.publish(lilacEventTypes.EvtWorkflowResultReady, {
-        runId: updated.runId,
-        revisionId: updated.revisionId,
+        runId: current.runId,
+        revisionId: current.revisionId,
         state: finalState,
         summary: finalDetail.slice(0, 1_000),
         ts: this.now(),
       });
-      yield* ready.mapError((error) => workflowExecutionFailure(error.message));
-      const skippedOperationId = this.usagePublications.get(updated.runId)?.skippedOperationId;
+      yield* ready.mapError((error) => workflowExecutionFailure(error));
+      const skippedOperationId = this.usagePublications.get(current.runId)?.skippedOperationId;
       if (!skippedOperationId) return Result.ok(undefined);
       return await captureWorkflowExternal(() =>
-        this.publishUsage(updated, revision, skippedOperationId),
+        this.publishUsage(current, revision, skippedOperationId),
       );
     }, this);
   }

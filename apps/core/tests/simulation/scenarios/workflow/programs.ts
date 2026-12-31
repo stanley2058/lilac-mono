@@ -1,18 +1,11 @@
 import type { Generation, Simulation } from "../../engine/simulation";
 import type { SandboxFaults } from "../../models/workflow-sandbox-faults";
-import { KNOWN_FAULTS } from "./known-faults";
 import { isOpen, type WorkflowTables } from "./tables";
 
 /** From the end of a run until its program must be gone, and the other way round. */
 const LAG_MS = 10_000;
 /** The same while faults can hold up what the engine says about the last step first. */
 const DISTURBED_LAG_MS = 200_000;
-
-/** Whether the claim of a run is from a time that the clock has not reached again since somebody set it back. */
-function isHeldByItsClaim(core: Generation, claimedAt: number | null): boolean {
-  if (!KNOWN_FAULTS.has("clock-set-back-holds-a-claim")) return false;
-  return (claimedAt ?? 0) > core.wallNow();
-}
 
 /** Compares the programs that an engine has started with the runs that it has claimed. */
 export class ProgramRules {
@@ -27,8 +20,7 @@ export class ProgramRules {
     },
   ) {}
 
-  /** Returns whether only a restart can still help a run. */
-  require(core: Generation, undisturbedSince: number | undefined): boolean {
+  require(core: Generation, undisturbedSince: number | undefined): void {
     const { simulation, sandboxes, tables, nameOf } = this.input;
     const began = core.wallNow() - core.uptime();
     const running = tables.runs().filter(({ state }) => state === "running");
@@ -44,30 +36,24 @@ export class ProgramRules {
     // The engine waits for the open steps of a program that has died.
     const alone = running
       .filter(({ claimedAt }) => (claimedAt ?? 0) >= began)
-      .filter(({ id }) => !tables.stepsOf(id).some(isOpen))
-      .filter(({ claimedAt }) => !isHeldByItsClaim(core, claimedAt));
-    if (!lasts("runs without a program", alone.length > programs)) return false;
-    if (!sandboxes.refusedIn(core) || !KNOWN_FAULTS.has("unstarted-run-stays"))
+      .filter(({ id }) => !tables.stepsOf(id).some(isOpen));
+    if (lasts("runs without a program", alone.length > programs))
       simulation.violation({
         invariant: "run-has-a-program",
         operation: "claimAndLaunch",
         detail: `${programs} programs run for ${alone.map(({ id }) => nameOf(id)).join(", ")}`,
       });
-    simulation.note("excuses unstarted-run-stays with a restart");
-    return true;
   }
 
   /** One program that does not start must not keep Core from starting. */
   requireStartup(core: Generation, reason: string): void {
     const { simulation, sandboxes } = this.input;
-    if (!sandboxes.refusedIn(core)) return;
-    if (!KNOWN_FAULTS.has("unstarted-run-stays"))
+    if (sandboxes.refusedIn(core))
       simulation.violation({
         invariant: "run-has-a-program",
         operation: "claimAndLaunch",
         detail: `Core does not start: ${reason}`,
       });
-    simulation.note("excuses unstarted-run-stays with a failed startup");
   }
 
   /** Whether it has held for longer than the engine can need. */

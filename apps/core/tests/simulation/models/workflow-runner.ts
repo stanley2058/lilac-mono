@@ -165,8 +165,16 @@ export class WorkflowRunner {
   async #execute(work: AcceptedWork): Promise<void> {
     const { store, generation, ledger } = this.input;
     const { request_id: requestId, session_id: sessionId, request_client: platform } = work.headers;
-    const authorized = store.authorizeWorkflowRequest({ requestId, sessionId, platform });
-    if (authorized?.policy.dispatchEpoch !== work.dispatchEpoch || !this.#claim(work)) {
+    const authorized = await store.takeWorkflowRequest({
+      requestId,
+      sessionId,
+      platform,
+      runId: work.runId,
+      operationId: work.operationId,
+      dispatchEpoch: work.dispatchEpoch,
+      ownerId: this.#owner,
+    });
+    if (!authorized) {
       generation.note(`${work.name} is not authorized`);
       await this.#announce(work, "failed");
       return;
@@ -183,8 +191,8 @@ export class WorkflowRunner {
       return;
     }
     const receipt = this.#receiptOf(work, behaviour, execution, stopped);
-    const recorded = ledger.stores(work, receipt, () =>
-      store.recordWorkflowRequestTerminal({
+    const recorded = await ledger.stores(work, receipt, () =>
+      store.recordWorkflowRequestEnd({
         requestId,
         runId: work.runId,
         operationId: work.operationId,

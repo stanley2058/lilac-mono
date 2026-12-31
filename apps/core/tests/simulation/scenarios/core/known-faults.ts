@@ -7,12 +7,7 @@ import type { CoreState, JobState } from "./state";
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
  * excuses them. Remove one here with its fix.
  */
-export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // A database refuses the end of a subagent once, so the engine does not know what became of it and stops its run for a
-  // person. Such a run has no card, and Core tells neither its parent nor a person. The parent waits for it over every
-  // restart, and with it all later messages of the channel, until somebody cancels the parent.
-  "subagent-in-doubt-holds-its-parent",
-]);
+export const KNOWN_FAULTS: ReadonlySet<string> = new Set([]);
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */
 export function leftInRedis(state: CoreState): readonly string[] {
@@ -29,10 +24,7 @@ export function isUnread(state: CoreState, requestId: string): boolean {
   return state.lostOutputs.has(requestId);
 }
 
-/**
- * Whether the databases, Redis or the blob storage have refused something. The workflow engine then ends its run as
- * failed. For the blob storage, see `failed-blob-request-ends-run` of the scenario `workflow`.
- */
+/** Whether the databases, Redis or the blob storage have refused something. An agent can then end as failed. */
 export function hasLostItsStorage({ simulation, redis, blobs }: CoreState): boolean {
   return simulation.databaseErrors.size > 0 || redis.refusals > 0 || (blobs?.failures ?? 0) > 0;
 }
@@ -55,4 +47,3 @@ export function isSaidTwice(state: CoreState, result: string, expected: string):
   });
   return once === expected;
 }
-

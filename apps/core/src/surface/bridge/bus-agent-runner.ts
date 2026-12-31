@@ -3715,6 +3715,11 @@ export async function startBusAgentRunner(params: {
         await outputPublisher.drain();
       }
       if (
+        !workflowRequestClaimed &&
+        (input.state === "resolved" || input.state === "failed" || input.state === "cancelled")
+      )
+        await recordUnclaimedWorkflowEnd(next, input.state, input.detail);
+      if (
         workflowPolicy &&
         workflowRequestClaimed &&
         workflowDispatchEpoch &&
@@ -4254,35 +4259,20 @@ export async function startBusAgentRunner(params: {
                 new Error("Workflow request is missing server-issued dispatch authority"),
               );
             }
-            const authorized = params.durableWorkflowStore.authorizeWorkflowRequest({
+            const authorized = await params.durableWorkflowStore.takeWorkflowRequest({
+              ...workflowHint,
               requestId: next.requestId,
               sessionId: next.sessionId,
               platform: next.requestClient,
+              ownerId: workflowRunnerOwnerId,
             });
-            if (
-              !authorized ||
-              authorized.policy.runId !== workflowHint.runId ||
-              authorized.policy.operationId !== workflowHint.operationId ||
-              authorized.policy.dispatchEpoch !== workflowHint.dispatchEpoch
-            ) {
+            if (!authorized) {
               return signalBusAgentRunnerHostFailure(
-                new Error("Workflow request dispatch authority is invalid or inactive"),
+                new Error("Workflow request is inactive, or another live runner has it"),
               );
             }
             workflowDispatchEpoch = authorized.policy.dispatchEpoch;
             headers.workflow_dispatch_epoch = workflowDispatchEpoch;
-            if (
-              !params.durableWorkflowStore.claimWorkflowRequest({
-                requestId: next.requestId,
-                dispatchEpoch: authorized.policy.dispatchEpoch,
-                ownerId: workflowRunnerOwnerId,
-                now: Date.now(),
-              })
-            ) {
-              return signalBusAgentRunnerHostFailure(
-                new Error("Workflow request dispatch is owned by another live runner"),
-              );
-            }
             workflowRequestClaimed = true;
             workflowPolicy = authorized.policy;
             const fallbackClient = authorized.policy.originSession.client;
@@ -8533,32 +8523,35 @@ export async function startBusAgentRunner(params: {
       case "request": {
         const replied = await bus.publish(lilacEventTypes.EvtRequestReply, {}, { headers });
         unwrapOrSignalHostFailure(replied);
-        recordFailedWorkflowIntake(msg, headers.request_id);
+        await recordUnclaimedWorkflowEnd(
+          {
+            requestId: headers.request_id,
+            sessionId: headers.session_id,
+            requestClient: headers.request_client,
+            raw: preserveAgentRunnerRaw(msg),
+          },
+          "failed",
+          INTAKE_FAILED_TEXT,
+        );
         await publishLifecycle({ bus, headers, state: "failed", detail: INTAKE_FAILED_TEXT });
         return output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
       }
     }
   }
 
-  /** The engine pauses a run for manual reconciliation when an end has no receipt. */
-  function recordFailedWorkflowIntake(msg: CmdRequestMessage, requestId: string): void {
+  /** After a restart, the engine knows of an end only by its receipt, also of one that came before the claim. */
+  async function recordUnclaimedWorkflowEnd(
+    request: Pick<Enqueued, "requestId" | "sessionId" | "requestClient" | "raw">,
+    state: "resolved" | "failed" | "cancelled",
+    detail?: string,
+  ): Promise<void> {
     const store = params.durableWorkflowStore;
-    const hint = parseWorkflowRequestHintFromRaw(preserveAgentRunnerRaw(msg));
+    const hint = parseWorkflowRequestHintFromRaw(request.raw);
     if (!store || !hint) return;
-    const owner = {
-      requestId,
-      dispatchEpoch: hint.dispatchEpoch,
-      ownerId: workflowRunnerOwnerId,
-      now: Date.now(),
-    };
-    if (!store.claimWorkflowRequest(owner)) return;
-    store.recordWorkflowRequestTerminal({
-      ...owner,
-      runId: hint.runId,
-      operationId: hint.operationId,
-      state: "failed",
-      detail: INTAKE_FAILED_TEXT,
-    });
+    const { requestId, sessionId, requestClient: platform } = request;
+    const owned = { ...hint, requestId, ownerId: workflowRunnerOwnerId };
+    if (!(await store.takeWorkflowRequest({ ...owned, sessionId, platform }))) return;
+    await store.recordWorkflowRequestEnd({ ...owned, state, detail, now: Date.now() });
   }
 
   function beginAnswerRun(entry: Enqueued): AnswerRun | undefined {
@@ -8678,17 +8671,22 @@ export async function startBusAgentRunner(params: {
           )
         : null;
     if (nativeError) return false;
-    const announced = await captureBusAgentRunnerOperation("accepted request failure notice", () =>
-      publishLifecycle({
-        bus,
-        headers: {
-          request_id: requestId,
-          session_id: sessionId,
-          request_client: entry.requestClient,
-        },
-        state: "failed",
-        detail: "stored request messages could not be loaded",
-      }),
+    const detail = "stored request messages could not be loaded";
+    const announced = await captureBusAgentRunnerOperation(
+      "accepted request failure notice",
+      async () => {
+        await recordUnclaimedWorkflowEnd(entry, "failed", detail);
+        await publishLifecycle({
+          bus,
+          headers: {
+            request_id: requestId,
+            session_id: sessionId,
+            request_client: entry.requestClient,
+          },
+          state: "failed",
+          detail,
+        });
+      },
     );
     if (announced.isErr()) {
       logger.error(

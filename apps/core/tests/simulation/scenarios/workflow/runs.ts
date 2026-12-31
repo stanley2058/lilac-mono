@@ -10,12 +10,6 @@ import { isOpen, TERMINAL, type RunRow, type StepRow, type WorkflowTables } from
 
 /** From the moment when the store ends or pauses a run until its agents must have heard of it. */
 const STOP_MS = 5_000;
-/** How the store reports a statement that failed. */
-const STORE_FAILED = "Durable workflow SQLite operation failed";
-const BLOB_FAILED = /^Workflow artifact \S+ failed$/u;
-/** What an upload ends with when its storage, its process or its host has stood still for too long. */
-const UPLOAD_EXPIRED = "Workflow artifact staging expired before publication";
-const OPERATION_LEFT_OPEN = "Workflow returned with outstanding unawaited host operations";
 const NEEDS_RECONCILIATION = /manual reconciliation/iu;
 
 type Evaluation =
@@ -35,7 +29,6 @@ type Input = {
   readonly triggers: TriggerRules;
   readonly plan: Plan;
   readonly maxActiveRuns: number;
-  readonly blobFailures: () => number;
   /** The versions of the definition that a start or a trigger can have read. */
   readonly versionsFor: (origin: string) => ReadonlySet<number>;
   readonly cancelledByUser: ReadonlySet<string>;
@@ -181,8 +174,6 @@ export class RunRules {
         return;
       }
       case "failed":
-        if (this.#endsWithDatabase(step.error) || this.#endsWithBlobs(step.error, step.runId))
-          return;
         if (receipt?.state !== "failed" || receipt.detail !== step.error)
           broken(`failed with ${step.error}, but its agent did not`);
         return;
@@ -217,7 +208,6 @@ export class RunRules {
 
   #requireFailure(run: RunRow, evaluation: Evaluation): void {
     if (evaluation.kind === "failed" && evaluation.details.has(run.detail ?? "")) return;
-    if (this.#endsWithDatabase(run.detail) || this.#endsWithBlobs(run.detail, run.id)) return;
     this.#failedBySandbox += 1;
     const { deaths } = this.input.sandboxes;
     const lost = /sandbox/iu.test(run.detail ?? "");
@@ -227,31 +217,6 @@ export class RunRules {
       operation: (run.detail ?? "").replace(/[\d:].*$/u, "").trim(),
       detail: `${this.nameOf(run.id)} failed, but ${told(evaluation)}: ${run.detail}`,
     });
-  }
-
-  /**
-   * A run may end with an error of its database. A plan that catches everything hides that error, and then the run
-   * ends because the operation that was not stored is still open.
-   */
-  #endsWithDatabase(error: string | null): boolean {
-    const { databaseErrors } = this.input.simulation;
-    if (databaseErrors.size === 0) return false;
-    return (
-      databaseErrors.has(error ?? "") ||
-      error === STORE_FAILED ||
-      (this.input.plan.catches === true && error === OPERATION_LEFT_OPEN)
-    );
-  }
-
-  #endsWithBlobs(error: string | null, runId: string): boolean {
-    const { simulation, blobFailures } = this.input;
-    const failed = BLOB_FAILED.test(error ?? "") && blobFailures() > 0;
-    const expired =
-      error === UPLOAD_EXPIRED && simulation.disturbedUntil > Number.NEGATIVE_INFINITY;
-    if (!failed && !expired) return false;
-    if (!KNOWN_FAULTS.has("failed-blob-request-ends-run")) return false;
-    this.#excuse("failed-blob-request-ends-run", runId);
-    return true;
   }
 
   #evaluate(run: RunRow, steps: readonly StepRow[]): Evaluation {

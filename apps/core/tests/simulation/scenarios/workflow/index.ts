@@ -185,7 +185,6 @@ export const workflow: Scenario = {
       triggers,
       plan,
       maxActiveRuns,
-      blobFailures: () => blobs.failures,
       versionsFor: (origin) => users.versionsFor(origin),
       cancelledByUser: users.cancelledRuns,
       possibleReplies: (runId) => replies.possible(runId),
@@ -421,7 +420,7 @@ export const workflow: Scenario = {
         runs.requireAgents(undisturbedSince());
         requireFires();
         const engine = users.core?.generation;
-        if (engine?.alive && programs.require(engine, undisturbedSince())) process.restart();
+        if (engine?.alive) programs.require(engine, undisturbedSince());
         for (const run of tables.runs()) {
           if (!seen.has(run.id)) {
             seen.add(run.id);

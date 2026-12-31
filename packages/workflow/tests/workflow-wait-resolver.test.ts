@@ -14,7 +14,10 @@ import {
   testDeliveryActions,
   type TestRawMessageHandler,
 } from "../../event-bus/tests/helpers/result-raw-bus";
-import { DurableWorkflowStore } from "../src/durable-workflow-store";
+import {
+  DurableWorkflowSqliteDriverFailure,
+  DurableWorkflowStore,
+} from "../src/durable-workflow-store";
 import { shouldSuppressRouterForWorkflowReply } from "../src/workflow-router-suppression";
 import { openWorkflowHarness } from "./helpers/workflow-harness";
 import { createRunAndWait, pendingWait, replyMatch, waitFor } from "./helpers/workflow-wait";
@@ -199,6 +202,9 @@ class CompletingRawBus extends IdleRawBus {
       },
     };
   }
+}
+function refuse(): never {
+  throw new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_FULL", message: "full" });
 }
 describe("WorkflowWaitResolver", () => {
   it("paces lease heartbeats independently of timer polls and adapter events", async () => {
@@ -516,6 +522,63 @@ describe("WorkflowWaitResolver", () => {
     expect(store.checkpointAttempts).toBe(1);
     expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBeNull();
     expect(actions).toEqual(["stop"]);
+  });
+  it("takes its lease again after the database refused it", async () => {
+    const raw = new CompletingRawBus();
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
+    const resolver = harness.resolver({ pollMs: 1000000, subscriptionRecoveryRetryMs: 0 });
+    await resolver.start();
+    const claimed = spyOn(store, "claimWorkflowWaitResolverLease").mockImplementationOnce(refuse);
+    const resubscribed = raw.observeNextSubscription();
+    raw.terminate(0, new Error("subscription failed"));
+    await resubscribed;
+    expect(claimed).toHaveBeenCalledTimes(2);
+  });
+  it("stops the tail before a reply whose decision the database refused", async () => {
+    const raw = new IdleRawBus([
+      {
+        topic: "evt.adapter",
+        id: "refused-reply",
+        ts: 10,
+        type: lilacEventTypes.EvtAdapterMessageCreated,
+        key: "reply",
+        data: {
+          platform: "discord",
+          channelId: "channel-1",
+          messageId: "reply-1",
+          userId: "user-1",
+          text: "resume",
+          ts: 10,
+          raw: {},
+        },
+      },
+    ]);
+    const actions: string[] = [];
+    testDeliveryActions.set(raw, actions);
+    testDeliveriesRemainOpenOnPolicyStop.add(raw);
+    await using harness = openWorkflowHarness({ raw });
+    const { store } = harness;
+    spyOn(store, "decideAdapterReply").mockImplementationOnce(refuse);
+    const resolver = harness.resolver({ now: () => 20 });
+    await resolver.start();
+    expect(actions).toEqual(["park-pending"]);
+    expect(store.getWorkflowWaitResolverCheckpoint("evt.adapter")).toBeNull();
+  });
+  it("resolves a sleep whose end the database refused at the next look", async () => {
+    await using harness = openWorkflowHarness({ raw: new IdleRawBus() });
+    const { store } = harness;
+    createRunAndWait(store, {
+      runId: "refused-sleep",
+      operationId: "sleep-1",
+      wait: pendingWait({ match: { kind: "sleep" }, dueAt: 100 }),
+    });
+    const resolver = harness.resolver({ now: () => 200, pollMs: 1000000 });
+    spyOn(store, "transitionWait").mockImplementationOnce(refuse);
+    await resolver.start();
+    expect(store.getWait("refused-sleep", "sleep-1").unwrap()?.state).toBe("claimed");
+    await resolver.reconcileTimers();
+    expect(store.getWait("refused-sleep", "sleep-1").unwrap()?.state).toBe("resolved");
   });
   it("replays an offline reply, persists its cursor, and suppresses the router for a week", async () => {
     await using harness = openWorkflowHarness({ raw: new IdleRawBus() });

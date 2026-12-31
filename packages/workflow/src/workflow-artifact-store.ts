@@ -1,4 +1,3 @@
-import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import {
   materializeBlobRead,
   BlobObjectAbsent,
@@ -16,6 +15,7 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   DurableWorkflowInvariantViolation,
+  isTemporaryWorkflowStoreFailure,
   type DurableWorkflowReadError,
   type DurableWorkflowStore,
 } from "./durable-workflow-store";
@@ -52,12 +52,10 @@ export class WorkflowArtifactInvalidId extends TaggedError("WorkflowArtifactInva
   readonly message: string;
 }> {}
 
-export class WorkflowArtifactAbsent extends TaggedError("WorkflowArtifactAbsent")<{
-  readonly message: string;
-}> {}
-
 export class WorkflowArtifactIoFailed extends TaggedError("WorkflowArtifactIoFailed")<{
   readonly code: string;
+  /** Whether the same request can succeed later. */
+  readonly temporary: boolean;
   readonly message: string;
 }> {}
 
@@ -71,18 +69,15 @@ export class WorkflowArtifactValueTooLarge extends TaggedError("WorkflowArtifact
 
 export type WorkflowArtifactReadError =
   | WorkflowArtifactInvalidId
-  | WorkflowArtifactAbsent
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactInvalid;
 
 export type WorkflowArtifactWriteError =
   | WorkflowArtifactInvalidId
-  | WorkflowArtifactAbsent
   | WorkflowArtifactIoFailed
   | WorkflowArtifactFileTooLarge
   | WorkflowArtifactValueTooLarge
-  | OperationAndCleanupFailed
   | WorkflowArtifactInvalid;
 
 export function adaptWorkflowArtifactResultToException<
@@ -117,12 +112,36 @@ type BlobFailure =
   | DurableWorkflowReadError
   | DurableWorkflowInvariantViolation;
 
+/** What a later request cannot change: the object is gone or damaged, or the request itself is wrong. */
+function isTemporaryIoFailure(operation: WorkflowArtifactIoOperation, error: BlobFailure): boolean {
+  switch (error._tag) {
+    case "BlobObjectAbsent":
+    case "BlobObjectExpired":
+    case "BlobIntegrityFailure":
+      // The next attempt makes a new upload of the same bytes.
+      return operation === "adopt-upload";
+    case "BlobInvalidInput":
+    case "BlobInvalidReference":
+    case "BlobInvalidRetention":
+    case "UnsupportedVersion":
+    case "MalformedSerialization":
+    case "CorruptPersistedFields":
+    case "DurableWorkflowInvariantViolation":
+      return false;
+    case "DurableWorkflowSqliteDriverFailure":
+      return isTemporaryWorkflowStoreFailure(error);
+    default:
+      return true;
+  }
+}
+
 function ioFailure(
   operation: WorkflowArtifactIoOperation,
   error: BlobFailure,
 ): WorkflowArtifactIoFailed {
   return new WorkflowArtifactIoFailed({
     code: error._tag,
+    temporary: isTemporaryIoFailure(operation, error),
     message: `Workflow artifact ${operation} failed`,
   });
 }
@@ -159,7 +178,9 @@ async function deleteUploadedAfterFailure(input: {
     ok: () => Result.err(input.primary),
     err: () =>
       Result.err(
-        new OperationAndCleanupFailed({
+        new WorkflowArtifactIoFailed({
+          code: input.primary.code,
+          temporary: input.primary.temporary,
           message: "Workflow artifact write and cleanup both failed",
         }),
       ),
@@ -277,6 +298,7 @@ async function reconcilePublication(
       return Result.err(
         new WorkflowArtifactIoFailed({
           code: "WORKFLOW_PUBLICATION_REFERENCE_MISMATCH",
+          temporary: false,
           message: "Workflow artifact publication does not match its staged upload",
         }),
       );
@@ -363,7 +385,9 @@ async function publishArtifact(
     const canonical = yield* Result.await(reconcilePublication(input, reference));
     if (canonical === null) {
       return Result.err(
-        new WorkflowArtifactAbsent({
+        new WorkflowArtifactIoFailed({
+          code: "WORKFLOW_STAGING_EXPIRED",
+          temporary: true,
           message: "Workflow artifact staging expired before publication",
         }),
       );
@@ -480,6 +504,7 @@ export async function readWorkflowSourceArtifact(input: {
         : Result.err(
             new WorkflowArtifactIoFailed({
               code: "WORKFLOW_HASH_MISMATCH",
+              temporary: false,
               message: "Workflow source artifact hash does not match its identity",
             }),
           );
