@@ -729,6 +729,52 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(shown()).toHaveLength(2);
   });
 
+  it.each(["finishes", "is cancelled"])(
+    "removes the rest of an inline answer that is ahead of the text when the answer %s",
+    async (end) => {
+      const words = Array.from({ length: 1_500 }, (_, index) => `word${index}`);
+      const whole = words.join(" ");
+      const half = words.slice(0, 700).join(" ");
+      const started = answer("inline");
+      const first = started.output();
+      await show(first, text(whole));
+      (await first.finish()).unwrap();
+      const ids = started.createdMessageIds.slice();
+      expect(ids.length).toBeGreaterThan(2);
+
+      // The database had refused the records, and the transcript knows all but the last message.
+      started.restartWithoutRecords();
+      const resumeAt = { platform: "discord", channelId: "chan", messageId: ids.at(-2)! } as const;
+      const again = started.output(0, undefined, resumeAt);
+      await show(again, text(half), text(whole));
+      if (end === "finishes") (await again.finish()).unwrap();
+      else (await again.abort("cancel")).unwrap();
+
+      expect(started.shown().join(" ").split(/\s+/u)).toEqual(words);
+    },
+  );
+
+  it("keeps what an agent has sent as a reply to its own answer", async () => {
+    const started = answer("inline");
+    const first = started.output();
+    await show(first, text("One and two."));
+    const resumeAt = (await first.finish()).unwrap().last;
+    const sent = createTestOutput(started.client, {
+      outputMode: "preview",
+      outputPreviewModeFinalStyle: "plain",
+      opts: { replyTo: resumeAt },
+    });
+    await show(sent, text("two"));
+    (await sent.finish()).unwrap();
+
+    started.restartWithoutRecords();
+    const again = started.output(0, undefined, resumeAt);
+    await show(again, text("One and two."));
+    (await again.finish()).unwrap();
+
+    expect(started.shown()).toContain("two");
+  });
+
   it("attaches a file once when Discord does not say whether it has it", async () => {
     const messageFetchFailures: Error[] = [];
     const failures: NonNullable<Failures> = { loseFileEditAnswer: true, messageFetchFailures };

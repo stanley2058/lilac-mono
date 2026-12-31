@@ -1223,11 +1223,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (found) this.messages.take(part, asDiscordMsgRef(this.deps.sessionRef.channelId, found.id));
   }
 
-  /** Deletes the live messages that no record has: one with a Cancel button, or one that shows the end of the answer. */
+  /**
+   * Deletes the live messages that no record has: one with a Cancel button, one that shows the end of the answer, or one
+   * that goes on below another message of it.
+   */
   private async discardUnrecordedLiveMessages(): Promise<void> {
     if (!this.deps.opts?.mayBePosted && !this.hasDoubled) return;
     while (true) {
-      const found = (await this.findUnrecordedLiveMessage()) ?? (await this.findUnrecordedEnd());
+      const found =
+        (await this.findUnrecordedLiveMessage()) ??
+        (await this.findUnrecordedEnd()) ??
+        (await this.findUnrecordedReply());
       if (!found) return;
       this.messages.take(null, asDiscordMsgRef(this.deps.sessionRef.channelId, found.id));
     }
@@ -1539,6 +1545,24 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         text.includes(lettersOf(shownText(message))),
       createdAt,
     );
+  }
+
+  /**
+   * An earlier start can have been ahead of the text when this output looked for the part. What an agent sends as a
+   * reply to its own answer is plain text unless it asks for an embed, and stays.
+   */
+  private async findUnrecordedReply(): Promise<Message | null> {
+    const { channelId } = this.deps.sessionRef;
+    const recorded = new Set(this.messages.list().flatMap(({ ref }) => ref?.messageId ?? []));
+    const isOfAnswer = (id: string) =>
+      recorded.has(id) || this.messages.wasRemoved(asDiscordMsgRef(channelId, id));
+    const text = lettersOf(this.getRenderedText("terminal"));
+    return await this.findEarlier(({ id, reference, embeds }) => {
+      const parent = reference?.messageId;
+      if (!parent || !isOfAnswer(parent) || isOfAnswer(id)) return false;
+      const shown = lettersOf(embeds[0]?.description);
+      return shown.length > 0 && text.includes(shown);
+    });
   }
 
   /** A live message that has ended has no button any more, but it shows the end of the text. */
