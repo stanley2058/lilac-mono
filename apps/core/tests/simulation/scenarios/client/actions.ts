@@ -63,14 +63,14 @@ export class Actions {
     return field;
   }
 
-  /** Takes the last file out of the field, or the one that the user means. */
-  async detach(session: ClientSession, threadId = session.threadId, key?: string): Promise<string> {
-    const { page } = session;
+  /** Takes the last file out of the field. */
+  async detach(session: ClientSession): Promise<string> {
+    const { page, threadId } = session;
     if (!threadId || !page) return "no conversation";
     const { text } = await this.field(session, threadId);
     if (session.page !== page) return SIGNED_OUT;
     if (text) this.scene.record.writes(session.generation, threadId, text);
-    const last = page.files.of(threadId).findLast((file) => !key || file.key === key);
+    const last = page.files.of(threadId).at(-1);
     if (!last) return "no file";
     page.files.remove(threadId, last.key);
     return `without ${fileName(last)}`;

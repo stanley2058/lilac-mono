@@ -190,12 +190,6 @@ export class FileChecks {
     return undefined;
   }
 
-  /** Whether Core gave this file up, although somebody still has it in a field. */
-  isGivenUp({ resourceId }: Attachment): boolean {
-    if (!KNOWN_FAULTS.has("stop-cancels-the-files-in-a-field") || !resourceId) return false;
-    return this.scene.history.uploads.get(resourceId)?.state === "canceled";
-  }
-
   /** Whether the page may still try this file on its own, when Core was not done with an earlier try. */
   #isTriedAgain(file: Attachment): boolean {
     const { native, simulation } = this.scene;
@@ -261,17 +255,20 @@ export class FileChecks {
     return database.query(query).get(name) !== null;
   }
 
+  /** The user can send the file of a removed message again, so each message with it counts. */
   #isUsed(id: string, threadId: string): boolean {
     const { history } = this.scene;
-    const input = history.inputs.find(({ attachmentIds }) => attachmentIds.includes(id));
-    if (!input) return false;
-    // The page puts the files of a message that a rewind takes away back into its field.
-    if (input.historyGeneration < history.thread(threadId).historyGeneration) return true;
-    const isShown = history
-      .latest(threadId)
-      .turns.some(({ messages }) => messages.has(input.messageId));
-    if (isShown || input.state !== "canceled") return true;
-    return KNOWN_FAULTS.has("removed-message-keeps-its-files");
+    const { historyGeneration } = history.thread(threadId);
+    const { turns } = history.latest(threadId);
+    return history.inputs
+      .filter(({ attachmentIds }) => attachmentIds.includes(id))
+      .some(
+        (input) =>
+          input.state !== "canceled" ||
+          // The page puts the files of a message that a rewind takes away back into its field.
+          input.historyGeneration < historyGeneration ||
+          turns.some(({ messages }) => messages.has(input.messageId)),
+      );
   }
 }
 

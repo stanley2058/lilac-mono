@@ -24,13 +24,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // again: the one that sent the message has let go of the file, and a later one does not have it. The message and
   // all that come after it in the conversation wait until somebody takes it out of the queue.
   "abandoned-upload-holds-the-queue",
-  // A message publishes its files when Core accepts it, and nothing takes that back. When a user removes the message
-  // from the queue or stops the run before it, it never comes into the history, but its files are kept for good.
-  "removed-message-keeps-its-files",
-  // When a user stops a run or removes a message from the queue, Core cancels every upload of the conversation that
-  // no message has yet and that is not complete. That includes the files that somebody is just adding in a field.
-  // They fail, and trying them again fails too, until the user takes them away and adds them once more.
-  "stop-cancels-the-files-in-a-field",
   // Core tells the storage to keep an uploaded file for good, and then notes where the file is. When the answer of the
   // storage is lost, or Core ends in between, nobody knows of the bytes any more and nothing deletes them.
   "unheard-adoption-keeps-the-file",

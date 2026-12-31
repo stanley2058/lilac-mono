@@ -140,7 +140,6 @@ export class Closing {
     const online = scene.live.filter(({ client }) => client?.connectionState === "online");
     for (const session of online) {
       const failed = files.failed(session);
-      if (failed && files.isGivenUp(failed.file)) return this.#takeAway(session, failed);
       if (failed) return this.#uploadAgain(session, failed);
     }
     const [abandoned] = files.abandoned();
@@ -149,12 +148,6 @@ export class Closing {
     const { threadId, inputId } = abandoned;
     scene.act(someone, `gives up a message of ${scene.nameOf(threadId)}`, () =>
       input.workload.actions.remove(someone, threadId, inputId),
-    );
-  }
-
-  #takeAway(session: ClientSession, { threadId, file }: FailedFile): void {
-    this.scene.act(session, `takes ${fileName(file)} away`, () =>
-      this.input.workload.actions.detach(session, threadId, file.key),
     );
   }
 

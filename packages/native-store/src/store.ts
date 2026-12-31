@@ -2589,7 +2589,12 @@ export class NativeStore {
           return Result.ok(null);
         }
         if (input.state === "admitted") return Result.ok(input);
-        const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
+        const uploads = yield* this.inputUploads(input);
+        // A file of another thread goes with that thread.
+        if (uploads.length < input.attachmentIds.length) {
+          yield* this.failUnsentInput(input.id);
+          return Result.ok(null);
+        }
         if (uploads.some((upload) => upload.state !== "ready" || !upload.resourceUri))
           return Result.ok(null);
         const pending = this.pendingInputOrder(thread.id);
@@ -2650,13 +2655,19 @@ export class NativeStore {
         !thread.mutationPending &&
         input.historyGeneration === thread.historyGeneration;
       if (!input.turnId && isCurrent) {
-        const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
-        const opened = yield* this.openInputTurn(thread, input, uploads);
+        const opened = yield* this.openInputTurn(thread, input, yield* this.inputUploads(input));
         this.writeRecord(input.id, { kind: "input", value: opened }, thread.id, input.position);
       }
       yield* this.settleInput(input.id, "failed");
       return Result.ok(undefined);
     }, this);
+  }
+
+  /** The files of an input that still exist. */
+  private inputUploads(input: NativeInputRecord): NativeStoreResult<NativeUploadRecord[]> {
+    return Result.all(input.attachmentIds.map((id) => nullableAuthority(this.getUpload(id)))).map(
+      (uploads) => uploads.filter((upload) => upload !== null),
+    );
   }
 
   /**
@@ -3192,8 +3203,8 @@ export class NativeStore {
           );
           const changes = yield* this.terminalInputProjection(input, "canceled");
           current = this.bump(current, "input", input.id, changes);
+          yield* this.releaseInputFiles(input);
         }
-        yield* this.cancelUnusedUploads(thread.id);
         this.bump({ ...current, activeRunId: undefined }, "cancel", targetRun ?? "pending");
         return Result.ok(undefined);
       }, this),
@@ -3209,7 +3220,7 @@ export class NativeStore {
           return Result.err(nativeFailure("conflict", "Input has already been admitted"));
         if (input.state === "canceled") return Result.ok(undefined);
         yield* this.settleInput(inputId, "canceled");
-        yield* this.cancelUnusedUploads(input.threadId);
+        yield* this.releaseInputFiles(input);
         return Result.ok(undefined);
       }, this),
     );
@@ -4888,6 +4899,49 @@ export class NativeStore {
         );
         return Result.ok(undefined);
       }, this),
+    );
+  }
+
+  /**
+   * Gives up the files of an input that ended without a run. The uploads that are not complete end
+   * with it. A complete file loses its publication when nothing shows or sends it, and then expires
+   * like one that no message ever had.
+   */
+  private releaseInputFiles(input: NativeInputRecord): NativeStoreResult<void> {
+    return Result.gen(function* () {
+      const uploads = yield* this.inputUploads(input);
+      const pending = yield* this.listPendingInputs(input.threadId);
+      const awaited = new Set(pending.flatMap(({ attachmentIds }) => attachmentIds));
+      for (const upload of uploads) {
+        const isComplete = upload.state === "ready";
+        if (isComplete ? input.turnId || this.isFileUsed(upload, input.id) : awaited.has(upload.id))
+          continue;
+        const released: NativeUploadRecord = isComplete
+          ? { ...upload, published: false }
+          : { ...upload, state: "canceled", revision: upload.revision + 1 };
+        this.writeRecord(upload.id, { kind: "upload", value: released }, upload.threadId);
+      }
+      return Result.ok(undefined);
+    }, this);
+  }
+
+  /**
+   * Whether anything but this input refers to the file. In its own thread any record can, for
+   * example with a link in a text. In another thread an input or a deferred send has to bring it in,
+   * and its row comes after that of the file.
+   * Inputs that a user took out of the queue show it nowhere.
+   */
+  private isFileUsed(upload: NativeUploadRecord, exceptInputId: string): boolean {
+    const removed =
+      "kind='input' AND json_extract(data_json,'$.value.state')='canceled' AND json_extract(data_json,'$.value.turnId') IS NULL";
+    const refers = `id!=$input AND instr(data_json,$upload)>0 AND NOT (${removed})`;
+    return (
+      this.db
+        .query<{ id: string }, { $thread: string; $input: string; $upload: string }>(
+          `SELECT id FROM native_records WHERE thread_id=$thread AND kind NOT IN ('upload','command','replay') AND ${refers}
+           UNION ALL SELECT id FROM native_records WHERE rowid>(SELECT rowid FROM native_records WHERE kind='upload' AND id=$upload) AND +kind IN ('input','send-group') AND ${refers} LIMIT 1`,
+        )
+        .get({ $thread: upload.threadId, $input: exceptInputId, $upload: upload.id }) !== null
     );
   }
 
