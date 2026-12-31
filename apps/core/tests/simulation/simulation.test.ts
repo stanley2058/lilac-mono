@@ -212,6 +212,29 @@ describe("simulated lifetimes", () => {
     expect(result.outcome).toMatchObject({ kind: "defect" });
   });
 
+  test("a case does not see where the user of the host keeps settings", async () => {
+    const { XDG_CONFIG_HOME } = process.env;
+    process.env.XDG_CONFIG_HOME = "/home/somebody/settings";
+    let seen: string | undefined = "nothing yet";
+    const scenario = scenarioOf((simulation) => {
+      const process = new SimulatedProcess(simulation, "core", (generation) =>
+        generation.task("work", async () => {
+          seen = globalThis.process.env.XDG_CONFIG_HOME;
+        }),
+      );
+      process.startAfter(0);
+      return { processes: [process], outstanding: () => (seen === undefined ? [] : ["work"]) };
+    });
+    try {
+      await run(scenario);
+      expect(seen).toBeUndefined();
+      expect(process.env.XDG_CONFIG_HOME).toBe("/home/somebody/settings");
+    } finally {
+      if (XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = XDG_CONFIG_HOME;
+    }
+  });
+
   test("a day without work passes in one step", async () => {
     const seen: number[] = [];
     const result = await run(

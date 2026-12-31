@@ -139,6 +139,9 @@ function followed(name: string, method: Method): Method {
   };
 }
 
+/** Production prefers these to the home directory. With them, a seed would run differently for each user. */
+const SETTINGS_OF_THE_USER = ["XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"];
+
 async function* scanInOrder(generation: Generation, scan: () => AsyncIterable<string>) {
   const found = perform(generation, "Bun.Glob.scan", async () =>
     (await Array.fromAsync(scan())).sort(),
@@ -162,6 +165,8 @@ export function installFollowedFiles(directory: string): Disposable {
   const { cwd } = process;
   os.homedir = () => (running.getStore() ? directory : homedir());
   process.cwd = () => (running.getStore() ? directory : cwd());
+  const settings = SETTINGS_OF_THE_USER.map((name) => [name, process.env[name]] as const);
+  for (const name of SETTINGS_OF_THE_USER) delete process.env[name];
   syncBuiltinESMExports();
   const bun = Bun as { file: unknown; write: unknown };
   const { file, write } = Bun;
@@ -188,6 +193,7 @@ export function installFollowedFiles(directory: string): Disposable {
       Object.assign(fs, Object.fromEntries(originals));
       os.homedir = homedir;
       process.cwd = cwd;
+      for (const [name, value] of settings) if (value !== undefined) process.env[name] = value;
       syncBuiltinESMExports();
       Object.assign(bun, { file, write });
     },
