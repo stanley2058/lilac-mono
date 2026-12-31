@@ -61,7 +61,7 @@ export function createRequestDeadLetters(input: {
         streamId,
         ...formatTaggedErrorForLog(found.error),
       });
-      // Another attempt cannot read a damaged record either.
+      // Another attempt cannot read a damaged record either. The maintenance ends it.
       if (RequestDeliverySqliteFailure.is(found.error)) return Result.err(found.error);
       return Result.ok(undefined);
     }

@@ -83,6 +83,15 @@ export type PreparedRecoveryRow<TEnvelope> = {
   readonly record: ResultType<PreparedRequestDelivery<TEnvelope>, RequestDeliveryCodecFailure>;
 };
 
+/** An unfinished request whose record does not decode. */
+export type DamagedRequestDelivery = {
+  readonly requestDeliveryId: string;
+  readonly requestId: string;
+  readonly error: RequestDeliveryCodecFailure;
+  /** The stored envelope or work, as it is. */
+  readonly storedJson: string | null;
+};
+
 export type InputCleanupRow = {
   readonly requestDeliveryId: string;
   readonly record: ResultType<TerminalRequestDelivery, RequestDeliveryCodecFailure>;
@@ -723,7 +732,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
           );
         }
 
-        const pendingTargets =
+        // A damaged list only leaves its blobs behind. It must not keep the request open.
+        const targets = (
           row.state === "prepared"
             ? decodeJson(
                 row.input_handles_json ?? "null",
@@ -736,9 +746,8 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
                 "inputReferences",
               ).map((references) =>
                 references.map((blob) => ({ kind: "reference", blob }) as const),
-              );
-        if (pendingTargets.isErr()) return Result.err(pendingTargets.error);
-        const targets = pendingTargets.value;
+              )
+        ).unwrapOr([]);
         const outputCount =
           this.#database
             .query<{ count: number }, [string]>(
@@ -1011,6 +1020,35 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
             acceptedAt: row.accepted_at ?? 0,
             record: this.#decodeAccepted(row),
           })),
+        );
+      },
+    );
+  }
+
+  listDamaged(): ResultType<readonly DamagedRequestDelivery[], RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "list-damaged",
+      (): ResultType<readonly DamagedRequestDelivery[], RequestDeliveryStoreError> => {
+        const rows = this.#database
+          .query<RequestDeliveryRow, []>(
+            "SELECT * FROM request_delivery_records WHERE state IN ('prepared', 'accepted') ORDER BY rowid",
+          )
+          .all();
+        return Result.ok(
+          rows.flatMap((row) =>
+            this.#decodeRow(row).match<readonly DamagedRequestDelivery[]>({
+              ok: () => [],
+              err: (error) => [
+                {
+                  requestDeliveryId: row.request_delivery_id,
+                  requestId: row.request_id,
+                  error,
+                  storedJson: row.envelope_json ?? row.accepted_work_json,
+                },
+              ],
+            }),
+          ),
         );
       },
     );

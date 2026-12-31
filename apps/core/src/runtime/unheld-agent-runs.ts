@@ -1,5 +1,8 @@
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
-import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
+import {
+  readDamagedCoreRequest,
+  type createCoreRequestDelivery,
+} from "@stanley2058/lilac-request-delivery";
 import type { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import type { startBusAgentRunner } from "../surface/bridge/bus-agent-runner";
 import { loadUnheldRunRecovery, resumeAcceptedAgentRuns } from "./agent-run-startup";
@@ -12,7 +15,10 @@ type UnheldAgentRunsInput = {
   readonly requestDelivery: ReturnType<typeof createCoreRequestDelivery>;
   readonly runner: Pick<
     Awaited<ReturnType<typeof startBusAgentRunner>>,
-    "unheldDeliveries" | "resumeAcceptedDelivery" | "discardPausedRecoveredDelivery"
+    | "unheldDeliveries"
+    | "resumeAcceptedDelivery"
+    | "discardPausedRecoveredDelivery"
+    | "endDamagedRequest"
   >;
   readonly transcriptStore: Parameters<typeof resumeAcceptedAgentRuns>[0]["transcriptStore"];
   readonly workflowAuthority?: Parameters<typeof loadUnheldRunRecovery>[0]["workflowAuthority"];
@@ -21,7 +27,8 @@ type UnheldAgentRunsInput = {
 
 /**
  * Ends or resumes the accepted requests that nobody works on, as a start does. A request counts only when nobody
- * held it in the pass before either, and waits longer after each time that it was taken up in vain.
+ * held it in the pass before either, and waits longer after each time that it was taken up in vain. A request whose
+ * record is damaged ends, also before it was accepted.
  */
 export function createUnheldRunRecovery(input: UnheldAgentRunsInput): () => Promise<void> {
   const { logger, requestDelivery, runner } = input;
@@ -46,11 +53,23 @@ export function createUnheldRunRecovery(input: UnheldAgentRunsInput): () => Prom
         err: () => [],
       }),
     );
-    const known = new Set(accepted.map(({ requestDeliveryId }) => requestDeliveryId));
+    const damaged = requestDelivery.store.listDamaged();
+    if (damaged.isErr()) {
+      logger.warn("Damaged requests could not be listed", formatTaggedErrorForLog(damaged.error));
+      return;
+    }
+    const open = [
+      ...accepted,
+      ...damaged.value.map((request) => ({
+        requestDeliveryId: request.requestDeliveryId,
+        sessionId: readDamagedCoreRequest(request)?.headers.session_id ?? "",
+      })),
+    ];
+    const known = new Set(open.map(({ requestDeliveryId }) => requestDeliveryId));
     for (const requestDeliveryId of waits.keys())
       if (!known.has(requestDeliveryId)) waits.delete(requestDeliveryId);
 
-    const unheld = new Set(runner.unheldDeliveries(accepted));
+    const unheld = new Set(runner.unheldDeliveries(open));
     const due = new Set([...unheld].filter(isDue));
     unheldBefore = unheld;
     if (due.size === 0) return;
@@ -69,7 +88,13 @@ export function createUnheldRunRecovery(input: UnheldAgentRunsInput): () => Prom
         LONGEST_WAIT_PASSES,
       );
       waits.set(requestDeliveryId, { passes, left: passes });
-      logger.warn("Accepted request that nobody works on is taken up again", { requestDeliveryId });
+      logger.warn("Request that nobody works on is taken up again", { requestDeliveryId });
+    }
+    for (const request of damaged.value) {
+      if (!due.has(request.requestDeliveryId)) continue;
+      const ended = await runner.endDamagedRequest(request);
+      if (ended.isErr())
+        logger.warn("Damaged request could not be ended", { error: ended.error.message });
     }
     const resumed = await resumeAcceptedAgentRuns({
       recovery: recovery.value,

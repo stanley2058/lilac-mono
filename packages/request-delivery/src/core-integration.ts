@@ -28,7 +28,7 @@ import SuperJSON from "superjson";
 import { z } from "zod";
 
 import { verifyStoredBlobReferencesV1 } from "@stanley2058/lilac-transcript/stored-message-materialization";
-import type { RequestDeliveryCodecs } from "./sqlite-store";
+import type { DamagedRequestDelivery, RequestDeliveryCodecs } from "./sqlite-store";
 import { SqliteRequestDeliveryStore } from "./sqlite-store";
 import { RequestDeliveryCoordinator } from "./coordinator";
 import type { RequestDeliveryActivity, RequestDeliveryLogger } from "./coordinator";
@@ -88,7 +88,7 @@ export const coreRequestOutputMetadataSchema = z.strictObject({
 
 export type CoreRequestOutputMetadata = z.output<typeof coreRequestOutputMetadataSchema>;
 
-function zodCodec<T>(schema: z.ZodType<T>): RequestDeliveryValueCodec<T> {
+function zodCodec<T>(schema: z.ZodType<T>): Required<RequestDeliveryValueCodec<T>> {
   return {
     decode(value) {
       const decoded = schema.safeParse(value);
@@ -133,6 +133,25 @@ export const coreRequestDeliveryCodecs: RequestDeliveryCodecs<
   acceptedWork: zodCodec(coreAcceptedRequestWorkSchema),
   outputMetadata: zodCodec(coreRequestOutputMetadataSchema),
 };
+
+const damagedCoreRequestSchema = z.object({
+  headers: coreRequestHeadersSchema,
+  data: z.object({ raw: z.unknown().optional() }).optional(),
+});
+
+/** What a record that does not decode still says about whom to tell of its end. It has no messages. */
+export function readDamagedCoreRequest(
+  request: Pick<DamagedRequestDelivery, "requestDeliveryId" | "storedJson">,
+): CorePreparedRequestEnvelope | null {
+  const { requestDeliveryId, storedJson } = request;
+  return zodCodec(damagedCoreRequestSchema)
+    .deserialize(storedJson ?? "null")
+    .map(({ headers, data }) => ({
+      headers,
+      data: { requestDeliveryId, queue: "prompt" as const, messages: [], raw: data?.raw },
+    }))
+    .unwrapOr(null);
+}
 
 function replaceHandles(value: unknown, references: ReadonlyMap<string, BlobRefV1>): unknown {
   if (Array.isArray(value)) return value.map((entry) => replaceHandles(entry, references));

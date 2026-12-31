@@ -29,6 +29,7 @@ import {
   createDurableCoreRequestBus,
   createLilacBusRequestDeliveryPublisher,
   createRequestDeliveryPostCommitObserver,
+  readDamagedCoreRequest,
   type CorePreparedRequestEnvelope,
   type CoreRequestOutputMetadata,
   type CoreAcceptedRequestWork,
@@ -1970,6 +1971,56 @@ describe("durable request delivery", () => {
       inspect.close();
       expect(row?.state).toBe("accepted");
     } finally {
+      await close(store, blobs);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("lists the unfinished requests that do not decode, and ends them", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "request-delivery-damaged-"));
+    const dbPath = path.join(directory, "deliveries.db");
+    const store = createStore(dbPath);
+    const blobs = await memoryBlobStore();
+    const delivery = coordinator({ store, blobStore: blobs, now: () => 2 });
+    const [whole, prepared, accepted] = [
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+    ];
+    const database = new Database(dbPath);
+    try {
+      for (const requestDeliveryId of [whole, prepared, accepted])
+        prepareRequest(store, { requestDeliveryId, requestId: `request ${requestDeliveryId}` });
+      await delivery.handleDelivery(accepted);
+      const damage = (column: string, value: string, id: string) =>
+        database.run(
+          `UPDATE request_delivery_records SET ${column} = ? WHERE request_delivery_id = ?`,
+          [value, id],
+        );
+      damage("envelope_json", "{", prepared);
+      damage("input_handles_json", "{", prepared);
+      damage("input_references_json", "{", accepted);
+
+      const damaged = store.listDamaged().unwrap();
+      expect(
+        damaged.map((request) => ({
+          requestDeliveryId: request.requestDeliveryId,
+          requestId: request.requestId,
+          route: readDamagedCoreRequest(request)?.headers.session_id,
+        })),
+      ).toEqual([
+        { requestDeliveryId: prepared, requestId: `request ${prepared}`, route: undefined },
+        { requestDeliveryId: accepted, requestId: `request ${accepted}`, route: "session-1" },
+      ]);
+
+      const outcome = { kind: "failed", code: "intake-failed" } as const;
+      for (const { requestDeliveryId } of damaged) {
+        (await delivery.terminalize({ requestDeliveryId, outcome })).unwrap();
+        expect(store.state(requestDeliveryId).unwrap()).toEqual({ state: "terminal", outcome });
+      }
+      expect(store.listDamaged().unwrap()).toEqual([]);
+    } finally {
+      database.close();
       await close(store, blobs);
       rmSync(directory, { recursive: true, force: true });
     }

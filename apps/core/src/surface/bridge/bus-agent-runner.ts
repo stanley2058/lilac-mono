@@ -197,6 +197,7 @@ import type {
   CoreAcceptedRequestWork,
   CorePreparedRequestEnvelope,
   CoreRequestOutputMetadata,
+  DamagedRequestDelivery,
   RequestDeliveryCoordinator,
   RequestDeliveryTerminalOutcome,
 } from "@stanley2058/lilac-request-delivery";
@@ -272,6 +273,7 @@ import {
   type AgentRunnerRaw,
   type ParsedSubagentMeta,
 } from "./bus-agent-runner/raw";
+import { messageOfDamagedRequest } from "./bus-agent-runner/damaged-requests";
 import { createRequestEnds, type RequestEnd } from "./bus-agent-runner/request-ends";
 import {
   createRunCheckpointWriter,
@@ -8334,12 +8336,11 @@ export async function startBusAgentRunner(params: {
       if (!options?.lastDelivery || draining) return Result.err(error);
     }
 
-    const terminalized = await params.requestDelivery?.terminalize({
-      requestDeliveryId,
+    const stored = await requestEnds.store({
+      ...context,
       outcome: { kind: kind === "request" ? "failed" : "abandoned", code: "intake-failed" },
-      transportCommitRequired: true,
     });
-    const terminalError = terminalized?.match({ ok: () => null, err: (failure) => failure });
+    const terminalError = stored.match({ ok: () => null, err: (failure) => failure });
     if (terminalError) {
       logger.error(
         "request delivery terminalization failed",
@@ -8404,6 +8405,36 @@ export async function startBusAgentRunner(params: {
         );
       },
     });
+  }
+
+  /** Ends a request that no attempt can read again, and tells its user as far as the record or the ID names one. */
+  async function endDamagedRequest(
+    request: DamagedRequestDelivery,
+  ): Promise<ResultType<void, Error>> {
+    const { requestDeliveryId, requestId } = request;
+    const message = messageOfDamagedRequest(request);
+    if (message) {
+      return endFailedIntake(
+        message,
+        new BusAgentRunnerIntakeFailed({
+          cause: request.error,
+          message: "The stored request cannot be decoded",
+        }),
+      );
+    }
+    logger.error(
+      "damaged request ended without a notice, because nothing names its user",
+      formatBridgeTaggedErrorForLog(request.error, { requestId, requestDeliveryId }),
+    );
+    const settleNative = params.nativeExecution?.rejected;
+    const stored = await requestEnds.store({
+      requestId,
+      sessionId: "",
+      requestDeliveryId,
+      outcome: { kind: "failed", code: "record-damaged" },
+      ...(settleNative ? { settleNative: () => settleNative(requestDeliveryId) } : {}),
+    });
+    return stored.map(() => params.onRequestSettled?.(requestDeliveryId));
   }
 
   function failedIntakeKind(
@@ -8943,6 +8974,7 @@ export async function startBusAgentRunner(params: {
     unheldDeliveries,
     discardPausedRecoveredDelivery,
     endDeadLetteredRequest,
+    endDamagedRequest,
     cancelNativeSession,
     isSessionBusy(sessionId: string): boolean {
       const state = bySession.get(sessionId);

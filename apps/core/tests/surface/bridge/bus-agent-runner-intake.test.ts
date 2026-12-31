@@ -24,6 +24,7 @@ import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
+import { RequestDeliveryCodecFailure } from "@stanley2058/lilac-request-delivery";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
 import type { CoreToolPluginManager } from "../../../src/plugins";
@@ -1405,6 +1406,94 @@ describe("storage errors at intake", () => {
       },
     ]);
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  const storedRequest = (headers: Readonly<Record<string, string>>) =>
+    JSON.stringify({ json: { headers, data: { queue: "a mode of another version" } } });
+
+  it.each([
+    {
+      name: "its record names",
+      requestId: "req:damaged",
+      storedJson: storedRequest({
+        request_id: "req:damaged",
+        session_id: "session of the record",
+        request_client: "discord",
+      }),
+      route: { session_id: "session of the record", request_client: "discord" },
+    },
+    {
+      name: "its Discord ID names",
+      requestId: "queued:discord:channel:message",
+      storedJson: "{",
+      route: { session_id: "channel", request_client: "discord" },
+    },
+    {
+      name: "its GitHub ID names",
+      requestId: "github:owner/repo#7:12",
+      storedJson: null,
+      route: { session_id: "owner/repo#7", request_client: "github" },
+    },
+  ])("ends a damaged request and tells the user whom $name", async (request) => {
+    const storage = failingDelivery(() => true);
+    const bus = createLilacBus(createInMemoryRawBus());
+    await using harness = await startScriptedRunner({
+      bus,
+      requestDelivery: storage.requestDelivery,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const { requestId, storedJson } = request;
+    const lifecycle = await harness.observe(requestId);
+    const output = await observeOutput(bus, requestId);
+    const publish = spyOn(bus, "publish");
+    const ended = await harness.runner.endDamagedRequest({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      storedJson,
+      error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+    });
+    const routes = publish.mock.calls.map(([, , options]) => options?.headers);
+    publish.mockRestore();
+
+    expect(ended.isOk()).toBe(true);
+    await expect(lifecycle.terminal).resolves.toBe("failed");
+    expect(output).toEqual([
+      {
+        type: lilacEventTypes.EvtAgentOutputResponseText,
+        data: { finalText: `Error: ${failureText}` },
+      },
+    ]);
+    expect(routes.length).toBeGreaterThan(0);
+    for (const headers of routes)
+      expect(headers).toMatchObject({ ...request.route, request_id: requestId });
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("ends a damaged request that names no user, and lets its web thread go on", async () => {
+    const storage = failingDelivery(() => true);
+    const rejected: string[] = [];
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      nativeExecution: {
+        validate: () => Result.ok({ safetyMode: "trusted" as const }),
+        settled: async () => Result.ok(undefined),
+        rejected: async (requestDeliveryId) => {
+          rejected.push(requestDeliveryId);
+          return Result.ok(undefined);
+        },
+      },
+      doStream: async () => level1TextStep("must not run"),
+    });
+    const requestDeliveryId = crypto.randomUUID();
+    const ended = await harness.runner.endDamagedRequest({
+      requestDeliveryId,
+      requestId: "req:damaged",
+      storedJson: "{",
+      error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+    });
+    expect(ended.isOk()).toBe(true);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "record-damaged" }]);
+    expect(rejected).toEqual([requestDeliveryId]);
   });
 
   it.each([

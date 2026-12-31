@@ -50,6 +50,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/request-delivery/src/core-integration.ts": [
       "refine.<callback@1>@3",
       "corePreparedEnvelopeFromCommand",
+      "readDamagedCoreRequest.map.<callback@1>",
     ],
     "packages/request-delivery/src/durable-request-bus.ts": [
       "createDurableCoreRequestBus.bus.publish",
