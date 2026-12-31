@@ -1,4 +1,10 @@
-import { Collection, type ActionRowBuilder, type ButtonBuilder, type Client } from "discord.js";
+import {
+  Collection,
+  MessageFlagsBitField,
+  type ActionRowBuilder,
+  type ButtonBuilder,
+  type Client,
+} from "discord.js";
 import type { SurfaceAttachment } from "@stanley2058/lilac-surface-contracts/types";
 import { DiscordOutputStream } from "../../src/output/discord-output-stream";
 
@@ -52,6 +58,7 @@ export function createFakeDiscordClient(opts?: {
     readonly attachments: Map<string, { id: string; name?: string }>;
     readonly author: { readonly id: string };
     readonly reference: { readonly messageId: string } | null;
+    readonly flags: MessageFlagsBitField;
     content: string;
     embeds: readonly { readonly description: string }[];
     components: readonly object[];
@@ -156,6 +163,7 @@ export function createFakeDiscordClient(opts?: {
       attachments,
       author: { id: BOT_ID },
       reference: repliesTo ? { messageId: repliesTo } : null,
+      flags: new MessageFlagsBitField((params?.options as { flags?: number } | undefined)?.flags),
       content: "",
       embeds: [],
       components: componentsFromOptions(params?.options ?? {}) ?? [],

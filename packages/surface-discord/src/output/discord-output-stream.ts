@@ -1459,6 +1459,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (!ref) return null;
     const message = await this.fetchRecoveredMessage(ref);
     if (!message) return null;
+    if (this.isFinalReply(message)) {
+      this.messages.discard(({ key }) => key === recorded.key);
+      return null;
+    }
     const edited = await this.editShown(message, options);
     if (edited.kind === "edited") {
       this.noteShown(message);
@@ -1469,6 +1473,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
     this.messages.discard(({ key }) => key === recorded.key);
     return null;
+  }
+
+  /** The transcript has the messages of an answer, but not which of them were previews. */
+  private isFinalReply(message: Message): boolean {
+    if (!this.isPreviewMode()) return false;
+    const isPreview = message.flags.has(MessageFlags.SuppressNotifications);
+    return !isPreview && message.components.length === 0;
   }
 
   private async editShown(

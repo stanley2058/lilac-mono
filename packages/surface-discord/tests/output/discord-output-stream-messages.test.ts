@@ -24,12 +24,19 @@ function answer(
   const discord = createFakeDiscordClient(failures);
   let messages = new AnswerMessages();
   let mayBePosted = false;
-  const output = (lane = 0, replyTo?: MsgRef) =>
+  const output = (lane = 0, replyTo?: MsgRef, resumeAt?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode,
       outputPreviewModeFinalStyle: finalStyle,
       retryClock: instantClock(),
-      opts: { messages, mayBePosted, lane, replyTo, requestId: "discord:chan:request" },
+      opts: {
+        messages,
+        mayBePosted,
+        lane,
+        replyTo,
+        ...(resumeAt ? { resumeAt } : {}),
+        requestId: "discord:chan:request",
+      },
     });
   const shown = () =>
     discord.createdMessageIds
@@ -250,6 +257,29 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect(started.createdMessageIds.length - created).toBe(1);
       expect(started.recheckDelayMs()).toBeNull();
     });
+
+    it.each([
+      { said: "Done.", stays: true },
+      { said: "Something else.", stays: false },
+    ])(
+      "makes no preview of a reply that only the transcript knows, before $said",
+      async (input) => {
+        const started = answer("preview");
+        const first = started.output(0, question);
+        await show(first, text("Done."));
+        const posted = (await first.finish()).unwrap().last;
+
+        started.restartWithoutRecords();
+        const again = started.output(0, question, posted);
+        await show(again, text("Half"));
+        expect(started.shown()).toEqual(["Done.", "Half ⚪"]);
+        await show(again, text(input.said));
+        (await again.finish()).unwrap();
+
+        expect(started.shown()).toEqual([input.said]);
+        expect(started.deletedMessageIds.includes(posted.messageId)).toBe(!input.stays);
+      },
+    );
 
     it("posts only the parts that are missing", async () => {
       const failures: NonNullable<Failures> = {
