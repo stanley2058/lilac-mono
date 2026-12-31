@@ -5,36 +5,31 @@ A question takes another answer after its end. The invariant question-is-answere
 diff --git a/packages/request-delivery/src/question-store.ts b/packages/request-delivery/src/question-store.ts
 --- a/packages/request-delivery/src/question-store.ts
 +++ b/packages/request-delivery/src/question-store.ts
-@@ -368,5 +368,5 @@
+@@ -428,5 +428,5 @@
        if (!token || !row) return Result.ok({ disposition: "not-found" as const });
        return decodeQuestionCallRow(row).map((call): ValidateQuestionActivityResult => {
 -        if (call.state !== "pending" || token.question_index !== call.currentIndex) {
 +        if (token.question_index !== call.currentIndex) {
-           return { disposition: "stale" };
+           return { disposition: "stale", questionCallId: call.questionCallId };
          }
-@@ -409,5 +409,5 @@
-         if (decoded.isErr()) return Result.err(decoded.error);
+@@ -469,5 +469,5 @@
          const call = decoded.value;
+         const stale = { disposition: "stale", questionCallId: call.questionCallId } as const;
 -        if (call.state !== "pending" || token.question_index !== call.currentIndex) {
 +        if (token.question_index !== call.currentIndex) {
-           return Result.ok({ disposition: "stale" });
+           return Result.ok(stale);
          }
-@@ -445,5 +445,5 @@
+@@ -502,5 +502,5 @@
            };
          }
 -        const answers = [...call.answers, answer];
 +        const answers = [...call.answers.slice(0, call.currentIndex), answer];
          const answersJson = serializeQuestionAnswers(answers);
          const readable = decodeQuestionCallRow({ ...row, answers_json: answersJson }).match({
-@@ -467,10 +467,7 @@
-             `UPDATE agent_question_calls
-              SET current_index = ?, answers_json = ?, state = ?, updated_at = ?
+@@ -526,5 +526,5 @@
+              SET current_index = ?, answers_json = ?, state = ?,
+                message_id = COALESCE(message_id, ?), updated_at = ?, card_due = 1
 -             WHERE question_call_id = ? AND state = 'pending'`,
 +             WHERE question_call_id = ?`,
            )
-           .run(currentIndex, answersJson, state, now, call.questionCallId);
--        this.#database
--          .query<never, [string]>("DELETE FROM agent_question_tokens WHERE question_call_id = ?")
--          .run(call.questionCallId);
-         return Result.ok({
-           disposition: "accepted",
+           .run(currentIndex, answersJson, state, input.messageId, now, call.questionCallId);

@@ -5,8 +5,8 @@ The card of a workflow run is not changed when the run ends. The invariant card-
 diff --git a/packages/workflow/src/workflow-progress-projector.ts b/packages/workflow/src/workflow-progress-projector.ts
 --- a/packages/workflow/src/workflow-progress-projector.ts
 +++ b/packages/workflow/src/workflow-progress-projector.ts
-@@ -798,4 +798,5 @@
-       return Result.err(workflowProgressProjectionFailure(runResult.error.message));
+@@ -865,4 +865,5 @@
+     }
      const run = runResult.value;
 +    if (run?.terminalAt) return Result.ok(null);
      if (run?.progressTarget === null) {
