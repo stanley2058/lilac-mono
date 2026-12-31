@@ -69,8 +69,6 @@ export class SimulatedChat {
   readonly harmed = new Set<string>();
   /** The messages whose event Core dropped. */
   readonly unheard = new Set<string>();
-  /** The entries in Redis of messages that the router failed to handle for so long that Core gave up. */
-  readonly givenUp = new Set<string>();
   /** By the message, the request that Core wrote it for. */
   readonly #requests = new Map<string, string>();
   readonly #shown = new WeakMap<object, ChatMessage>();

@@ -754,7 +754,6 @@ const CORE_EVENT_DELIVERY_CONSUMERS = (
           "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
         ],
         "apps/core/src/surface/bridge/bus-agent-runner.ts": ["startBusAgentRunner"],
-        "packages/surface-discord/src/discord-request-router.ts": ["startDiscordRequestRouter"],
         "packages/workflow/src/workflow-action-resolver.ts": [
           "startWorkflowActionResolver.startWorkflowActionSubscriptionResult",
         ],
@@ -779,6 +778,7 @@ const CORE_EVENT_DELIVERY_CONSUMERS = (
       {
         "apps/core/src/surface/bridge/subscribe-from-bus.ts": ["bridgeBusToAdapter"],
         "packages/request-delivery/src/durable-request-bus.ts": ["createDurableCoreRequestBus"],
+        "packages/surface-discord/src/discord-request-router.ts": ["startDiscordRequestRouter"],
         "packages/workflow/src/workflow-engine.ts": ["WorkflowEngine.waitForAgentRequest"],
       },
     ],

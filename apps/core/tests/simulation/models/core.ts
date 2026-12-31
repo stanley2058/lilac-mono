@@ -8,7 +8,12 @@ import type { Logger } from "@stanley2058/simple-module-logger";
 import type { RequestPipelineParts } from "../../../src/runtime/request-pipeline-start";
 import type { Generation, Simulation } from "../engine/simulation";
 import type { CoreProduction, Production, WorkflowProduction } from "../production";
-import { openCoreBase, RUNNER_SUBSCRIPTION, type SimulatedCore } from "./core-base";
+import {
+  openCoreBase,
+  ROUTER_SUBSCRIPTION,
+  RUNNER_SUBSCRIPTION,
+  type SimulatedCore,
+} from "./core-base";
 import { createChatAdapter, type SimulatedChat } from "./chat";
 import type { ExtendCore } from "./core-extension";
 import { CoreSettings } from "./core-settings";
@@ -85,7 +90,6 @@ export async function startSimulatedCore(input: {
     onDeadLetter({ reason, source }) {
       if (reason.kind !== "attempts-exhausted") return;
       if (reason.finalFailure.kind === "lease-expired") input.interrupted.add(source.cursor);
-      if (source.topic === "evt.adapter") input.chat.givenUp.add(source.cursor);
     },
   });
   const { pipeline, coordinator, transcripts, workflows, publisher, publications, bus } = base;
@@ -204,7 +208,8 @@ export async function startSimulatedCore(input: {
           transcriptStore: transcripts,
           messageCache: searchStore,
           relayOutputs: adapter,
-          subscriptionId: "router",
+          deadLetters: base.eventDeadLetters,
+          subscriptionId: ROUTER_SUBSCRIPTION,
           resourceRegistry: pipeline.resources!,
           ...(input.gate
             ? { routerGate: (batch: GateInput) => input.gate!(generation, batch, base.isStopping) }

@@ -1,23 +1,16 @@
 import type { Generation } from "../../engine/simulation";
 import { leftovers } from "../../models/redis-leftovers";
 import type { SubagentPrompt } from "../../models/subagents";
-import type { CoreState, JobState, Request } from "./state";
+import type { CoreState, JobState } from "./state";
 
 /**
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // A message can join a request that has just ended, or that ended before Core started and whose old events the
-  // router still reads. The runner runs the request again and answers, but cannot store it a second time. The
-  // first answer can stay unfinished in the chat.
-  "ended-request-runs-again",
   // When the session with the gateway of Discord ends, Core begins a new one, and asks for nothing that was written in
   // between, or that the old one had not delivered yet.
   "message-in-lost-session-is-dropped",
-  // The router tries five times within half a minute to make a request of a message. Discord does not answer for longer
-  // than that, so Core gives up on the message, and tells nobody.
-  "message-is-given-up-in-an-outage",
   // Core ends after the runner has finished an answer and before the chat has it. The chat never gets it, and the next
   // prompts have neither that answer nor the message that it was for.
   "message-of-lost-answer-is-forgotten",
@@ -294,42 +287,6 @@ export function losesItsStart(state: CoreState, requestId: string): boolean {
         ({ text }) => text.trim() !== "" && rests.some((rest) => rest.startsWith(text.trimStart())),
       );
   });
-}
-
-/** Whether a message joined the request when it had ended. */
-export function ranAgain(state: CoreState, { requestId }: Request): boolean {
-  if (!KNOWN_FAULTS.has("ended-request-runs-again")) return false;
-  const runs = [...state.requests.values()].filter(
-    (other) =>
-      other.requestId === requestId &&
-      other.inputs.length > 0 &&
-      other.outcome &&
-      other.outcome.code !== "active-input-applied",
-  );
-  return runs.length > 1;
-}
-
-/** Whether the request had ended when this message joined it, which then has no conversation of its own. */
-export function joinedAnEndedOne(state: CoreState, deliveryId: string): boolean {
-  const request = state.requests.get(deliveryId);
-  if (!request || !KNOWN_FAULTS.has("ended-request-runs-again")) return false;
-  return [...state.requests.values()].some(
-    ({ id, requestId, inputs, endedAt }) =>
-      id !== deliveryId &&
-      requestId === request.requestId &&
-      inputs.length > 0 &&
-      endedAt !== undefined &&
-      endedAt <= request.recordedAt,
-  );
-}
-
-/** Whether a request has ended with one run, and another message that waited to join it now has a run of its own. */
-export function isLaterRun(state: CoreState, deliveryId: string, earlier: string): boolean {
-  if (!KNOWN_FAULTS.has("ended-request-runs-again") || deliveryId === earlier) return false;
-  const first = state.requests.get(earlier);
-  return (
-    first?.endedAt !== undefined && first.requestId === state.requests.get(deliveryId)?.requestId
-  );
 }
 
 /** Whether a run has failed because somebody has changed the model of its agents. */

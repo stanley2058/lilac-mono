@@ -10,7 +10,6 @@ import {
   isUnread,
   losesItsLastEdit,
   losesItsStart,
-  ranAgain,
 } from "./known-faults";
 import { hasRetriedText } from "./model-faults";
 import { isDropped } from "./reception";
@@ -34,7 +33,7 @@ export function isAnswered(state: CoreState, name: string): boolean {
 
 /** Whether a message still has to get its answer. A user who regrets another one can press the button of its answer. */
 export function isOwed(state: CoreState, name: string): boolean {
-  if (isAnswered(state, name) || state.failedAgain.has(name)) return false;
+  if (isAnswered(state, name)) return false;
   return ![...state.requests.values()].some(
     ({ requestId, inputs }) =>
       inputs.includes(name) &&
@@ -146,11 +145,10 @@ export function owesAnswer(state: CoreState, request: Request): boolean {
   if (state.cancelled.has(requestId) || state.chat.harmed.has(requestId)) return false;
   if (isUnread(state, requestId) || isOutdated(state, requestId)) return false;
   if (isUnfinished(state, requestId)) return false;
-  if (isLostWithCore(state, request) || ranAgain(state, request)) return false;
+  if (isLostWithCore(state, request)) return false;
   if (isPostedByLost(state, requestId) || isDatedTooEarly(state, requestId)) return false;
   if (state.damaged.has(requestId) || endsWithEarlierText(state, requestId)) return false;
-  if (inputs.every((name) => state.unanswered.has(name))) return false;
-  return !inputs.some((name) => state.failedAgain.has(name));
+  return !inputs.every((name) => state.unanswered.has(name));
 }
 
 export function missingReplies(state: CoreState): readonly string[] {

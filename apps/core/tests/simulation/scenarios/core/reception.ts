@@ -79,7 +79,6 @@ export function isDropped(state: CoreState, message: Message): boolean {
     // Only the memory of Core had it.
     return !core.alive && !stopped.has(core);
   }
-  if (chat.givenUp.has(entry)) return KNOWN_FAULTS.has("message-is-given-up-in-an-outage");
   // Redis delivers it to the next router.
   if (!handledBy && isLostByRedis(state, entry)) return true;
   if (!handledBy) return false;

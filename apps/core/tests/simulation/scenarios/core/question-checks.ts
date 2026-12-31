@@ -1,7 +1,6 @@
 import type { Generation } from "../../engine/simulation";
 import type { SimulatedQuestions, StoredAnswer } from "../../models/questions";
 import { Deadlines } from "./deadline";
-import { isLaterRun, joinedAnEndedOne } from "./known-faults";
 import type { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
 
@@ -109,7 +108,6 @@ export function questionChecks(
           `The model reads ${JSON.stringify(answers) ?? news.status} for ${name}, but its user has said ${row.answers}`,
         );
       const inPrompt = questions.news.filter((other) => other.call === call && other.name === name);
-      if (joinedAnEndedOne(state, call.deliveryId)) continue;
       if (inPrompt.length > 1)
         violation("answer-comes-once", "prompt", `One prompt has the answer to ${name} twice`);
       const isKnown = questions.news.some(
@@ -118,8 +116,7 @@ export function questionChecks(
           other.isFresh &&
           other.call.complete &&
           other.call.generation === call.generation &&
-          other.call !== call &&
-          !isLaterRun(state, call.deliveryId, other.call.deliveryId),
+          other.call !== call,
       );
       // What another request has waited for is history here, also when that request has no answer yet.
       const asked = questions.asked.get(name);

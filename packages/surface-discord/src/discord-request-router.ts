@@ -22,10 +22,9 @@ import {
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
 import {
-  EVENT_DEAD_LETTER_MAX_ATTEMPTS,
+  EventFetchContractInvalid,
   lilacEventTypes,
   type DeliveryDisposition,
-  type EventDeliveryContext,
   type EventDeliveryDoneError,
   type EventDeliveryStartFailed,
   type EventDeliveryStopFailed,
@@ -94,6 +93,11 @@ import {
   type RouterGateDecision,
   shouldForwardByGate,
 } from "./discord-request-router/gate";
+import {
+  adapterSubscriptionId,
+  cursorBefore,
+  type DiscordEventDeadLetters,
+} from "./discord-request-router/dead-letters";
 import {
   type PublishBusRequestInput,
   DiscordRequestDeliveryFailed,
@@ -249,6 +253,12 @@ function requestPublishRoutingError(
     retryable: discordRequestPublishFailureIsTemporary(error),
     message: "Bus request router failed while handling evt.adapter",
   });
+}
+
+function suppressionRoutingError(
+  cause: BusRequestRouterSuppressionFailed,
+): BusRequestRouterRoutingError {
+  return new BusRequestRouterRoutingError({ cause, retryable: true, message: cause.message });
 }
 
 function messageLookupRoutingError(
@@ -485,13 +495,16 @@ function routingDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDis
   return error.retryable ? "retry" : "park-pending";
 }
 
+const MISSING_CONTEXT_NOTICE =
+  "System notice: The messages before this one could not be read. If you have the surface.messages.list tool, you can read them with it.";
 const UNANSWERED_NOTICE =
   "I could not start on this message. Please send it again in a few minutes.";
 /** About as long as the repeated deliveries of a message that is not part of a batch. */
 const BATCH_RETRY_LIMIT_MS = 30_000;
-/** Leaves the agent runner half of the time that Core has for an orderly stop. */
-const STOP_FLUSH_LIMIT_MS = 1_500;
-const STOP_LEAVE_LIMIT_MS = 1_000;
+/** The limits of the flush, the leave and the store follow each other. Core gives a stopping router 2 s. */
+const STOP_FLUSH_LIMIT_MS = 900;
+const STOP_LEAVE_LIMIT_MS = 700;
+const STOP_STORE_LIMIT_MS = 300;
 /** Waiting messages have no other copy, so they go on without a gate that takes longer. */
 const STOP_GATE_LIMIT_MS = 500;
 const BATCHED_MESSAGE_LIMIT = 1_000;
@@ -848,6 +861,7 @@ export type StartDiscordRequestRouterInput = {
   resourceRegistry: ResourceRegistry;
   messageCache?: DiscordMessageCacheAccess;
   requestDelivery: DiscordRequestDeliveryPort;
+  deadLetters?: Pick<DiscordEventDeadLetters, "attach">;
   subscriptionId: string;
   customCommands?: CustomCommandManager;
   contextReport?: DiscordContextReportProvider;
@@ -1385,17 +1399,18 @@ export async function startDiscordRequestRouter(
   }
   startedSubscriptions.push(surfaceStarted.value);
 
+  params.deadLetters?.attach(settleUnroutedEvent);
   const adapterStarted = await adaptRouterSubscriptionStart(
     bus.subscribeTopic(
       "evt.adapter",
       {
         mode: "fanout",
-        subscriptionId: `${subscriptionId}:adapter`,
-        consumerId: consumerId(`${subscriptionId}:adapter`),
+        subscriptionId: adapterSubscriptionId(subscriptionId),
+        consumerId: consumerId(adapterSubscriptionId(subscriptionId)),
         startFrom: "beginning",
         batch: { maxWaitMs: 1000 },
       },
-      async (msg, ctx) => {
+      async (msg) => {
         if (msg.type === lilacEventTypes.EvtAdapterMessageUpdated) {
           replaceWaitingMessage(msg.data);
         }
@@ -1441,25 +1456,8 @@ export async function startDiscordRequestRouter(
           }
         }
 
-        messagesInRouting.add(msg.data.messageId);
-        const routed = await captureRouterRouting(
-          async () => (await routeMessage(msg.data)) ?? Result.ok(undefined),
-        ).finally(() => messagesInRouting.delete(msg.data.messageId));
-        if (routed.isErr()) {
-          const isReported = await reportUnansweredMessage(
-            routed.error,
-            parseDiscordMsgRefFromAdapterEvent(msg.data),
-            ctx,
-          );
-          if (isReported || routed.error.retryable) return routed;
-          return Result.err(
-            new BusRequestRouterRoutingError({
-              cause: routed.error,
-              retryable: true,
-              message: routed.error.message,
-            }),
-          );
-        }
+        const routed = await captureMessageRouting(msg.data, () => routeMessage(msg.data));
+        if (routed.isErr()) return Result.err(await reportPermanentFailure(msg.data, routed.error));
         return routed;
       },
       adapterDeliveryPolicy,
@@ -1470,42 +1468,7 @@ export async function startDiscordRequestRouter(
   }
   startedSubscriptions.unshift(adapterStarted.value);
 
-  async function routeMessage(
-    event: EvtAdapterMessageCreatedData,
-  ): Promise<ResultType<void, BusRequestRouterRoutingError> | undefined> {
-    const latencyRequestId = formatDiscordMessageRequestId({
-      channelId: event.channelId,
-      messageId: event.messageId,
-    });
-    if (batchedMessageIds.has(event.messageId)) return;
-    const known = params.requestDelivery.findMessage(event);
-    if (known.isErr()) return Result.err(messageLookupRoutingError(known.error));
-    if (known.value) return;
-
-    const evaluated = await evaluateAdapterSuppression(event);
-    if (evaluated.isErr()) {
-      return Result.err(
-        new BusRequestRouterRoutingError({
-          cause: evaluated.error,
-          retryable: true,
-          message: evaluated.error.message,
-        }),
-      );
-    }
-    const suppression = evaluated.value;
-    if (suppression.suppress) {
-      logger.info("router suppressed adapter message", {
-        sessionId: event.channelId,
-        messageId: event.messageId,
-        userId: event.userId,
-        reason: suppression.reason,
-      });
-      return;
-    }
-
-    // mtime cached in getCoreConfig. If reload fails, keep using the last known good config.
-    await reloadCoreConfigIfNeeded();
-
+  async function describeMessage(event: EvtAdapterMessageCreatedData) {
     const sessionId = event.channelId;
     const msgRef = parseDiscordMsgRefFromAdapterEvent(event);
     const normalizedRaw = normalizeDiscordRaw(event.raw);
@@ -1551,6 +1514,192 @@ export async function startDiscordRequestRouter(
     const mode: SessionMode = isDm
       ? "active"
       : getSessionMode(cfg, sessionId, parentChannelId, flags.guildId);
+    return {
+      sessionId,
+      msgRef,
+      normalizedRaw,
+      flags,
+      isDm,
+      parentChannelId,
+      ingressMessage,
+      botMentionNames,
+      requestModelOverride,
+      continueCount,
+      modelOverride,
+      sessionConfigId,
+      mode,
+    };
+  }
+
+  function captureMessageRouting(
+    { messageId }: EvtAdapterMessageCreatedData,
+    route: () => Promise<ResultType<void, BusRequestRouterRoutingError> | undefined>,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
+    messagesInRouting.add(messageId);
+    return captureRouterRouting(async () => (await route()) ?? Result.ok(undefined)).finally(() =>
+      messagesInRouting.delete(messageId),
+    );
+  }
+
+  /** The bus delivers the event no more. An error keeps it for another try. */
+  async function settleUnroutedEvent(
+    cursor: string,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
+    const fetched = await bus.fetchTopic("evt.adapter", {
+      offset: { type: "cursor", cursor: cursorBefore(cursor) },
+      limit: 1,
+    });
+    if (fetched.isErr()) {
+      const { error } = fetched;
+      if (EventFetchContractInvalid.is(error)) return Result.ok(undefined);
+      return Result.err(
+        new BusRequestRouterRoutingError({
+          cause: error,
+          retryable: true,
+          message: error.message,
+        }),
+      );
+    }
+    const entry = fetched.value.messages[0];
+    if (entry?.cursor !== cursor) {
+      logger.error("a message that was not routed is gone from the stream", { cursor });
+      return Result.ok(undefined);
+    }
+    const { msg } = entry;
+    if (msg.type !== lilacEventTypes.EvtAdapterMessageCreated || msg.data.platform !== "discord")
+      return Result.ok(undefined);
+
+    const event = msg.data;
+    const routed = await captureMessageRouting(event, () => routeMessage(event));
+    return routed.match({
+      ok: async () => Result.ok(undefined),
+      err: (error) => settleWithoutRoute(event, error),
+    });
+  }
+
+  async function settleWithoutRoute(
+    event: EvtAdapterMessageCreatedData,
+    error: BusRequestRouterRoutingError,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
+    const isCommand =
+      isDiscordContextTextCommand(event.text) || customCommands?.peekTextName(event.text);
+    const settled = isCommand
+      ? Result.err(error)
+      : await captureMessageRouting(event, () => publishFromEvent(event));
+    return settled.match<Promise<ResultType<void, BusRequestRouterRoutingError>>>({
+      ok: async () => Result.ok(undefined),
+      err: async (failure) => {
+        if (failure.retryable) return Result.err(failure);
+        await sendUnansweredNotice(parseDiscordMsgRefFromAdapterEvent(event));
+        return Result.ok(undefined);
+      },
+    });
+  }
+
+  /** The error of a failure that its user could not be told about comes back as one to try again. */
+  async function reportPermanentFailure(
+    event: EvtAdapterMessageCreatedData,
+    error: BusRequestRouterRoutingError,
+  ): Promise<BusRequestRouterRoutingError> {
+    if (error.retryable) return error;
+    if (await sendUnansweredNotice(parseDiscordMsgRefFromAdapterEvent(event))) return error;
+    return new BusRequestRouterRoutingError({
+      cause: error,
+      retryable: true,
+      message: error.message,
+    });
+  }
+
+  /** Needs nothing of Discord. The prompt has no other message of the channel. */
+  async function publishFromEvent(
+    event: EvtAdapterMessageCreatedData,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError> | undefined> {
+    const known = params.requestDelivery.findMessage(event);
+    if (known.isErr()) return Result.err(messageLookupRoutingError(known.error));
+    if (known.value) return;
+    const suppression = await evaluateAdapterSuppression(event);
+    if (suppression.isErr()) return Result.err(suppressionRoutingError(suppression.error));
+    if (suppression.value.suppress) return;
+
+    const message = await describeMessage(event);
+    const { sessionId, msgRef, flags, mode, botMentionNames } = message;
+    if (mode === "mention" && !flags.mentionsBot && !flags.replyToBot) return;
+
+    const request = {
+      sessionId,
+      sessionConfigId: message.sessionConfigId,
+      parentChannelId: message.parentChannelId,
+      msgRef,
+      ingressMessage: message.ingressMessage,
+      sessionMode: mode,
+      modelOverride: message.modelOverride,
+    } as const;
+    const transformUserText = stripRoutingDirectives(event.text, botMentionNames);
+    const active = activeRequestIn(sessionId);
+    if (active) {
+      const published = await publishBehindActiveRequest(active.requestId, {
+        ...request,
+        transformUserText,
+      });
+      return published.map(() => undefined);
+    }
+    const requestId = formatDiscordMessageRequestId(event);
+    const published = await publishAndClaimSession(sessionId, requestId, () =>
+      publishSingleMessage({
+        ...request,
+        cfg,
+        queue: "prompt",
+        requestId,
+        transformUserText: (text) =>
+          `${transformUserText?.(text) ?? text}\n\n${MISSING_CONTEXT_NOTICE}`,
+      }),
+    );
+    return published.map(() => undefined);
+  }
+
+  async function routeMessage(
+    event: EvtAdapterMessageCreatedData,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError> | undefined> {
+    const latencyRequestId = formatDiscordMessageRequestId({
+      channelId: event.channelId,
+      messageId: event.messageId,
+    });
+    if (batchedMessageIds.has(event.messageId)) return;
+    const known = params.requestDelivery.findMessage(event);
+    if (known.isErr()) return Result.err(messageLookupRoutingError(known.error));
+    if (known.value) return;
+
+    const evaluated = await evaluateAdapterSuppression(event);
+    if (evaluated.isErr()) return Result.err(suppressionRoutingError(evaluated.error));
+    const suppression = evaluated.value;
+    if (suppression.suppress) {
+      logger.info("router suppressed adapter message", {
+        sessionId: event.channelId,
+        messageId: event.messageId,
+        userId: event.userId,
+        reason: suppression.reason,
+      });
+      return;
+    }
+
+    // mtime cached in getCoreConfig. If reload fails, keep using the last known good config.
+    await reloadCoreConfigIfNeeded();
+
+    const {
+      sessionId,
+      msgRef,
+      normalizedRaw,
+      flags,
+      isDm,
+      parentChannelId,
+      ingressMessage,
+      botMentionNames,
+      requestModelOverride,
+      continueCount,
+      modelOverride,
+      sessionConfigId,
+      mode,
+    } = await describeMessage(event);
     sessionModeBySession.set(sessionId, mode);
     rememberRelayRequest({
       sessionId,
@@ -1820,21 +1969,6 @@ export async function startDiscordRequestRouter(
   }
 
   /** Resolves to true when the user was asked to send the message again. */
-  async function reportUnansweredMessage(
-    error: BusRequestRouterRoutingError,
-    msgRef: MsgRef | undefined,
-    delivery?: EventDeliveryContext,
-  ): Promise<boolean> {
-    if (!msgRef) return false;
-    const comesAgain =
-      error.retryable &&
-      delivery !== undefined &&
-      delivery.mode !== "tail" &&
-      delivery.attempt < EVENT_DEAD_LETTER_MAX_ATTEMPTS;
-    if (comesAgain) return false;
-    return sendUnansweredNotice(msgRef);
-  }
-
   async function sendUnansweredNotice(msgRef: MsgRef): Promise<boolean> {
     const sent = await adapter.sendMsg(
       { platform: "discord", channelId: msgRef.channelId },
@@ -2084,7 +2218,7 @@ export async function startDiscordRequestRouter(
         queue: "followUp",
         msgRef: absorbed,
       });
-      if (joined.isErr()) await reportUnansweredMessage(joined.error, absorbed);
+      if (joined.isErr()) await sendUnansweredNotice(absorbed);
     }
     return Result.ok(undefined);
   }
@@ -2810,7 +2944,7 @@ export async function startDiscordRequestRouter(
       return;
     }
     const newest = messages.toSorted(compareBufferedMessages).at(-1);
-    await reportUnansweredMessage(error, newest?.msgRef);
+    if (newest) await sendUnansweredNotice(newest.msgRef);
   }
 
   function hasRequest(message: MsgRef): boolean {
@@ -2877,24 +3011,32 @@ export async function startDiscordRequestRouter(
 
   /** The next router takes the message as if it had just come. */
   async function leaveToNextRouter(messages: readonly BufferedMessage[]): Promise<void> {
-    const published = messages.toSorted(compareBufferedMessages).map(async ({ event, msgRef }) => {
-      if (!event) return;
-      const sent = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, event);
-      sent.match({
-        ok: () => undefined,
-        err: (error) =>
-          logger.error(
-            "router stopped without publishing a waiting message",
-            formatBridgeTaggedErrorForLog(error, {
-              sessionId: msgRef.channelId,
-              messageId: msgRef.messageId,
-            }),
-          ),
-      });
+    const left = new Set(messages.toSorted(compareBufferedMessages));
+    const publishEvent = async (message: BufferedMessage): Promise<void> => {
+      if (!message.event) return;
+      const sent = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, message.event);
+      sent.match({ ok: () => void left.delete(message), err: () => undefined });
+    };
+    await settlesWithin(STOP_LEAVE_LIMIT_MS, [...left].map(publishEvent));
+    if (left.size === 0) return;
+
+    logger.error("router stopped without publishing the events of waiting messages", {
+      messageIds: [...left].map(({ msgRef }) => msgRef.messageId),
     });
+    // The store keeps a request that Redis does not take, and the next Core publishes it.
+    const storeRequest = async ({ event }: BufferedMessage): Promise<void> => {
+      if (event) await captureMessageRouting(event, () => publishFromEvent(event));
+    };
+    await settlesWithin(STOP_STORE_LIMIT_MS, [...left].map(storeRequest));
+  }
+
+  async function settlesWithin(
+    limitMs: number,
+    operations: readonly Promise<void>[],
+  ): Promise<void> {
     const limit = Promise.withResolvers<void>();
-    const timer = setTimeout(limit.resolve, STOP_LEAVE_LIMIT_MS);
-    await Promise.race([Promise.all(published), limit.promise]);
+    const timer = setTimeout(limit.resolve, limitMs);
+    await Promise.race([Promise.all(operations), limit.promise]);
     clearTimeout(timer);
   }
 

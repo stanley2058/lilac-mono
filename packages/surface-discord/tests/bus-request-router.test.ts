@@ -8,7 +8,9 @@ import {
   createLilacBus,
   EventDeliveryStartFailed,
   EventDeliveryStopFailed,
+  managedRedisPhysicalGroup,
   lilacEventTypes,
+  type EventDeadLetterRecord,
   type EventDeliveryContext,
   type EventDeliveryDoneError,
   type DecodedLilacMessageForTopic,
@@ -49,6 +51,11 @@ import {
   formatBufferedMessageForGateTranscript,
   shouldForwardByGate,
 } from "../src/discord-request-router/gate";
+import {
+  createDiscordEventDeadLetters,
+  cursorBefore,
+  type SettleUnroutedEvent,
+} from "../src/discord-request-router/dead-letters";
 import * as requestPublish from "../src/discord-request-router/publish";
 import {
   DiscordRequestDeliveryFailed,
@@ -417,8 +424,10 @@ function createInMemoryRawBus(): TestRawBus {
       });
     },
 
-    fetch: async (topic: string, _opts: FetchOptions) => {
-      const existing = topics.get(topic) ?? [];
+    fetch: async (topic: string, { offset }: FetchOptions) => {
+      const existing = (topics.get(topic) ?? []).filter(
+        ({ id }) => offset.type !== "cursor" || id > offset.cursor,
+      );
       return {
         messages: existing.map((m) => ({
           msg: m,
@@ -637,13 +646,17 @@ function publishOutputMessage(
 async function startRouting({
   messages,
   adapter = new FakeAdapter(messagesByRef(messages)),
+  routerBus = (shared) => shared,
   ...options
-}: Partial<Omit<TestDiscordRequestRouterInput, "bus">> & { messages: readonly SurfaceMessage[] }) {
+}: Partial<Omit<TestDiscordRequestRouterInput, "bus">> & {
+  messages: readonly SurfaceMessage[];
+  routerBus?: (shared: LilacBus) => LilacBus;
+}) {
   const raw = createInMemoryRawBus();
   const bus = createLilacBus(raw);
   const router = await startBusRequestRouter({
     adapter,
-    bus,
+    bus: routerBus(bus),
     subscriptionId: "router-test",
     config: routingConfig(),
     ...options,
@@ -1682,7 +1695,13 @@ describe("startBusRequestRouter", () => {
 
   it.each([
     ["delivers a message again after a temporary failure", 1, "unavailable", "retry", false],
-    ["says so when the last delivery fails", 5, "unavailable", "retry", true],
+    [
+      "leaves the message to its dead letter at the last delivery",
+      5,
+      "unavailable",
+      "retry",
+      false,
+    ],
     ["says so at once when a repeat cannot help", 1, "forbidden", "park-pending", true],
   ] as const)("%s", async (_name, attempt, reason, disposition, noticed) => {
     const messages = [
@@ -1720,6 +1739,136 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  describe("when its event is given up", () => {
+    const mention = discordMessage("chan", "m1", {
+      text: "<@bot> hello",
+      raw: { reference: { messageId: "m0", channelId: "chan" } },
+    });
+    const start = async (
+      options: Partial<Parameters<typeof startRouting>[0]> = {},
+      messages = [mention],
+    ) => {
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      const failure = Result.err(discordUnavailable("read-message"));
+      spyOn(adapter, "readMsg").mockResolvedValue(failure);
+      spyOn(adapter, "listMsg").mockResolvedValue(failure);
+      let settle: SettleUnroutedEvent | undefined;
+      const routing = await startRouting({
+        messages,
+        adapter,
+        config: routingConfig({ defaultMode: "mention" }),
+        deadLetters: { attach: (attached) => (settle = attached) },
+        ...options,
+      });
+      routing.raw.deliverAsAttempt(5);
+      return { ...routing, adapter, settle: (cursor: string) => settle!(cursor) };
+    };
+
+    it("gets one request that needs nothing of Discord", async () => {
+      const { adapter, received, publishMessage, settle, stop } = await start();
+      const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
+
+      (await settle(event.cursor)).unwrap();
+      (await settle(event.cursor)).unwrap();
+
+      expect(received).toHaveLength(1);
+      expect(received[0].headers.request_id).toBe("discord:chan:m1");
+      const text = collectUserText(received[0].data.messages);
+      expect(text).toContain("hello");
+      expect(text).toContain("The messages before this one could not be read");
+      expect(adapter.sent).toEqual([]);
+      await stop();
+    });
+
+    it("joins the request that runs", async () => {
+      const { bus, received, publishMessage, settle, stop } = await start();
+      const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
+      await publishLifecycle(bus, "running", "active", "chan");
+
+      (await settle(event.cursor)).unwrap();
+
+      expect(received.map(({ headers, data }) => [headers.request_id, data.queue])).toEqual([
+        ["queued:active", "prompt"],
+      ]);
+      await stop();
+    });
+
+    it("gets no request when it is not for the bot", async () => {
+      const { received, publishMessage, settle, stop } = await start();
+      const event = (await publishMessage("m1")).unwrap();
+
+      (await settle(event.cursor)).unwrap();
+
+      expect(received).toEqual([]);
+      await stop();
+    });
+
+    it("stays in the stream while its request cannot be published", async () => {
+      const { raw, adapter, received, publishMessage, settle, stop } = await start();
+      raw.failNextPublicationTo("cmd.request", new Error("Redis is down"));
+      const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
+
+      expect((await settle(event.cursor)).isErr()).toBe(true);
+      expect(adapter.sent).toEqual([]);
+      (await settle(event.cursor)).unwrap();
+      expect(received).toHaveLength(1);
+      await stop();
+    });
+
+    it("is reported when no request can have it", async () => {
+      const { adapter, publishMessage, settle, stop } = await start();
+      const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
+      const publish = spyOn(requestPublish, "publishSingleMessage").mockResolvedValue(
+        Result.err(
+          new SurfaceInvalidInput({
+            platform: "discord",
+            operation: "read-message",
+            field: "text",
+            message: "too large",
+          }),
+        ),
+      );
+
+      (await settle(event.cursor)).unwrap();
+      publish.mockRestore();
+
+      expect(adapter.sent).toHaveLength(1);
+      await stop();
+    });
+
+    it("is settled only if all attempts of the router failed", async () => {
+      const settled: string[] = [];
+      const deadLetters = createDiscordEventDeadLetters({ routerSubscriptionId: "router" });
+      deadLetters.attach(async (cursor) => {
+        settled.push(cursor);
+        return Result.ok(undefined);
+      });
+      const record = (
+        cursor: string,
+        subscriptionId: string,
+        kind: "attempts-exhausted" | "contract-invalid",
+      ) =>
+        deadLetters.settle({
+          source: { topic: "evt.adapter", cursor, messageId: cursor, mode: "fanout" },
+          delivery: {
+            kind: "managed-v2",
+            physicalGroup: managedRedisPhysicalGroup("fanout", subscriptionId),
+            attempt: 5,
+            maxAttempts: 5,
+          },
+          reason: { kind },
+        } as EventDeadLetterRecord);
+
+      await record("1-0", "router:adapter", "attempts-exhausted");
+      await record("2-0", "workflow:adapter", "attempts-exhausted");
+      await record("3-0", "router:adapter", "contract-invalid");
+
+      expect(settled).toEqual(["1-0"]);
+      expect(cursorBefore("5-3")).toBe("5-2");
+      expect(cursorBefore("5-0")).toBe("4-18446744073709551615");
+    });
+  });
+
   it("starts a mention once when its second delivery succeeds", async () => {
     const messages = [
       discordMessage("chan", "m0", { text: "earlier" }),
@@ -1749,7 +1898,7 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
-  it("says so when a custom command cannot be published", async () => {
+  it("delivers a custom command again when it cannot be published", async () => {
     const messages = [discordMessage("chan", "m1", { text: "/deploy" })];
     const adapter = new FakeAdapter(messagesByRef(messages));
     const customCommands = new CustomCommandManager("unused");
@@ -1761,7 +1910,7 @@ describe("startBusRequestRouter", () => {
     await publishMessage("m1");
 
     expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("retry");
-    expect(adapter.sent).toHaveLength(1);
+    expect(adapter.sent).toEqual([]);
     await stop();
   });
 
@@ -4314,6 +4463,31 @@ describe("messages that wait for their debounce", () => {
     await events.stop();
   });
 
+  it("stores their requests when Redis takes no event at the stop", async () => {
+    const delivery = rememberingDelivery();
+    const { raw, router, publishMessage } = await startRouting({
+      messages: [
+        discordMessage("chan", "m1", { text: "hello there", ts: now }),
+        discordMessage("chan", "m2", { text: "and this", ts: now + 1 }),
+      ],
+      routerGate: async () => {
+        throw new Error("gate failed");
+      },
+      requestDelivery: delivery.port,
+      config: routingConfig({ activeDebounceMs: 60_000 }),
+    });
+    await publishMessage("m1");
+    await publishMessage("m2");
+    raw.failPublicationsTo("evt.adapter", new Error("Redis is down"));
+
+    await router.stop();
+
+    expect(delivery.requests.map(({ inputMessageKeys }) => inputMessageKeys)).toEqual([
+      ["discord:chan:m1"],
+      ["discord:chan:m2"],
+    ]);
+  });
+
   it("does not wait for a slow gate when the router stops", async () => {
     const gateEntered = Promise.withResolvers<void>();
     const { received, router, publishMessage } = await startRouting({
@@ -4421,6 +4595,64 @@ describe("a message whose event is handled twice", () => {
     await next.router.stop();
 
     expect(requests.flat()).toEqual(["discord:chan:m1", "discord:chan:m2"]);
+  });
+
+  it("gets one request when Redis takes its event only after a stop has stored the request", async () => {
+    const requests: string[][] = [];
+    const requestDelivery = withMessages({
+      prepareAndPublish: async ({ inputMessageKeys = [] }) => {
+        requests.push([...inputMessageKeys]);
+        return Result.ok(undefined);
+      },
+    });
+    const redisAnswers = Promise.withResolvers<void>();
+    const publications: Promise<unknown>[] = [];
+    const options = {
+      messages,
+      requestDelivery,
+      config: routingConfig({ activeDebounceMs: 60_000 }),
+    };
+    const earlier = await startRouting({
+      ...options,
+      routerGate: async () => {
+        throw new Error("gate failed");
+      },
+      routerBus: (shared) => ({
+        ...shared,
+        publish: async (type, data, publishOptions) => {
+          const publication = redisAnswers.promise.then(() =>
+            shared.publish(type, data, publishOptions),
+          );
+          publications.push(publication);
+          return publication;
+        },
+      }),
+    });
+    await earlier.publishMessage("m1");
+    await earlier.publishMessage("m2");
+    const late: string[] = [];
+    const events = await subscribeTopicForTest(
+      earlier.bus,
+      "evt.adapter",
+      { mode: "fanout", subscriptionId: "next-router", consumerId: "c4" },
+      async (message) => {
+        if (message.type === lilacEventTypes.EvtAdapterMessageCreated)
+          late.push(message.data.messageId);
+        return Result.ok(undefined);
+      },
+    );
+    await earlier.router.stop();
+    expect(requests).toEqual([["discord:chan:m1"], ["discord:chan:m2"]]);
+
+    redisAnswers.resolve();
+    await Promise.all(publications);
+    expect(late).toEqual(["m1", "m2"]);
+    const next = await startRouting({ ...options, config: routingConfig({ gate: false }) });
+    for (const messageId of late) await next.publishMessage(messageId, { mentionsBot: true });
+    await next.stop();
+    await events.stop();
+
+    expect(requests).toHaveLength(2);
   });
 
   it("says which request a cancel at a message ends", async () => {

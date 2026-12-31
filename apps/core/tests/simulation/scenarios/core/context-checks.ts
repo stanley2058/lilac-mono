@@ -3,7 +3,7 @@ import { TRANSCRIPT_DB } from "../../models/core";
 import type { ModelCall } from "../../models/language-model";
 import { isLostWithCore } from "./answers";
 import { mentionsBesideAReply } from "./blocks";
-import { joinedAnEndedOne, KNOWN_FAULTS, ranAgain } from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
@@ -30,7 +30,6 @@ export function contextChecks(state: CoreState): Check {
     !request.outcome.code &&
     request.endedAt! < composedAt(call) &&
     !isLostWithCore(state, request) &&
-    !ranAgain(state, request) &&
     chat.answers.some(
       ({ id, requestId }) => requestId === request.requestId && shownAt.get(id)! < composedAt(call),
     );
@@ -88,7 +87,6 @@ export function contextChecks(state: CoreState): Check {
 
   /** A reply comes with the answer that it is about, and with what led to that. */
   const requireConversation = (call: ModelCall): void => {
-    if (joinedAnEndedOne(state, call.deliveryId)) return;
     const newest = call.inputs.at(-1);
     const message = [...state.messages.values()].find(({ name }) => name === newest);
     const answer = chat.answers.find(({ id }) => id === message?.replyTo);
@@ -117,7 +115,6 @@ export function contextChecks(state: CoreState): Check {
     // Among many messages, the part of the channel that a prompt has can begin in the middle of a request. prompt-checks.ts
     // looks at that part.
     if (state.parameters.talk === "lively") return;
-    if (joinedAnEndedOne(state, call.deliveryId)) return;
     if (mentionsBesideAReply(state, request.inputs.at(-1)!)) return;
     const known = [...state.messages.values()].filter(({ channel }) => channel === request.channel);
     // So has what a user writes next to a reply, also when Core has lost the request of the reply.

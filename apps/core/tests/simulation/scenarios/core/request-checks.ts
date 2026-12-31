@@ -1,6 +1,5 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
-import { ranAgain } from "./known-faults";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -8,7 +7,7 @@ type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 
 /** Follows every request in the database of Core from its first record to its end. */
 export function requestChecks(state: CoreState): Check {
-  const { simulation, parameters, requests, routed, failedAgain } = state;
+  const { simulation, parameters, requests, routed } = state;
   /** When a database has last refused something, and how often in this life of Core. */
   let refusedAt = Number.NEGATIVE_INFINITY;
   let refusals = 0;
@@ -109,10 +108,6 @@ export function requestChecks(state: CoreState): Check {
     const subject = inputs.join(" ") || requestId;
     simulation.note(`${subject} ended: ${outcome.kind} ${outcome.code ?? ""}`);
     if (inputs.length === 0) return;
-    if (outcome.kind === "failed" && ranAgain(state, request)) {
-      for (const name of inputs) failedAgain.add(name);
-      return;
-    }
     if (
       outcome.kind === "failed" &&
       !state.isGivenUp(row) &&
@@ -142,8 +137,8 @@ export function requestChecks(state: CoreState): Check {
     const failedTogether = [...requests.values()].some(
       (other) =>
         other.requestId === requestId &&
-        ((other.outcome?.kind === "failed" && other.endedAt! > request.recordedAt) ||
-          other.inputs.some((name) => failedAgain.has(name))),
+        other.outcome?.kind === "failed" &&
+        other.endedAt! > request.recordedAt,
     );
     if (failedTogether) return;
     const unread = inputs.find((name) => state.readBy(name).length === 0);

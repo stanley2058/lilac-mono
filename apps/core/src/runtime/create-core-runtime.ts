@@ -119,6 +119,7 @@ import {
   CoreResourceService,
   ResourceOriginAdapterRegistry,
 } from "@stanley2058/lilac-transcript/resource";
+import { createDiscordEventDeadLetters } from "@stanley2058/lilac-surface-discord/discord-request-router/dead-letters";
 import { startHeartbeatServiceResult } from "../heartbeat/heartbeat-service";
 
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
@@ -834,6 +835,9 @@ export async function createCoreRuntime(
     logger: requestDeliveryLogger,
   });
 
+  const routerSubscriptionId = subId(subscriptionPrefix, "router");
+  const discordEventDeadLetters = createDiscordEventDeadLetters({ routerSubscriptionId });
+
   const redisUrl = env.redisUrl;
   let eventBusSetup: CoreEventBusSetupOutcome;
   if (!redisUrl) {
@@ -857,7 +861,10 @@ export async function createCoreRuntime(
       logger,
       reportFatalError,
       postCommitObserver: requestDeliveryPostCommitObserver,
-      settleDeadLetter: requestDeadLetters.settle,
+      settleDeadLetter: (record) =>
+        record.source.topic === "evt.adapter"
+          ? discordEventDeadLetters.settle(record)
+          : requestDeadLetters.settle(record),
     });
   }
   if (eventBusSetup.kind === "panic") {
@@ -1816,7 +1823,8 @@ export async function createCoreRuntime(
                         resourceRegistry: resources,
                         messageCache: discordSearchStore ?? undefined,
                         requestDelivery: discordRequestDelivery,
-                        subscriptionId: subId(subscriptionPrefix, "router"),
+                        deadLetters: discordEventDeadLetters,
+                        subscriptionId: routerSubscriptionId,
                         customCommands,
                         contextReport: buildContextReport,
                         shouldSuppressAdapterEvent: async ({ evt }) =>

@@ -13,6 +13,7 @@ import { connectSimulatedBus } from "./raw-bus";
 import type { SimulatedRedis } from "./redis";
 
 export const RUNNER_SUBSCRIPTION = "agent-runner";
+export const ROUTER_SUBSCRIPTION = "router";
 const UUID = /[0-9a-f]{8}-[0-9a-f-]{27}/u;
 
 export type SimulatedCore = {
@@ -98,6 +99,9 @@ export function openCoreBase(input: {
     runnerSubscriptionId: RUNNER_SUBSCRIPTION,
     logger,
   });
+  const eventDeadLetters = core.eventDeadLetters.createDiscordEventDeadLetters({
+    routerSubscriptionId: ROUTER_SUBSCRIPTION,
+  });
   /** The request of each publication, because the ID of the publication itself is random. */
   const publications = new Map<string, string>();
   const connection = connectSimulatedBus({
@@ -122,7 +126,9 @@ export function openCoreBase(input: {
       }),
       settleDeadLetter(record) {
         input.onDeadLetter(record);
-        return deadLetters.settle(record);
+        return record.source.topic === "evt.adapter"
+          ? eventDeadLetters.settle(record)
+          : deadLetters.settle(record);
       },
     }),
   );
@@ -224,6 +230,7 @@ export function openCoreBase(input: {
     engineBus,
     /** By the ID of a publication, what the trace calls its request. */
     publications,
+    eventDeadLetters,
     parts,
     releases,
     closing,

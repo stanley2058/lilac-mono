@@ -11,6 +11,7 @@
     "./discord-question-port": "./src/discord-question-port.ts",
     "./discord-reference-enrichment": "./src/discord-reference-enrichment.ts",
     "./discord-request-router": "./src/discord-request-router.ts",
+    "./discord-request-router/dead-letters": "./src/discord-request-router/dead-letters.ts",
     "./discord-request-router/publish": "./src/discord-request-router/publish.ts",
     "./discord-resource-origin": "./src/discord-resource-origin.ts",
     "./discord-runtime-descriptor": "./src/discord-runtime-descriptor.ts",

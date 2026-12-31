@@ -103,6 +103,7 @@ export type CoreProduction = {
   readonly searchStore: typeof import("@stanley2058/lilac-discord-store/discord-search-store");
   readonly router: typeof import("@stanley2058/lilac-surface-discord/discord-request-router");
   readonly publish: typeof import("@stanley2058/lilac-surface-discord/discord-request-router/publish");
+  readonly eventDeadLetters: typeof import("@stanley2058/lilac-surface-discord/discord-request-router/dead-letters");
   readonly suppression: typeof import("@stanley2058/lilac-workflow/workflow-router-suppression");
   readonly agent: typeof import("@stanley2058/lilac-agent");
   readonly config: typeof import("@stanley2058/lilac-utils");
@@ -138,6 +139,9 @@ export async function loadCoreProduction({ root }: Production): Promise<CoreProd
     searchStore: await dependency("@stanley2058/lilac-discord-store/discord-search-store"),
     router: await dependency("@stanley2058/lilac-surface-discord/discord-request-router"),
     publish: await dependency("@stanley2058/lilac-surface-discord/discord-request-router/publish"),
+    eventDeadLetters: await dependency(
+      "@stanley2058/lilac-surface-discord/discord-request-router/dead-letters",
+    ),
     suppression: await dependency("@stanley2058/lilac-workflow/workflow-router-suppression"),
     agent: await dependency("@stanley2058/lilac-agent"),
     config: await dependency("@stanley2058/lilac-utils"),
