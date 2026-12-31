@@ -11,6 +11,8 @@ import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 const STOPS_WITHIN_MS = 5_000;
 /** Core cancels the subagents of a failed request once the end of that request is stored. */
 const PARENT_STOPS_WITHIN_MS = 2_000;
+/** How often Core looks for subagents that it could not cancel with their parent. */
+const LOOKS_AGAIN_EVERY_MS = 60_000;
 /** What an agent reads of a run that ended in this state. */
 const STATUS: Readonly<Record<string, readonly string[]>> = {
   succeeded: ["resolved"],
@@ -22,6 +24,16 @@ const ACCEPTED = /"disposition":"(?:steered|started|queued)"/u;
 type End = { readonly at: number; readonly state: string; readonly by: Generation };
 
 export type SubagentCheck = Check & { unfinished(): readonly string[] };
+
+/** From when on a parent that has ended has no subagents. The database can refuse to cancel them right away. */
+export function subagentsStopFrom(
+  endedAt: number,
+  disturbedUntil: number,
+  failedStatements: readonly string[],
+): number {
+  if (!failedStatements.some((label) => label.startsWith("workflow.db "))) return endedAt;
+  return Math.max(endedAt, disturbedUntil) + LOOKS_AGAIN_EVERY_MS;
+}
 
 /**
  * What an agent orders from others is done once, and it hears of each end once. A subagent goes on for as long as its
@@ -121,6 +133,13 @@ export function subagentChecks(
     else if (!parentEnds.has(parent)) parentEnds.set(parent, simulation.now);
   };
 
+  const stopFrom = (parent: string): number | undefined => {
+    const endedAt = parentEnds.get(parent);
+    if (endedAt === undefined) return undefined;
+    const { failedStatements } = state.live!.generation;
+    return subagentsStopFrom(endedAt, simulation.disturbedUntil, failedStatements);
+  };
+
   const followRun = (row: SubagentRow): void => {
     const end = ends.get(row.id);
     if (end && end.state !== row.state)
@@ -137,12 +156,16 @@ export function subagentChecks(
 
   /** Nobody is left who wants to know what the subagent finds. */
   const requireEnd = (row: SubagentRow): void =>
-    deadlines.require(row.id, isOver(row) || !hasEnded(row.parent), () =>
-      violation(
-        "subagent-ends-with-its-parent",
-        row.state,
-        `${row.name} is ${row.state}, although ${row.parent} has ended`,
-      ),
+    deadlines.require(
+      row.id,
+      isOver(row) || !hasEnded(row.parent),
+      () =>
+        violation(
+          "subagent-ends-with-its-parent",
+          row.state,
+          `${row.name} is ${row.state}, although ${row.parent} has ended`,
+        ),
+      stopFrom(row.parent),
     );
 
   const requireTruth = (report: Report): void => {
@@ -217,7 +240,7 @@ export function subagentChecks(
     const parentEnd = parentEnds.get(row.parent);
     const end = ends.get(row.id);
     const stop = Math.min(parentEnd ?? Infinity, end?.at ?? Infinity);
-    if (isLate(parentEnd, PARENT_STOPS_WITHIN_MS))
+    if (isLate(stopFrom(row.parent), PARENT_STOPS_WITHIN_MS))
       violation(
         "subagent-ends-with-its-parent",
         what,
