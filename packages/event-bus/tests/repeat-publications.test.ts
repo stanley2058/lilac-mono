@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import { Result } from "better-result";
+import Redis, { ReplyError } from "ioredis";
 
 import {
+  applyEventDeliveryPolicy,
   createLilacBus,
+  createRedisStreamsBus,
   lilacEventTypes,
   repeatPublications,
   type LilacBus,
   type PublishMessage,
 } from "../index";
+import { withinRedisDeadline } from "./helpers/isolated-redis";
+import { removeBusKeys, TEST_REDIS_URL } from "./helpers/test-redis";
 
 type Sent = { readonly topic: string; readonly name: string };
 
@@ -81,6 +86,59 @@ describe("repeatPublications", () => {
     await Promise.all([first, second, third, later]);
     expect(taken.slice(0, 3)).toEqual(["other topic", "first", "second"]);
     expect(taken.slice(3).toSorted()).toEqual(["after the first", "third"]);
+  });
+
+  it("lets a reader see a message before its deletion when Redis refuses only the message", async () => {
+    const redis = new Redis(TEST_REDIS_URL);
+    const keyPrefix = `test:lilac-event-bus:repeat-publications:${crypto.randomUUID()}`;
+    const xadd = redis.xadd.bind(redis) as (...args: unknown[]) => Promise<string>;
+    let isFull = true;
+    Reflect.set(redis, "xadd", (...args: unknown[]) => {
+      if (!isFull) return xadd(...args);
+      isFull = false;
+      return Promise.reject(
+        new ReplyError("OOM command not allowed when used memory > 'maxmemory'."),
+      );
+    });
+    const raw = createRedisStreamsBus({ redis, keyPrefix });
+    const publications = new AbortController();
+    const bus = repeatPublications(createLilacBus(raw), publications.signal);
+    try {
+      const seen: string[] = [];
+      const readBoth = Promise.withResolvers<void>();
+      const reader = await bus.subscribeTopic(
+        "evt.adapter",
+        { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 10 } },
+        async ({ type }) => {
+          seen.push(type);
+          if (seen.length === 2) readBoth.resolve();
+          return Result.ok(undefined);
+        },
+        applyEventDeliveryPolicy,
+      );
+      const message = { platform: "discord", channelId: "channel", messageId: "message" } as const;
+      const published = await Promise.all([
+        bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
+          ...message,
+          userId: "user",
+          text: "never mind",
+          ts: 1,
+        }),
+        bus.publish(lilacEventTypes.EvtAdapterMessageDeleted, { ...message, ts: 2 }),
+      ]);
+      expect(published.map((result) => result.isOk())).toEqual([true, true]);
+      await withinRedisDeadline(readBoth.promise, "both events", 4_000);
+      expect(seen).toEqual([
+        lilacEventTypes.EvtAdapterMessageCreated,
+        lilacEventTypes.EvtAdapterMessageDeleted,
+      ]);
+      expect((await reader.unwrap().stop()).isOk()).toBe(true);
+    } finally {
+      publications.abort();
+      await raw.close();
+      await removeBusKeys(redis, keyPrefix);
+      await redis.quit();
+    }
   });
 
   it("gives up what waits when its owner ends that", async () => {
