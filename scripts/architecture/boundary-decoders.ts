@@ -835,7 +835,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "DurableWorkflowStore.getLiveParentDeliverySnapshot",
       "DurableWorkflowStore.getLiveParentDeliveryState",
       "DurableWorkflowStore.matchesWorkflowRequestPolicyIdentity",
-      "DurableWorkflowStore.summarizeMeaningfulOperations.map.<callback@1>",
+      "DurableWorkflowStore.summarizeMeaningfulOperations.captureWorkflowRead.<callback@1>.map.<callback@1>",
       "DurableWorkflowStore.recordLiveParentCompletionMaterializationFailure.runWorkflowTransactionForStoreHost.<callback@2>",
     ],
     "packages/workflow/src/workflow-action-resolver.ts": ["decodeWorkflowSurfaceAction"],

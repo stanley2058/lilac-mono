@@ -568,7 +568,8 @@ export class WorkflowEngine {
     const blockedRuns = this.input.store.listRuns({ state: "blocked", limit: 1_000 });
     const blocked = adaptToolResultToHost(blockedRuns);
     for (const run of blocked) {
-      if (this.input.store.getManualReconciliationDetail(run.runId)) continue;
+      const reconciliation = this.input.store.getManualReconciliationDetail(run.runId);
+      if (adaptToolResultToHost(reconciliation)) continue;
       this.input.store.transitionRun({
         runId: run.runId,
         from: "blocked",

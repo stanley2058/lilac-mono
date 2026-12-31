@@ -560,7 +560,8 @@ export function createContextTool(options: ContextToolOptions) {
         if (items.length === 0) return invalid("This workflow run has no result yet");
         return Result.ok({ ...header, items });
       }
-      const window = timelineWindow(workflows.countOperations(run.runId), read);
+      const count = yield* workflows.countOperations(run.runId).mapError(storeFailure);
+      const window = timelineWindow(count, read);
       if (!window) return invalid(OUTSIDE_TARGET);
       const items =
         window.end > window.start

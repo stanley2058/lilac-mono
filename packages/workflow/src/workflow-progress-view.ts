@@ -200,7 +200,9 @@ export async function buildWorkflowProgressViewResult(input: {
         workflowProgressViewFailure(`Workflow revision not found: ${run.revisionId}`),
       );
     }
-    const operationSummaries = input.store.summarizeMeaningfulOperations(run.runId);
+    const operationSummaries = yield* input.store
+      .summarizeMeaningfulOperations(run.runId)
+      .mapError((error) => workflowProgressViewFailure(error.message));
     const recentOperations = yield* input.store
       .listRecentMeaningfulOperations(run.runId, 5)
       .mapError((error) => workflowProgressViewFailure(error.message));
@@ -256,8 +258,10 @@ export async function buildWorkflowProgressViewResult(input: {
     }));
     const agentSummaries = operationSummaries.filter((summary) => summary.kind === "agent");
     const end = run.terminalAt ?? input.now ?? Date.now();
-    const manualReconciliationRequired =
-      input.store.getManualReconciliationDetail(run.runId) !== null;
+    const reconciliation = yield* input.store
+      .getManualReconciliationDetail(run.runId)
+      .mapError((error) => workflowProgressViewFailure(error.message));
+    const manualReconciliationRequired = reconciliation !== null;
     return Result.ok({
       run,
       revision,

@@ -1501,7 +1501,7 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
       const updatedResult = paused === null ? store.getRun(run.runId) : Result.ok(paused);
       const updated = yield* durableWorkflowReadResult(updatedResult);
       if (to === "queued" && !changed) {
-        const ambiguity = yield* captureWorkflowStore(() =>
+        const ambiguity = yield* durableWorkflowReadResult(
           store.getManualReconciliationDetail(run.runId),
         );
         if (ambiguity) return Result.err(workflowFailure("conflict", ambiguity));

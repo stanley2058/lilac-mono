@@ -410,9 +410,31 @@ describe("WorkflowEngine with a temporary failure", () => {
       await engine.start();
       await waitFor(hasEnded(store));
       expect(endOf(store)).toMatchObject({ state: "failed" });
-      expect(store.getManualReconciliationDetail("run-1")).toBeNull();
+      expect(store.getManualReconciliationDetail("run-1").unwrap()).toBeNull();
     },
   );
+});
+
+describe("DurableWorkflowStore that cannot be read", () => {
+  it.each([
+    "countOperations",
+    "summarizeMeaningfulOperations",
+    "getManualReconciliationDetail",
+  ] as const)("returns the failure of %s", async (method) => {
+    await using harness = openWorkflowHarness();
+    const { store, dbPath } = harness;
+    createApprovedRun(store);
+    const other = new Database(dbPath);
+    other.run("ALTER TABLE workflow_operations RENAME TO unreadable");
+    other.close();
+    const caller = Result.gen(function* () {
+      return Result.ok(yield* store[method]("run-1"));
+    });
+    expect(caller).toMatchObject({
+      status: "error",
+      error: { _tag: "DurableWorkflowSqliteDriverFailure" },
+    });
+  });
 });
 
 describe("DurableWorkflowStore while another process writes", () => {

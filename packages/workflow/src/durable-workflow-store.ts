@@ -1720,7 +1720,7 @@ export class DurableWorkflowStore {
 
   /** An agent that the pause stopped starts again with a new request. One that has ended keeps its receipt. */
   private preparePausedOperationsForResume(runId: string, now: number): boolean {
-    if (this.getManualReconciliationDetail(runId)) return false;
+    if (this.readManualReconciliationDetail(runId)) return false;
     this.cancelDispatchesForPause(runId);
     this.requeueOperations(
       runId,
@@ -1802,7 +1802,13 @@ export class DurableWorkflowStore {
       .map((row) => row.operation_id);
   }
 
-  getManualReconciliationDetail(runId: string): string | null {
+  getManualReconciliationDetail(
+    runId: string,
+  ): ResultType<string | null, DurableWorkflowReadError> {
+    return captureWorkflowRead(() => Result.ok(this.readManualReconciliationDetail(runId)));
+  }
+
+  private readManualReconciliationDetail(runId: string): string | null {
     const run = this.db
       .query<{ terminal_detail: string }, [string, string]>(
         `SELECT terminal_detail FROM workflow_runs
@@ -2544,16 +2550,20 @@ export class DurableWorkflowStore {
     });
   }
 
-  summarizeMeaningfulOperations(runId: string): WorkflowOperationProgressSummary[] {
-    const rows = this.persistedRows(
-      `SELECT phase, kind, state, COUNT(*) AS count,
+  summarizeMeaningfulOperations(
+    runId: string,
+  ): ResultType<WorkflowOperationProgressSummary[], DurableWorkflowReadError> {
+    return captureWorkflowRead(() => {
+      const rows = this.persistedRows(
+        `SELECT phase, kind, state, COUNT(*) AS count,
            SUM(CASE WHEN started_at IS NOT NULL THEN 1 ELSE 0 END) AS startedCount
          FROM workflow_operations
          WHERE run_id = ? AND kind IN ('agent', 'wait')
          GROUP BY phase, kind, state
          ORDER BY MIN(created_at), phase, kind, state`,
-    ).all(runId);
-    return rows.map((row) => workflowOperationProgressSummarySchema.parse(row));
+      ).all(runId);
+      return Result.ok(rows.map((row) => workflowOperationProgressSummarySchema.parse(row)));
+    });
   }
 
   listRecentMeaningfulOperations(
@@ -2570,13 +2580,15 @@ export class DurableWorkflowStore {
     });
   }
 
-  countOperations(runId: string): number {
-    const row = this.db
-      .query<{ count: number }, [string]>(
-        "SELECT COUNT(*) AS count FROM workflow_operations WHERE run_id = ?",
-      )
-      .get(runId);
-    return row?.count ?? 0;
+  countOperations(runId: string): ResultType<number, DurableWorkflowReadError> {
+    return captureWorkflowRead(() => {
+      const row = this.db
+        .query<{ count: number }, [string]>(
+          "SELECT COUNT(*) AS count FROM workflow_operations WHERE run_id = ?",
+        )
+        .get(runId);
+      return Result.ok(row?.count ?? 0);
+    });
   }
 
   transitionOperation(input: {

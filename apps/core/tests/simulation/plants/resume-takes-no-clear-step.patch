@@ -9,7 +9,7 @@ index 2b51b1549..28e11775c 100644
 +++ b/packages/workflow/src/durable-workflow-store.ts
 @@ -1726,4 +1726,11 @@ export class DurableWorkflowStore {
    private preparePausedOperationsForResume(runId: string, now: number): boolean {
-     if (this.getManualReconciliationDetail(runId)) return false;
+     if (this.readManualReconciliationDetail(runId)) return false;
 +    const open = this.db
 +      .query(
 +        `SELECT 1 FROM workflow_operations WHERE run_id = ? AND request_id IS NOT NULL
