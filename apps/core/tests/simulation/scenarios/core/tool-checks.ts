@@ -180,7 +180,8 @@ export function toolChecks(
 
   /**
    * A reply shows a tool as running from its start in the output of the request until its end there. The first event of
-   * a later run ends the tools of the one before.
+   * a later run ends the tools of the one before. A run without a number, which the answer store has refused, takes back
+   * text first when it goes on after a crash, and that ends them too.
    */
   const requireToolEnds = (): void => {
     for (const { id, requestId, outcome } of state.requests.values()) {
@@ -199,7 +200,8 @@ export function toolChecks(
           toolCallId,
           status,
         } = (JSON.parse(fields.data!) as { json: ToolStatus }).json;
-        if (run > newest) running.clear();
+        if (run > newest || (run === 0 && fields.type === "evt.agent.output.text.reset"))
+          running.clear();
         newest = Math.max(newest, run);
         if (fields.type !== "evt.agent.output.toolcall" || run < newest) continue;
         if (status === "end") running.delete(toolCallId);

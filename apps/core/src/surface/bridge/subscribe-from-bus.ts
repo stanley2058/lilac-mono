@@ -2132,7 +2132,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         const eventRun = "run" in outMsg.data ? outMsg.data.run : undefined;
         // Output of an ended run can reach the bus after that of its successor.
         const isLate = eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0);
-        const isLaterRun = outputRun !== undefined && (eventRun ?? 0) > outputRun;
+        // A run that goes on after a crash takes back text first. The store can have refused its number.
+        const isLaterRun =
+          (eventRun ?? 0) > (outputRun ?? 0) ||
+          (eventRun === undefined && outMsg.type === lilacEventTypes.EvtAgentOutputTextReset);
         if (!isLate) outputRun = eventRun ?? outputRun;
         // The run ended before its end was stored, so a later one repeats or goes on with the answer.
         const isRepeatedLater =

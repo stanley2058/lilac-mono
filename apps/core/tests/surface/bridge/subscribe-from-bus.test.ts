@@ -2164,6 +2164,37 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     });
 
+    it.each([
+      { name: "a run without a number", next: {} },
+      { name: "a numbered run", next: { run: 2 } },
+    ])(
+      "ends the tools of a run without a number when $name goes on with its answer",
+      async (row) => {
+        const answer = await startStoredAnswer("discord:chan:unnumbered_tool");
+        const { adapter, bridge, publishOutput } = answer;
+        const startTool = (toolCallId: string, run: { run?: number }) =>
+          publishOutput(lilacEventTypes.EvtAgentOutputToolCall, {
+            ...run,
+            toolCallId,
+            status: "start",
+            display: "bash ls",
+          });
+        await startTool("old", {});
+        await publishOutput(EvtAgentOutputTextReset, { ...row.next, text: "" });
+        await startTool("new", row.next);
+
+        const updates = adapter.stream!.parts.flatMap((part) =>
+          part.type === "tool.status" ? [part.update] : [],
+        );
+        expect(updates).toMatchObject([
+          { toolCallId: "old", status: "start" },
+          { toolCallId: "old", status: "end", ok: false },
+          { toolCallId: "new", status: "start" },
+        ]);
+        await bridge.stop();
+      },
+    );
+
     it("posts the files of a run that decides not to answer", async () => {
       const answer = await startStoredAnswer("discord:chan:silent_file");
       const { adapter, bridge, run, publishOutput } = answer;
