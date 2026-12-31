@@ -25,8 +25,12 @@ import type { BusAgentRunnerRequestDelivery } from "../../../src/surface/bridge/
 import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { TranscriptStoreSqliteDriverFailure } from "@stanley2058/lilac-transcript/transcript-store";
-import type { AgentRunnerRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
+  parseRequestControlFromRaw,
+  type AgentRunnerRaw,
+} from "../../../src/surface/bridge/bus-agent-runner/raw";
+import {
+  isEndedBy,
   takeRecoveredCancel,
   type Enqueued,
 } from "../../../src/surface/bridge/bus-agent-runner/session-queue";
@@ -2077,6 +2081,32 @@ describe("session queue admission", () => {
     }
   });
 
+  it.each([
+    ["the one that waits", "m2", ["m3"]],
+    ["one that no longer waits", "earlier", ["m2", "m3"]],
+  ])("cancels only %s of the messages that wait behind a run", async (_, messageId, kept) => {
+    const harness = await startUnconsumedControlRunner({ firstCallSucceeds: true });
+    const bufferedId = "queued:discord:unconsumed-controls:request";
+    try {
+      await harness.publish({ queue: "prompt", text: "first request" });
+      await harness.firstStarted.promise;
+      for (const text of ["m2", "m3"])
+        await harness.publish({
+          queue: "prompt",
+          text,
+          requestId: bufferedId,
+          raw: { bufferedForActiveRequestId: "discord:unconsumed-controls:request" },
+        });
+      await harness.cancel({ cancelQueued: true, messageId }, bufferedId);
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+
+      expect(harness.resubmitted.map(({ messageRef }) => messageRef?.messageId)).toEqual(kept);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("does not hand over a message that a queued prompt contains", async () => {
     const harness = await startUnconsumedControlRunner({});
     try {
@@ -2794,6 +2824,36 @@ describe("takeRecoveredCancel", () => {
     const taken = takeRecoveredCancel(prompt("older", "dispatch-epoch-old"), queue, new Set());
     expect(taken).toEqual({ cancel, cancelledInput: [steer] });
     expect(queue).toEqual([newer, newerCancel]);
+  });
+
+  it.each([
+    ["prompt", "m1", ["m1", "m2"]],
+    ["follow-up", "m2", ["m2"]],
+    ["earlier message of the prompt", "m0", ["m1", "m2"]],
+  ])("ends what a cancel at the %s means", (_, messageId, ended) => {
+    const input = (id: string, queue: Enqueued["queue"]): Enqueued => ({
+      ...entry(id, fromDiscordMessage(id, "chan")),
+      queue,
+    });
+    const queue = [input("m1", "prompt"), input("m2", "followUp")];
+    const control = parseRequestControlFromRaw({ cancel: true, cancelQueued: true, messageId });
+
+    const matched = queue.filter((one) =>
+      isEndedBy({ requestId: "wfr:agent", control }, one, queue),
+    );
+    expect(matched.map(({ requestDeliveryId }) => requestDeliveryId)).toEqual(ended);
+  });
+
+  it("leaves a run whose neighbour behind the same request was cancelled", () => {
+    const waiting = (id: string): Enqueued =>
+      entry(id, { ...fromDiscordMessage(id, "chan"), bufferedForActiveRequestId: "ended" });
+    const cancelled = waiting("m2");
+    const cancelOne = entry("cancel", { cancel: true, cancelQueued: true, messageId: "m2" });
+    const queue = [cancelled, cancelOne];
+
+    expect(takeRecoveredCancel(waiting("m3"), queue, new Set())).toBeNull();
+    expect(queue).toEqual([cancelled, cancelOne]);
+    expect(takeRecoveredCancel(waiting("m2"), [cancelOne], new Set())).not.toBeNull();
   });
 
   it("leaves a newer dispatch running", () => {

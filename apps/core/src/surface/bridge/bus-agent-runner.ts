@@ -401,6 +401,7 @@ import {
   removeQueuedEntriesByReference,
   settlesBefore,
   shouldCancelRunPolicyRequest,
+  isEndedBy,
   takeRecoveredCancel,
   unconsumedControlDisposition,
 } from "./bus-agent-runner/session-queue";
@@ -2362,24 +2363,10 @@ export async function startBusAgentRunner(params: {
 
               for (const queued of state.queue) {
                 if (
-                  queued.requestId === requestId &&
-                  controlsDispatchOf(requestControl, queued.raw) &&
-                  !reservedQueueEntries.has(queued)
+                  !reservedQueueEntries.has(queued) &&
+                  isEndedBy({ requestId, control: requestControl }, queued, state.queue)
                 ) {
                   matchedEntries.push(queued);
-                }
-              }
-
-              const targetMessageId = requestControl.targetMessageId;
-              if (targetMessageId) {
-                for (const queued of state.queue) {
-                  if (
-                    !matchedEntries.includes(queued) &&
-                    !reservedQueueEntries.has(queued) &&
-                    isRequestOfMessage(queued.raw, targetMessageId)
-                  ) {
-                    matchedEntries.push(queued);
-                  }
                 }
               }
 

@@ -4775,6 +4775,24 @@ describe("a message whose event is handled twice", () => {
     await stop();
   });
 
+  it("points a cancel at the run that took the message in, not at one that still waits", async () => {
+    const waiting = { requestDeliveryId: "m2", requestId: "queued:discord:chan:m1" };
+    let hasEnded = false;
+    const { router, stop } = await startRouting({
+      messages,
+      requestDelivery: withMessages({
+        prepareAndPublish: async () => Result.ok(undefined),
+        findMessage: () => Result.ok({ kind: "request", ...waiting, hasEnded }),
+      }),
+    });
+    const cancelled = () => router.cancelMessage({ channelId: "chan", messageId: "m2" }).unwrap();
+
+    expect(cancelled()).toEqual({ kind: "request", requestId: "queued:discord:chan:m1" });
+    hasEnded = true;
+    expect(cancelled()).toEqual({ kind: "request", requestId: "discord:chan:m1" });
+    await stop();
+  });
+
   it.each([
     ["its end never arrives", [["running", "discord:chan:m1"]], undefined],
     [

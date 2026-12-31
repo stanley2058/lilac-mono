@@ -38,6 +38,7 @@ import {
   parseDiscordInputRefFromRaw,
   parseRequestControlFromRaw,
   isRequestOfMessage,
+  type RequestControl,
   type AgentRunProfile,
   type AgentRunnerRaw,
 } from "./raw";
@@ -415,6 +416,25 @@ export type SessionQueue = {
 };
 
 /**
+ * Whether a cancel ends the entry. One at the message of an input leaves the request that the input is for, and
+ * the others that wait under the same ID.
+ */
+export function isEndedBy(
+  { requestId, control }: { readonly requestId: string; readonly control: RequestControl },
+  entry: Enqueued,
+  queue: readonly Enqueued[],
+): boolean {
+  const target = control.cancelQueued ? control.targetMessageId : null;
+  if (target !== null && isRequestOfMessage(entry.raw, target)) return true;
+  if (entry.requestId !== requestId || !controlsDispatchOf(control, entry.raw)) return false;
+  if (target === null) return true;
+  if (parseBufferedForActiveRequestIdFromRaw(entry.raw) !== null) return false;
+  return !queue.some(
+    ({ queue: mode, raw }) => mode !== "prompt" && isRequestOfMessage(raw, target),
+  );
+}
+
+/**
  * Finds the cancel that a restart left behind the run it stops, with the input that the run would
  * have taken before it. Later input stays queued, as it would after a live cancel.
  */
@@ -426,19 +446,15 @@ export function takeRecoveredCancel(
   const cancelIndex = queue.findIndex((entry) => {
     const control = parseRequestControlFromRaw(entry.raw);
     if (!control.cancel || reservedQueueEntries.has(entry)) return false;
-    if (entry.requestId === first.requestId) return controlsDispatchOf(control, first.raw);
-    return (
-      control.cancelQueued &&
-      control.targetMessageId !== null &&
-      isRequestOfMessage(first.raw, control.targetMessageId)
-    );
+    return isEndedBy({ requestId: entry.requestId, control }, first, queue);
   });
   const cancel = queue[cancelIndex];
   if (!cancel) return null;
-  const cancelControl = parseRequestControlFromRaw(cancel.raw);
+  const control = parseRequestControlFromRaw(cancel.raw);
   const cancelledInput = queue.slice(0, cancelIndex).filter((entry) => {
     if (reservedQueueEntries.has(entry)) return false;
-    if (entry.requestId === first.requestId) return controlsDispatchOf(cancelControl, entry.raw);
+    if (entry.requestId === first.requestId)
+      return isEndedBy({ requestId: first.requestId, control }, entry, queue);
     return entry.queue !== "prompt" && parseRequestControlFromRaw(entry.raw).requiresActive;
   });
   removeQueuedEntriesByReference(queue, [cancel, ...cancelledInput]);

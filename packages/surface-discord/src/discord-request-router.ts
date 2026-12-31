@@ -2044,8 +2044,11 @@ export async function startDiscordRequestRouter(
     const active = activeRequestIn(channelId);
     if (active?.activeOutputMessageIds.has(messageId))
       return Result.ok({ kind: "request", requestId: active.requestId });
-    return params.requestDelivery.findMessage(message).andThen((known) => {
-      if (known?.kind === "request") return unfinishedRequest(known.requestId);
+    const found = params.requestDelivery.findMessage(message);
+    return found.andThen((known): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> => {
+      if (known?.kind === "request" && !known.hasEnded)
+        return Result.ok({ kind: "request", requestId: known.requestId });
+      if (known?.kind === "request") return requestThatTook(known.requestId);
       return params.requestDelivery.withdrawMessage(message).map(() => {
         const isWaiting = dropWaitingMessage(message) || messagesInRouting.has(messageId);
         return { kind: isWaiting ? "withdrawn" : "none" } as const;
@@ -2053,18 +2056,15 @@ export async function startDiscordRequestRouter(
     });
   }
 
-  /** A run can have taken the request in, which has ended then. */
-  function unfinishedRequest(
-    requestId: string,
+  /** The run that has taken the ended request in. Others can still wait under the same ID. */
+  function requestThatTook(
+    endedRequestId: string,
   ): ResultType<DiscordCancelTarget, DiscordRequestDeliveryFailed> {
-    const parsed = parseRequestId(requestId);
-    const candidates = parsed?.kind === "queued" ? [requestId, parsed.requestId] : [requestId];
-    return Result.all(
-      candidates.map((candidate) => params.requestDelivery.hasUnfinishedRequest(candidate)),
-    ).map((found) => {
-      const open = candidates.find((_, index) => found[index]);
-      return open === undefined ? { kind: "none" } : { kind: "request", requestId: open };
-    });
+    const parsed = parseRequestId(endedRequestId);
+    const requestId = parsed?.kind === "queued" ? parsed.requestId : endedRequestId;
+    return params.requestDelivery
+      .hasUnfinishedRequest(requestId)
+      .map((isOpen) => (isOpen ? { kind: "request", requestId } : { kind: "none" }));
   }
 
   /** The messages that the prompt does not contain keep waiting. */
