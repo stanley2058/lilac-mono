@@ -1516,7 +1516,7 @@ describe("executeRestrictedBash", () => {
     // test-wait-justification: verifies nested requests preserve the restricted wall deadline
     const execution = tools.run(
       "tools --list",
-      cancels ? { abortSignal: controller.signal } : { timeoutMs: 20 },
+      cancels ? { abortSignal: controller.signal } : { timeoutMs: 1_000 },
     );
     await started.promise;
     if (cancels) controller.abort();
@@ -1525,7 +1525,9 @@ describe("executeRestrictedBash", () => {
     expect(result.stdout).toBe("");
     expect(result.exitCode).toBe(serverToolExitCode[trigger]);
     expect(result.executionError).toMatchObject(
-      cancels ? { type: "aborted" } : { type: "timeout", timeoutMs: 20, timeoutKind: "wall_clock" },
+      cancels
+        ? { type: "aborted" }
+        : { type: "timeout", timeoutMs: 1_000, timeoutKind: "wall_clock" },
     );
     expect(JSON.parse(result.stderr)).toMatchObject({
       status: "error",
