@@ -8,6 +8,7 @@ import { AsyncIteratorClass, onError, ORPCError, ValidationError } from "@orpc/s
 import {
   bootstrapInputSchema,
   bootstrapReplySchema,
+  SESSION_REQUIRED_ERROR,
   type NativeUser,
   type BootstrapInput,
   type BootstrapReply,
@@ -211,7 +212,7 @@ function httpFailure(error: NativeServiceError): Response {
   switch (error.code) {
     case "unauthorized":
     case "expired":
-      return privateJson({ error: "Authentication required" }, 401);
+      return privateJson({ error: SESSION_REQUIRED_ERROR }, 401);
     case "forbidden":
       return privateJson({ error: error.message }, 403);
     case "not-found":

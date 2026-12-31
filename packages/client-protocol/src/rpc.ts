@@ -109,6 +109,8 @@ export const bootstrapInputSchema = z.strictObject({
   checkpoint: replayCheckpointSchema.optional(),
   catalogRevision: identitySchema.optional(),
 });
+/** What Core answers over HTTP to a request without a session. A proxy answers something else. */
+export const SESSION_REQUIRED_ERROR = "Authentication required";
 export const bootstrapReplySchema = z.strictObject({
   installationId: identitySchema,
   transport: nativeTransportSchema.optional(),

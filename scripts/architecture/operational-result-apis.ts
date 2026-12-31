@@ -95,7 +95,7 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
     "decodeWebBootstrap",
     "decodeWebAuthInfo",
     "decodeWebDevices",
-    "decodeWebUploadError",
+    "decodeWebError",
     "decodeWebVoiceTranscription",
     "responseStatus",
     "request",

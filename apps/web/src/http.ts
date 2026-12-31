@@ -1,6 +1,7 @@
 import { createNativeHttpRPC } from "@stanley2058/lilac-client";
 import { ORPCError } from "@orpc/client";
 import {
+  SESSION_REQUIRED_ERROR,
   VOICE_TRANSCRIPTION_PATH,
   bootstrapReplySchema,
   voiceTranscriptionReplySchema,
@@ -79,6 +80,25 @@ export function decodeWebBootstrap(value: unknown): Result<BootstrapReply, WebRe
   return Result.ok(parsed.data);
 }
 
+const coreErrorSchema = z.object({ error: z.string() });
+
+export function decodeWebError(value: unknown): Result<string, undefined> {
+  const parsed = coreErrorSchema.safeParse(value);
+  return parsed.success ? Result.ok(parsed.data.error) : Result.err(undefined);
+}
+
+/** The page deletes the drafts of a user without a session, so only Core can say that there is none. */
+async function sessionStatus(response: Response): Promise<Result<Response, WebRequestFailed>> {
+  if (response.status !== 401) return responseStatus(response);
+  const body = await Result.tryPromise({
+    try: (): Promise<unknown> => response.json(),
+    catch: () => undefined,
+  });
+  const said = decodeWebError(body.unwrapOr(undefined)).unwrapOr(undefined);
+  if (said === SESSION_REQUIRED_ERROR) return responseStatus(response);
+  return Result.err(failed("unavailable", "Could not connect to Lilac"));
+}
+
 async function bootstrapResult(
   input: BootstrapInput,
   signal?: AbortSignal,
@@ -89,7 +109,7 @@ async function bootstrapResult(
   if (input.catalogRevision) url.searchParams.set("catalogRevision", input.catalogRevision);
   return Result.gen(async function* () {
     const response = yield* Result.await(request(url, { signal }));
-    yield* responseStatus(response);
+    yield* Result.await(sessionStatus(response));
     const body = yield* Result.await(
       Result.tryPromise({
         try: (): Promise<unknown> => response.json(),
@@ -253,20 +273,16 @@ export const UPLOAD_ALREADY_ACTIVE_ERROR = "This file is already uploading";
 export const UPLOAD_REFUSED_ERROR = "Upload expired. Retry this file.";
 export const UPLOAD_FORBIDDEN_ERROR = "You no longer have access to this thread";
 
-export function decodeWebUploadError(value: unknown): Result<string, WebRequestFailed> {
-  const parsed = uploadErrorSchema.safeParse(value);
-  if (!parsed.success) return Result.err(failed("unavailable", "Upload failed. Retry this file."));
-  return Result.ok(parsed.data.error);
-}
-
 /** What Core says about an upload that conflicts with the state of its file. */
 function uploadConflict(xhr: XMLHttpRequest): string | undefined {
+  // Core has deleted the upload, for example with its conversation.
+  if (xhr.status === 404) return UPLOAD_REFUSED_ERROR;
   if (xhr.status !== 409) return undefined;
   return Result.try({
     try: (): unknown => JSON.parse(xhr.responseText),
-    catch: () => failed("unavailable", "Upload failed. Retry this file."),
+    catch: () => undefined,
   })
-    .andThen(decodeWebUploadError)
+    .andThen(decodeWebError)
     .match({
       ok: (message) =>
         message === UPLOAD_ALREADY_ACTIVE_ERROR
@@ -277,8 +293,6 @@ function uploadConflict(xhr: XMLHttpRequest): string | undefined {
 }
 
 function uploadResult(
-  // Core has deleted the upload, for example with its conversation.
-  if (xhr.status === 404) return UPLOAD_REFUSED_ERROR;
   resourceId: string,
   file: File,
   onProgress: (fraction: number) => void,

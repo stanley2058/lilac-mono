@@ -156,7 +156,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "decodeWebBootstrap",
       "decodeWebAuthInfo",
       "decodeWebDevices",
-      "decodeWebUploadError",
+      "decodeWebError",
       "decodeWebVoiceTranscription",
     ],
     "apps/web/src/resource-preview.ts": ["decodeResourcePreview"],
