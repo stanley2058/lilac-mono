@@ -10,6 +10,7 @@ const RESUMABLE_MS = 3 * 60_000;
 const ABNORMAL_CLOSURE = 1006;
 const OPEN = 1;
 const CLOSED = 3;
+const DIRECT_MESSAGES = 1 << 12;
 const Op = {
   dispatch: 0,
   heartbeat: 1,
@@ -31,13 +32,17 @@ const FATES: Domain = ["once", "twice", "dropped", "reconnect", "forgotten"];
 
 type Frame = {
   readonly op: number;
-  readonly d: { readonly session_id?: string; readonly seq?: number } | number | null;
+  readonly d:
+    | { readonly session_id?: string; readonly seq?: number; readonly intents?: number }
+    | number
+    | null;
 };
 type Packet = GatewayEvent & { readonly sequence: number; received: boolean };
 
 /** The events that one client has asked for. It outlives a connection. */
 type Session = {
   readonly id: string;
+  readonly intents: number;
   readonly generation: Generation;
   packets: Packet[];
   sequence: number;
@@ -121,11 +126,8 @@ class Socket {
 }
 
 /**
- * The gateway of Discord: it tells every session in order what happens, and again when a client resumes.
- *
- * It tells of direct messages too, and first of their channels. The real one does neither for a client that does
- * not ask for the intent DIRECT_MESSAGES, which Lilac does not, and discord.js drops messages of a channel that it
- * does not know. The router has rules for direct messages all the same, and only this reaches them.
+ * The gateway of Discord: it tells every session in order what happens, and again when a client resumes. It tells of
+ * direct messages only to a client that asked for them, and never of their channels.
  */
 export class DiscordGateway {
   readonly #sessions: Session[] = [];
@@ -201,7 +203,7 @@ export class DiscordGateway {
         return;
       }
       case Op.identify:
-        this.#identify(socket);
+        this.#identify(socket, data?.intents ?? 0);
         return;
       case Op.resume:
         this.#resume(socket, data?.session_id ?? "", data?.seq ?? 0);
@@ -235,11 +237,12 @@ export class DiscordGateway {
     return socket !== undefined || this.server.simulation.now - detachedAt < RESUMABLE_MS;
   }
 
-  #identify(socket: Socket): void {
+  #identify(socket: Socket, intents: number): void {
     const { server } = this;
     const { generation } = socket;
     const session: Session = {
       id: `session-${socket.link}`,
+      intents,
       generation,
       packets: [],
       sequence: 0,
@@ -263,14 +266,9 @@ export class DiscordGateway {
       application: { id: server.applicationId, flags: 0 },
     };
     this.#send(session, this.#packet(session, { name: "ready", type: "READY", data: ready }));
-    const events = server.direct
-      ? [...server.channels.values()].map((data) => ({
-          name: server.named(data.id),
-          type: "CHANNEL_CREATE",
-          data,
-        }))
-      : [{ name: "guild", type: "GUILD_CREATE", data: server.guild() }];
-    for (const event of events) this.#send(session, this.#packet(session, event));
+    if (server.direct) return;
+    const guild = { name: "guild", type: "GUILD_CREATE", data: server.guild() };
+    this.#send(session, this.#packet(session, guild));
   }
 
   #resume(socket: Socket, id: string, from: number): void {
@@ -305,6 +303,7 @@ export class DiscordGateway {
     const { simulation } = this.server;
     const { generation, socket } = session;
     if (!this.#isResumable(session)) return;
+    if (this.server.direct && (session.intents & DIRECT_MESSAGES) === 0) return;
     if (!socket) {
       this.#packet(session, event);
       return;

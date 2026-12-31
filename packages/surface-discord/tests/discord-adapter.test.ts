@@ -7,6 +7,7 @@ import {
   Collection,
   ComponentType,
   DMChannel,
+  GatewayIntentBits,
   HTTPError,
   type GuildMember,
   MessageType,
@@ -2451,7 +2452,7 @@ describe("DiscordAdapter failure reasons", () => {
     });
   });
 
-  describe("messages that no gateway session told of", () => {
+  describe("messages of the gateway", () => {
     type Harness = {
       readonly client: Client;
       readonly heard: string[];
@@ -2464,6 +2465,8 @@ describe("DiscordAdapter failure reasons", () => {
 
     async function withGateway(run: (gateway: Harness) => Promise<void>): Promise<void> {
       await withLoginConfig(async (config) => {
+        config.surface.discord.allowedChannelIds.push("direct");
+        config.surface.discord.allowedGuildIds.push("another");
         const clients: Client[] = [];
         const login = spyOn(Client.prototype, "login").mockImplementation(async function (
           this: Client,
@@ -2482,14 +2485,15 @@ describe("DiscordAdapter failure reasons", () => {
           await adapter.connect();
           const client = clients[0]!;
           Object.assign(client, { user: { id: "bot" } });
-          for (const id of ["c1", "forbidden"]) {
+          const open = (id: string) => {
+            const isDirect = id.startsWith("direct");
             const channel = {
               id,
-              guildId: "g1",
+              guildId: isDirect ? undefined : "g1",
               name: id,
               isTextBased: () => true,
               isThread: () => false,
-              isDMBased: () => false,
+              isDMBased: () => isDirect,
               get lastMessageId() {
                 return written.findLast(({ channelId }) => channelId === id)?.id ?? null;
               },
@@ -2504,7 +2508,13 @@ describe("DiscordAdapter failure reasons", () => {
               },
             };
             client.channels.cache.set(id, channel as unknown as TextChannel);
-          }
+          };
+          open("c1");
+          open("forbidden");
+          spyOn(client.channels, "fetch").mockImplementation(async (id) => {
+            open(id);
+            return client.channels.cache.get(id) ?? null;
+          });
           const { ingress } = adapter as unknown as { ingress: ReadonlySet<Promise<unknown>> };
           const settle = async () => void (await Promise.all(ingress));
           await run({
@@ -2514,10 +2524,11 @@ describe("DiscordAdapter failure reasons", () => {
             settle,
             write(content, { channelId = "c1", ageMs = 0 } = {}) {
               const createdTimestamp = Date.now() - ageMs;
+              if (!client.channels.cache.has(channelId)) open(channelId);
               const message = {
                 id: SnowflakeUtil.generate({ timestamp: createdTimestamp }).toString(),
                 channelId,
-                guildId: "g1",
+                guildId: channelId.startsWith("direct") ? null : "g1",
                 channel: client.channels.cache.get(channelId),
                 author: { id: "user", bot: false, username: "user" },
                 system: false,
@@ -2549,7 +2560,19 @@ describe("DiscordAdapter failure reasons", () => {
       });
     }
 
-    it("receives them once and in their order when a session begins", async () => {
+    it("asks for direct messages and receives those of a listed channel only", async () => {
+      await withGateway(async ({ client, heard, write, settle }) => {
+        expect(client.options.intents.has(GatewayIntentBits.DirectMessages)).toBe(true);
+        for (const channelId of ["direct", "direct-unlisted"]) {
+          const message = write(`to ${channelId}`, { channelId });
+          client.emit("messageCreate", message as OmitPartialGroupDMChannel<Message>);
+        }
+        await settle();
+        expect(heard).toEqual(["to direct"]);
+      });
+    });
+
+    it("receives missed ones once and in their order when a session begins", async () => {
       await withGateway(async ({ client, heard, write, begin, settle }) => {
         await begin();
         client.emit("messageCreate", write("told") as OmitPartialGroupDMChannel<Message>);
@@ -2604,6 +2627,15 @@ describe("DiscordAdapter failure reasons", () => {
       await withGateway(async ({ heard, write, begin }) => {
         write("before Core", { ageMs: 30_000 });
         write("missed");
+        await begin();
+        expect(heard).toEqual(["missed"]);
+      });
+    });
+
+    it("reads a direct channel that is listed, which the session does not name", async () => {
+      await withGateway(async ({ client, heard, write, begin }) => {
+        write("missed", { channelId: "direct" });
+        client.channels.cache.delete("direct");
         await begin();
         expect(heard).toEqual(["missed"]);
       });

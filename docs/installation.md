@@ -99,6 +99,11 @@ Select specific channels or allow an entire server. The initial trigger mode is 
 responds when mentioned or replied to. You can select active mode and optionally customize Lilac's
 bot name and status message.
 
+Lilac also answers direct messages, but only in a direct channel that you list. Add the ID of that
+channel to `surface.discord.allowedChannelIds`. It is the number after `/channels/@me/` in the address
+of the conversation in Discord's web client. A user's ID does not work there, and allowing a server does
+not allow the direct messages of its members.
+
 Lilac reads Discord messages from its live gateway session. Messages sent while Core is stopped or
 restarting go unanswered, including mentions and replies, because Lilac does not scan channels for
 missed messages at startup. Mention Lilac again after Core is back.
