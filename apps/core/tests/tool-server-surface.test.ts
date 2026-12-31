@@ -262,12 +262,13 @@ describe("tool-server surface", () => {
   it("refreshes only touched Discord history after message tool calls", async () => {
     const channelId = "123456789012345678";
     const session = { platform: "discord" as const, channelId };
-    const message = (messageId: string, text: string): SurfaceMessage => ({
+    const message = (messageId: string, text: string, editedTs?: number): SurfaceMessage => ({
       ref: { ...session, messageId },
       session,
       userId: "bot",
       text,
       ts: 1,
+      editedTs,
     });
     const messages = [message("111111111111111111", "before"), message("sent", "sent text")];
     const store = new DiscordSearchStore(":memory:");
@@ -304,12 +305,12 @@ describe("tool-server surface", () => {
       expect(store.getIndexedMessage({ channelId, messageId: "222222222222222222" })?.deleted).toBe(
         false,
       );
-      messages[0] = message(target.messageId, "read update");
+      messages[0] = message(target.messageId, "read update", 2);
       await tool.call("surface.messages.read", target);
       expect(store.getIndexedMessage({ channelId, messageId: target.messageId })?.text).toBe(
         "read update",
       );
-      messages[0] = message(target.messageId, "edited text");
+      messages[0] = message(target.messageId, "edited text", 3);
       await tool.call("surface.messages.edit", { ...target, text: "edited text" });
       expect(store.getIndexedMessage({ channelId, messageId: target.messageId })?.text).toBe(
         "edited text",
