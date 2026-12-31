@@ -2,7 +2,7 @@ import type { ModelCall } from "../../models/language-model";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, type SummaryCall } from "../../models/model-summaries";
-import { hasMiscountedHistory, isCutAtALoneResult, isTooLongByAnAnswer } from "./model-faults";
+import { isTooLongByAnAnswer } from "./model-faults";
 import type { Check, RunState } from "./state";
 
 const RESULT = new RegExp(`^TOOL_RESULT ${TOOL} id=(\\S+):`, "gmu");
@@ -24,7 +24,7 @@ export class HistoryChecks implements Check {
 
   #requireOrder(call: ModelCall): void {
     const { inputs, defect, prompted } = call;
-    if (defect !== undefined && !hasMiscountedHistory(this.state, call))
+    if (defect !== undefined)
       this.#complain("prompt-is-valid", "pairs", `A prompt for ${inputs.join(" ")}: ${defect}`);
     for (const { id, toolName, output = "", isError } of prompted) {
       if (toolName !== TOOL || !output.includes(" is done")) continue;
@@ -46,7 +46,6 @@ export class HistoryChecks implements Check {
     if (request?.queue !== "prompt") return;
     const missing = request.inputs.find((name) => !call.inputs.includes(name));
     if (missing === undefined) return;
-    if (isCutAtALoneResult(this.state, call) || hasMiscountedHistory(this.state, call)) return;
     this.#complain(
       "prompt-has-its-request",
       call.isCompacted ? "compacted" : "whole",

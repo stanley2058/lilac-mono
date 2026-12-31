@@ -14,7 +14,7 @@ export type Act = { readonly answer: string } | Call | { readonly calls: readonl
 /** With this text a model tells Core that the message needs no answer. */
 export const NO_REPLY = "NO_REPLY";
 /** Core asks for the rest of an answer that ended at its limit. `LENGTH_RECOVERY_CONTINUE_TEXT` of packages/agent */
-export const CONTINUE = "Continue from the compacted context.";
+const CONTINUE = "Continue from the compacted context.";
 
 export type Speech = {
   readonly parts: readonly StreamPart[];

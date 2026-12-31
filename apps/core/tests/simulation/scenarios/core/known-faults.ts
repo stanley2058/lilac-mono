@@ -158,12 +158,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // request before, and adds what came after the answer to that, but not the answer itself. When that is long and a
   // message joins the run behind it, Core compacts too late, and the provider refuses the prompt.
   "last-answer-is-not-counted",
-  // An answer reaches the limit of the model, so Core adds its own "continue" message and compacts. When a cancel ends
-  // the run then, that message stays in the stored history. The next run drops it, but still counts it, so it stores its
-  // own work without the first message of that: the result of a tool without its call, or no answer. So does the same run
-  // after a crash. When Core restarts in a later run, it takes the history only up to such a result, without the message
-  // that the run is for. The message with which Core tells the model of a restart does the same.
-  "continue-message-cuts-the-next-run",
   // The engine takes an agent for lost whose runner has shown no life for a minute, as after a restart, and sends its
   // prompt as a new delivery. The runner has already gone on with the first one, so the second joins that run, and the
   // agent has its task twice. The engine refuses its result, which is that of the first delivery, and waits for another

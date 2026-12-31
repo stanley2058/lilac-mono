@@ -1,5 +1,4 @@
 import type { Generation } from "../../engine/simulation";
-import { isCutAtALoneResult } from "./model-faults";
 import type { Check, RunState } from "./state";
 
 /** As the journal has it, where it can stand right behind the letter of an escape. */
@@ -47,7 +46,6 @@ export function stepChecks(state: RunState): Check {
         if (!generation.alive) continue;
         const isStored = settled.has(storedKey(deliveryId, step));
         if (!isStored && !settled.has(shownKey(generation, deliveryId, step))) continue;
-        if (isStored && isCutAtALoneResult(state, tool)) continue;
         simulation.violation({
           invariant: "stored-step-runs-once",
           operation: isStored ? "after a crash" : "in one life",

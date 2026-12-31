@@ -1239,23 +1239,24 @@ export type AutoCompactionOptions = {
   onActivity?: () => void;
 };
 
-function splitThresholdContinueTrailer(messages: readonly ModelMessage[]): {
+function splitContinueTrailer(messages: readonly ModelMessage[]): {
   messages: readonly ModelMessage[];
-  trailer: ModelMessage[];
+  trailer: readonly ModelMessage[];
 } {
-  if (!messages.some(isAutoContinueMessage)) return { messages, trailer: [] };
+  const last = messages.at(-1);
+  if (!last || !isAutoContinueMessage(last)) return { messages, trailer: [] };
+  return { messages: messages.slice(0, -1), trailer: [last] };
+}
 
-  const retained: ModelMessage[] = [];
-  let trailer: ModelMessage[] = [];
-  for (const [index, message] of messages.entries()) {
-    if (!isAutoContinueMessage(message)) {
-      retained.push(cloneMessage(message));
-      continue;
-    }
-    if (index === messages.length - 1) trailer = [cloneMessage(message)];
-    else if (messages[index + 1]?.role === "assistant") retained.push(cloneMessage(message));
-  }
-  return { messages: retained, trailer };
+/**
+ * A newer input takes the place of a "continue" message that got no answer. Only the model view leaves it out, because
+ * the owner of the stored history counts its messages.
+ */
+function withoutSupersededContinues(messages: readonly ModelMessage[]): ModelMessage[] {
+  return messages.filter((message, index) => {
+    const next = messages[index + 1];
+    return !isAutoContinueMessage(message) || !next || next.role === "assistant";
+  });
 }
 
 type CompactRepairedMessagesOptions = {
@@ -1975,8 +1976,12 @@ export async function attachAutoCompaction(
     scheduleCompaction("threshold");
   });
 
-  const prepareBase: PrepareFullModelView = options.prepareFullModelView ?? cloneMessages;
-  const prepareBudgetBase: PrepareFullBudgetView = options.prepareFullBudgetView ?? prepareBase;
+  const prepareFullModelView = options.prepareFullModelView ?? cloneMessages;
+  const prepareFullBudgetView = options.prepareFullBudgetView ?? prepareFullModelView;
+  const prepareBase: PrepareFullModelView = async (messages, context) =>
+    withoutSupersededContinues(await prepareFullModelView(messages, context));
+  const prepareBudgetBase: PrepareFullBudgetView = async (messages, context) =>
+    withoutSupersededContinues(await prepareFullBudgetView(messages, context));
   let nativeCompactionView:
     | {
         canonicalPrefix: ModelMessage[];
@@ -2063,17 +2068,10 @@ export async function attachAutoCompaction(
     return Result.ok({ ordinary, floor, effective: Math.max(ordinary, floor) });
   };
 
-  const canonicalModelCallPreflight: CanonicalModelCallPreflight = async (messages, context) => {
-    const canonicalSeparated = splitThresholdContinueTrailer(messages);
-    const canonicalMessages = [...canonicalSeparated.messages, ...canonicalSeparated.trailer];
-    if (canonicalMessages.length !== messages.length) {
-      const replaced = agent.replaceMessages(canonicalMessages, {
-        reason: "replace",
-        preserveRecoveryCheckpoint: true,
-      });
-      if (replaced.isErr()) return signalAutoCompactionHost(autoCompactionFailure(replaced.error));
-    }
-
+  const canonicalModelCallPreflight: CanonicalModelCallPreflight = async (
+    canonicalMessages,
+    context,
+  ) => {
     const canonicalReference = agent.state.messages;
     const maybeTransformed = await preparePreparedModelView(canonicalMessages, context);
     // Provider rejection recovery may intentionally repair canonical server-compaction artifacts.
@@ -2146,7 +2144,7 @@ export async function attachAutoCompaction(
     // Be conservative: compact only when context ends with user/tool.
     if (lastMessage?.role === "assistant") return;
 
-    const separated = canonicalSeparated;
+    const separated = splitContinueTrailer(canonicalMessages);
     const compactableMessages = separated.messages;
     if (compactableMessages.length === 0) return;
 

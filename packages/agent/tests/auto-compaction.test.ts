@@ -1,4 +1,8 @@
-import { lengthRecoveryContinueMessage, MAX_LENGTH_RECOVERIES } from "../agent-runtime-support";
+import {
+  LENGTH_RECOVERY_CONTINUE_TEXT,
+  lengthRecoveryContinueMessage,
+  MAX_LENGTH_RECOVERIES,
+} from "../agent-runtime-support";
 import { Result } from "better-result";
 import { AgentStateTransitionFailed } from "../agent-runtime-support";
 import { describe, expect, it, spyOn } from "bun:test";
@@ -2390,7 +2394,7 @@ it("rejects a failed transcript replacement before reporting compaction success"
   }
 });
 
-it("drops a reconstructed threshold trailer when a real user prompt supersedes it", async () => {
+it("leaves a superseded threshold trailer out of the model input only", async () => {
   let modelInput = "";
   const model = new MockLanguageModelV4({
     doStream: async ({ prompt }) => {
@@ -2405,15 +2409,16 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
       throw new Error("stale small marker must not force compaction");
     },
   });
+  const stored: ModelMessage[] = [
+    { role: "user", content: "old request" },
+    { role: "assistant", content: "old response" },
+    lengthRecoveryContinueMessage(),
+  ];
   const agent = new AiSdkPiAgent({
     system: "test",
     model,
     modelSpecifier: "test/main",
-    messages: [
-      { role: "user", content: "old request" },
-      { role: "assistant", content: "old response" },
-      lengthRecoveryContinueMessage(),
-    ],
+    messages: stored,
   });
   const detach = await attachAutoCompaction(agent, {
     model: "test/main",
@@ -2428,16 +2433,15 @@ it("drops a reconstructed threshold trailer when a real user prompt supersedes i
     detach();
   }
 
+  expect(modelInput).toContain("new actual request");
   expect(modelInput).not.toContain("autoCompactionContinue");
+  expect(modelInput).not.toContain(LENGTH_RECOVERY_CONTINUE_TEXT);
   expect(summaryCalls).toBe(0);
-  expect(agent.state.messages.map((message) => message.role)).toEqual([
-    "user",
-    "assistant",
-    "user",
-    "assistant",
+  expect(agent.state.messages.slice(0, stored.length)).toEqual(stored);
+  expect(agent.state.messages.slice(stored.length)).toMatchObject([
+    { role: "user", content: "new actual request" },
+    { role: "assistant" },
   ]);
-  expect(agent.state.messages[2]?.content).toBe("new actual request");
-  expect(JSON.stringify(agent.state.messages)).not.toContain("autoCompactionContinue");
 });
 
 it("compacts an over-budget restored transcript after removing a superseded trailer", async () => {
