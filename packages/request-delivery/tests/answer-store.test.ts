@@ -64,7 +64,7 @@ describe("an answer on its way to a surface", () => {
     createdAt: 1,
   });
 
-  test("keeps its messages and moves until the surface shows the end of its latest run", () => {
+  test("is unsettled until the surface shows the end of its latest run", () => {
     const { answers, beginRun } = createTestAnswers();
     beginRun({ delivery: "one" });
     answers.saveMessage("request", messageOf("first")).unwrap();
@@ -89,11 +89,28 @@ describe("an answer on its way to a surface", () => {
 
     answers.settle({ requestId: "request", run: 2 }).unwrap();
     expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
-    expect(answers.get("request").unwrap()).toMatchObject({
-      settledRun: 2,
-      messages: [],
-      moves: [],
-    });
+    expect(answers.get("request").unwrap()).toMatchObject({ settledRun: 2 });
+  });
+
+  test("keeps its messages and moves for a run that a crash repeats after the surface showed the end", () => {
+    const { answers, beginRun } = createTestAnswers();
+    beginRun({ delivery: "one" });
+    answers.saveMessage("request", messageOf("first", "m_1")).unwrap();
+    answers
+      .recordMove({ requestId: "request", lane: 1, replyTo: "steer", afterCursor: "1-0" })
+      .unwrap();
+    answers.settle({ requestId: "request", run: 1 }).unwrap();
+
+    beginRun({ delivery: "one" });
+
+    expect(answers.listUnsettled("discord").unwrap()).toMatchObject([
+      {
+        run: 2,
+        firstRun: 1,
+        messages: [messageOf("first", "m_1")],
+        moves: [{ replyTo: "steer", afterCursor: "1-0" }],
+      },
+    ]);
   });
 
   test("begins an answer without the messages of the one before", () => {

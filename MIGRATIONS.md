@@ -464,8 +464,8 @@ An older build moves the events that it had not read to the dead letters.
 
 `answer_runs` also stores whether the surface shows the end of an answer (`settled_run`) and whether a user has
 cancelled it. The new tables `answer_moves` and `answer_messages` store where a steer moved the answer and which
-messages it has. After a start, the relay finishes the answers that have no such end. The rows go away when the
-answer has settled.
+messages it has. After a start, the relay finishes the answers that have no such end. The rows stay
+as long as the row of the answer, because a crash can repeat a run whose answer has settled.
 
 Requests from before the upgrade have no rows, so the relay does not go on with their answers. Older builds ignore
 the tables.

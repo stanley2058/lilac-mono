@@ -175,17 +175,19 @@ export class SqliteAnswerStore {
     );
   }
 
-  /** Records that the surface shows the end of a run, also of an unstored one, unless a later one has begun. */
+  /**
+   * Records that the surface shows the end of a run, also of an unstored one, unless a later one has begun. The
+   * messages stay for a run that a crash repeats after that.
+   */
   settle(input: {
     readonly requestId: string;
     readonly run: number;
   }): ResultType<void, AnswerStoreFailed> {
     return transaction(this.#database, "settle", () => {
-      const { changes } = this.#database.run(
+      this.#database.run(
         "UPDATE answer_runs SET run = ?1, settled_run = ?1 WHERE request_id = ?2 AND run <= ?1",
         [input.run, input.requestId],
       );
-      if (changes > 0) this.#forgetMessages(input.requestId);
       return Result.ok(undefined);
     });
   }
