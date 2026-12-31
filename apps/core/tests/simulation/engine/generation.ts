@@ -3,7 +3,13 @@ import { running } from "./globals";
 import type { Simulation } from "./simulation";
 
 const LOST_CONNECTION = "Connection is closed.";
-const GAVE_UP = "Reached the max retries per request limit (which is 20).";
+
+/** What ioredis fails a command with that has waited for 20 attempts to connect. */
+function gaveUp(): Error {
+  const error = new Error("Reached the max retries per request limit (which is 20).");
+  error.name = "MaxRetriesPerRequestError";
+  return error;
+}
 /** Decides what the lives of a case draw at random. One key, so that a case holds what a replay needs. */
 export const RANDOM_VARIANT = "random:variant";
 /** What the turn of an event costs its process between two looks at a clock. */
@@ -438,7 +444,7 @@ export class Generation {
           // ioredis fails what came during the outage before what lost its connection.
           priority: sent === id ? 0 : 1,
           owner: this,
-          run: () => settle({ error: new Error(GAVE_UP) }),
+          run: () => settle({ error: gaveUp() }),
         });
         return;
       }

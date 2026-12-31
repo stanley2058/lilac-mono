@@ -7,7 +7,6 @@ import { settlingChecks } from "../core/settling";
 import { failsWithoutText } from "../core/speech-checks";
 import type { Check } from "../core/state";
 import { stepChecks } from "../core/step-checks";
-import { isDeaf } from "../core/known-faults";
 import type { AgentAnswers } from "./answers";
 import type { Extra } from "./extras";
 import { keepsAnError, noteEndless } from "./known-faults";
@@ -44,7 +43,6 @@ export function nativeChecks(
 ): Check & { afterFaults(): void; unfinished(): readonly string[] } {
   const { simulation } = state;
   const { extra } = input;
-  let isFaultFree = false;
   const hangs = new HangChecks(state);
   const retries = new RetryChecks(state);
   const stops = new StoppedTurns(state, answers);
@@ -79,7 +77,6 @@ export function nativeChecks(
   ];
   return {
     afterFaults() {
-      isFaultFree = true;
       extra.afterFaults();
     },
     unfinished: () => extra.unfinished(),
@@ -91,9 +88,6 @@ export function nativeChecks(
       known = current;
       for (const check of checks) check.check();
       settling.check();
-      // Somebody notices in the end.
-      const core = state.live?.generation;
-      if (isFaultFree && core?.alive && isDeaf(state, core)) return input.restart();
       if (current.length > 0) return;
       requests.requireAgreement();
       extra.checkRest();

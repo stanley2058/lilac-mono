@@ -35,8 +35,8 @@ const CONNECTION_ERROR_MESSAGES = new Set([
   "Connection is closed.",
   "Stream isn't writeable and enableOfflineQueue options is false",
 ]);
-/** Redis answers these while it loads its data or changes its role. */
-const TEMPORARY_REPLY = /^(?:CLUSTERDOWN|LOADING|MASTERDOWN|READONLY|TRYAGAIN)\b/u;
+/** Redis answers these while it loads its data, changes its role, or has no room to write. */
+const TEMPORARY_REPLY = /^(?:CLUSTERDOWN|LOADING|MASTERDOWN|MISCONF|OOM|READONLY|TRYAGAIN)\b/u;
 
 const redisErrorSchema = z.object({
   name: z.string(),
@@ -47,8 +47,12 @@ const redisErrorSchema = z.object({
 /** Whether the same operation can still succeed later without a change to what it asks for. */
 export function isEventBusUnavailable(error: EventBusFailure): boolean {
   if (error._tag === "EventPublishTransportFailed" && error.pending) return true;
-  if (!("cause" in error)) return false;
-  const redisError = redisErrorSchema.safeParse(error.cause);
+  return "cause" in error && isRedisUnavailable(error.cause);
+}
+
+/** The same question about what ioredis rejects a command with. */
+export function isRedisUnavailable(cause: unknown): boolean {
+  const redisError = redisErrorSchema.safeParse(cause);
   return redisError.success && isRedisOutage(redisError.data);
 }
 

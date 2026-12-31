@@ -1,7 +1,6 @@
 import { DEFAULT_EXIT_TIMEOUT_MS } from "../../../../src/runtime/process-handlers";
 import type { Generation } from "../../engine/simulation";
-import { isDeaf, isHeldUpByCancel } from "./known-faults";
-import { isUnheardByItsEngine } from "./model-faults";
+import { isHeldUpByCancel } from "./known-faults";
 import type { LifeState } from "./life";
 import type { Check, CoreState } from "./state";
 
@@ -77,12 +76,10 @@ export function lifeChecks(state: CoreState): LifeCheck {
       if (!state.core?.alive || chat.gateway.sessionOf(state.core) !== "open")
         withoutSession = simulation.now;
       stops.check();
-      for (const { generation, topic, reader, at } of parameters.watchdog === "on" ? ended : []) {
+      for (const { generation, topic, at } of parameters.watchdog === "on" ? ended : []) {
         if (!generation.alive || stopping.has(generation)) continue;
         // The watchdog of a Core begins when that is ready.
         if (state.live?.generation !== generation) continue;
-        if (topic === "cmd.request" && isDeaf(state, generation)) continue;
-        if (isUnheardByItsEngine(topic, reader)) continue;
         if (simulation.now <= Math.max(at, state.troubledUntil) + ENDS_WITHIN_MS) continue;
         simulation.violation({
           invariant: "deaf-core-ends",

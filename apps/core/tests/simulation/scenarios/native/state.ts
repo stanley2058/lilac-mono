@@ -63,8 +63,6 @@ export class NativeState implements LifeState, JobState {
   readonly cutOff = new Map<Generation, number>();
   readonly hung = new Set<Generation>();
   readonly unhealthy: LifeState["unhealthy"] = [];
-  /** The lives of Core that no longer hear of requests, although they go on. */
-  readonly deaf = new Set<Generation>();
   /** The entries that Redis no longer delivers. */
   readonly interrupted = new Set<string>();
   /** By the ID of the delivery, in the order of their records. */

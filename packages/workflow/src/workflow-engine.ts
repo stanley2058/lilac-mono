@@ -22,6 +22,8 @@ import {
   type EventTopicOperationUnsupported,
   type EventBusFailure,
   isEventBusUnavailable,
+  repeatWhileUnavailable,
+  waitToRepeat,
   lilacEventTypes,
   outReqTopic,
   type LilacBus,
@@ -519,8 +521,8 @@ export class WorkflowEngine {
     this.lifecycleSubscription = requireWorkflowEngineSubscriptionStart(
       await this.startLifecycleSubscription(),
     );
-    this.wakeSubscription = requireWorkflowEngineSubscriptionStart(
-      await this.startWakeSubscription(),
+    this.wakeSubscription = this.superviseSubscription(
+      requireWorkflowEngineSubscriptionStart(await this.startWakeSubscription()),
     );
     const blockedRuns = this.input.store.listRuns({ state: "blocked", limit: 1_000 });
     const blocked = adaptToolResultToHost(blockedRuns);
@@ -566,16 +568,29 @@ export class WorkflowEngine {
   > {
     const watermark = await this.input.bus.getTopicWatermark("evt.request");
     const started = await watermark.andThenAsync((cursor) => this.subscribeLifecycle(cursor));
-    return started.map((subscription) => {
-      void subscription.done.then((done) =>
-        done.match({
-          ok: () => undefined,
-          err: (error) => {
-            if (!this.stopping) this.input.reportFatalError?.(error);
-          },
-        }),
+    return started.map((subscription) => this.superviseSubscription(subscription));
+  }
+
+  private superviseSubscription(
+    subscription: WorkflowEventSubscription,
+  ): WorkflowEventSubscription {
+    void this.reportSubscriptionEnd(subscription);
+    return subscription;
+  }
+
+  private async reportSubscriptionEnd(subscription: WorkflowEventSubscription): Promise<void> {
+    const [ended] = await Promise.allSettled([subscription.done]);
+    if (this.stopping) return;
+    if (ended.status === "rejected") {
+      const { reason } = ended;
+      this.input.reportFatalError?.(
+        reason instanceof Error ? reason : new Error("Opaque workflow delivery defect"),
       );
-      return subscription;
+      return;
+    }
+    ended.value.match({
+      ok: () => undefined,
+      err: (error) => this.input.reportFatalError?.(error),
     });
   }
 
@@ -700,17 +715,15 @@ export class WorkflowEngine {
   }
 
   /** Returns the last failure only when it is final, the engine stops, or `ended` holds. */
-  private async repeatWhileUnavailable<T, E extends EventBusFailure>(
+  private repeatWhileUnavailable<T, E extends EventBusFailure>(
     operation: () => Promise<ResultType<T, E>>,
-    ended: () => boolean = () => false,
+    ended?: () => boolean,
   ): Promise<ResultType<T, E>> {
-    for (;;) {
-      const attempted = await operation();
-      const unavailable = attempted.match({ ok: () => false, err: isEventBusUnavailable });
-      if (!unavailable || this.stopping || ended()) return attempted;
-      await this.waitToRepeat();
-      if (this.stopping || ended()) return attempted;
-    }
+    return repeatWhileUnavailable(operation, {
+      signal: this.shutdown.signal,
+      ended,
+      maxDelayMs: this.unavailableRetryMs,
+    });
   }
 
   /** Announces what the store already holds. */
@@ -730,18 +743,8 @@ export class WorkflowEngine {
     if (!skipped) adaptToolResultToHost(sent);
   }
 
-  private waitToRepeat(): Promise<void> {
-    const { signal } = this.shutdown;
-    return new Promise((resolve) => {
-      const finish = (): void => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", finish);
-        resolve();
-      };
-      const timer = setTimeout(finish, this.input.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS);
-      signal.addEventListener("abort", finish, { once: true });
-      if (signal.aborted) finish();
-    });
+  private get unavailableRetryMs(): number {
+    return this.input.unavailableRetryMs ?? UNAVAILABLE_RETRY_MS;
   }
 
   private requestTick(): Promise<void> {
@@ -2215,6 +2218,7 @@ export class WorkflowEngine {
       idleCancellationTimer.unref?.();
     };
     const publishIdleCancellation = async (): Promise<void> => {
+      let failures = 0;
       while (!settled && idleTimedOut && !this.stopping && !input.signal.aborted) {
         const published = await captureWorkflowIdleCancellationPublication(this.input.bus, {
           requestId: input.requestId,
@@ -2223,7 +2227,8 @@ export class WorkflowEngine {
         });
         const failure = published.match({ ok: () => null, err: ({ cause }) => cause });
         if (failure && isEventBusUnavailable(failure)) {
-          await this.waitToRepeat();
+          failures += 1;
+          await waitToRepeat(failures, this.shutdown.signal, this.unavailableRetryMs);
           continue;
         }
         awaitIdleCancellation();
@@ -2416,7 +2421,15 @@ export class WorkflowEngine {
         () =>
           this.input.bus.subscribeTopic(
             outReqTopic(input.requestId),
-            { mode: "tail", offset: { type: "begin" }, batch: { maxWaitMs: 100 } },
+            {
+              mode: "tail",
+              offset: { type: "begin" },
+              batch: { maxWaitMs: 100 },
+              onInterruption: (interrupted) => {
+                hearsOutput = !interrupted;
+                if (hearsOutput && !idleTimedOut) armIdle();
+              },
+            },
             async (message): Promise<ResultType<void, WorkflowOutputDeliveryFailed>> => {
               if (this.stopping) {
                 return Result.err(
@@ -2444,41 +2457,15 @@ export class WorkflowEngine {
         `Workflow output subscription failed: ${outSubscriptionOutcome.error.message}`,
       );
     }
-    let outSub = outSubscriptionOutcome.subscription;
+    const outSub = outSubscriptionOutcome.subscription;
     /** Settles only when the output can no longer be followed. */
     const followOutput = async (): Promise<AgentRequestResult> => {
-      const unsettled = new Promise<AgentRequestResult>(() => {});
-      for (;;) {
-        const done = await outSub.done;
-        const failure = done.match({ ok: () => null, err: (error) => error });
-        if (ended() || this.stopping) return await unsettled;
-        if (!failure) {
-          return failedAgentRequest("Workflow output delivery ended before request completion");
-        }
-        if (!isEventBusUnavailable(failure)) {
-          return failedAgentRequest(eventDeliveryDoneDetail("Workflow output", failure));
-        }
-        hearsOutput = false;
-        await this.waitToRepeat();
-        if (ended() || this.stopping) return await unsettled;
-        const restarted = await subscribeOutput();
-        const startFailure = restarted.match({
-          ok: (subscription) => {
-            outSub = subscription;
-            return null;
-          },
-          err: (error) => error,
-        });
-        if (ended() || this.stopping) {
-          if (!startFailure) await stopWorkflowEventSubscription("workflow output", outSub);
-          return await unsettled;
-        }
-        if (startFailure) {
-          return failedAgentRequest(`Workflow output subscription failed: ${startFailure.message}`);
-        }
-        hearsOutput = true;
-        if (!idleTimedOut) armIdle();
-      }
+      const done = await outSub.done;
+      if (ended() || this.stopping) return await new Promise<AgentRequestResult>(() => {});
+      return done.match({
+        ok: () => failedAgentRequest("Workflow output delivery ended before request completion"),
+        err: (error) => failedAgentRequest(eventDeliveryDoneDetail("Workflow output", error)),
+      });
     };
     // The reader of all agents must not wait for the work of this one.
     let lifecycleHandled = Promise.resolve();

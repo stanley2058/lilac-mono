@@ -15,7 +15,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   createLilacBus,
+  EventDeliveryTransportFailed,
   EventPublishTransportFailed,
+  type EventDeliveryDoneError,
   lilacEventTypes,
   outReqTopic,
   type NativeOutputEvent,
@@ -23,7 +25,7 @@ import {
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { Result } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 import { RequestDeliveryCodecFailure } from "@stanley2058/lilac-request-delivery";
 import { AiSdkPiAgent } from "@stanley2058/lilac-agent";
 import { createToolResultArtifactStore } from "@stanley2058/lilac-tool-results/core-artifact-store";
@@ -1527,6 +1529,41 @@ describe("storage errors at intake", () => {
     if (published) await lifecycle.terminal;
     expect(lifecycle.states.at(-1)).toBe(published);
     expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+  });
+
+  it("reports the end of its request subscription as fatal, but not its own stop", async () => {
+    const reports: string[] = [];
+    const told = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
+    const raw = createInMemoryRawBus();
+    const subscribe = raw.subscribe.bind(raw);
+    raw.subscribe = async (topic, ...rest) => {
+      const started = await subscribe(topic, ...rest);
+      return started.map((subscription) => ({ ...subscription, done: end.promise }));
+    };
+    const reportFatalPanic = (panic: Error): void => {
+      reports.push(panic.message);
+      told.resolve();
+    };
+    const harness = await startScriptedRunner({ bus: createLilacBus(raw), reportFatalPanic });
+    end.resolve(
+      Result.err(
+        new EventDeliveryTransportFailed({
+          cause: new Error("WRONGTYPE Operation against a key"),
+          operation: "read",
+          message: "Redis delivery read failed",
+        }),
+      ),
+    );
+    await told.promise;
+    expect(reports).toEqual(["The request subscription of the agent runner has ended"]);
+    await harness.close().catch(() => undefined);
+
+    const other = await startScriptedRunner({
+      reportFatalPanic: ({ message }) => reports.push(message),
+    });
+    await other.close();
+    expect(reports).toHaveLength(1);
   });
 
   it("keeps a dead-lettered native request for the next start when its text is not published", async () => {

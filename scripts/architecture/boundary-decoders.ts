@@ -587,7 +587,7 @@ export const BOUNDARY_DECODERS: Readonly<
     "packages/conversation-memory/src/thread-materializer-worker.ts": [
       "startConversationThreadMaterializer.configureWorker.<callback>@1",
     ],
-    "packages/event-bus/event-bus-failure.ts": ["isEventBusUnavailable"],
+    "packages/event-bus/event-bus-failure.ts": ["isEventBusUnavailable", "isRedisUnavailable"],
     "packages/conversation-memory/src/thread-service.ts": [
       "signalConversationThreadDefect",
       "classifyConversationThreadGenerationFailure",

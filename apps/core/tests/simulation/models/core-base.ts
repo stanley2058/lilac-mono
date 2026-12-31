@@ -47,7 +47,7 @@ export function openCoreBase(input: {
   readonly logger: Logger;
   readonly fatal: (error: Error) => void;
   readonly named: (text: string) => string;
-  readonly onDeaf: (topic: string, mode: string, reader?: string) => void;
+  readonly onDeaf?: (topic: string, mode: string) => void;
   readonly onDeadLetter: (record: DeadLetter) => void;
 }) {
   const { generation, production, core, workflow, directory, databases, blobStore } = input;

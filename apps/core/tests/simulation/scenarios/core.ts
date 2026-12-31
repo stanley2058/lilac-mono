@@ -28,12 +28,7 @@ import { extendCore } from "./core/extensions";
 import { EXTRAS, extraWork } from "./core/extra-work";
 import { SimulatedGate } from "./core/gate";
 import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
-import {
-  isDeaf,
-  isFailedTextReset,
-  isStuckInItsStart,
-  leftInRedis,
-} from "./core/known-faults";
+import { isFailedTextReset, leftInRedis } from "./core/known-faults";
 import { leftovers } from "./core/leftover-checks";
 import { CoreLife } from "./core/life";
 import { ENDS_WITHIN_MS, lifeChecks } from "./core/life-checks";
@@ -394,14 +389,12 @@ export const core: Scenario = {
           interrupted: state.interrupted,
           onLateStart: (requestId) => state.startedLate.add(chat.named(requestId)),
           onUnclearRepeat: (deliveryId) => state.unclearRepeats.push({ deliveryId, generation }),
-          onDeaf(topic, mode, reader) {
-            // The runner is its only reader that shares the work.
-            if (topic === "cmd.request" && mode === "work") state.deaf.add(generation);
-            if (topic.startsWith("out.req."))
-              state.unread.add(chat.named(topic.slice("out.req.".length)));
+          onDeaf(topic, mode) {
+            // The relay ends the reader of an output that it gives up.
+            if (topic.startsWith("out.req.")) return;
             // The resolver of workflow waits is its only such reader, and subscribes again by itself.
-            else if (topic !== "evt.adapter" || mode !== "tail")
-              state.ended.push({ generation, topic, reader, at: simulation.now });
+            if (topic === "evt.adapter" && mode === "tail") return;
+            state.ended.push({ generation, topic, at: simulation.now });
           },
           onCreated,
         }),
@@ -487,13 +480,7 @@ export const core: Scenario = {
         for (const check of checks) check.check();
         settling.check();
         const { live } = state;
-        if (faultFree && isStuckInItsStart(state)) process.restart();
         if (!faultFree || !live?.generation.alive) return;
-        // Somebody notices in the end.
-        if (isDeaf(state, live.generation)) {
-          process.restart();
-          return;
-        }
         // A stop with work that takes longer than its limit only counts when nothing else can hold it up.
         const isCalm = lastWorkMs === 0 || simulation.now > state.troubledUntil + ENDS_WITHIN_MS;
         if (!closing && isCalm && unfinished().length === 0 && talk.done && !talk.resume()) {

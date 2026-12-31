@@ -171,14 +171,9 @@ describe("a commit", () => {
     expect(run.redis.pending(TOPIC, GROUP)).toEqual([]);
   });
 
-  test("that never reached Redis is repeated by the next instance", async () => {
+  test("that never reached Redis is repeated until it does", async () => {
     using run = await commitWith("refused");
-    // A commit without an answer ends the subscription, so this instance does not recover the entry.
     expect(run.handled).toEqual([{ at: 300, by: "core#1", attempt: 1 }]);
-    expect(run.redis.pending(TOPIC, GROUP)).toMatchObject([{ state: "in-flight", attempt: 1 }]);
-    run.core.restart();
-    await run.runTo(run.simulation.now + RECOVERY_SLACK_MS);
-    expect(run.handled.slice(1)).toMatchObject([{ by: "core#2", attempt: 2 }]);
     expect(run.redis.pending(TOPIC, GROUP)).toEqual([]);
   });
 });

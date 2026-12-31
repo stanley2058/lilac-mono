@@ -36,11 +36,10 @@ export function connectSimulatedBus(input: {
   /** See RedisClientOptions. */
   readonly resend?: RedisClientOptions["resend"];
   /** A subscription has ended with an error. Its topic has no other reader in this process. */
-  readonly onDeaf?: (topic: string, mode: string, reader?: string) => void;
+  readonly onDeaf?: (topic: string, mode: string) => void;
   readonly named?: RedisClientOptions["named"];
   /** How many subscriptions can have a connection at once. */
   readonly connections?: number;
-  readonly onLog?: (event: string) => void;
 }): SimulatedRawBus {
   const { generation, redis: server, label = (id) => id, resend = false } = input;
   const create = input.eventBus?.createRedisStreamsBus ?? createRedisStreamsBus;
@@ -56,10 +55,7 @@ export function connectSimulatedBus(input: {
     ownsRedis: true,
     subscriberPool: subscriberPool(input.connections ?? SUBSCRIBER_CONNECTIONS),
   });
-  const log = (event: string): void => {
-    generation.note(`logs ${event}`);
-    input.onLog?.(event);
-  };
+  const log = (event: string): void => generation.note(`logs ${event}`);
   const logger = { debug() {}, info() {}, warn: log, error: log };
   // The bus makes its own logger, which would write what a campaign provokes to the terminal.
   Reflect.set(bus, "logger", logger);
@@ -70,7 +66,7 @@ export function connectSimulatedBus(input: {
 function reportDeaf(
   generation: Generation,
   bus: RawBus,
-  onDeaf: (topic: string, mode: string, reader?: string) => void,
+  onDeaf: (topic: string, mode: string) => void,
 ): void {
   const subscribe = bus.subscribe.bind(bus);
   bus.subscribe = async (topic, options, ...rest) => {
@@ -78,7 +74,7 @@ function reportDeaf(
     const report = (error: Error): void => {
       if (!generation.alive) return;
       generation.note(`hears no more of ${topic}: ${error.message}`);
-      onDeaf(topic, options.mode, "subscriptionId" in options ? options.subscriptionId : undefined);
+      onDeaf(topic, options.mode);
     };
     subscribed.tap(({ done }) => {
       void done.then((ended) => ended.tapError(report), report);

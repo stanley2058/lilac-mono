@@ -141,9 +141,6 @@ export const native: Scenario = {
           fatal: (error) => life.fatal(generation, error),
           logs: createLogs(simulation, state.logs),
           onInterrupted: (cursor) => state.interrupted.add(cursor),
-          onDeaf(topic, mode) {
-            if (topic === "cmd.request" && mode === "work") state.deaf.add(generation);
-          },
           onCreated,
           extend: extra.extendCore,
         }),

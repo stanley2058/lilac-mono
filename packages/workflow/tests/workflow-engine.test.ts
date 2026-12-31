@@ -670,6 +670,38 @@ describe("WorkflowEngine", () => {
     expect(store.getRun("run-1").unwrap()?.state).toBe("running");
     expect(store.listOperations("run-1").unwrap()[0]?.state).toBe("dispatched");
   });
+  it("reports the end of its wakes as fatal, but not its own stop", async () => {
+    const ends: PromiseWithResolvers<void>[] = [];
+    class EndingWakesRawBus extends LiveCapturingRawBus {
+      override async openTestSubscription(
+        topic: string,
+        options: SubscriptionOptions,
+        handler: TestRawMessageHandler,
+      ) {
+        const subscription = await super.openTestSubscription(topic, options, handler);
+        if (topic !== "evt.workflow") return subscription;
+        const end = Promise.withResolvers<void>();
+        ends.push(end);
+        return { ...subscription, done: end.promise };
+      }
+    }
+    await using harness = openWorkflowHarness({ raw: new EndingWakesRawBus() });
+    const reported: Error[] = [];
+    const told = Promise.withResolvers<void>();
+    const engine = harness.engine({
+      subscriptionId: "wakes-end",
+      reportFatalError: (error) => {
+        reported.push(error);
+        told.resolve();
+      },
+    });
+    await engine.start();
+    ends[0]!.reject(new Error("The stream has another type"));
+    await told.promise;
+    expect(reported).toMatchObject([{ _tag: "EventDeliveryTransportFailed" }]);
+    await engine.stop().catch(() => undefined);
+    expect(reported).toHaveLength(1);
+  });
   it("fails closed for every terminal lifecycle state that mismatches its exact receipt", async () => {
     const cases = [
       { lifecycleState: "resolved", receiptState: "failed" },

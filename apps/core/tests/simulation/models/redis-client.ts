@@ -111,6 +111,10 @@ class SimulatedRedisClient {
     options.generation.onEnd(() => this.#hangUp());
   }
 
+  get status(): string {
+    return this.#ended ? "end" : "ready";
+  }
+
   duplicate(): Redis {
     return facade(new SimulatedRedisClient(this.options, this.number), this.options.server);
   }

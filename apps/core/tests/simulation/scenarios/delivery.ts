@@ -22,8 +22,6 @@ const TAIL_TOPIC = "notes";
 const SUBSCRIPTION = "a";
 /** By then a consumer has trimmed what it has settled. */
 const TRIM_MS = 1_000;
-/** Longer than a handler works, and than a command takes to fail after it. */
-const END_MS = 150_000;
 const GAPS: Domain = [0, 10, 500, 20_000, 65_000];
 const STOPS: Domain = ["never", 100, 5_000, 40_000];
 /** Shorter than a heartbeat, longer than one, longer than a lease, and longer than two. */
@@ -37,10 +35,6 @@ const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // again. A consumer that has stood still for longer than its registration lives, or whose registration Redis
   // has lost, registers again within 10 s, and leaves its name when it ends before that.
   "unregistered-consumer-stays",
-  // When a command that keeps a subscription registered fails in an outage, production disconnects the connection
-  // that the subscription reads on. If that connection has not given up yet, ioredis never settles the read, so
-  // the subscription neither goes on nor ends. Core keeps running and handles nothing more until someone restarts it.
-  "subscription-stops-for-good",
 ]);
 const FAILURE = {
   kind: "handler-error",
@@ -242,12 +236,6 @@ class DeliveryWorld implements World {
       eventBus: this.#eventBus,
       resend: this.#outages || "always",
       connections: this.#connections,
-      onLog: (event) => {
-        if (event === "event_bus.subscription_maintenance_failed")
-          generation.after("end-of-subscription", END_MS, () =>
-            this.#requireEnd(generation, process),
-          );
-      },
     });
     const deadLetter = new this.#eventBus.RedisEventDeadLetter({
       redis,
@@ -265,7 +253,7 @@ class DeliveryWorld implements World {
         this.#handle(generation, bus, nameOf(message), context as ManagedContext),
       { deadLetter },
     );
-    this.#watch("group", group, generation, process);
+    this.#watch("group", group, generation);
     if (this.#tail !== "none") await this.#startTail(bus, generation, process);
     generation.note("ready");
     const at = this.#simulation.choose(`stop:${generation.id}`, STOPS);
@@ -294,50 +282,28 @@ class DeliveryWorld implements World {
       generation.note(`has no connection for the tail: ${subscribed.error.message}`);
       return;
     }
-    this.#watch("tail", subscribed, generation, process);
+    this.#watch("tail", subscribed, generation);
     reader.expect();
     this.#tails.set(process.name, reader);
   }
 
-  #watch(
-    label: string,
-    started: Subscribed,
-    generation: Generation,
-    process: SimulatedProcess,
-  ): void {
+  #watch(label: string, started: Subscribed, generation: Generation): void {
     if (started.isErr()) throw started.error;
     const { done } = started.value;
     generation.task(label, async () => {
       const reason = await done.then(
         (ended) => (ended.isErr() ? ended.error.message : "ended"),
-        (error: unknown) => this.#requireNoPanic(label, error),
+        (error: unknown) => {
+          if (error instanceof SimulationStopped) throw error;
+          return error instanceof Error ? error.message : String(error);
+        },
       );
       if (this.#stopping.has(generation)) return;
-      this.#exit(process, generation, `${label}: ${reason}`);
-    });
-  }
-
-  /** A subscription that has given up must end, because only its end makes Core start again. */
-  #requireEnd(generation: Generation, process: SimulatedProcess): void {
-    if (this.#stopping.has(generation)) return;
-    if (KNOWN_FAULTS.has("subscription-stops-for-good")) {
-      process.exit("someone has noticed that it handles nothing");
-      return;
-    }
-    this.#simulation.violation({
-      invariant: "subscription-ends-when-it-gives-up",
-      operation: "subscription_maintenance_failed",
-      detail: `${generation.id} has given up its subscription ${END_MS} ms ago, but the subscription has not ended`,
-    });
-  }
-
-  #requireNoPanic(label: string, error: unknown): string {
-    if (error instanceof SimulationStopped) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    return this.#simulation.violation({
-      invariant: "delivery-does-not-panic",
-      operation: `${label}: ${message}`,
-      detail: `The subscription ended with a defect: ${message}`,
+      this.#simulation.violation({
+        invariant: "subscription-lives",
+        operation: `${label}: ${reason}`,
+        detail: `A subscription of ${generation.id} ended, and nobody had asked it to: ${reason}`,
+      });
     });
   }
 

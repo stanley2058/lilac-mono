@@ -2868,7 +2868,16 @@ export async function startBusAgentRunner(params: {
           try: () => subscriptionDone,
           catch: captureError,
         });
-        if (completed.isErr()) superviseAgentRunnerBackgroundFailure(completed.error.cause);
+        if (completed.isErr()) {
+          superviseAgentRunnerBackgroundFailure(completed.error.cause);
+          // No request would reach this process any more.
+          reportFatalPanic(
+            new Panic({
+              message: "The request subscription of the agent runner has ended",
+              cause: completed.error.cause,
+            }),
+          );
+        }
       }
       stopStartedSubscription = async () => {
         const stopped = await sub.stop();

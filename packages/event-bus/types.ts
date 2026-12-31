@@ -178,7 +178,10 @@ export type TailSubscriptionOptions = {
   batch?: BatchOptions;
 };
 
-export type SubscriptionOptions = WorkOrFanoutSubscriptionOptions | TailSubscriptionOptions;
+export type SubscriptionOptions = (WorkOrFanoutSubscriptionOptions | TailSubscriptionOptions) & {
+  /** Hears when Redis stops answering the subscription, and when it answers again. */
+  readonly onInterruption?: (interrupted: boolean) => void;
+};
 
 export type FetchOptions = {
   offset: Offset;

@@ -2053,7 +2053,7 @@ describe("RedisStreamsBus", () => {
     { ephemeral: true, failTick: false },
     { ephemeral: false, failTick: true },
   ]) {
-    it(`handles ${failTick ? "maintenance failure" : "owner expiry"} for ${ephemeral ? "ephemeral" : "durable"} subscriptions`, async () => {
+    it(`handles ${failTick ? "a failed maintenance before " : ""}owner expiry for ${ephemeral ? "ephemeral" : "durable"} subscriptions`, async () => {
       const redis = new Redis(TEST_REDIS_URL);
       const keyPrefix = `test:lilac-event-bus:${randomId("owner-expiry")}`;
       const stream = `${keyPrefix}:topic`;
@@ -2103,7 +2103,11 @@ describe("RedisStreamsBus", () => {
         if (failTick)
           spyOn(redis, "eval").mockRejectedValueOnce(new Error("Maintenance tick failed"));
         tick!();
-        if (ephemeral || failTick) {
+        if (failTick) {
+          expect(await redis.exists(owners[0]!)).toBe(0);
+          tick!();
+        }
+        if (ephemeral) {
           release.resolve();
           expect((await sub.done).status).toBe("error");
           expect((await sub.stop()).status).toBe("error");

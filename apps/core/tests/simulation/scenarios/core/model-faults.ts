@@ -143,15 +143,6 @@ export function isTooLongByAnAnswer(
   return tokens - textTokens(before.answer ?? "") <= context;
 }
 
-/** Whether the workflow engine has lost its wakes, which it neither reports nor reads again. */
-export function isUnheardByItsEngine(topic: string, reader: string | undefined): boolean {
-  return (
-    KNOWN_FAULTS.has("engine-ignores-its-lost-wakes") &&
-    topic === "evt.workflow" &&
-    reader === "engine"
-  );
-}
-
 /**
  * Whether the message joined a run whose answer came into the chat after that of a compacted run, which has the message
  * too.

@@ -102,7 +102,7 @@ export type RunRequest = Pick<
 >;
 export type RunState = Pick<
   CoreState,
-  "simulation" | "model" | "redis" | "logs" | "records" | "core" | "live" | "deaf"
+  "simulation" | "model" | "redis" | "logs" | "records" | "core" | "live"
 > & { readonly requests: ReadonlyMap<string, RunRequest> };
 
 export type JobState = RunState &
@@ -150,10 +150,6 @@ export class CoreState {
   readonly damaged = new Set<string>();
   /** The requests that a user has cancelled before Core had made them. */
   readonly cancelledEarly = new Set<string>();
-  /** The lives of Core that no longer hear of requests, although they go on. */
-  readonly deaf = new Set<Generation>();
-  /** The requests whose output the relay has stopped to read before its end. */
-  readonly unread = new Set<string>();
   /** The requests of whose output Redis has lost something, or the notice that it begins. */
   readonly lostOutputs = new Set<string>();
   /** The entries that Redis no longer delivers. */
@@ -197,7 +193,6 @@ export class CoreState {
   readonly ended: Array<{
     readonly generation: Generation;
     readonly topic: string;
-    readonly reader: string | undefined;
     readonly at: number;
   }> = [];
   /** What the watchdog has ended Core for. */

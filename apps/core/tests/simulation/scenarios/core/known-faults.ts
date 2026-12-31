@@ -6,8 +6,6 @@ import type { Cancel, CoreState, JobState, Message, Request, RunState } from "./
 
 /** Core writes it before it reads the journal. When that fails, it throws the journal away and logs nothing. */
 const LOOK_FAILED = "router suppression hook failed; proceeding";
-/** A start waits at most a minute for a lease of its predecessor. */
-const STARTS_WITHIN_MS = 2 * 60_000;
 
 /**
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
@@ -70,15 +68,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // the run ended. Later prompts then have its answer without the tools that ran before the crash. Core does not know it
   // after a compaction either, so they lack the summary too.
   "early-work-is-not-stored",
-  // When Redis is gone for longer than its client waits, the subscription of the runner ends. Only a log line tells
-  // of it, so Core goes on without a runner until somebody restarts it.
-  "runner-stays-deaf",
-  // A subscription that has ended gives its connection back, but goes on to maintain itself. When that fails, it closes
-  // the connection, which another subscription can have by then. One that starts in an outage then waits forever, and
-  // Core does not get ready until somebody restarts it.
-  "ended-subscription-closes-another",
-  // The same happens to the relay while it reads the output of a request. The answer then never reaches the chat.
-  "output-is-read-no-further",
   // A run has published its last text, but its end is not stored when Core ends. It goes on in the next life, for example
   // with the end of a job. When the relay has not handled the earlier start of its answer yet, it takes the earlier text
   // for the end, and the chat never gets the rest.
@@ -221,9 +210,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // request before, and adds what came after the answer to that, but not the answer itself. When that is long and a
   // message joins the run behind it, Core compacts too late, and the provider refuses the prompt.
   "last-answer-is-not-counted",
-  // The workflow engine ends Core when it cannot read any more how its agents fare, but not when it cannot read what
-  // wakes its runs. It only asks its database four times a second from then on.
-  "engine-ignores-its-lost-wakes",
   // The router sends a message to a request that has just ended, and then makes a new one of it. That begins with all
   // that the ended one was about, also when a divider stands between the two.
   "ended-request-crosses-the-divider",
@@ -278,27 +264,6 @@ const PROMPT_MESSAGES = 8;
 export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean {
   if (!KNOWN_FAULTS.has("failed-look-answers-twice")) return false;
   return logs.some(({ message, at }) => message === LOOK_FAILED && at >= writtenAt);
-}
-
-/** Whether this life of Core takes no requests and no cancels any more. */
-export function isDeaf(state: RunState, core: Generation): boolean {
-  return KNOWN_FAULTS.has("runner-stays-deaf") && state.deaf.has(core);
-}
-
-/** Whether Core starts forever, because one of its subscriptions had ended before it was ready. */
-export function isStuckInItsStart({
-  core,
-  live,
-  ended,
-  troubledUntil,
-  simulation,
-}: CoreState): boolean {
-  if (!KNOWN_FAULTS.has("ended-subscription-closes-another")) return false;
-  if (!core?.alive || live?.generation === core) return false;
-  const [first] = ended.filter(({ generation }) => generation === core);
-  return (
-    first !== undefined && simulation.now > Math.max(first.at, troubledUntil) + STARTS_WITHIN_MS
-  );
 }
 
 /** Whether Core has stored an answer that it finished, and only its next start publishes it. */
@@ -409,9 +374,7 @@ export function isHeldUpByCancel(state: CoreState, core: Generation): boolean {
 
 /** Whether the relay does not get all of what the runner publishes for the request. */
 export function isUnread(state: CoreState, requestId: string): boolean {
-  const isLost = state.lostOutputs.has(requestId);
-  if (isLost && KNOWN_FAULTS.has("output-lost-by-redis-is-missed")) return true;
-  return KNOWN_FAULTS.has("output-is-read-no-further") && state.unread.has(requestId);
+  return KNOWN_FAULTS.has("output-lost-by-redis-is-missed") && state.lostOutputs.has(requestId);
 }
 
 /** Whether the last text of a request is dated before the reply that it belongs to. */

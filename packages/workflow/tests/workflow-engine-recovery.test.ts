@@ -1076,8 +1076,6 @@ describe("WorkflowEngine", () => {
       expect(store.claimWorkflowRequest({ ...runner, now: Date.now() })).toBe(true);
 
       raw.goAway();
-      const failedSubscriptions = raw.failedOutputSubscriptions;
-      await waitFor(() => raw.failedOutputSubscriptions > failedSubscriptions);
       idleTimers.at(-1)!();
       expect(
         store.recordWorkflowRequestTerminal({
@@ -1096,7 +1094,7 @@ describe("WorkflowEngine", () => {
       await waitFor(() =>
         raw.messages.some(({ type }) => type === lilacEventTypes.EvtWorkflowResultReady),
       );
-      expect(raw.outputSubscriptions).toBeGreaterThan(1);
+      expect(raw.outputSubscriptions).toBe(1);
       const commands = raw.messages.filter(
         ({ type }) => type === lilacEventTypes.CmdRequestMessage,
       );

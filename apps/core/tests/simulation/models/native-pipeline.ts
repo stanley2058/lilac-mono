@@ -74,7 +74,6 @@ export type NativePipelineInput = {
   readonly model: SimulatedModel;
   readonly fatal: (error: Error) => void;
   readonly logs: (generation: Generation) => Logger;
-  readonly onDeaf: (topic: string, mode: string, reader?: string) => void;
   /** Redis no longer delivers this entry, because each attempt outlived its lease or its Core. */
   readonly onInterrupted: (cursor: string) => void;
   readonly onCreated?: (core: SimulatedCore) => void;
@@ -103,7 +102,6 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
     logger,
     fatal,
     named: (text) => text,
-    onDeaf: input.onDeaf,
     onDeadLetter({ reason, source }) {
       if (reason.kind === "attempts-exhausted" && reason.finalFailure.kind === "lease-expired")
         input.onInterrupted(source.cursor);

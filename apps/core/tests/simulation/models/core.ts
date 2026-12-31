@@ -91,7 +91,7 @@ export async function startSimulatedCore(input: {
   readonly workflowSource: string;
   readonly fatal: (error: Error) => void;
   readonly logs: (generation: Generation) => Logger;
-  readonly onDeaf: (topic: string, mode: string, reader?: string) => void;
+  readonly onDeaf: (topic: string, mode: string) => void;
   /** Core exists and is about to start. From now on it can be stopped. */
   readonly onCreated?: (core: SimulatedCore) => void;
   /** The entries that Redis no longer delivers, because each attempt outlived its lease or its Core. */

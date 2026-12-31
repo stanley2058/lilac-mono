@@ -1,5 +1,5 @@
 import { AGENT_IDLE_TIMEOUT_MS } from "../../models/model-conduct";
-import { isDeaf, keepsAnAnswer } from "./known-faults";
+import { keepsAnAnswer } from "./known-faults";
 import type { Check, RunState } from "./state";
 
 /**
@@ -48,7 +48,6 @@ export function settlingChecks(
       const { disturbedUntil } = simulation;
       const quietSince = Math.max(since, disturbedUntil, model.busyUntil, input.askedAt());
       if (first === undefined || !state.live?.generation.alive) return;
-      if (isDeaf(state, state.live.generation)) return;
       if (simulation.now <= quietSince + settlesWithin(state)) return;
       if (input.isKept?.()) return input.restart();
       if (keepsAnAnswer(state)) return input.restart();
