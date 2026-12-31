@@ -155,7 +155,6 @@ export class MessageFate {
       return kind === "removal" ? inputId === input.id : true;
     };
     if (this.record.interruptions.some(cancels) || this.sharing?.isOrphaned(input)) return;
-    if (this.answers.isCanceledByFault?.(input.deliveryId)) return;
     const missedItsRun = this.#steered.has(input.id) && input.mode === "followup";
     if (missedItsRun && KNOWN_FAULTS.has("second-missed-steer-is-canceled")) return;
     this.#violation("only-a-user-cancels-a-message", sent, "is canceled, but nobody asked for it");

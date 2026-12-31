@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { TranscriptStoreSqliteDriverFailure } from "@stanley2058/lilac-transcript/transcript-store";
 import { Result } from "better-result";
 import { fixture } from "./execution-fixture";
 
@@ -36,5 +37,29 @@ test("a clock that was set back hides no earlier turn", async () => {
   f.submit("third");
   await f.kick();
   expect(JSON.stringify(f.sent())).toContain("answer to first");
+  f.close();
+});
+
+test("a transcript that cannot be read now is a failure to repeat, not a refusal", async () => {
+  const f = deliveries();
+  f.submit("first");
+  await f.kick();
+  await f.finish();
+  f.submit("second");
+  await f.kick();
+  const read = spyOn(f.transcripts, "getRequestTranscript").mockReturnValue(
+    Result.err(
+      new TranscriptStoreSqliteDriverFailure({
+        operation: "get-request-transcript",
+        message: "disk I/O error",
+        code: "SQLITE_IOERR",
+      }),
+    ),
+  );
+  expect(f.execution.runnerLifecycle.validate(f.request())).toMatchObject({
+    error: { _tag: "NativeStoreFailure", code: "sqlite" },
+  });
+  read.mockRestore();
+  expect(f.execution.runnerLifecycle.validate(f.request()).isOk()).toBe(true);
   f.close();
 });

@@ -19,9 +19,10 @@ import {
 import { Result, type Result as ResultType } from "better-result";
 import { CUSTOM_COMMAND_TEXT_PREFIX } from "@stanley2058/lilac-utils/custom-commands";
 import type { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
-import type {
-  TranscriptSnapshot,
-  TranscriptStore,
+import {
+  TranscriptStoreSqliteDriverFailure,
+  type TranscriptSnapshot,
+  type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
@@ -93,6 +94,17 @@ export function createNativeExecution(options: {
   >();
   let accepting = true;
 
+  /** A row that does not decode counts as one that retention has deleted. */
+  function readTranscript(requestId: string): ResultType<TranscriptSnapshot | null, Error> {
+    const read = options.transcriptStore.getRequestTranscript?.({ requestId }) ?? Result.ok(null);
+    return read.tryRecover((error) => {
+      if (TranscriptStoreSqliteDriverFailure.is(error))
+        return Result.err(nativeFailure("sqlite", error.message));
+      options.warn?.("Native transcript is unreadable", error);
+      return Result.ok(null);
+    });
+  }
+
   function validate(request: NativeRunnerRequest): ReturnType<NativeRunnerLifecycle["validate"]> {
     return Result.gen(function* () {
       const native = parseNativeRequestEnvelope(request);
@@ -131,12 +143,7 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("stale", "The steering target has ended"));
       }
       const previousRequestId = yield* store.getLatestCanonicalRequestId(input.threadId);
-      const previous = previousRequestId
-        ? yield* (
-            options.transcriptStore.getRequestTranscript?.({ requestId: previousRequestId }) ??
-            Result.ok(null)
-          )
-        : null;
+      const previous = previousRequestId ? yield* readTranscript(previousRequestId) : null;
       return Result.ok({
         ...(previous?.providerState ? { historyProviderState: previous.providerState } : {}),
         safetyMode:
@@ -209,10 +216,7 @@ export function createNativeExecution(options: {
    */
   function turnTranscript(turn: NativeInputRecord): ResultType<TurnTranscript, Error> {
     return Result.gen(function* () {
-      const snapshot = yield* (
-        options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
-        Result.ok(null)
-      );
+      const snapshot = yield* readTranscript(turn.requestId);
       if (snapshot) return Result.ok(snapshot);
       return visibleTurnMessages(turn).map((messages) => ({ messages }));
     });
@@ -359,10 +363,7 @@ export function createNativeExecution(options: {
       while (true) {
         let messages = snapshots.get(turn.requestId);
         if (!messages) {
-          const snapshot = yield* (
-            options.transcriptStore.getRequestTranscript?.({ requestId: turn.requestId }) ??
-            Result.ok(null)
-          );
+          const snapshot = yield* readTranscript(turn.requestId);
           // An expired row cannot show where the cutoff falls, but the retained row holds the rest.
           if (!snapshot) return directHistorySuffix(thread.id, first.position, canonical);
           messages = snapshot.messages;
@@ -862,9 +863,7 @@ export function createNativeExecution(options: {
         return Result.ok(undefined);
       if (outcome === "cancelled") yield* store.settleInput(input.id, "canceled");
       const requestId = input.mode === "steer" ? input.runId : input.requestId;
-      const transcript = requestId
-        ? yield* options.transcriptStore.getRequestTranscript?.({ requestId }) ?? Result.ok(null)
-        : null;
+      const transcript = requestId ? yield* readTranscript(requestId) : null;
       // A short retention age can delete the transcript before its run settles.
       if (transcript || outcome === "completed") yield* store.markInputCompleted(input.id);
       if (!transcript && outcome === "failed") yield* store.settleInput(input.id, "failed");

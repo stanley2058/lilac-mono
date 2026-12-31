@@ -31,11 +31,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // that Core was done with the first request, that comes again, and after five times Core gives up on it. It finds the
   // message by its ID and ends it as failed, although its second request was still to come. No agent ever reads it.
   "old-delivery-fails-a-requeued-steer",
-  // A starting Core cannot read the database of the transcripts at once, for example while the disk has an error. It
-  // waits for a later start when the native database is what it cannot read, but takes this for a request that is no
-  // longer allowed. So it cancels the message of the user, and nobody works on that any more. To end the run it has to
-  // read the transcripts again. When that fails too, the conversation keeps the run, and later messages wait for good.
-  "unread-transcript-cancels-a-message",
   // A run goes on after a restart, but Core cannot read its messages, and fails the request. It publishes no end for the
   // turn, and because the run has stored something already, it only marks the message as completed. The turn of the
   // failed message runs for good.
@@ -95,15 +90,6 @@ export function isLeftByItsRun(state: NativeState, request: Request): boolean {
     owner?.outcome?.code === "native-admission-rejected" &&
     state.inputOf(request)?.state === "canceled" &&
     state.model.calls.some(({ inputs }) => request.inputs.every((name) => inputs.includes(name)))
-  );
-}
-
-/** Whether a Core that could not read the transcripts has refused this request. */
-export function isRefusedUnread({ outcome, endedBy }: Request): boolean {
-  return (
-    KNOWN_FAULTS.has("unread-transcript-cancels-a-message") &&
-    outcome?.code === "native-admission-rejected" &&
-    (endedBy?.failedStatements.some((label) => label.startsWith("transcripts.db")) ?? false)
   );
 }
 
@@ -212,10 +198,6 @@ export function noteEndless(state: NativeState): void {
     const request = state.requests.get(deliveryId);
     const input = request && state.inputOf(request);
     if (input) history.broken.add(input.threadId);
-  }
-  for (const { id, activeRunId } of history.threads.values()) {
-    const owner = activeRunId === undefined ? undefined : state.ownerOf(activeRunId);
-    if (owner && isRefusedUnread(owner)) history.blocked.add(id);
   }
   for (const requestId of state.lostOutputs) {
     const owner = state.ownerOf(requestId);

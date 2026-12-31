@@ -25,8 +25,6 @@ export interface AnswerSource {
   written(requestId: string): WrittenAnswer | undefined;
   /** Whether the run of this message has failed before Core could store anything of its answer. */
   hasFailedUnstored?(deliveryId: string): boolean;
-  /** Whether a known fault has canceled this message. */
-  isCanceledByFault?(deliveryId: string): boolean;
   /** Decides itself whether a turn that has ended shows what the agent wrote. */
   agreesWith?(
     requestId: string,

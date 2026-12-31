@@ -15,7 +15,6 @@ import {
   hasLostOutput,
   hasSaidMoreInALaterLife,
   isFailedByOldDelivery,
-  isRefusedUnread,
   withoutUnshownText,
 } from "./known-faults";
 import type { NativeState, Request } from "./state";
@@ -106,11 +105,6 @@ export class AgentAnswers implements AnswerSource {
     const request = this.state.requests.get(deliveryId);
     const outcome = request && this.state.outcomeOf(request.requestId);
     return outcome?.kind === "failed" || isFailedByOldDelivery(this.state, deliveryId);
-  }
-
-  isCanceledByFault(deliveryId: string): boolean {
-    const request = this.state.requests.get(deliveryId);
-    return request !== undefined && isRefusedUnread(request);
   }
 
   /** An answer that the user sees, and what the model said if a known fault has put more into it. */
