@@ -78,6 +78,7 @@ import {
   type FindRequestId,
   type SurfaceSnapshots,
 } from "./request-composition/checkpoint-selection";
+import { inPromptOrder } from "./request-composition/turn-order";
 import {
   buildAssistantOnlyMessageFromTranscript,
   formatDiscordAttributionHeader,
@@ -735,7 +736,13 @@ async function composeSelectedDiscordChain(input: {
     findDivider: input.findDivider,
   });
   const { checkpoint, descendants } = selectNewestReachableCheckpoint({
-    chainOldestToNewest: input.chain,
+    chainOldestToNewest: inPromptOrder(input.chain, snapshots, {
+      findMissedRequestId: input.findMissedRequestId,
+      listPosts: (requestId, linkedAt) =>
+        input.transcriptStore
+          ?.listSurfaceMessagesForRequest?.({ requestId, linkedAt })
+          .map(({ messageId }) => messageId) ?? [],
+    }),
     snapshots,
     currentRequestId: input.currentRequestId,
     currentMessageIds,
@@ -743,13 +750,6 @@ async function composeSelectedDiscordChain(input: {
     findRequestId: (messageId) =>
       discordSkippedReply(input.transcriptStore, input.sessionId, messageId)?.requestId ??
       input.findRequestId?.(messageId),
-    promptEvidence: {
-      findMissedRequestId: input.findMissedRequestId,
-      listPosts: (requestId, linkedAt) =>
-        input.transcriptStore
-          ?.listSurfaceMessagesForRequest?.({ requestId, linkedAt })
-          .map(({ messageId }) => messageId) ?? [],
-    },
     getMessageId: (message) => message.messageId,
   });
   const lastTurn = endedTurn && !holdsEarlierConversation(endedTurn) ? endedTurn : null;

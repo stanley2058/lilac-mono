@@ -146,39 +146,6 @@ function leftOutFinder(input: {
   };
 }
 
-type PromptEvidence = {
-  /** The request that the message came too late for. Its prompt has the work of that request instead. */
-  findMissedRequestId?: FindRequestId;
-  /** The messages of the request that the chat had at that time. */
-  listPosts?: (requestId: string, at: number) => readonly string[];
-};
-
-/**
- * Tells whether the prompt of a compacted run had a turn. The place of its answer in the chat does not tell that,
- * because an answer can stay above a prompt that was put together before it, or come below one that had its work.
- */
-function promptContents(
-  checkpoint: TranscriptSnapshot,
-  { findMissedRequestId, listPosts }: PromptEvidence,
-): {
-  cameLater: (turn: TranscriptSnapshot) => boolean;
-  hadWork: (turn: TranscriptSnapshot) => boolean;
-} {
-  const { promptComposedTs, requestId, sessionId } = checkpoint;
-  if (promptComposedTs === undefined) return { cameLater: () => false, hadWork: () => false };
-  const origin = isWakeRequest(requestId) ? undefined : requestOriginId(requestId, sessionId);
-  const cameLater = (turn: TranscriptSnapshot): boolean => turn.updatedTs > promptComposedTs;
-  return {
-    cameLater,
-    hadWork: (turn) => {
-      if (origin === undefined || cameLater(turn)) return false;
-      if (findMissedRequestId?.(origin) === turn.requestId) return true;
-      const posts = listPosts?.(turn.requestId, promptComposedTs) ?? [];
-      return posts.some((messageId) => compareSnowflakes(messageId, origin) < 0);
-    },
-  };
-}
-
 /** Runs can overlap, so the newest answer can be to an older message than the one before it. */
 function findFurthestCheckpoint(
   messageIds: readonly string[],
@@ -219,7 +186,6 @@ export function selectNewestReachableCheckpoint<T>(input: {
   /** The row of a request that ended just before the current input, and that the chain does not show. */
   endedTurn?: TranscriptSnapshot | null;
   findRequestId?: FindRequestId;
-  promptEvidence?: PromptEvidence;
   getMessageId: (item: T) => string;
 }): CheckpointSelection<T> {
   const original = [...input.chainOldestToNewest];
@@ -247,13 +213,14 @@ export function selectNewestReachableCheckpoint<T>(input: {
     snapshots: input.snapshots,
     findRequestId: input.findRequestId ?? (() => undefined),
   });
-  const { cameLater, hadWork } = promptContents(checkpoint, input.promptEvidence ?? {});
+  const { promptComposedTs } = checkpoint;
   const descendants = original.filter((item, index) => {
     if (isCurrent(item)) return true;
     const turn = snapshotAt(index);
     if (turn?.requestId === checkpoint.requestId) return false;
-    if (index > frontierIndex) return !turn || !hadWork(turn);
-    if (turn && cameLater(turn)) return true;
+    if (index > frontierIndex) return true;
+    // The prompt can be older than the answer above it.
+    if (turn && promptComposedTs !== undefined && turn.updatedTs > promptComposedTs) return true;
     const newestInput = turn ? newestTurnInputId(turn) : input.getMessageId(item);
     if (newestCovered === undefined || newestInput === undefined) return false;
     return compareSnowflakes(newestInput, newestCovered) > 0 || isLeftOut(newestInput);

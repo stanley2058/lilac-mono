@@ -503,6 +503,33 @@ describe("each message is in a prompt once", () => {
     });
   });
 
+  it.each([
+    { name: "before the message that was asked again with it", composedAt: 4, missed: { 2: 1 } },
+    { name: "at its place in the chat when that run had none of it", composedAt: 4 },
+    { name: "at its place in the chat when it ended later", composedAt: 2, missed: { 2: 1 } },
+  ])("has the work of a run whose end was posted late $name", async ({ composedAt, missed }) => {
+    save({ request: 1, answeredAt: 6, storedAt: 3, messages: [answer("say-work")] });
+    save({
+      request: 2,
+      answeredAt: 5,
+      storedAt: 5,
+      composedAt,
+      messages: [answer("say-second")],
+    });
+    const chat = [
+      said(1, "ask-first"),
+      said(2, "ask-second"),
+      said(5, "say-second", "bot"),
+      said(6, "say-first", "bot"),
+      said(7, "ask-newest"),
+    ];
+    expect(await compose(chat, { missed })).toEqual(
+      missed && composedAt === 4
+        ? ["ask-first", "say-work", "ask-second", "say-second", "ask-newest"]
+        : ["ask-first", "ask-second", "say-second", "say-work", "ask-newest"],
+    );
+  });
+
   it("does not reach back over a divider for what a summarized conversation lacks", async () => {
     save({
       request: 0,
