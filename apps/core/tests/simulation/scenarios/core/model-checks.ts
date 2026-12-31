@@ -1,5 +1,6 @@
 import type { ModelCall } from "../../models/language-model";
 import { REQUEST } from "../../models/model-prompt";
+import { isSummary } from "../../models/model-summaries";
 import type { Check, CoreState } from "./state";
 
 const VERSIONED = new RegExp(String.raw`${REQUEST.source}(?: \(version \d+\))?`, "gu");
@@ -10,6 +11,24 @@ function isInVersions({ texts }: ModelCall, name: string): boolean {
     .flatMap((text) => text.match(VERSIONED) ?? [])
     .filter((copy) => copy === name || copy.startsWith(`${name} `) || copy.startsWith(`${name},`));
   return copies.length > 1 && new Set(copies).size === copies.length;
+}
+
+/**
+ * A result that the prompt has more than once. The turn of a compacted run comes with the summary of that run, because
+ * the row does not tell whether the summary has the first steps of the turn. Such a second summary may repeat others.
+ */
+export function repeatedResult({
+  results,
+  texts,
+}: Pick<ModelCall, "results" | "texts">): string | undefined {
+  const [, ...laterSummaries] = texts.filter(isSummary);
+  return results.find((result) => {
+    const copies = results.filter((other) => other === result).length;
+    const excused = laterSummaries.filter(
+      (text) => text.split(`${result} is done`).length === 2,
+    ).length;
+    return copies - excused > 1;
+  });
 }
 
 /** What may be in a prompt, and when a model may be asked. */
@@ -27,11 +46,11 @@ export function modelChecks(state: CoreState): Check {
   };
 
   const requireNoRepetition = (call: ModelCall): void => {
-    for (const [what, seen] of [
-      ["input", call.inputs],
-      ["tool result", call.results],
+    const repeatedInput = call.inputs.find((item, index) => call.inputs.indexOf(item) !== index);
+    for (const [what, seen, repeated] of [
+      ["input", call.inputs, repeatedInput],
+      ["tool result", call.results, repeatedResult(call)],
     ] as const) {
-      const repeated = seen.find((item, index) => seen.indexOf(item) !== index);
       if (repeated === undefined) continue;
       if (isInVersions(call, repeated)) continue;
       simulation.violation({
