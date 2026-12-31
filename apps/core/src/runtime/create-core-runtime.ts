@@ -153,7 +153,6 @@ import {
 } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
-import { StoredSchemaTooOld } from "@stanley2058/lilac-utils/sqlite";
 import { createCoreToolPluginManager, type CoreToolPluginManager } from "../plugins";
 import { createDiscordContextReportProvider } from "./discord-context-report";
 import { CustomCommandManager } from "@stanley2058/lilac-utils/custom-command-manager";
@@ -709,26 +708,14 @@ export async function createCoreRuntime(
         dbPath: path.join(env.dataDir, "request-delivery.db"),
       }),
     catch: captureRuntimeError,
-  });
-  const journalTooOld = journalCreation.match({
-    ok: (journal) => {
-      agentRunJournal = journal;
-      return null;
-    },
-    err: (captured) => {
-      if (captured.kind === "error" && captured.error instanceof StoredSchemaTooOld) {
-        return captured.error;
-      }
-      logger.warn("Agent run journal disabled for this boot", {
-        error: safeRuntimeErrorText(captured, "Agent run journal creation failed"),
-      });
-      return null;
-    },
-  });
+  }).mapError((captured) =>
+    projectCapturedRuntimeError(captured, "Agent run journal creation failed"),
+  );
   // Running without the journal would restart and prune the runs that its old checkpoints hold.
-  if (journalTooOld) {
-    return finishCoreRuntimeCreateFailure(createFailed(journalTooOld));
+  if (journalCreation.isErr()) {
+    return finishCoreRuntimeCreateFailure(createFailed(journalCreation.error));
   }
+  agentRunJournal = journalCreation.value;
   const jobServiceCreation = Result.try({
     try: () => {
       const store = new SqliteJobStore({ dbPath: path.join(env.dataDir, "background-jobs.db") });

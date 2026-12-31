@@ -5,7 +5,6 @@ import type { SubagentPrompt } from "../../models/subagents";
 import type { Cancel, CoreState, JobState, Message, Request, RunState } from "./state";
 
 /** Core writes it before it reads the journal. When that fails, it throws the journal away and logs nothing. */
-const PREPARES_JOURNAL = "request-delivery.db INSERT agent_run_wal_metadata";
 const LOOK_FAILED = "router suppression hook failed; proceeding";
 /** A start waits at most a minute for a lease of its predecessor. */
 const STARTS_WITHIN_MS = 2 * 60_000;
@@ -818,14 +817,8 @@ export function isLaterRun(state: CoreState, deliveryId: string, earlier: string
   );
 }
 
-/** Whether a starting Core has thrown away the stored progress of the run. It may do that with a damaged database. */
+/** Whether a starting Core has thrown away the stored progress of the run. */
 export function lostItsJournal(state: RunState, deliveryId: string): boolean {
-  const isReset = state.logs.some(
-    ({ generation, message }) =>
-      generation.failedStatements.length > 0 &&
-      /^Agent run journal (?:recovery reset|disabled|startup progress discarded)/u.test(message),
-  );
-  if (isReset || state.core?.failedStatements.includes(PREPARES_JOURNAL)) return true;
   if (!KNOWN_FAULTS.has("progress-is-discarded-at-startup")) return false;
   return state.logs.some(
     ({ message, context }) =>

@@ -1,24 +1,36 @@
 import { formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 import {
-  captureRuntimeError,
-  safeRuntimeErrorText,
-} from "@stanley2058/lilac-utils/runtime-error-format";
-import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
+  RequestDeliverySqliteFailure,
+  type createCoreRequestDelivery,
+} from "@stanley2058/lilac-request-delivery";
 import type {
+  AgentRunJournalSqliteFailure,
   AgentRunRecoveryHead,
   SqliteAgentRunJournal,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
-import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
-import { Result, TaggedError, type Result as ResultType } from "better-result";
+import type {
+  SqliteTranscriptStore,
+  TranscriptStoreSqliteDriverFailure,
+} from "@stanley2058/lilac-transcript/transcript-store";
+import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
+import { Result, type Result as ResultType } from "better-result";
 import type { startBusAgentRunner } from "../surface/bridge/bus-agent-runner";
 import {
   type AgentRunRecoveryJoin,
+  agentRunCheckpointBlobOwners,
+  discardUnusableCheckpointRun,
   emptyAgentRunRecoveryJoin,
   joinAgentRunRecoveryHeads,
-  recoverAgentRunCheckpointBlobReferences,
   removeFullyReconciledAgentRunTerminalHeads,
   selectAgentRunAcceptedRecovery,
 } from "./agent-run-recovery";
+
+const RECOVERY_READ_RETRY_LIMIT_MS = 15_000;
 
 type CoreRequestDelivery = ReturnType<typeof createCoreRequestDelivery>;
 type AgentRunner = Awaited<ReturnType<typeof startBusAgentRunner>>;
@@ -29,132 +41,104 @@ type AgentRunStartupLogger = {
 };
 
 export type AgentRunStartupRecovery = {
-  /** `null` when the journal is off for this boot. A journal that this function gives up is closed. */
+  /** `null` when this Core keeps no journal. */
   readonly journal: SqliteAgentRunJournal | null;
   readonly join: AgentRunRecoveryJoin;
 };
 
-type AgentRunRecoveryLoad = {
+type AgentRunStartupInput = {
   readonly journal: SqliteAgentRunJournal | null;
-  readonly heads: readonly AgentRunRecoveryHead[];
-};
-
-function disableJournal(journal: SqliteAgentRunJournal): AgentRunStartupRecovery {
-  Result.try({ try: () => journal.close(), catch: captureRuntimeError });
-  return { journal: null, join: emptyAgentRunRecoveryJoin() };
-}
-
-function blobFailureForLog(error: Error, fallback: { errorTag: string; errorMessage: string }) {
-  return TaggedError.is(error) ? formatTaggedErrorForLog(error) : fallback;
-}
-
-function loadHeads(
-  journal: SqliteAgentRunJournal,
-  logger: AgentRunStartupLogger,
-): AgentRunRecoveryLoad {
-  return journal.loadRecoveryHeads().match<AgentRunRecoveryLoad>({
-    ok: ({ heads, resets }) => {
-      for (const reset of resets) {
-        logger.warn("Agent run journal progress reset", {
-          scope: reset.scope,
-          ...(reset.runId ? { requestDeliveryId: reset.runId } : {}),
-          reason: reset.reason,
-          errorTag: reset.errorName,
-        });
-      }
-      return { journal, heads };
-    },
-    err: (error) => {
-      logger.warn("Agent run journal recovery reset for this boot", {
-        ...formatTaggedErrorForLog(error),
-      });
-      return journal.resetAll().match<AgentRunRecoveryLoad>({
-        ok: () => ({ journal, heads: [] }),
-        err: (resetFailure) => {
-          logger.warn("Agent run journal disabled after reset failure", {
-            ...formatTaggedErrorForLog(resetFailure),
-          });
-          return { journal: disableJournal(journal).journal, heads: [] };
-        },
-      });
-    },
-  });
-}
-
-function reconcileCheckpointBlobs(input: {
-  readonly journal: SqliteAgentRunJournal;
-  readonly join: AgentRunRecoveryJoin;
-  readonly transcriptStore: SqliteTranscriptStore;
-  readonly logger: AgentRunStartupLogger;
-}): AgentRunStartupRecovery {
-  const { journal, join, transcriptStore, logger } = input;
-  const decision = recoverAgentRunCheckpointBlobReferences({
-    heads: join.heads,
-    reconcile: (checkpoints) => transcriptStore.reconcileAgentRunCheckpointBlobs(checkpoints),
-    resetAll: () => journal.resetAll(),
-  });
-  if (decision.kind === "retained") return { journal, join };
-
-  logger.warn(
-    "Agent run journal recovery reset after blob reference failure",
-    blobFailureForLog(decision.reconciliationError, {
-      errorTag: "CoreOwnedBlobIntegrityError",
-      errorMessage: "Agent run checkpoint blob reference reconciliation failed",
-    }),
-  );
-  if (decision.kind === "disabled") {
-    logger.warn(
-      "Agent run journal disabled after blob reference reset failure",
-      blobFailureForLog(decision.resetError, {
-        errorTag: "AgentRunJournalSqliteFailure",
-        errorMessage: "Agent run journal reset failed",
-      }),
-    );
-    return disableJournal(journal);
-  }
-  if (decision.cleanupError) {
-    logger.warn(
-      "Agent run checkpoint blob reference cleanup deferred",
-      blobFailureForLog(decision.cleanupError, {
-        errorTag: "CoreOwnedBlobIntegrityError",
-        errorMessage: "Agent run checkpoint blob reference cleanup failed",
-      }),
-    );
-  }
-  return { journal, join: emptyAgentRunRecoveryJoin() };
-}
-
-/** Decides what the previous life left to resume. Runs before the agent runner starts. */
-export function loadAgentRunStartupRecovery(input: {
-  readonly journal: SqliteAgentRunJournal | null;
-  readonly requestDeliveryStore: CoreRequestDelivery["store"];
-  readonly transcriptStore: SqliteTranscriptStore;
+  readonly requestDeliveryStore: Pick<CoreRequestDelivery["store"], "load">;
+  readonly transcriptStore: Pick<SqliteTranscriptStore, "reconcileAgentRunCheckpointBlobs">;
   readonly workflowAuthority?: Parameters<typeof joinAgentRunRecoveryHeads>[0]["workflowAuthority"];
   readonly logger: AgentRunStartupLogger;
-}): AgentRunStartupRecovery {
-  if (!input.journal) return { journal: null, join: emptyAgentRunRecoveryJoin() };
-  const { journal, heads } = loadHeads(input.journal, input.logger);
-  if (!journal) return { journal: null, join: emptyAgentRunRecoveryJoin() };
+  readonly retryClock?: RetryClock;
+};
 
-  const join = joinAgentRunRecoveryHeads({
-    heads,
-    requestDeliveryStore: input.requestDeliveryStore,
-    journal,
-    ...(input.workflowAuthority ? { workflowAuthority: input.workflowAuthority } : {}),
-    logger: input.logger,
-  });
-  if (join.journalResetFailure) {
-    input.logger.warn("Agent run journal disabled after startup run reset failure", {
-      ...formatTaggedErrorForLog(join.journalResetFailure),
-    });
-    return disableJournal(journal);
+type AgentRunRecoveryReadFailure =
+  | AgentRunJournalSqliteFailure
+  | RequestDeliverySqliteFailure
+  | TranscriptStoreSqliteDriverFailure;
+
+/** Reads every request that the heads name, so that a failed read is not taken for a request that is gone. */
+function loadRecoveryOwners(
+  heads: readonly AgentRunRecoveryHead[],
+  store: AgentRunStartupInput["requestDeliveryStore"],
+): ResultType<AgentRunStartupInput["requestDeliveryStore"], RequestDeliverySqliteFailure> {
+  const loaded = new Map<string, ReturnType<typeof store.load>>();
+  for (const head of heads) {
+    const retained = head.checkpoint?.retainedRequestDeliveries ?? [];
+    for (const id of [head.handle.runId, ...retained.map((entry) => entry.requestDeliveryId)]) {
+      const record = store.load(id);
+      const unread = record.match({
+        ok: () => null,
+        err: (error) => (RequestDeliverySqliteFailure.is(error) ? error : null),
+      });
+      if (unread) return Result.err(unread);
+      loaded.set(id, record);
+    }
   }
-  return reconcileCheckpointBlobs({
-    journal,
-    join,
-    transcriptStore: input.transcriptStore,
-    logger: input.logger,
+  return Result.ok({ load: (id) => loaded.get(id) ?? store.load(id) });
+}
+
+function readRecovery(
+  journal: SqliteAgentRunJournal,
+  input: AgentRunStartupInput,
+): ResultType<AgentRunRecoveryJoin, AgentRunRecoveryReadFailure> {
+  const { logger, transcriptStore } = input;
+  return Result.gen(function* () {
+    const { heads, resets } = yield* journal.loadRecoveryHeads();
+    for (const reset of resets) {
+      logger.warn("Agent run journal progress reset", {
+        scope: reset.scope,
+        ...(reset.runId ? { requestDeliveryId: reset.runId } : {}),
+        reason: reset.reason,
+        errorTag: reset.errorName,
+      });
+    }
+    const requestDeliveryStore = yield* loadRecoveryOwners(heads, input.requestDeliveryStore);
+    const joinHeads = (joined: readonly AgentRunRecoveryHead[]) =>
+      joinAgentRunRecoveryHeads({
+        heads: joined,
+        requestDeliveryStore,
+        journal,
+        ...(input.workflowAuthority ? { workflowAuthority: input.workflowAuthority } : {}),
+        logger,
+      });
+    const join = joinHeads(heads);
+    const unusable = new Set(
+      yield* transcriptStore.reconcileAgentRunCheckpointBlobs({
+        checkpoints: agentRunCheckpointBlobOwners(join.heads),
+      }),
+    );
+    if (unusable.size === 0) return Result.ok(join);
+    const usable: AgentRunRecoveryHead[] = [];
+    for (const head of join.heads.values()) {
+      if (unusable.has(head.handle.runId)) discardUnusableCheckpointRun({ head, journal, logger });
+      else usable.push(head);
+    }
+    return Result.ok(joinHeads(usable));
   });
+}
+
+/**
+ * Decides what the previous life left to resume. Runs before the agent runner starts. Fails when the stores stay
+ * unreadable, because a start without the stored progress would run every tool again.
+ */
+export async function loadAgentRunStartupRecovery(
+  input: AgentRunStartupInput,
+): Promise<ResultType<AgentRunStartupRecovery, AgentRunRecoveryReadFailure>> {
+  const { journal, logger } = input;
+  if (!journal) return Result.ok({ journal, join: emptyAgentRunRecoveryJoin() });
+  const read = await retryTemporary(
+    new RetryBudget(input.retryClock, RECOVERY_READ_RETRY_LIMIT_MS),
+    async () => readRecovery(journal, input),
+    (error) => {
+      logger.warn("Agent run journal recovery read failed", formatTaggedErrorForLog(error));
+      return 0;
+    },
+  );
+  return read.map((join) => ({ journal, join }));
 }
 
 /** Hands every accepted request to the paused runner, or ends it if its run already ended. */

@@ -199,7 +199,6 @@ export interface AgentRunJournal {
   ): ResultType<AgentRunJournalHandle, AgentRunJournalError>;
   loadRecoveryHeads(): ResultType<AgentRunJournalLoad, AgentRunJournalSqliteFailure>;
   resetRun(runId: string): ResultType<void, AgentRunJournalSqliteFailure>;
-  resetAll(): ResultType<void, AgentRunJournalSqliteFailure>;
   removeReconciled(runId: string): ResultType<void, AgentRunJournalSqliteFailure>;
 }
 
@@ -426,15 +425,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     this.#now = input.now ?? Date.now;
     this.#database.run("PRAGMA foreign_keys = ON");
     this.#database.run("PRAGMA journal_mode = WAL");
-    const created = Result.try({
-      try: () => this.#createTables(),
-      catch: () =>
-        new AgentRunJournalSqliteFailure({
-          code: "SQLITE_SCHEMA",
-          message: "Agent run journal schema initialization failed",
-        }),
-    });
-    if (created.isErr()) this.#resetAllTables();
+    this.#createOrReplaceTables();
     const supported = requireSupportedTable(this.#database, {
       file: "request-delivery.db",
       table: "agent_run_wal_events",
@@ -446,6 +437,22 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
 
   close(): void {
     this.#database.close();
+  }
+
+  /** SQLITE_ERROR means that existing tables have another layout. The next open can read them after other failures. */
+  #createOrReplaceTables(): void {
+    const created = transaction(this.#database, "create-tables", () => {
+      this.#createTables();
+      return Result.ok(undefined);
+    });
+    created.match({
+      ok: () => undefined,
+      err: ({ code }) => {
+        if (code === "SQLITE_ERROR") return this.#resetAllTables();
+        this.#database.close();
+        adaptToolResultToHost(created);
+      },
+    });
   }
 
   #createTables(): void {
@@ -1051,17 +1058,6 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
       "reset-run",
       (): ResultType<void, AgentRunJournalSqliteFailure> => {
         this.#deleteRun(runId);
-        return Result.ok(undefined);
-      },
-    );
-  }
-
-  resetAll(): ResultType<void, AgentRunJournalSqliteFailure> {
-    return transaction(
-      this.#database,
-      "reset-all",
-      (): ResultType<void, AgentRunJournalSqliteFailure> => {
-        this.#resetAllTables();
         return Result.ok(undefined);
       },
     );

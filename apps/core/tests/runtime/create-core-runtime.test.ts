@@ -48,14 +48,10 @@ import {
 } from "../../src/runtime/request-pipeline-stop";
 import {
   joinAgentRunRecoveryHeads,
-  recoverAgentRunCheckpointBlobReferences,
   removeFullyReconciledAgentRunTerminalHeads,
   selectAgentRunAcceptedRecovery,
 } from "../../src/runtime/agent-run-recovery";
-import {
-  AgentRunJournalSqliteFailure,
-  SqliteAgentRunJournal,
-} from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import {
   coreRequestDeliveryCodecs,
   SqliteRequestDeliveryStore,
@@ -254,157 +250,6 @@ describe("delegated request capability identity", () => {
 });
 
 describe("Core runtime startup", () => {
-  it("resets unsafe checkpoint recovery and clears stale blob ownership", () => {
-    const reconcileCalls: Array<
-      readonly { readonly requestDeliveryId: string; readonly messages: readonly object[] }[]
-    > = [];
-    let reconciliationAttempt = 0;
-    const decision = recoverAgentRunCheckpointBlobReferences({
-      heads: new Map([
-        [
-          "delivery-1",
-          {
-            handle: {
-              runId: "delivery-1",
-              requestId: "request-1",
-              sessionId: "session-1",
-              sequence: 3,
-            },
-            state: "active" as const,
-            checkpoint: {
-              version: 1 as const,
-              messages: [{ role: "user" as const, content: "latest" }],
-              retainedRequestDeliveries: [],
-            },
-            previousCheckpoint: {
-              version: 1 as const,
-              messages: [{ role: "user" as const, content: "previous" }],
-              retainedRequestDeliveries: [],
-            },
-            createdAt: 1,
-            updatedAt: 2,
-          },
-        ],
-      ]),
-      reconcile: ({ checkpoints }) => {
-        reconcileCalls.push(checkpoints);
-        reconciliationAttempt += 1;
-        return reconciliationAttempt === 1
-          ? Result.err(new Error("checkpoint blob missing"))
-          : Result.ok(undefined);
-      },
-      resetAll: () => Result.ok(undefined),
-    });
-
-    expect(decision.kind).toBe("reset");
-    expect(reconcileCalls).toEqual([
-      [
-        {
-          requestDeliveryId: "delivery-1",
-          messages: [
-            { role: "user", content: "latest" },
-            { role: "user", content: "previous" },
-          ],
-        },
-      ],
-      [],
-    ]);
-  });
-
-  it("disables checkpoint recovery when its journal cannot reset", () => {
-    const reconciliationError = new Error("checkpoint blob missing");
-    const resetError = new Error("journal reset failed");
-    const decision = recoverAgentRunCheckpointBlobReferences({
-      heads: new Map(),
-      reconcile: () => Result.err(reconciliationError),
-      resetAll: () => Result.err(resetError),
-    });
-
-    expect(decision).toEqual({
-      kind: "disabled",
-      reconciliationError,
-      resetError,
-    });
-  });
-
-  it("stops WAL recovery after a run reset fails and falls every accepted owner back to original work", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "lilac-core-recovery-join-"));
-    const dbPath = path.join(dir, "request-delivery.db");
-    const store = createRecoveryJoinStore(dbPath);
-    const journal = new SqliteAgentRunJournal({ dbPath, now: () => 10 });
-
-    try {
-      const owners = [
-        {
-          requestDeliveryId: "11111111-1111-4111-8111-111111111111",
-          requestId: "request-reset-fails",
-          sessionId: "session-reset-fails",
-        },
-        {
-          requestDeliveryId: "22222222-2222-4222-8222-222222222222",
-          requestId: "request-later-invalid",
-          sessionId: "session-later-invalid",
-        },
-        {
-          requestDeliveryId: "33333333-3333-4333-8333-333333333333",
-          requestId: "request-later-valid",
-          sessionId: "session-later-valid",
-        },
-      ] as const;
-      for (const owner of owners) {
-        acceptRecoveryJoinOwner(store, owner);
-        journal.openRun(owner).unwrap();
-      }
-      const loaded = journal.loadRecoveryHeads().unwrap().heads;
-      const heads = loaded.map((head, index) =>
-        index < 2
-          ? {
-              ...head,
-              handle: { ...head.handle, requestId: `incompatible-${index}` },
-            }
-          : head,
-      );
-      const resetCalls: string[] = [];
-      const removeCalls: string[] = [];
-      const resetFailure = new AgentRunJournalSqliteFailure({
-        code: "SQLITE_IOERR",
-        message: "injected startup reset failure",
-      });
-      const joined = joinAgentRunRecoveryHeads({
-        heads,
-        requestDeliveryStore: store,
-        journal: {
-          resetRun: (runId) => {
-            resetCalls.push(runId);
-            return Result.err(resetFailure);
-          },
-          removeReconciled: (runId) => {
-            removeCalls.push(runId);
-            return Result.ok(undefined);
-          },
-        },
-        workflowAuthority: noWorkflowRecoveryAuthority,
-        logger: { warn: () => undefined },
-      });
-
-      expect(joined.journalResetFailure).toBe(resetFailure);
-      expect(joined.heads.size).toBe(0);
-      expect(joined.retainedOwners.size).toBe(0);
-      expect(joined.recoverableRootParentRequestIds).toEqual([]);
-      expect(resetCalls).toEqual([owners[0].requestDeliveryId]);
-      expect(removeCalls).toEqual([]);
-      for (const owner of owners) {
-        expect(selectAgentRunAcceptedRecovery(joined, owner.requestDeliveryId)).toEqual({
-          kind: "resume",
-        });
-      }
-    } finally {
-      journal.close();
-      store.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   it("resets active WAL heads with incompatible accepted request identity", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "lilac-core-recovery-join-"));
     const dbPath = path.join(dir, "request-delivery.db");
@@ -471,7 +316,7 @@ describe("Core runtime startup", () => {
     }
   });
 
-  it("admits only owned accepted control deliveries retained by checkpoints", async () => {
+  it("admits only owned accepted deliveries retained by checkpoints", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "lilac-core-recovery-join-"));
     const dbPath = path.join(dir, "request-delivery.db");
     const store = createRecoveryJoinStore(dbPath);
@@ -526,7 +371,15 @@ describe("Core runtime startup", () => {
         requestId: validOwner.requestId,
         sessionId: validOwner.sessionId,
       });
-      writeRetainedCheckpoint(validOwner, [validControl.requestDeliveryId]);
+      const validPrompt = acceptControl({
+        requestId: validOwner.requestId,
+        sessionId: validOwner.sessionId,
+        queue: "prompt",
+      });
+      writeRetainedCheckpoint(validOwner, [
+        validControl.requestDeliveryId,
+        validPrompt.requestDeliveryId,
+      ]);
 
       const terminalParent = {
         requestDeliveryId: crypto.randomUUID(),
@@ -577,20 +430,6 @@ describe("Core runtime startup", () => {
         .unwrap();
       invalidOwnerIds.push(terminalOwner.requestDeliveryId);
       writeRetainedCheckpoint(terminalOwner, [terminalControl.requestDeliveryId]);
-
-      const wrongKindOwner = {
-        requestDeliveryId: crypto.randomUUID(),
-        requestId: "request-wrong-kind-retained",
-        sessionId: "session-wrong-kind-retained",
-      };
-      acceptRecoveryJoinOwner(store, wrongKindOwner);
-      const promptReference = acceptControl({
-        requestId: wrongKindOwner.requestId,
-        sessionId: wrongKindOwner.sessionId,
-        queue: "prompt",
-      });
-      invalidOwnerIds.push(wrongKindOwner.requestDeliveryId);
-      writeRetainedCheckpoint(wrongKindOwner, [promptReference.requestDeliveryId]);
 
       const unrelatedOwner = {
         requestDeliveryId: crypto.randomUUID(),
@@ -912,7 +751,7 @@ describe("Core runtime startup", () => {
     }
   });
 
-  it("keeps one deterministic active WAL head per session", async () => {
+  it("keeps every active WAL head of a session, the oldest first", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "lilac-core-recovery-join-"));
     const dbPath = path.join(dir, "request-delivery.db");
     const store = createRecoveryJoinStore(dbPath);
@@ -944,21 +783,15 @@ describe("Core runtime startup", () => {
         logger: { warn: (_message, context) => notices.push(context) },
       });
 
-      expect([...joined.heads.keys()]).toEqual([first.requestDeliveryId]);
-      expect(joined.recoverableRootParentRequestIds).toEqual([first.requestId]);
+      expect([...joined.heads.keys()]).toEqual([first.requestDeliveryId, second.requestDeliveryId]);
+      expect(joined.recoverableRootParentRequestIds).toEqual([first.requestId, second.requestId]);
       expect(
         journal
           .loadRecoveryHeads()
           .unwrap()
           .heads.map((head) => head.handle.runId),
-      ).toEqual([first.requestDeliveryId]);
-      expect(notices).toEqual([
-        {
-          requestDeliveryId: second.requestDeliveryId,
-          operation: "reset",
-          reason: "duplicate-active-session",
-        },
-      ]);
+      ).toEqual([first.requestDeliveryId, second.requestDeliveryId]);
+      expect(notices).toEqual([]);
       expect(store.load(second.requestDeliveryId).unwrap().state).toBe("accepted");
     } finally {
       journal.close();

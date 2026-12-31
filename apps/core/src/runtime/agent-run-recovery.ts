@@ -1,5 +1,3 @@
-import { type Result as ResultType } from "better-result";
-import { type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import {
   parseRequestControlFromRaw,
   parseWorkflowRequestHintFromRaw,
@@ -7,14 +5,10 @@ import {
   requestRawReferencesMessage,
   type AgentRunnerRaw,
 } from "../surface/bridge/bus-agent-runner/raw";
-import {
-  createCoreRequestDelivery,
-  type CoreAcceptedRequestWork,
-} from "@stanley2058/lilac-request-delivery";
+import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   type AgentRunJournal,
-  type AgentRunJournalSqliteFailure,
   type AgentRunRecoveryHead,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 
@@ -43,10 +37,10 @@ function settleAgentRunRecoveryHeadCleanup(input: {
     | "owner-load-failed"
     | "incompatible-identity"
     | "invalid-retained-delivery"
-    | "duplicate-active-session";
+    | "unusable-checkpoint-blobs";
   readonly journal: Pick<AgentRunJournal, "removeReconciled" | "resetRun">;
   readonly logger: AgentRunRecoveryJoinLogger;
-}): AgentRunJournalSqliteFailure | null {
+}): void {
   const result =
     input.operation === "reconcile"
       ? input.journal.removeReconciled(input.head.handle.runId)
@@ -59,14 +53,13 @@ function settleAgentRunRecoveryHeadCleanup(input: {
       errorTag: result.error.name,
       errorCode: result.error.code,
     });
-    return input.operation === "reset" ? result.error : null;
+    return;
   }
   input.logger.warn("Agent run journal startup progress discarded", {
     requestDeliveryId: input.head.handle.runId,
     operation: input.operation,
     reason: input.reason,
   });
-  return null;
 }
 
 type AgentRunRetainedRecoveryReference = NonNullable<
@@ -84,7 +77,6 @@ export type AgentRunRecoveryJoin = {
   readonly heads: Map<string, AgentRunRecoveryHead>;
   readonly retainedOwners: ReadonlyMap<string, AgentRunRetainedRecoveryOwner>;
   readonly recoverableRootParentRequestIds: readonly string[];
-  readonly journalResetFailure?: AgentRunJournalSqliteFailure;
 };
 
 export function emptyAgentRunRecoveryJoin(): AgentRunRecoveryJoin {
@@ -92,13 +84,6 @@ export function emptyAgentRunRecoveryJoin(): AgentRunRecoveryJoin {
     heads: new Map(),
     retainedOwners: new Map(),
     recoverableRootParentRequestIds: [],
-  };
-}
-
-function failedAgentRunRecoveryJoin(error: AgentRunJournalSqliteFailure): AgentRunRecoveryJoin {
-  return {
-    ...emptyAgentRunRecoveryJoin(),
-    journalResetFailure: error,
   };
 }
 
@@ -138,7 +123,6 @@ function resolveRetainedDeliveriesForRecovery(input: {
           readonly workRequestDeliveryId: string;
           readonly workRequestId: string;
           readonly sessionId: string;
-          readonly queue: CoreAcceptedRequestWork["data"]["queue"];
           readonly raw: AgentRunnerRaw | undefined;
         }
       | {
@@ -166,7 +150,6 @@ function resolveRetainedDeliveriesForRecovery(input: {
               workRequestDeliveryId: record.work.requestDeliveryId,
               workRequestId: record.work.requestId,
               sessionId: record.work.sessionId,
-              queue: record.work.data.queue,
               raw: preserveAgentRunnerRaw({ data: record.work.data }),
             } as const)
           : { kind: "invalid" };
@@ -194,7 +177,7 @@ function resolveRetainedDeliveriesForRecovery(input: {
       retainedOwner.workRequestDeliveryId === retainedOwner.requestDeliveryId &&
       retainedOwner.workRequestId === retainedOwner.requestId &&
       retainedOwner.sessionId === input.ownerSessionId;
-    if (!identityMatches || retainedOwner.queue === "prompt") return null;
+    if (!identityMatches) return null;
 
     const control = parseRequestControlFromRaw(retainedOwner.raw);
     const targetsOwnerRequest = retainedOwner.requestId === input.ownerRequestId;
@@ -230,7 +213,6 @@ export function joinAgentRunRecoveryHeads(input: {
   const validatedHeads = new Map<string, AgentRunRecoveryHead>();
   const retainedOwners = new Map<string, AgentRunRetainedRecoveryOwner>();
   const recoverableRootParentRequestIds: string[] = [];
-  const activeSessionOwners = new Set<string>();
   const orderedHeads = [...input.heads].sort(compareAgentRunRecoveryHeads);
   const journalHeadRunIds = new Set(orderedHeads.map((head) => head.handle.runId));
 
@@ -302,25 +284,23 @@ export function joinAgentRunRecoveryHeads(input: {
       continue;
     }
     if (ownership.kind === "load-failed") {
-      const resetFailure = settleAgentRunRecoveryHeadCleanup({
+      settleAgentRunRecoveryHeadCleanup({
         head,
         operation: "reset",
         reason: "owner-load-failed",
         journal: input.journal,
         logger: input.logger,
       });
-      if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
       continue;
     }
     if (ownership.kind === "discard") {
-      const resetFailure = settleAgentRunRecoveryHeadCleanup({
+      settleAgentRunRecoveryHeadCleanup({
         head,
         operation: ownership.reason === "owner-terminal" ? "reconcile" : "reset",
         reason: ownership.reason,
         journal: input.journal,
         logger: input.logger,
       });
-      if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
       continue;
     }
 
@@ -331,14 +311,13 @@ export function joinAgentRunRecoveryHeads(input: {
         terminalOutcomesMatch(head.terminalOutcome, ownership.outcome) &&
         head.finalReplayDeadline === ownership.finalReplayDeadline;
       if (!terminalIdentityMatches || !terminalStateMatches) {
-        const resetFailure = settleAgentRunRecoveryHeadCleanup({
+        settleAgentRunRecoveryHeadCleanup({
           head,
           operation: "reset",
           reason: "incompatible-identity",
           journal: input.journal,
           logger: input.logger,
         });
-        if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
         continue;
       }
     }
@@ -349,14 +328,13 @@ export function joinAgentRunRecoveryHeads(input: {
         ownership.workRequestId === ownership.requestId &&
         head.handle.sessionId === ownership.sessionId);
     if (!identityMatches) {
-      const resetFailure = settleAgentRunRecoveryHeadCleanup({
+      settleAgentRunRecoveryHeadCleanup({
         head,
         operation: "reset",
         reason: "incompatible-identity",
         journal: input.journal,
         logger: input.logger,
       });
-      if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
       continue;
     }
     const retainedReferences = resolveRetainedDeliveriesForRecovery({
@@ -371,29 +349,16 @@ export function joinAgentRunRecoveryHeads(input: {
       retainedReferences === null ||
       retainedReferences.some((reference) => retainedOwners.has(reference.requestDeliveryId))
     ) {
-      const resetFailure = settleAgentRunRecoveryHeadCleanup({
+      settleAgentRunRecoveryHeadCleanup({
         head,
         operation: "reset",
         reason: "invalid-retained-delivery",
         journal: input.journal,
         logger: input.logger,
       });
-      if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
-      continue;
-    }
-    if (head.state === "active" && activeSessionOwners.has(head.handle.sessionId)) {
-      const resetFailure = settleAgentRunRecoveryHeadCleanup({
-        head,
-        operation: "reset",
-        reason: "duplicate-active-session",
-        journal: input.journal,
-        logger: input.logger,
-      });
-      if (resetFailure) return failedAgentRunRecoveryJoin(resetFailure);
       continue;
     }
     if (head.state === "active") {
-      activeSessionOwners.add(head.handle.sessionId);
       const authorizedWorkflow =
         ownership.kind === "accepted" && ownership.workflowHint
           ? (input.workflowAuthority?.authorizeWorkflowRequest({
@@ -470,33 +435,8 @@ export function removeFullyReconciledAgentRunTerminalHeads(input: {
   return removedRunIds;
 }
 
-export type AgentRunCheckpointBlobRecoveryDecision =
-  | { readonly kind: "retained" }
-  | {
-      readonly kind: "reset";
-      readonly reconciliationError: Error;
-      readonly cleanupError?: Error;
-    }
-  | {
-      readonly kind: "disabled";
-      readonly reconciliationError: Error;
-      readonly resetError: Error;
-    };
-
-export function recoverAgentRunCheckpointBlobReferences<
-  TReconciliationError extends Error,
-  TResetError extends Error,
->(input: {
-  readonly heads: ReadonlyMap<string, AgentRunRecoveryHead>;
-  readonly reconcile: (checkpoints: {
-    readonly checkpoints: readonly {
-      readonly requestDeliveryId: string;
-      readonly messages: readonly StoredMessageV1[];
-    }[];
-  }) => ResultType<void, TReconciliationError>;
-  readonly resetAll: () => ResultType<void, TResetError>;
-}): AgentRunCheckpointBlobRecoveryDecision {
-  const checkpoints = [...input.heads.values()].flatMap((head) =>
+export function agentRunCheckpointBlobOwners(heads: ReadonlyMap<string, AgentRunRecoveryHead>) {
+  return [...heads.values()].flatMap((head) =>
     head.checkpoint
       ? [
           {
@@ -506,18 +446,19 @@ export function recoverAgentRunCheckpointBlobReferences<
         ]
       : [],
   );
-  const reconciled = input.reconcile({ checkpoints });
-  if (reconciled.isErr()) {
-    const reconciliationError = reconciled.error;
-    const reset = input.resetAll();
-    if (reset.isErr()) return { kind: "disabled", reconciliationError, resetError: reset.error };
+}
 
-    const cleanupError = input
-      .reconcile({ checkpoints: [] })
-      .match({ ok: () => undefined, err: (error) => error });
-    return { kind: "reset", reconciliationError, ...(cleanupError ? { cleanupError } : {}) };
-  }
-  return { kind: "retained" };
+export function discardUnusableCheckpointRun(
+  input: Pick<
+    Parameters<typeof settleAgentRunRecoveryHeadCleanup>[0],
+    "head" | "journal" | "logger"
+  >,
+): void {
+  settleAgentRunRecoveryHeadCleanup({
+    ...input,
+    operation: "reset",
+    reason: "unusable-checkpoint-blobs",
+  });
 }
 
 export type AgentRunAcceptedRecoveryDecision =

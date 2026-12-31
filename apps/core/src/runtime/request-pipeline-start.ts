@@ -295,13 +295,23 @@ async function recoverAgentRuns(
   parts: RequestPipelineParts,
 ): Promise<StepResult<{ readonly agentRunner: AgentRunner; readonly parents: readonly string[] }>> {
   const { logger, requestDelivery, transcriptStore } = parts;
-  const recovery = loadAgentRunStartupRecovery({
+  const loaded = await loadAgentRunStartupRecovery({
     journal: parts.journal(),
     requestDeliveryStore: requestDelivery.store,
     transcriptStore,
     workflowAuthority: parts.workflowStore,
     logger,
   });
+  if (loaded.isErr()) {
+    return Result.err(
+      new RequestPipelineStartFailed({
+        cause: loaded.error,
+        message:
+          "Core cannot read the stored progress of its agent runs in request-delivery.db. Check its disk, then start Core again.",
+      }),
+    );
+  }
+  const recovery = loaded.value;
   // Start agent runner last so it can't publish replies before relay is online.
   const agentRunner = await parts.startAgentRunner({ surfaces, journal: recovery.journal });
   pipeline.agentRunner = agentRunner;

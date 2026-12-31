@@ -1,5 +1,5 @@
-import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "bun:test";
+import { Database, SQLiteError } from "bun:sqlite";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -757,6 +757,28 @@ describe("SqliteAgentRunJournal", () => {
       },
     ]);
     journal.close();
+  });
+
+  it("keeps every run when the tables cannot be read as it opens", async () => {
+    const { dbPath, accepted } = await acceptedFixture();
+    const journal = new SqliteAgentRunJournal({ dbPath });
+    journal.openRun(accepted).unwrap();
+    journal.close();
+    const run = Database.prototype.run;
+    using failing = spyOn(Database.prototype, "run").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<typeof run>
+    ) {
+      if (!args[0].includes("CREATE TABLE")) return run.apply(this, args);
+      throw Object.assign(new SQLiteError("disk I/O error"), { code: "SQLITE_IOERR_READ" });
+    });
+
+    expect(() => new SqliteAgentRunJournal({ dbPath })).toThrow();
+
+    failing.mockRestore();
+    const reopened = new SqliteAgentRunJournal({ dbPath });
+    expect(reopened.loadRecoveryHeads().unwrap().heads).toHaveLength(1);
+    reopened.close();
   });
 
   it("recreates drifted journal tables without changing accepted work", async () => {

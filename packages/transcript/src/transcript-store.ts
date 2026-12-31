@@ -806,7 +806,7 @@ export type TranscriptStore = {
 
   reconcileAgentRunCheckpointBlobs?(input: {
     readonly checkpoints: readonly AgentRunCheckpointBlobOwner[];
-  }): ResultType<void, AgentRunCheckpointBlobReferenceError>;
+  }): ResultType<readonly string[], TranscriptStoreSqliteDriverFailure>;
 
   admitCoreSurfaceProjection?(
     input: AdmitCoreSurfaceProjection,
@@ -2106,38 +2106,25 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     });
   }
 
+  /** Returns the request deliveries whose checkpoints name blobs that cannot be used. */
   reconcileAgentRunCheckpointBlobs(input: {
     readonly checkpoints: readonly AgentRunCheckpointBlobOwner[];
-  }): ResultType<void, AgentRunCheckpointBlobReferenceError> {
-    return runBunSqliteTransaction<
-      void,
-      CoreOwnedBlobIntegrityError,
-      TranscriptStoreSqliteDriverFailure
-    >(
+  }): ResultType<readonly string[], TranscriptStoreSqliteDriverFailure> {
+    return runBunSqliteTransaction<readonly string[], never, TranscriptStoreSqliteDriverFailure>(
       this.db,
-      () =>
-        Result.gen(function* (this: SqliteTranscriptStore) {
-          const prepared: Array<{
-            readonly requestDeliveryId: string;
-            readonly references: readonly CoreOwnedBlobReference[];
-          }> = [];
-          for (const checkpoint of input.checkpoints) {
-            const references = yield* collectStoredBlobReferences(checkpoint.messages);
-            for (const reference of references) yield* this.ensureTranscriptOwnedBlob(reference);
-            prepared.push({
-              requestDeliveryId: checkpoint.requestDeliveryId,
-              references,
-            });
+      () => {
+        const unusable: string[] = [];
+        this.db.run("DELETE FROM core_agent_run_checkpoint_blobs");
+        for (const { requestDeliveryId, messages } of input.checkpoints) {
+          const owned = this.ownCheckpointBlobs(messages);
+          if (owned.isErr()) {
+            unusable.push(requestDeliveryId);
+            continue;
           }
-          this.db.run("DELETE FROM core_agent_run_checkpoint_blobs");
-          for (const checkpoint of prepared) {
-            this.replaceAgentRunCheckpointBlobReferences(
-              checkpoint.requestDeliveryId,
-              checkpoint.references,
-            );
-          }
-          return Result.ok(undefined);
-        }, this),
+          this.replaceAgentRunCheckpointBlobReferences(requestDeliveryId, owned.value);
+        }
+        return Result.ok(unusable);
+      },
       (cause) =>
         classifyTranscriptSqliteDriverFailure("reconcile-agent-run-checkpoint-blobs", cause),
     );
@@ -2990,6 +2977,16 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       )
       .get(ownerId);
     return row?.deletion_claim_ts !== null && row?.deletion_claim_ts !== undefined;
+  }
+
+  private ownCheckpointBlobs(
+    messages: readonly StoredMessageV1[],
+  ): ResultType<readonly CoreOwnedBlobReference[], CoreOwnedBlobIntegrityError> {
+    return Result.gen(function* (this: SqliteTranscriptStore) {
+      const references = yield* collectStoredBlobReferences(messages);
+      for (const reference of references) yield* this.ensureTranscriptOwnedBlob(reference);
+      return Result.ok(references);
+    }, this);
   }
 
   private ensureTranscriptOwnedBlob(
