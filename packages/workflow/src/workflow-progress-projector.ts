@@ -685,6 +685,16 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     });
   }
 
+  /** The run can have left its state and come back to it since the last draw. */
+  private areUnused({ ids }: CachedActions): boolean {
+    return [...ids.values()].every((token) =>
+      this.input.store.getSurfaceActionByTokenSha256(sha256(token)).match({
+        ok: (action) => action?.consumedAt === null,
+        err: () => false,
+      }),
+    );
+  }
+
   private issueActions(
     runId: string,
     view: WorkflowProgressView,
@@ -695,7 +705,8 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     const expectedPlatform = view.run.origin.client;
     const key = `${view.run.state}:${expectedPlatform}:${expectedUserId}:${view.availableActions.join(",")}`;
     const cached = this.actions.get(runId);
-    if (cached?.key === key && cached.expiresAt > now + 60_000) return cached;
+    if (cached?.key === key && cached.expiresAt > now + 60_000 && this.areUnused(cached))
+      return cached;
 
     const ids = new Map<WorkflowSurfaceActionKind, string>();
     const recordIds: string[] = [];

@@ -1139,6 +1139,40 @@ describe("WorkflowProgressProjector", () => {
     await next.stop();
   });
 
+  it("offers a new button when a run is resumed and paused again between two draws", async () => {
+    await using fixture = createProjectorFixture({ now: () => 20 });
+    const { store, adapter, projector } = fixture;
+    createInvocation(store);
+    const messageRef = await projector.ensureInitialCard("run-1");
+    const pause = actionToken(adapter, "Pause");
+    await projector.stop();
+    expect(store.tryClaimRun({ runId: "run-1", claimerId: "engine", now: 20 })).not.toBeNull();
+    const next = restart(fixture, () => 20);
+    await next.reconcile();
+    const newerPause = actionToken(adapter, "Pause");
+
+    const press = (token: string) =>
+      appliedSurfaceActionStatus(
+        store.applySurfaceAction({
+          tokenSha256: sha256(token),
+          platform: "discord",
+          userId: "user-1",
+          messageRef,
+          now: 21,
+        }),
+      );
+    expect(press(pause)).toBe("applied");
+    await next.reconcile();
+    const resume = actionToken(adapter, "Resume");
+    expect(press(resume)).toBe("applied");
+    expect(press(newerPause)).toBe("applied");
+    await next.reconcile();
+
+    expect(actionToken(adapter, "Resume")).not.toBe(resume);
+    expect(press(actionToken(adapter, "Resume"))).toBe("applied");
+    await next.stop();
+  });
+
   it("does not republish or reproject completed durable action outbox entries after restart", async () => {
     const dbPath = tempDbPath("workflow-action-outbox");
     let store = new DurableWorkflowStore(migratedWorkflowDb(dbPath));
