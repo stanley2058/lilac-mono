@@ -306,31 +306,30 @@ export class WorkflowSubagentDispatcher {
         run: {
           ...endedRun,
           runId,
-          state: "queued",
+          state: "failed",
           args,
           argsSha256: canonicalJsonSha256(args),
           origin: { ...endedRun.origin, requestId: sender.parentRequestId },
           completionTarget: { ...target, ...sender, deferredDelivery: true },
-          terminalDetail: null,
+          terminalDetail: detail,
           result: null,
           resultArtifact: null,
           claimedBy: null,
           claimedAt: null,
           createdAt: now,
-          startedAt: null,
+          startedAt: now,
           updatedAt: now,
-          terminalAt: null,
+          terminalAt: now,
         },
         idempotency: acceptedMessageIdempotency(requestDeliveryId),
         maxActiveRuns: Number.MAX_SAFE_INTEGER,
       })
-      .map((invocation) => {
+      .map((invocation) =>
         // An earlier try can have stored the follow-up although it failed after that.
-        if (invocation.status !== "accepted" || invocation.run.runId !== runId) return "continued";
-        this.input.store.transitionRun({ runId, from: "queued", to: "running", now });
-        this.input.store.transitionRun({ runId, from: "running", to: "failed", now, detail });
-        return "reported";
-      });
+        invocation.status === "accepted" && invocation.run.runId === runId
+          ? "reported"
+          : "continued",
+      );
   }
 
   private async delegateResult(

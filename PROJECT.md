@@ -172,7 +172,7 @@ Read authority:
 Write authority:
 
 - Only the session that launched a child may send to or interrupt it. Only primary runs act on threads.
-- A child request may run only under its dispatch authority. The runner never requeues a workflow request's leftover steers as a new prompt. A missed `auto` steer becomes a follow-up built from the child's durable records.
+- A child request may run only under its dispatch authority. The runner never requeues a workflow request's leftover steers as a new prompt. A missed `auto` steer becomes a follow-up built from the child's durable records. While the workflow store refuses that, the steer stays accepted and is tried again, also after a restart.
 - A subagent runs for as long as the stored request of its parent does. The live-parent bridge cancels it once that request has ended, and never because the parent's run is not registered.
 - A message to a subagent whose run ends before it reads the message starts a follow-up run, also at the limit of active runs. If that run cannot start, the sender gets a failed report with the message.
 - An explicit model, reasoning, or options change never steers; it waits for the current run.

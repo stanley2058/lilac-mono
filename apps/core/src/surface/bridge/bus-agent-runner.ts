@@ -2091,6 +2091,10 @@ export async function startBusAgentRunner(params: {
                 kind === "abandoned" && requestControl.autoFollowUp
                   ? await followUpMissedSteer(entry)
                   : "skipped";
+              if (followUp === "unstored") {
+                keepMissedSteer(state, entry);
+                return true;
+              }
               const outcome = followUpOutcome(followUp, { kind, code });
               if (!entry.requestDeliveryId || !params.requestDelivery) return true;
               const terminalized = await params.requestDelivery.terminalize({
@@ -3122,8 +3126,14 @@ export async function startBusAgentRunner(params: {
     );
   }
 
+  /** Its delivery stays accepted, so a restart tries it again too. */
+  function keepMissedSteer(state: SessionQueue, entry: Enqueued): void {
+    state.queue.push(entry);
+    postpone(state, entry);
+  }
+
   function followUpOutcome<Kind extends string>(
-    followUp: MissedSteerOutcome,
+    followUp: Exclude<MissedSteerOutcome, "unstored">,
     fallback: { readonly kind: Kind; readonly code: string },
   ): { readonly kind: Kind | "completed" | "abandoned"; readonly code: string } {
     switch (followUp) {
@@ -3141,15 +3151,24 @@ export async function startBusAgentRunner(params: {
     controls: readonly Enqueued[],
   ): Promise<void> {
     const run = state.activeRun;
-    if (!run) return;
     for (const entry of controls) {
-      if (!entry.requestDeliveryId) continue;
-      if (!run.retainedRequestDeliveries.has(entry.requestDeliveryId)) continue;
+      const { requestDeliveryId } = entry;
+      if (!requestDeliveryId || !run?.retainedRequestDeliveries.has(requestDeliveryId)) {
+        releaseControlOwners([entry]);
+        continue;
+      }
       const followUp = await followUpMissedSteer(entry);
+      if (followUp === "unstored") {
+        run.retainedRequestDeliveries.delete(requestDeliveryId);
+        run.checkpointedRetainedRequestDeliveryIds.delete(requestDeliveryId);
+        keepMissedSteer(state, entry);
+        continue;
+      }
       run.retainedRequestDeliveries.set(
-        entry.requestDeliveryId,
+        requestDeliveryId,
         followUpOutcome(followUp, { kind: "abandoned", code: "control-unconsumed" }),
       );
+      releaseControlOwners([entry]);
     }
   }
 
@@ -3338,6 +3357,8 @@ export async function startBusAgentRunner(params: {
     if (next.queue !== "prompt" && parseRequestControlFromRaw(next.raw).autoFollowUp) {
       // A restart queues a steer, and the run that it is for would have taken it.
       const followUp = await followUpMissedSteer(next);
+      if (followUp === "unstored")
+        return tryAgainLater(new Error("The follow-up of a missed message could not be stored"));
       await requestEnds.end(
         endOfQueuedEntry(
           next,
@@ -8122,7 +8143,6 @@ export async function startBusAgentRunner(params: {
           break;
         case "abandon":
           await abandonUnconsumedControls(state, unconsumedControls);
-          releaseControlOwners(unconsumedControls);
           break;
         case "release":
           releaseControlOwners(unconsumedControls);

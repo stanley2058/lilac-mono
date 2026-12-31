@@ -20,9 +20,14 @@ import { createCoreToolPluginManager } from "../../src/plugins";
 import {
   resolveAgentRunModel,
   startBusAgentRunner,
+  type BusAgentRunnerRequestDelivery,
 } from "../../src/surface/bridge/bus-agent-runner";
+import { acceptedRunnerDelivery } from "../surface/bridge/bus-agent-runner-test-support";
 import { createOrchestrateTool } from "../../src/tools/orchestrate";
-import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import {
+  DurableWorkflowSqliteDriverFailure,
+  DurableWorkflowStore,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { Result } from "better-result";
 import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
@@ -66,6 +71,38 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   }
 }
 
+/** Accepts every request that is published, and records how each one ends. */
+function recordDeliveries(bus: ReturnType<typeof createLilacBus>) {
+  const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
+  const ends = new Map<string, unknown>();
+  const publish = bus.publish.bind(bus);
+  bus.publish = (async (type: string, data: never, options: never) => {
+    if (type === lilacEventTypes.CmdRequestMessage) {
+      const message = data as Parameters<typeof acceptedRunnerDelivery>[0];
+      const { headers } = options as { headers: { request_id: string; session_id: string } };
+      const delivery = {
+        ...message,
+        requestId: headers.request_id,
+        sessionId: headers.session_id,
+      };
+      accepted.set(message.requestDeliveryId, acceptedRunnerDelivery(delivery));
+    }
+    return publish(type as never, data, options);
+  }) as typeof bus.publish;
+  const requestDelivery = {
+    handleDelivery: async (requestDeliveryId: string) => ({
+      disposition: "accepted",
+      record: accepted.get(requestDeliveryId),
+      source: "new",
+    }),
+    terminalize: async (end: { requestDeliveryId: string; outcome: unknown }) => {
+      ends.set(end.requestDeliveryId, end.outcome);
+      return Result.ok(undefined);
+    },
+  } as unknown as BusAgentRunnerRequestDelivery;
+  return { ends, requestDelivery };
+}
+
 /** A running "audit" subagent whose first answer waits for `releaseFirst`. */
 async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs: number }) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "lilac-subagent-steer-"));
@@ -76,6 +113,7 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
   await fs.mkdir(dataDir, { recursive: true });
   const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.sqlite")));
   const bus = createLilacBus(createInMemoryDeliveryBus());
+  const { ends, requestDelivery } = recordDeliveries(bus);
   const config = parseCoreConfigV1ToUniversal({});
   config.models.main = { model: "openai/subagent-steer" };
   const pluginManager = createCoreToolPluginManager({ runtime: { config }, dataDir });
@@ -94,6 +132,7 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
     pluginManager,
     durableWorkflowStore: store,
     workflowSubagentDispatcher: dispatcher,
+    requestDelivery,
     reportFatalPanic: (panic) => {
       throw panic;
     },
@@ -184,7 +223,9 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
     prompts,
     projectRoot,
     runId: handle.runId,
+    ends,
     releaseFirst: () => releaseFirst.resolve(),
+    failFirst: () => releaseFirst.reject(new Error("provider rejected the request")),
     send: async (args: { message: string; mode?: "queue" }) =>
       (await tool.execute!(
         { action: "send", ref: handle.runId, ...args } as never,
@@ -201,11 +242,15 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
   };
 }
 
-function steerLate(bus: ReturnType<typeof createLilacBus>, requestId: string) {
+function steerLate(
+  bus: ReturnType<typeof createLilacBus>,
+  requestId: string,
+  requestDeliveryId: string = crypto.randomUUID(),
+) {
   return bus.publish(
     lilacEventTypes.CmdRequestMessage,
     {
-      requestDeliveryId: crypto.randomUUID(),
+      requestDeliveryId,
       queue: "steer",
       messages: [{ role: "user", content: "And the logout flow" }],
       raw: {
@@ -259,21 +304,58 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
   expect(prompts.at(-1)).toContain("And the logout flow");
 }, 20_000);
 
-it("continues a missed steer after the store has failed once", async () => {
+const CONTINUED = { kind: "completed", code: "continued-as-follow-up" };
+
+function refuseReads(store: DurableWorkflowStore, times: number) {
+  const refusal = new DurableWorkflowSqliteDriverFailure({
+    code: "SQLITE_BUSY",
+    message: "database is locked",
+  });
+  const read = spyOn(store, "getOperationByRequestId");
+  for (let refused = 0; refused < times; refused += 1)
+    read.mockReturnValueOnce(Result.err(refusal));
+  return read;
+}
+
+it.each([
+  ["once", 1],
+  ["for longer than one round of tries", 4],
+])(
+  "continues a missed steer after the store has refused it %s",
+  async (_, refusals) => {
+    await using subagent = await startAuditSubagent({
+      followUpAnswer: "Checked.",
+      idleTimeoutMs: 10_000,
+    });
+    const { bus, store, prompts, runId } = subagent;
+    subagent.releaseFirst();
+    await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
+    const [ended] = store.listOperations(runId).unwrap();
+    using _read = refuseReads(store, refusals);
+    const late = crypto.randomUUID();
+    await steerLate(bus, ended!.requestId!, late);
+    await waitFor(() => prompts.at(-1)!.includes("And the logout flow"));
+    await waitFor(() => subagent.ends.has(late));
+    expect(subagent.ends.get(late)).toEqual(CONTINUED);
+    expect(prompts.filter((prompt) => prompt.includes("And the logout flow"))).toHaveLength(1);
+  },
+  20_000,
+);
+
+it("continues a steer that a failed run held, after the store has refused it for a while", async () => {
   await using subagent = await startAuditSubagent({
     followUpAnswer: "Checked.",
     idleTimeoutMs: 10_000,
   });
   const { bus, store, prompts, runId } = subagent;
-  subagent.releaseFirst();
-  await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
-  const [ended] = store.listOperations(runId).unwrap();
-  using failed = spyOn(store, "getOperationByRequestId").mockReturnValueOnce(
-    Result.err(new Error("database is locked") as never),
-  );
-  await steerLate(bus, ended!.requestId!);
+  const [running] = store.listOperations(runId).unwrap();
+  const held = crypto.randomUUID();
+  await steerLate(bus, running!.requestId!, held);
+  using _read = refuseReads(store, 4);
+  subagent.failFirst();
+  await waitFor(() => subagent.ends.has(held));
+  expect(subagent.ends.get(held)).toEqual(CONTINUED);
   await waitFor(() => prompts.at(-1)!.includes("And the logout flow"));
-  expect(failed).toHaveBeenCalled();
 }, 20_000);
 
 it("tells the sender of a steer that no run of the subagent can read", async () => {

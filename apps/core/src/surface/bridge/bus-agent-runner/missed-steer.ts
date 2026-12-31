@@ -6,14 +6,20 @@ import {
 } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
-import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import {
+  isTemporaryWorkflowStoreFailure,
+  type DurableWorkflowStore,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { subagentFollowUpRegistration } from "@stanley2058/lilac-workflow/subagent-follow-up";
 import type { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
 import { parseRequestControlFromRaw } from "./raw";
 import type { Enqueued } from "./session-queue";
 
-/** `failed`: no subagent reads the message. Its sender is told, unless the store has refused that too. */
-export type MissedSteerOutcome = "started" | "skipped" | "failed";
+/**
+ * `failed`: no subagent reads the message, and its sender is told unless its run cannot be read. `unstored`: the store
+ * refuses both for now, so the message has to be kept and tried again.
+ */
+export type MissedSteerOutcome = "started" | "skipped" | "failed" | "unstored";
 
 const RETRY_DELAYS_MS = [100, 1_000] as const;
 
@@ -21,7 +27,7 @@ type MissedSteerInput = {
   readonly store: DurableWorkflowStore | undefined;
   readonly dispatcher: WorkflowSubagentDispatcher | undefined;
   readonly config: CoreConfig;
-  readonly logger: Pick<ReturnType<typeof createLogger>, "info" | "error">;
+  readonly logger: Pick<ReturnType<typeof createLogger>, "info" | "warn" | "error">;
 };
 
 /** Sends a steer that has missed the run of its subagent to a new run in the same conversation. */
@@ -96,10 +102,17 @@ export async function continueMissedSteer(
     return outcome.match<MissedSteerOutcome | Promise<MissedSteerOutcome>>({
       ok: (value) => value,
       err: async (error) => {
-        const [delayMs, ...later] = retries;
-        if (delayMs === undefined) {
+        if (!isTemporaryWorkflowStoreFailure(error)) {
           logger.error("a missed subagent steer is lost", { ...context, reason: error.message });
           return "failed";
+        }
+        const [delayMs, ...later] = retries;
+        if (delayMs === undefined) {
+          logger.warn("a missed subagent steer waits for the store", {
+            ...context,
+            reason: error.message,
+          });
+          return "unstored";
         }
         await Bun.sleep(delayMs);
         return attemptWith(later);

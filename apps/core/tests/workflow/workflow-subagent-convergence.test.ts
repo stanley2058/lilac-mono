@@ -405,7 +405,11 @@ describe("workflow subagent convergence", () => {
         })
         .unwrap();
 
+    using later = spyOn(store, "transitionRun").mockImplementation(() => {
+      throw new Error("disk is full");
+    });
     expect(report("delivery:lost")).toBe("reported");
+    later.mockRestore();
     expect(report("delivery:lost")).toBe("continued");
     const pending = store.listPendingLiveParentCompletions("parent:2").unwrap();
     expect(pending).toMatchObject([

@@ -967,9 +967,9 @@ export class DurableWorkflowStore {
         }),
       );
     }
-    if (requestedRun.state !== "queued") {
+    if (requestedRun.state !== "queued" && requestedRun.state !== "failed") {
       return Result.err(
-        new WorkflowInvocationInvalid({ message: "Workflow invocations must be queued" }),
+        new WorkflowInvocationInvalid({ message: "Workflow invocations must be queued or failed" }),
       );
     }
     const maxActiveRuns = input.maxActiveRuns ?? DEFAULT_MAX_ACTIVE_WORKFLOW_RUNS;
