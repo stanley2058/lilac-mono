@@ -655,6 +655,29 @@ describe("bridgeBusToAdapter", () => {
     await bridge.stop();
   });
 
+  it("adds a file once that Redis has stored twice", async () => {
+    const requestId = `discord:chan:${crypto.randomUUID()}`;
+    const { adapter, bridge, publishReply, publishOutput } = await startRelay(requestId, {
+      subscriptionId: `repeated-file-${crypto.randomUUID()}`,
+    });
+    const file = async () => ({
+      blob: await uploadTestBlob(new TextEncoder().encode("hi")),
+      mimeType: "text/plain",
+      filename: "result.txt",
+    });
+    const repeated = await file();
+
+    await publishReply();
+    await publishOutput(lilacEventTypes.EvtAgentOutputResponseBinary, repeated);
+    await publishOutput(lilacEventTypes.EvtAgentOutputResponseBinary, repeated);
+    await publishOutput(lilacEventTypes.EvtAgentOutputResponseBinary, await file());
+    await publishOutput(lilacEventTypes.EvtAgentOutputResponseText, { finalText: "finished" });
+
+    const added = adapter.stream?.parts.filter(({ type }) => type === "attachment.add");
+    expect(added).toHaveLength(2);
+    await bridge.stop();
+  });
+
   it("fully verifies a generated blob before pushing a Discord attachment", async () => {
     const created = await createMemoryBlobStore();
     const blobStore = created.unwrap();

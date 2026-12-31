@@ -1542,6 +1542,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
+    // Redis can hold one publication twice, when the reply to the first was lost.
+    const addedFiles = new Set<string>();
     let finishing = false;
     let cancelled = false;
     const finishOutput = async (): Promise<ResultType<SurfaceOutputResult, OutReqFinishFailed>> => {
@@ -1661,6 +1663,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               }
 
               case lilacEventTypes.EvtAgentOutputResponseBinary: {
+                if (addedFiles.has(outMsg.data.blob.objectId)) break;
                 const materialized = await materializeSurfaceOutputAttachment({
                   blobStore: params.blobStore,
                   ...outMsg.data,
@@ -1674,6 +1677,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   processingError = materialized.error;
                   return { status: "return", value: undefined } as const;
                 }
+                addedFiles.add(outMsg.data.blob.objectId);
                 part = {
                   type: "attachment.add",
                   attachment: materialized.value,

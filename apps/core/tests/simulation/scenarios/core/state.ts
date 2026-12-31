@@ -337,12 +337,13 @@ export class CoreState {
     return output;
   }
 
-  /** How often the output of a request has a file. */
+  /** How often a request has sent a file. Redis can have one publication twice. */
   sentCount(requestId: string, file: string): number {
-    return this.outputEvents(requestId).filter(
-      ({ fields }) =>
-        fields.type === "evt.agent.output.response.binary" && fields.data!.includes(file),
-    ).length;
+    const sent = this.outputEvents(requestId)
+      .filter(({ fields }) => fields.type === "evt.agent.output.response.binary")
+      .map(({ fields }) => fields.data!)
+      .filter((data) => data.includes(file));
+    return new Set(sent).size;
   }
 
   /** When the runner says that it began to answer, once for each time. */

@@ -140,9 +140,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "cancel-leaves-withdrawn-text",
   // Discord does not delete the preview of an answer that has ended, and Core does not try again.
   "ended-preview-stays",
-  // Redis stores the file of an answer twice when its reply is lost and the client sends the entry again. The answer
-  // then has the file twice.
-  "file-is-sent-twice",
   // A message that joins a request keeps its own identity, which is not the one that the ID of the request names. A
   // Core that starts takes this for a forged one, so a run that begins with such a message is restricted: its agent
   // cannot read or change files, and its commands run in the sandbox. The cancel of a request does the same to it when

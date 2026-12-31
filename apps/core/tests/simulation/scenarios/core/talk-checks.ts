@@ -112,7 +112,7 @@ export function talkChecks(state: CoreState, talk: Talk): Check {
   };
 }
 
-/** How often Core has sent the file to the channel. A prompt for a later message can have the one that wants it too. */
+/** How often agents have published the file in the channel, also with a tool that a crash has interrupted. */
 function sentTo(state: CoreState, channel: string, file: string): number {
   const requests = [...state.requests.values()].filter((request) => request.channel === channel);
   const ids = new Set(requests.map(({ requestId }) => requestId));
@@ -160,13 +160,13 @@ export function faultOfFile({
   readonly times: number;
 }): readonly string[] {
   const { chat } = state;
-  const sent = KNOWN_FAULTS.has("file-is-sent-twice") ? sentTo(state, channel, file) : times;
   const count = chat.lastFilesIn(channel).filter((other) => other === file).length;
-  if (sent > 0 && !chat.filesIn(channel).includes(file)) return ["has no file in its answer"];
+  if (times > 0 && !chat.filesIn(channel).includes(file)) return ["has no file in its answer"];
   const isPostedTwice = chat
     .answersIn(channel)
     .some(({ requestId }) => requestId !== undefined && isDoubled(state, requestId));
   const isKeptByACrash =
     isAttachedAgain(state, channel, file) || isInUnknownMessage(state, channel, file);
+  const sent = Math.max(times, sentTo(state, channel, file));
   return count > sent && !isPostedTwice && !isKeptByACrash ? [`has its file ${count} times`] : [];
 }
