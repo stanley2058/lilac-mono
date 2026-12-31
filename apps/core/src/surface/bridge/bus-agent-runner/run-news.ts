@@ -1,4 +1,3 @@
-import type { ModelMessage } from "ai";
 import { Result } from "better-result";
 import type { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { createLogger } from "@stanley2058/lilac-utils";
@@ -8,11 +7,6 @@ import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workf
 import { projectBusAgentRunnerError } from "./errors";
 
 type LiveParentSession = ReturnType<WorkflowLiveParentBridge["registerParent"]>;
-
-/** The part of a conversation that a model has answered. */
-export function answeredMessages(messages: readonly ModelMessage[]): readonly ModelMessage[] {
-  return messages.slice(0, messages.findLastIndex(({ role }) => role === "assistant") + 1);
-}
 
 /**
  * What a run has read of its subagents and jobs. The stores hear of it only once the conversation

@@ -284,7 +284,7 @@ import {
   createRunCheckpointWriter,
   restoredTurnMessageRef,
 } from "./bus-agent-runner/run-checkpoint-writer";
-import { answeredMessages, RunNews } from "./bus-agent-runner/run-news";
+import { RunNews } from "./bus-agent-runner/run-news";
 import {
   type AgentOutputPublishFailed,
   createAgentOutputPublisher,
@@ -5886,6 +5886,7 @@ export async function startBusAgentRunner(params: {
               forceNextTurn: finalPlan.forceNextTurn,
             });
           };
+          /** `unsentMessages` reach the model with its next input. */
           const drainJobEvents = async (
             modelInputMessages: readonly ModelMessage[],
             unsentMessages: readonly ModelMessage[] = [],
@@ -5896,7 +5897,7 @@ export async function startBusAgentRunner(params: {
             }
             const events = await jobs.pendingEvents(next.sessionId, jobEventReader);
             const plan = planJobEventBoundary({
-              canonicalMessages: [...agent.state.messages, ...unsentMessages],
+              canonicalMessages: unsentMessages,
               modelInputMessages,
               events,
             });
@@ -5949,6 +5950,7 @@ export async function startBusAgentRunner(params: {
               abortSignal: context.abortSignal,
             });
             const decision = drained.unwrapOr({ append: [], forceNextTurn: false });
+            // A summary of the history can have replaced an event, which the model then has not read.
             const jobEvents = await drainJobEvents(context.modelInputMessages);
             const answers = questionContinuation.drain(
               deferredQuestions(),
@@ -6995,14 +6997,16 @@ export async function startBusAgentRunner(params: {
               responseStartIndex += 1;
           };
 
-          // A crash can come between a checkpoint and the note that its news was read.
-          lastBoundaryModelInputMessages = answeredMessages([
-            ...agent.state.messages,
-            ...initialMessages,
-          ]);
+          // An answer in the history does not show that a model has read what comes before it, because Core itself
+          // answers for a cancelled run. Only a finished reply of this request does.
+          lastBoundaryModelInputMessages =
+            settledReplyStart === undefined ? [] : [...agent.state.messages];
           // Events waiting since the last run reach the model with this run's first turn.
           const startingJobEvents = (
-            await drainJobEvents(lastBoundaryModelInputMessages, initialMessages)
+            await drainJobEvents(lastBoundaryModelInputMessages, [
+              ...agent.state.messages,
+              ...initialMessages,
+            ])
           ).append;
           appendHeartbeatContextForRun(
             settledReplyStart === undefined ||

@@ -17,6 +17,9 @@ import { ModelCapability, parseCoreConfigV2ToUniversal } from "@stanley2058/lila
 import { type ModelMessage } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
+import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
+import type { JobEvent } from "@stanley2058/lilac-execution/jobs/job-domain";
+import type { JobEventReader } from "@stanley2058/lilac-execution/jobs/job-service";
 import { AiSdkPiAgent, attachAutoCompaction } from "@stanley2058/lilac-agent";
 import {
   ClaudeCodeRunExternalFailure,
@@ -1749,6 +1752,82 @@ describe("Core-primary input that arrives during a run", () => {
         { atoms: [{ messageId: "queued-2" }] },
       ],
     });
+  });
+
+  it("tells of a job again when the run that read of it was cancelled and its history is summarized", async () => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = "cancelled-news";
+    const outputTail = `${"step ".repeat(60)}end-of-job`;
+    const event = {
+      job: { jobId: "job-1", label: "build", status: "exited", exitCode: 0 },
+      outputTail,
+      outputTailTruncated: false,
+    } as unknown as JobEvent;
+    const prompts: string[] = [];
+    const readWhenAcknowledged: boolean[] = [];
+    await using harness = await startScriptedRunner({
+      transcriptStore: store,
+      jobs: {
+        subscribe: () => () => undefined,
+        noteUserInput: () => undefined,
+        hasPendingEvents: (_sessionId: string, reader: JobEventReader) => !reader.read.has("job-1"),
+        pendingEvents: async () => [event],
+        acknowledgeEvents: (jobIds: readonly string[]) => {
+          if (jobIds.length > 0)
+            readWhenAcknowledged.push(prompts.some((prompt) => prompt.includes("end-of-job")));
+          return true;
+        },
+        hasActiveAwait: () => false,
+        stopAwaitJobs: async () => undefined,
+        onRunSettled: async () => undefined,
+      } as unknown as NonNullable<Parameters<typeof startScriptedRunner>[0]["jobs"]>,
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        if (prompts.length > 3) throw new Error("the run does not end");
+        return level1TextStep(`answer ${prompts.length}`);
+      },
+    });
+    const corePrimaryLineage = buildCoreLineageManifestV2([
+      admitPrimarySurface(store, sessionId, "cancelled", [
+        { role: "user", content: "start the build" },
+        // Core summarizes a history that has the tool calls of the other provider family.
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "build",
+              toolName: "bash",
+              input: {},
+              providerExecuted: true,
+            },
+            {
+              type: "tool-result",
+              toolCallId: "build",
+              toolName: "bash",
+              output: { type: "text", value: "started" },
+            },
+          ],
+        },
+        buildJobEventMessage(event),
+        { role: "assistant", content: "Cancelled." },
+      ]),
+      admitPrimarySurface(store, sessionId, "next", [{ role: "user", content: "go on" }]),
+    ]).unwrap();
+    await completeLineageRequest(harness, {
+      requestId: `discord:${sessionId}:next`,
+      sessionId,
+      text: "go on",
+      corePrimaryLineage,
+    });
+    await harness.runner.waitForIdle();
+
+    expect(prompts[0]).toContain("[Conversation handoff]");
+    expect(prompts[0]).not.toContain("end-of-job");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("end-of-job");
+    expect(readWhenAcknowledged).toEqual([true]);
   });
 
   it.each(["before the first turn", "during the run"])(
