@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   buildCoreLineageManifestV2,
   createLilacBus,
+  lilacEventTypes,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { jsonSchema, tool } from "ai";
@@ -38,6 +39,7 @@ import {
   AgentRunJournalConflict,
   type AgentRunRecoveryHead,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import type { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { ResourceNotFound } from "@stanley2058/lilac-transcript/resource/errors";
 import type { ResourceAccess } from "@stanley2058/lilac-transcript/resource/service";
@@ -66,6 +68,23 @@ import { useTestBlobStore } from "./bus-agent-runner-test-support";
 useTestBlobStore();
 
 type TerminalizedDelivery = { requestDeliveryId: string; kind: string; code?: string };
+
+/** The relay reads no output before the reply, and takes a final text above it for one of an earlier run. */
+function recordingAnswers() {
+  const answers: string[] = [];
+  const told = Promise.withResolvers<void>();
+  const bus = createLilacBus(
+    createInMemoryRawBus({
+      onPublish: (type, data) => {
+        if (type === lilacEventTypes.EvtRequestReply) answers.push("reply");
+        if (type !== lilacEventTypes.EvtAgentOutputResponseText) return;
+        answers.push((data as { finalText: string }).finalText);
+        told.resolve();
+      },
+    }),
+  );
+  return { bus, answers, told: told.promise };
+}
 
 type MissedInput = Parameters<
   NonNullable<Parameters<typeof startBusAgentRunner>[0]["resubmitMissedInput"]>
@@ -582,11 +601,39 @@ describe("session queue admission", () => {
       releaseIntake.resolve(undefined);
     }
   });
+  it.each(["discord", "github"] as const)(
+    "tells a %s user of a run that fails before it begins its answer",
+    async (requestClient) => {
+      const { bus, answers, told } = recordingAnswers();
+      await using harness = await startScriptedRunner({
+        bus,
+        workflowLiveParentBridge: {
+          registerParent: () => {
+            throw new Error("disk I/O error");
+          },
+        } as unknown as WorkflowLiveParentBridge,
+        doStream: async () => level1TextStep("must not run"),
+      });
+      const requestId = `${requestClient}:unread-parent:1`;
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({
+        requestId,
+        sessionId: "unread-parent",
+        requestClient,
+        text: "hello",
+      });
+      await expect(lifecycle.terminal).resolves.toBe("failed");
+      await told;
+      expect(answers).toEqual(["reply", expect.stringContaining("disk I/O error")]);
+    },
+  );
   it("fails recovered work whose messages cannot load and runs the next request", async () => {
     const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
     let modelCalls = 0;
+    const { bus, answers } = recordingAnswers();
     await using harness = await startScriptedRunner({
+      bus,
       startPaused: true,
       requestDelivery: recordingDelivery(terminalized),
       onRequestSettled: (requestDeliveryId) => settled.push(requestDeliveryId),
@@ -636,6 +683,10 @@ describe("session queue admission", () => {
     await expect(brokenLifecycle.terminal).resolves.toBe("failed");
     await expect(followingLifecycle.terminal).resolves.toBe("resolved");
     expect(modelCalls).toBe(1);
+    expect(answers.slice(0, 2)).toEqual([
+      "reply",
+      "Error: I could not process your message. Please send it again.",
+    ]);
     expect(terminalized).toContainEqual({
       requestDeliveryId: broken.requestDeliveryId,
       kind: "failed",

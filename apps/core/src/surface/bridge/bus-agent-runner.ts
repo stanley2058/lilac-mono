@@ -4291,10 +4291,18 @@ export async function startBusAgentRunner(params: {
             ),
         });
     };
+    let replyAnnounced = false;
+    const announceReply = async (): Promise<void> => {
+      if (replyAnnounced) return;
+      await announceAnswerRun(next, outputPublisher, headers);
+      replyAnnounced = true;
+    };
     const publishTerminalResponseText = async (
       input: Parameters<typeof outputPublisher.publishResponseText>[0],
       terminalKind: typeof requestTerminalKind = requestTerminalKind,
     ): Promise<void> => {
+      // A run can end before it has begun its answer.
+      await announceReply();
       terminalSurfaceWriteAttempted = true;
       if (
         nativeOutput &&
@@ -4490,25 +4498,7 @@ export async function startBusAgentRunner(params: {
             state: "running",
             detail: lifecycleDetail,
           });
-          const answerRun = beginAnswerRun(next);
-          if (answerRun) outputPublisher.beginRun(answerRun.run);
-          const replyPublished = await bus.publish(
-            lilacEventTypes.EvtRequestReply,
-            { ...answerRun },
-            { headers },
-          );
-          unwrapOrSignalHostFailure(replyPublished);
-          const recoveredPhase = next.recovery?.partialText
-            ? next.recovery.checkpointMessages.flatMap(assistantTextParts).at(-1)?.phase
-            : undefined;
-          // The output still has what the ended process published after its last checkpoint, and this run
-          // writes that part again. A checkpoint of an older version does not tell how much it covers.
-          if (next.resumed && (!next.recovery || next.recovery.partialText !== undefined)) {
-            await outputPublisher.publishTextReset({
-              text: next.recovery?.partialText ?? "",
-              ...(recoveredPhase === undefined ? {} : { phase: recoveredPhase }),
-            });
-          }
+          await announceReply();
 
           if (parsedCustomCommand) {
             if (runProfile === "primary" && next.requestClient === "discord") {
@@ -6115,7 +6105,7 @@ export async function startBusAgentRunner(params: {
             ? finalAnswerOf(next.recovery?.checkpointMessages.at(-1))
             : undefined;
           let currentTextPhase: ReturnType<typeof openAIMessagePhase>;
-          let retainedTextPhase: ReturnType<typeof openAIMessagePhase> = recoveredPhase;
+          let retainedTextPhase: ReturnType<typeof openAIMessagePhase> = recoveredTextPhase(next);
           const publishTextReset = (text: string): void => {
             void publishAuxiliaryOutput("failed to take back text of an answer", () =>
               outputPublisher.publishTextReset({
@@ -8656,6 +8646,36 @@ export async function startBusAgentRunner(params: {
     });
   }
 
+  function recoveredTextPhase({ recovery }: Enqueued): ReturnType<typeof openAIMessagePhase> {
+    if (!recovery?.partialText) return undefined;
+    return recovery.checkpointMessages.flatMap(assistantTextParts).at(-1)?.phase;
+  }
+
+  /** The relay shows nothing of an output before this. */
+  async function announceAnswerRun(
+    entry: Enqueued,
+    output: ReturnType<typeof createAgentOutputPublisher>,
+    headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
+  ): Promise<void> {
+    const answerRun = beginAnswerRun(entry);
+    if (answerRun) output.beginRun(answerRun.run);
+    const replied = await bus.publish(
+      lilacEventTypes.EvtRequestReply,
+      { ...answerRun },
+      { headers },
+    );
+    unwrapOrSignalHostFailure(replied);
+    const { recovery } = entry;
+    // The output still has what the ended process published after its last checkpoint, and this run
+    // writes that part again. A checkpoint of an older version does not tell how much it covers.
+    if (!entry.resumed || (recovery && recovery.partialText === undefined)) return;
+    const phase = recoveredTextPhase(entry);
+    await output.publishTextReset({
+      text: recovery?.partialText ?? "",
+      ...(phase === undefined ? {} : { phase }),
+    });
+  }
+
   async function publishNativeIntakeFailure(
     request: NativeRunnerRequest,
     recovery?: Enqueued["recovery"],
@@ -8750,17 +8770,16 @@ export async function startBusAgentRunner(params: {
     const announced = await captureBusAgentRunnerOperation(
       "accepted request failure notice",
       async () => {
+        const headers = {
+          request_id: requestId,
+          session_id: sessionId,
+          request_client: entry.requestClient,
+        };
+        const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
+        await announceAnswerRun(entry, output, headers);
         await recordUnclaimedWorkflowEnd(entry, "failed", detail);
-        await publishLifecycle({
-          bus,
-          headers: {
-            request_id: requestId,
-            session_id: sessionId,
-            request_client: entry.requestClient,
-          },
-          state: "failed",
-          detail,
-        });
+        await publishLifecycle({ bus, headers, state: "failed", detail });
+        await output.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}`, adds: true });
       },
     );
     if (announced.isErr()) {
