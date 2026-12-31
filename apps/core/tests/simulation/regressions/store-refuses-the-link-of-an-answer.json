@@ -1,0 +1,50 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "direct",
+    "messages": 2,
+    "workflow": "nap",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "questions",
+    "talk": "none",
+    "gate": "off",
+    "stops": "anytime",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain"
+  },
+  "decisions": {
+    "sqlite:core#1!request-delivery.db CREATE agent_question_calls": "busy/15000",
+    "sqlite:core#16!workflow.db BEGIN~2": "busy/15000",
+    "wants:message-2": 1,
+    "gap:message-2": 200,
+    "send:core#17>redis.xadd(evt.request)~2": 40,
+    "send:core#17>redis.xadd(evt.workflow)~4": 29999,
+    "reply:core#17>redis.maintain-subscription(cmd.surface:subscription-owner:uuid:uuid)~2": 61000,
+    "stall:core@core#17/interval(250)~725": ">35000",
+    "cut:core#17!workflow.db UPDATE workflow_runs~10": "before/100",
+    "send:core#18>redis/15.xreadgroup(evt.request)~2": 40,
+    "reply:core#18>redis.xadd(evt.workflow)~2": 4800,
+    "stop:core@core#18>redis/15.xreadgroup(evt.request)~3 answered": 1000,
+    "sqlite:core#19!transcripts.db COMMIT~4": "full/60000"
+  },
+  "observed": {
+    "revision": "b4308286753286bfe3c5885edd14e80c35bce58c",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "work",
+      "detail": "A prompt for channel-1/message-1 channel-1/message-2 channel-1/message-3 has the answer to channel-1/message-2, but not channel-1/message-2/tool-1/2"
+    },
+    "traceHash": "2edd3221457a6a6f"
+  }
+}

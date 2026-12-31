@@ -6,6 +6,8 @@ import { SKIP_REPLY } from "../../models/tools/plan";
 import { mentionsBesideAReply } from "./blocks";
 import type { Check, CoreState, Request } from "./state";
 
+const LINK_INSERT = `${TRANSCRIPT_DB} INSERT surface_message_to_request`;
+
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
 export const WORK_IS_KEPT_MS = 30 * 24 * 60 * 60_000;
 
@@ -63,9 +65,25 @@ export function contextChecks(state: CoreState): Check {
     );
   };
 
-  /** Whether the database refused to store which request the answer in the chat belongs to. */
-  const isUnlinked = ({ writer }: Request): boolean =>
-    writer?.failedStatements.some((label) => label.startsWith(TRANSCRIPT_DB)) === true;
+  /** Whether the database has ever refused to store which request an answer in the chat belongs to. */
+  let isLinkRefused = false;
+  /** Since when Core has no more to do for the answer of a request. */
+  const settledAt = new Map<string, number>();
+
+  const readSettled = (): void => {
+    isLinkRefused ||=
+      state.core?.failedStatements.some((label) => label.startsWith(LINK_INSERT)) === true;
+    if (!isLinkRefused) return;
+    for (const { requestId, isSettled } of state.answerRuns()) {
+      const name = chat.named(requestId);
+      if (!isSettled) settledAt.delete(name);
+      else if (!settledAt.has(name)) settledAt.set(name, simulation.now);
+    }
+  };
+
+  /** Core comes back to an answer until its link is stored. A prompt before that has only the text in the chat. */
+  const isUnlinked = ({ requestId }: Request, call: ModelCall): boolean =>
+    isLinkRefused && (settledAt.get(requestId) ?? Infinity) > composedAt(call);
 
   /**
    * Whether the run of a request began above a divider, with a message that the prompt does not have. Its answer below the
@@ -91,7 +109,7 @@ export function contextChecks(state: CoreState): Check {
     for (const request of state.requests.values()) {
       // The history that a prompt has can begin in the middle of a request.
       if (!request.inputs.every((name) => call.inputs.includes(name))) continue;
-      if (!isShown(request, call) || isUnlinked(request)) continue;
+      if (!isShown(request, call) || isUnlinked(request, call)) continue;
       if (simulation.wallNow - request.endedOn! > WORK_IS_KEPT_MS) continue;
       const last = model.calls.findLast(
         ({ deliveryId, complete, answer }) => deliveryId === request.id && complete && answer,
@@ -191,6 +209,7 @@ export function contextChecks(state: CoreState): Check {
 
   return {
     check() {
+      readSettled();
       for (const { id, complete } of chat.answers) {
         if (!complete || shownAt.has(id)) continue;
         // Core learns of it only when nothing holds up the reply of the chat.

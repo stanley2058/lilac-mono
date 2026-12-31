@@ -249,6 +249,14 @@ export class CoreState {
     return this.records.read(unsettled).length > 0;
   }
 
+  /** Per request, whether Core still comes back to its answer. */
+  answerRuns(): readonly { readonly requestId: string; readonly isSettled: number }[] {
+    if (!this.records.has("answer_runs")) return [];
+    return this.records.read(
+      "SELECT request_id AS requestId, settled_run >= run AS isSettled FROM answer_runs",
+    );
+  }
+
   /** Every request that Core has stored, as far as its records still exist. */
   rows(): readonly Row[] {
     const isWriting = this.records.has("agent_run_wal_heads")
