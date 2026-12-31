@@ -158,12 +158,14 @@ export function createNativeSessionAuthenticator(
     const time = now();
     if (time < row.provider_checked_at + DAY)
       return Result.ok(Math.min(row.expires_at, row.provider_checked_at + DAY + HOUR));
-    const unconfirmed = Math.min(row.expires_at, time + HOUR);
-    if (time < (retryAt.get(row.provider_user_id) ?? 0)) return Result.ok(unconfirmed);
+    if (time < (retryAt.get(row.provider_user_id) ?? 0))
+      return Result.ok(Math.min(row.expires_at, time + HOUR));
     const active = (await providerCheck(row.provider_user_id)).unwrapOr(undefined);
+    // The machine can sleep during the check, and the answer must still count for a while.
+    const answeredAt = now();
     if (active === undefined) {
-      retryAt.set(row.provider_user_id, time + PROVIDER_RETRY);
-      return Result.ok(unconfirmed);
+      retryAt.set(row.provider_user_id, answeredAt + PROVIDER_RETRY);
+      return Result.ok(Math.min(row.expires_at, answeredAt + HOUR));
     }
     retryAt.delete(row.provider_user_id);
     if (!active)
@@ -173,8 +175,8 @@ export function createNativeSessionAuthenticator(
     return write(() => {
       database
         .query("UPDATE native_web_sessions SET provider_checked_at=? WHERE provider_user_id=?")
-        .run(time, row.provider_user_id);
-    }).map(() => Math.min(row.expires_at, time + DAY + HOUR));
+        .run(answeredAt, row.provider_user_id);
+    }).map(() => Math.min(row.expires_at, answeredAt + DAY + HOUR));
   }
 
   async function sessionPrincipal(

@@ -218,6 +218,19 @@ describe("Lilac web sessions", () => {
     expect(state.userChecks).toBe(2);
   });
 
+  test("a machine that sleeps during the daily check keeps its session", async () => {
+    const { auth, request, signIn, state, advance } = setup();
+    const { cookie } = await signIn();
+    for (const reachable of [true, false]) {
+      state.reachable = reachable;
+      advance(DAY);
+      state.onUserCheck = async () => advance(2 * DAY);
+      const principal = (await auth.authenticate(request({ cookie }))).unwrap();
+      expect(auth.checkSession(principal).isOk()).toBe(true);
+      state.onUserCheck = async () => {};
+    }
+  });
+
   test("removing or re-mapping the participant ends an open session", async () => {
     const { auth, database, request, signIn } = setup();
     const { cookie } = await signIn("user_bob");

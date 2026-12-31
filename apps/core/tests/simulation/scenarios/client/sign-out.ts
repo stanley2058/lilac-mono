@@ -70,8 +70,6 @@ export class SignOuts {
   readonly #started = new Set<Generation>();
   /** The pages that could learn from the browser who its user is. */
   readonly #startedWithSnapshot = new Set<Generation>();
-  /** The sessions with a request that Core refused more than an hour after it had begun with it. */
-  readonly #refusedLate = new Set<string>();
   #aftermath = -1;
   /** The last time when a page was signed in */
   #usedAt = 0;
@@ -229,12 +227,8 @@ export class SignOuts {
     const id = this.#sessionOf(token);
     const mayPass =
       id !== undefined || OPEN_PATHS.test(pathname) || this.provider.accepts(request.headers);
-    const askedAt = this.scene.simulation.wallNow;
     return {
       answered: (status) => {
-        const isLate = this.scene.simulation.wallNow - askedAt > HOUR_S * 1_000;
-        if (id !== undefined && status === 401 && isLate && !this.#endedAt.has(id))
-          this.#refusedLate.add(id);
         if (mayPass || status === 401 || status >= 500) return;
         this.scene.simulation.violation({
           invariant: "an-ended-session-gets-nothing",
@@ -265,7 +259,6 @@ export class SignOuts {
       this.#stoodStillAt.get(session.generation) ?? Number.POSITIVE_INFINITY,
     );
     if (id === undefined || running > 0 || endedAt + CHANNEL_MS >= since) return;
-    if (this.#refusedLate.delete(id) && KNOWN_FAULTS.has("sleep-during-a-check-signs-out")) return;
     simulation.violation({
       invariant: "a-page-is-not-signed-out-without-a-reason",
       operation: kindOf(session),

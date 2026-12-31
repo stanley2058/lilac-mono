@@ -35,8 +35,4 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // began or ended in between, Core takes that for another message with the same ID, and refuses it. The page says
   // that the message was not sent, although Core has it.
   "resend-in-another-mode-is-refused",
-  // Core asks the provider about a user, and says how long the answer counts from the time when it asked. When the
-  // machine sleeps in between, that is over at once. Core refuses the request although the session goes on, and the
-  // page signs out and deletes the drafts.
-  "sleep-during-a-check-signs-out",
 ]);
