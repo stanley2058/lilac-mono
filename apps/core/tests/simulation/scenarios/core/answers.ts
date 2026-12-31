@@ -95,7 +95,8 @@ function missingOf(state: CoreState, request: Request): string | undefined {
     const isDeleted = (name: string): boolean =>
       state.chat.server.get(name.slice(name.indexOf("/") + 1))?.deleted === true;
     const unanswered = inputs.find(
-      (name) => !isAnswered(state, name) && !isOver(name) && !isDeleted(name),
+      (name) =>
+        !isAnswered(state, name) && !isOver(name) && !isDeleted(name) && !hasNotice(state, name),
     );
     if (unanswered === undefined || state.mayFail(request)) return undefined;
     return `${unanswered} has no complete answer`;
@@ -132,6 +133,11 @@ function isReported(state: CoreState, message: Message): boolean {
     .filter(({ channel, user }) => channel === message.channel && user === message.user)
     .filter(({ writtenAt }) => writtenAt >= message.writtenAt)
     .some(({ id }) => state.isUntold(id) || chat.repliesTo(id).some(isUnansweredNotice));
+}
+
+/** Whether Core has asked the user to send the message again. */
+function hasNotice(state: CoreState, name: string): boolean {
+  return state.chat.repliesTo(name.slice(name.indexOf("/") + 1)).some(isUnansweredNotice);
 }
 
 function isUnansweredNotice({ text }: ChatMessage): boolean {

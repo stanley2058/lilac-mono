@@ -115,3 +115,26 @@ test("nobody misses a message that is deleted before a new session can read it",
   );
   expect(facts.filter((fact) => fact.includes("channel-1/message-1 "))).toEqual([]);
 });
+
+test("nobody misses an answer after Core has asked for the message again", async () => {
+  const slow = [7, 8, 9, 10, 11].map((n) => [
+    `send:core#1>discord/list(channel-1)~${n}.request`,
+    61_000,
+  ]);
+  const facts = await play(
+    {
+      "act:message-1": "plain",
+      "act:message-2": "plain",
+      "gap:message-2": 200,
+      "reply:core#1>model.request": 4_800,
+      // The request that message-2 joins ends before it hears of it.
+      "send:core#1>redis.append(discord:channel-1:message-1)~2": 30_001,
+      ...Object.fromEntries(slow),
+    },
+    { talk: "none", mode: "direct", users: "anytime", messages: 2, chat: "outages" },
+  );
+  expect(facts.slice(0, 2)).toEqual([
+    "core#1 model reads channel-1/message-1 and 0 tool results",
+    "core#1 model reads channel-1/message-1 channel-1/message-2 channel-1/message-3 and 0 tool results",
+  ]);
+});
