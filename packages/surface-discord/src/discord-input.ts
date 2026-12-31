@@ -2,6 +2,7 @@ import { isGeneratedMessage } from "@stanley2058/lilac-agent";
 import type { BusMessageV2, StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import {
   parseSurfaceMetadataLine,
+  stripLeadingSurfaceMetadataLine,
   SURFACE_METADATA_OPEN_TAG,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 
@@ -73,16 +74,18 @@ function mentionedName(section: InputSection): string[] {
 
 function sectionKey(section: InputSection): string | undefined {
   if (section.messageId === undefined) return undefined;
-  return JSON.stringify(
-    section.parts.map((part) => {
-      if (part.type === "text") return part.text.trim();
+  return JSON.stringify([
+    section.messageId,
+    ...section.parts.map((part) => {
+      if (part.type === "text") return stripLeadingSurfaceMetadataLine(part.text).trim();
       return part.type === "resource" ? part.uri : part;
     }),
-  );
+  ]);
 }
 
 /**
  * A key covers the text and attachments too, so an edited message differs from its first version.
+ * Of the metadata it has only the ID, because reactions and names change without an edit.
  * Input from history also gets the key that it has when routing took its directives out.
  */
 export function discordInputKeys(messages: readonly StoredMessageV1[]): Set<string> {

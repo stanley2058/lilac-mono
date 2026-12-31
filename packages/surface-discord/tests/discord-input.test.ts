@@ -52,6 +52,28 @@ describe("Discord messages in user input", () => {
   });
 
   it.each([
+    ["a reaction", { reactions: ["🎉"] }],
+    ["another name of its user", { authorName: "renamed" }],
+    ["an alias of its user", { userAlias: "alias" }],
+  ])("takes a message for the held one that has since got %s", (_, changed) => {
+    const now = (body: string) =>
+      user(
+        `${formatDiscordAttributionHeader({ authorId: "u", authorName: "user", messageId: "1", ...changed })}\n${body}`,
+      );
+    const before = user(textOf("1", "check this"));
+    expect(withoutDiscordInput([now("check this")], discordInputKeys([before]))).toEqual([]);
+    expect(withoutDiscordInput([before], discordInputKeys([now("check this")]))).toEqual([]);
+    const edited = [now("check that")];
+    expect(withoutDiscordInput(edited, discordInputKeys([before]))).toEqual(edited);
+  });
+
+  it("does not take a message for the held one that has the same text", () => {
+    const other = [user(textOf("2", "check this"))];
+    const held = discordInputKeys([user(textOf("1", "check this"))]);
+    expect(withoutDiscordInput(other, held)).toEqual(other);
+  });
+
+  it.each([
     ["!m:fast ", ""],
     ["!cont=3 ", ""],
     ["@lilac !int ", "@lilac "],
