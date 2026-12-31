@@ -4243,7 +4243,7 @@ export async function startBusAgentRunner(params: {
       );
       return { status: "return", value: undefined } as const;
     };
-    const outcome = await (async () => {
+    const handled = (async () => {
       const runResult = await captureBusAgentRunnerOperation(
         "agent queue run",
         async () => {
@@ -7949,7 +7949,16 @@ export async function startBusAgentRunner(params: {
       }
 
       return { status: "continue" } as const;
-    })().finally(async () => {
+    })();
+    // A panic can also come while the failure of the run is handled. The request must then stay accepted.
+    const watched = captureBusAgentRunnerOperation(
+      "agent run handling",
+      () => handled,
+      (panic) => {
+        terminalPanic ??= panic;
+      },
+    );
+    const ended = await watched.finally(async () => {
       level1ToolsetsClosed = true;
       const cleanupCoreNamedRuntime = getCoreNamedClaudeRuntime();
       const cleanupCorePrimaryRuntime = getCorePrimaryClaudeRuntime();
@@ -8227,6 +8236,7 @@ export async function startBusAgentRunner(params: {
         startSessionQueueDrain(sessionId, state);
       }
     });
+    const outcome = unwrapOrSignalHostFailure(ended);
     if (outcome.status === "return") return outcome.value;
   }
 

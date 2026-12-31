@@ -24,7 +24,7 @@ import { TemporaryTranscriptStore } from "../../../../../packages/transcript/tes
 import { scriptedModelConfig } from "./bus-agent-runner-test-support";
 import { jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
-import { Result, type Result as ResultType } from "better-result";
+import { Panic, Result, type Result as ResultType } from "better-result";
 
 import { createInMemoryDeliveryBus } from "../../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import {
@@ -306,6 +306,7 @@ async function reconstruct(input: {
   readonly beforeActivate?: (bus: ReturnType<typeof createLilacBus>) => Promise<void>;
   readonly createAgent?: (options: AiSdkPiAgentOptions<ToolSet>) => AiSdkPiAgent<ToolSet>;
   readonly nativeExecution?: NativeRunnerLifecycle;
+  readonly reportFatalPanic?: (panic: Panic) => void;
 }): Promise<RecoveredRun> {
   const store = new SqliteRequestDeliveryStore({
     dbPath: input.dbPath,
@@ -366,6 +367,7 @@ async function reconstruct(input: {
       principal: null,
     }),
     reportFatalPanic: (panic) => {
+      if (input.reportFatalPanic) return input.reportFatalPanic(panic);
       throw panic;
     },
     createAgent: (options: AiSdkPiAgentOptions<ToolSet>) => {
@@ -694,6 +696,44 @@ describe("agent run hard-crash recovery", () => {
       });
     } finally {
       await closeRecovered(run);
+      save.mockRestore();
+      transcripts.close();
+    }
+  });
+
+  it("keeps a failed request accepted when Core has to end before its user hears of the failure", async () => {
+    const initial = await fixture();
+    const accepted = acceptWork(initial.store, { label: "failure-ends-core" }, Date.now());
+    initial.store.close();
+    initial.journal.close();
+    const transcripts = new TemporaryTranscriptStore();
+    const panic = new Panic({ message: "transcript commit has an unknown outcome" });
+    const save = spyOn(transcripts, "saveRequestTranscript").mockImplementation(() => {
+      throw panic;
+    });
+    const reported = Promise.withResolvers<Panic>();
+    const run = await reconstruct({
+      dbPath: initial.dbPath,
+      blobStore: initial.blobStore,
+      transcriptStore: transcripts,
+      reportFatalPanic: reported.resolve,
+      createAgent: (options) =>
+        new AiSdkPiAgent({
+          ...options,
+          model: new MockLanguageModelV4({
+            doStream: async () => {
+              throw new Error("the provider refuses");
+            },
+          }),
+        }),
+    });
+    try {
+      expect(await reported.promise).toBe(panic);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(run.order).toEqual([]);
+      expect(run.store.load(accepted.requestDeliveryId).unwrap().state).toBe("accepted");
+    } finally {
+      await closeRecovered(run).catch((error: unknown) => expect(error).toBe(panic));
       save.mockRestore();
       transcripts.close();
     }
