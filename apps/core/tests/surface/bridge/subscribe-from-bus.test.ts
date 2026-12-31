@@ -1199,6 +1199,46 @@ describe("bridgeBusToAdapter", () => {
       expect(restarted.lastStart!.opts!.messages!.find("final:0")?.ref).toEqual(ref);
     });
 
+    it("comes back when an abort did not reach all messages", async () => {
+      const answer = await startStoredAnswer("discord:chan:failed_abort");
+      answer.adapter.stream!.nextAbortFailure = new Error("Discord is down");
+      const { run, publishOutput } = answer;
+      await publishOutput(EvtAgentOutputResponseText, { run, finalText: "", delivery: "skip" });
+      await answer.bridge.stop();
+      expect(answer.settledRun()).toBe(0);
+    });
+
+    it("ends an answer whose output stopped before the end of its run", async () => {
+      jest.useFakeTimers();
+      const timeouts: Array<() => void> = [];
+      const answer = await startStoredAnswer("discord:chan:idle", {
+        scheduleIdleTimeout: (callback) => {
+          timeouts.push(callback);
+          return () => {};
+        },
+      });
+      const { adapter } = answer;
+      answer.endRequest();
+      // The bridge also comes back to all that was left when it started.
+      jest.advanceTimersByTime(60_000);
+      timeouts.at(-1)!();
+      await adapter.untilFinished();
+      expect(adapter.stream!.aborted).toBe("timeout");
+      for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
+
+      const startOutput = adapter.startOutput.bind(adapter);
+      const continued = Promise.withResolvers<void>();
+      using _started = spyOn(adapter, "startOutput").mockImplementation((...input) => {
+        continued.resolve();
+        return startOutput(...input);
+      });
+      jest.advanceTimersByTime(60_000);
+      jest.useRealTimers();
+      await continued.promise;
+      await answer.bridge.stop();
+      expect(adapter.stream!.aborted).toBe("failed");
+    });
+
     it("stores a run that the store had refused, with its messages, and settles it", async () => {
       const requestId = "discord:chan:refused_for_a_while";
       const { answers, setDelivery } = createTestAnswers();

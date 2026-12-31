@@ -1361,6 +1361,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       );
     };
 
+    const abortOut = async (reason: string): Promise<void> => {
+      const aborted = await out.abort(reason);
+      const isTemporary = (error: SurfaceOperationError) => surfaceRetryAfterMs(error) !== null;
+      // What the abort did not reach can still offer to cancel.
+      if (aborted.match({ ok: () => false, err: isTemporary })) messages.recheckIn(0);
+      adaptSurfaceOperationToRelay("abort-output", aborted);
+    };
+
     /** Gives a new output what the one before it had. */
     const repeatOutput = async (): Promise<void> => {
       const { visibleTextAcc: text, textPhase: phase, commentaryText } = relayStream;
@@ -1417,7 +1425,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       await runBusToAdapterBestEffort({
         operation: "abort-output",
         effect: async () => {
-          adaptSurfaceOperationToRelay("abort-output", await out.abort(abortReason));
+          await abortOut(abortReason);
         },
       });
 
@@ -1501,7 +1509,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           const abortOutput = runBusToAdapterBestEffort({
             operation: "abort-output",
             effect: async () => {
-              adaptSurfaceOperationToRelay("abort-output", await out.abort("timeout"));
+              await abortOut("timeout");
             },
             logger,
             logLevel: "error",
@@ -1516,7 +1524,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             logMessage: "failed to stop relay",
             context: { requestId },
           });
-          void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay]);
+          // The run can have ended without the output that ends the answer.
+          const goOnLater = async () => {
+            if (openStore()) scheduleContinuation(requestId);
+          };
+          void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay, goOnLater]);
         };
         expire();
       }, idleTimeoutMs);
@@ -1600,7 +1612,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     const discardCurrentPreview = async () => {
       discardLane();
-      adaptSurfaceOperationToRelay("abort-output", await out.abort("skip"));
+      await abortOut("skip");
       await cleanupSkippedOutput([...(await recoveredPreviewParents()), ...activeOutputRefs]);
       recoveredOutputRefs = [];
       for (let i = createdOutputRefs.length - 1; i >= 0; i--) {
@@ -1787,7 +1799,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       runBusToAdapterBestEffort({
         operation: "abort-output",
         effect: async () => {
-          adaptSurfaceOperationToRelay("abort-output", await out.abort("cancel"));
+          await abortOut("cancel");
         },
         logger,
         logLevel: "error",
@@ -1839,7 +1851,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           runBusToAdapterBestEffort({
             operation: "abort-output",
             effect: async () => {
-              adaptSurfaceOperationToRelay("abort-output", await out.abort("failed"));
+              await abortOut("failed");
             },
           }),
         () =>
@@ -2110,7 +2122,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                       runBusToAdapterBestEffort({
                         operation: "abort-output",
                         effect: async () => {
-                          adaptSurfaceOperationToRelay("abort-output", await out.abort("skip"));
+                          await abortOut("skip");
                         },
                       }),
                     () => cleanupSkippedOutput(createdOutputRefs),
@@ -2142,10 +2154,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                       runBusToAdapterBestEffort({
                         operation: "abort-output",
                         effect: async () => {
-                          adaptSurfaceOperationToRelay(
-                            "abort-output",
-                            await out.abort("superseded"),
-                          );
+                          await abortOut("superseded");
                         },
                       }),
                     endAnswer,
@@ -2207,7 +2216,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                       runBusToAdapterBestEffort({
                         operation: "abort-output",
                         effect: async () => {
-                          adaptSurfaceOperationToRelay("abort-output", await out.abort("skip"));
+                          await abortOut("skip");
                         },
                       }),
                     () => cleanupSkippedOutput(activeOutputRefs),
