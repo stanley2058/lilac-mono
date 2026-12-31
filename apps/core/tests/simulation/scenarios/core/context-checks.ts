@@ -25,6 +25,19 @@ export function hasEndOf(name: string, call: Pick<ModelCall, "answered" | "promp
   );
 }
 
+/**
+ * Whether a prompt has all that a run said, when that is no answer. The model can say what it does, do it, and then end
+ * its turn without a word. The chat then has only that text, which names no message.
+ */
+export function hasAsidesOf(
+  run: readonly Pick<ModelCall, "answer" | "aside">[],
+  answers: readonly string[],
+): boolean {
+  const asides = run.flatMap(({ aside }) => aside ?? []);
+  if (run.at(-1)?.answer !== "" || asides.length === 0) return false;
+  return asides.every((aside) => answers.some((text) => text.includes(aside)));
+}
+
 /** A prompt has what the conversation before it says. */
 export function contextChecks(state: CoreState): Check {
   const { simulation, model, chat } = state;
@@ -132,18 +145,30 @@ export function contextChecks(state: CoreState): Check {
     }
   };
 
+  const callsOf = (requestId: string): readonly ModelCall[] =>
+    model.calls.filter(({ deliveryId }) => state.requests.get(deliveryId)?.requestId === requestId);
+
   /** A reply comes with the answer that it is about, and with what led to that. */
   const requireConversation = (call: ModelCall): void => {
     const newest = call.inputs.at(-1);
     const message = [...state.messages.values()].find(({ name }) => name === newest);
     const answer = chat.answers.find(({ id }) => id === message?.replyTo);
     if (!message || !answer?.requestId) return;
+    // A later call of the run can have a summary instead, which has no text that names no message.
+    const readSoFar = model.calls
+      .slice(0, checked)
+      .filter(({ deliveryId }) => deliveryId === call.deliveryId)
+      .flatMap(({ answers }) => answers);
     const missing = [...state.requests.values()]
       .filter(({ requestId }) => requestId === answer.requestId)
       .filter((request) => isShown(request, call))
       .flatMap(({ inputs }) => inputs)
       .filter((name) => name === `${message.channel}/${answer.replyTo}`)
-      .find((name) => !call.inputs.includes(name) || !hasEndOf(name, call));
+      .find(
+        (name) =>
+          !call.inputs.includes(name) ||
+          !(hasEndOf(name, call) || hasAsidesOf(callsOf(answer.requestId!), readSoFar)),
+      );
     if (missing === undefined) return;
     simulation.violation({
       invariant: "context-is-complete",

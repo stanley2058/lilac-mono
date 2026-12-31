@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { PromptedCall } from "./models/tools/prompt";
-import { hasEndOf } from "./scenarios/core/context-checks";
+import { hasAsidesOf, hasEndOf } from "./scenarios/core/context-checks";
 
 const skip: PromptedCall = {
   id: "channel-1/message-1/tool-2/6",
@@ -26,5 +26,21 @@ describe("hasEndOf", () => {
     expect(endOf("channel-1/message-1", [{ ...skip, isInterrupted: true }])).toBe(false);
     expect(endOf("channel-1/message-1", [{ ...skip, isError: true }])).toBe(false);
     expect(endOf("channel-1/message-10", [skip])).toBe(false);
+  });
+});
+
+describe("hasAsidesOf", () => {
+  const work = { answer: undefined, aside: "Now model-1 looks into it." };
+  const silence = { answer: "", aside: undefined };
+
+  it("takes what a run said before it ended without an answer", () => {
+    expect(hasAsidesOf([work, silence], ["Now model-1 looks into it."])).toBe(true);
+  });
+
+  it("asks for all of it, and for the answer of a run that gave one", () => {
+    expect(hasAsidesOf([work, silence], ["another answer"])).toBe(false);
+    expect(hasAsidesOf([silence], [])).toBe(false);
+    const answered = { answer: "read channel-1/message-1", aside: undefined };
+    expect(hasAsidesOf([work, answered], [work.aside])).toBe(false);
   });
 });
