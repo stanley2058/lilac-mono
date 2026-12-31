@@ -1,4 +1,4 @@
-if not type_is(KEYS[1], "stream", false) then return {"panic", "source-type"} end
+if not type_is(KEYS[1], "stream", true) then return {"panic", "source-type"} end
 if not type_is(KEYS[2], "zset", true) or not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) then
   return {"panic", "index-type"}
 end
@@ -85,7 +85,9 @@ for index = 9, #ARGV, 2 do
     or string.find(delivery_id, "[^0-9a-f]") then return {"panic", "orphan-identity-malformed"} end
   local key = state_key(id)
   if redis.call("EXISTS", key) == 0 then
-    if pending_owner(KEYS[1], group, id) ~= nil then
+    -- Redis can have lost since the first call that an older entry was settled.
+    local has_turn = not ordered or oldest_open(KEYS[1], group, state_prefix) == id
+    if has_turn and pending_owner(KEYS[1], group, id) ~= nil then
     if redis.call("ZSCORE", KEYS[2], id) or redis.call("ZSCORE", KEYS[3], id)
       or redis.call("ZSCORE", KEYS[4], id) then return {"panic", "index-orphan"} end
     local _, pending_error = require_source_and_pending(id)

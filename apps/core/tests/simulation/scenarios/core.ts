@@ -31,7 +31,6 @@ import { heartbeatChecks, isHeartbeat } from "./core/heartbeat-checks";
 import {
   isDeaf,
   isFailedTextReset,
-  isLostDelivery,
   isStuckInItsStart,
   leftInRedis,
 } from "./core/known-faults";
@@ -527,7 +526,7 @@ export const core: Scenario = {
         users.send(total + 2, { act: "mention", tools: 1 });
       },
       takeRejection(error) {
-        if (!isFailedTextReset(error) && !isLostDelivery(state, error)) return false;
+        if (!isFailedTextReset(error)) return false;
         const generation = state.core;
         if (generation?.alive)
           generation.task("rejection", async () => life.fatal(generation, error));

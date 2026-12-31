@@ -394,11 +394,11 @@ describe("RedisManagedDelivery Lua transitions", () => {
     }
   });
 
-  it("requires a pending source before beginning attempt 1", async () => {
+  it("leaves an entry whose read Redis has lost to the next read", async () => {
     const fixture = await createFixture("begin-fresh");
     try {
       const id = await addSource(fixture);
-      await expect(fixture.delivery.beginFresh(id)).rejects.toBeInstanceOf(Panic);
+      expect(await fixture.delivery.beginFresh(id)).toEqual({ status: "stale" });
       expect(await fixture.redis.exists(managedKeys(fixture.delivery, id).state)).toBe(0);
 
       await fixture.redis.xreadgroup(
@@ -431,6 +431,59 @@ describe("RedisManagedDelivery Lua transitions", () => {
         attempt: "1",
         consumer_id: fixture.consumerId,
       });
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("gives up a lease whose begun attempt Redis has lost", async () => {
+    const fixture = await createFixture("lost-begin");
+    try {
+      const id = await makePending(fixture);
+      const claimed = await fixture.delivery.beginFresh(id);
+      if (claimed.status !== "claimed") throw new Error("Fresh delivery was not claimed");
+      const begun = await fixture.delivery.beginInvocation(id, claimed.claim);
+      if (begun.status !== "invoke") throw new Error("Fresh delivery was not invoked");
+      const { state } = managedKeys(fixture.delivery, id);
+      await fixture.redis.hset(state, "state", "claimed", "attempt", "0");
+      const failure = { kind: "handler-error", errorTag: "Test", errorMessage: "failed" } as const;
+      const { delivery } = fixture;
+      expect(await delivery.heartbeat(id, begun.lease)).toEqual({ status: "stale" });
+      expect(await delivery.scheduleRetry(id, begun.lease, failure)).toEqual({ status: "stale" });
+      expect(await delivery.beginTerminal(id, begun.lease, failure)).toEqual({ status: "stale" });
+      expect(await delivery.commit(id, begun.lease)).toEqual({ status: "stale" });
+      expect(await delivery.beginInvocation(id, claimed.claim)).toMatchObject({
+        status: "invoke",
+        lease: { attempt: 1 },
+      });
+    } finally {
+      await cleanupFixture(fixture);
+    }
+  });
+
+  it("keeps the order when Redis loses a commit between the two steps of a recovery", async () => {
+    const fixture = await createFixture("lost-commit", { ordered: true });
+    const { redis, streamKey, physicalGroup, consumerId, delivery } = fixture;
+    try {
+      const older = await makePending(fixture);
+      const newer = await makePending(fixture);
+      await redis.xack(streamKey, physicalGroup, older);
+      const evaluate = redis.eval.bind(redis);
+      let calls = 0;
+      const evaluated = spyOn(redis, "eval").mockImplementation((async (
+        ...args: Parameters<typeof evaluate>
+      ) => {
+        calls += 1;
+        if (calls === 2)
+          await redis.xclaim(streamKey, physicalGroup, consumerId, 0, older, "FORCE");
+        return evaluate(...args);
+      }) as typeof redis.eval);
+      spyOn(redis, "evalsha").mockImplementation((() =>
+        Promise.reject(new ReplyError("NOSCRIPT No matching script."))) as typeof redis.evalsha);
+      expect(await delivery.claimRecoverable()).toEqual({ status: "none" });
+      evaluated.mockRestore();
+      expect(await delivery.claimRecoverable()).toMatchObject({ status: "claimed", id: older });
+      expect(await redis.exists(managedKeys(delivery, newer).state)).toBe(0);
     } finally {
       await cleanupFixture(fixture);
     }

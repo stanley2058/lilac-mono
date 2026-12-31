@@ -99,8 +99,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // of that. A message in the rest that joins the run later counts as read, because the full conversation has it. No
   // model ever sees it.
   "joined-message-is-cut-off",
-  // Redis has lost the entry that Core is working on in a restart. Core takes that for a defect of its own and ends.
-  "lost-delivery-is-a-panic",
   // A steer ends an answer with what is there and begins another message for the rest. When the model says nothing more,
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
@@ -359,14 +357,6 @@ export function isCancelledInTheQueue({ requests }: CoreState, requestId: string
 export function isFailedTextReset(error: unknown): boolean {
   if (!KNOWN_FAULTS.has("failed-text-reset-ends-core") || !(error instanceof Error)) return false;
   return error.name === "AgentOutputPublishFailed" && Reflect.get(error, "label") === "text reset";
-}
-
-/** Whether an error says that Redis no longer has what it has delivered. */
-export function isLostDelivery({ redis }: Pick<CoreState, "redis">, error: unknown): boolean {
-  if (!KNOWN_FAULTS.has("lost-delivery-is-a-panic") || redis.restarts === 0) return false;
-  return (
-    error instanceof Error && error.message.startsWith("Managed Redis delivery state is invalid: ")
-  );
 }
 
 /** What Core has left in Redis for good. Whether it trims the topics is a matter of the `delivery` scenario. */

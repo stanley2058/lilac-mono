@@ -1,10 +1,11 @@
-if not type_is(KEYS[1], "stream", false) then return {"panic", "source-type"} end
+if not type_is(KEYS[1], "stream", true) then return {"panic", "source-type"} end
 if not type_is(KEYS[2], "hash", true) then return {"panic", "state-type"} end
 if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or not type_is(KEYS[5], "zset", true) then
   return {"panic", "index-type"}
 end
 if redis.call("EXISTS", KEYS[2]) == 0 then return {"stale"} end
 if lease_released(KEYS[2], ARGV[1], ARGV[3]) then return {"stale"} end
+if attempt_forgotten(KEYS[2]) then return {"stale"} end
 local deadline = valid_deadline(redis.call("HGET", KEYS[2], "lease_deadline"))
 local attempt = valid_attempt(redis.call("HGET", KEYS[2], "attempt"))
 if not deadline or not attempt then return {"panic", "state-malformed"} end
@@ -13,7 +14,6 @@ if not valid_state_identity(KEYS[2], ARGV[1], ARGV[3]) then return {"panic", "st
 local state = redis.call("HGET", KEYS[2], "state")
 if (state ~= "in-flight" and state ~= "claimed") or redis.call("HGET", KEYS[2], "token") ~= ARGV[2]
   or deadline <= now then return {"stale"} end
-if state == "claimed" and attempt ~= 5 then return {"panic", "terminal-before-exhaustion"} end
 if tonumber(redis.call("ZSCORE", KEYS[4], ARGV[1])) ~= deadline or redis.call("ZSCORE", KEYS[3], ARGV[1])
   or redis.call("ZSCORE", KEYS[5], ARGV[1]) then return {"panic", "index-mismatch"} end
 if not source_exists(KEYS[1], ARGV[1]) then return {"panic", "source-missing"} end

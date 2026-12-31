@@ -33,9 +33,6 @@ const ACTIONS: Domain = ["commit", "retry", "park-pending", "dead-letter"];
 const IDLE_MS: Readonly<Record<string, number>> = { day: 1.1 * DAY_MS, week: 8 * DAY_MS };
 /** Faults that are not fixed. A case excuses exactly them. Remove one here with its fix. */
 const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // When Redis loses the group or the last entry that a consumer has just got, the consumer takes it for a defect
-  // of its own and ends with a panic. Core starts again and goes on, so the loss costs a restart.
-  "lost-delivery-is-a-panic",
   // A read that arrives after its consumer was removed puts the name of the consumer back, and nothing removes it
   // again. A consumer that has stood still for longer than its registration lives, or whose registration Redis
   // has lost, registers again within 10 s, and leaves its name when it ends before that.
@@ -157,8 +154,6 @@ class DeliveryWorld implements World {
   #published = 0;
   #probes = 0;
   #probedAt = 0;
-  /** When Redis last lost writes. */
-  #lostAt = Number.NEGATIVE_INFINITY;
   readonly #unregistered: UnregisteredConsumers;
 
   constructor(input: {
@@ -192,7 +187,6 @@ class DeliveryWorld implements World {
     });
     this.#redis.onRestart(({ lost, before }) => {
       if (lost === 0) return;
-      this.#lostAt = simulation.now;
       this.#ledger.forget();
       this.#unregistered.forgotten(before);
     });
@@ -316,7 +310,7 @@ class DeliveryWorld implements World {
     generation.task(label, async () => {
       const reason = await done.then(
         (ended) => (ended.isErr() ? ended.error.message : "ended"),
-        (error: unknown) => this.#requireNoPanic(label, generation, error),
+        (error: unknown) => this.#requireNoPanic(label, error),
       );
       if (this.#stopping.has(generation)) return;
       this.#exit(process, generation, `${label}: ${reason}`);
@@ -337,13 +331,9 @@ class DeliveryWorld implements World {
     });
   }
 
-  #requireNoPanic(label: string, generation: Generation, error: unknown): string {
+  #requireNoPanic(label: string, error: unknown): string {
     if (error instanceof SimulationStopped) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    const isAboutLoss =
-      this.#lostAt >= generation.startedAt &&
-      message.startsWith("Managed Redis delivery state is invalid: ");
-    if (isAboutLoss && KNOWN_FAULTS.has("lost-delivery-is-a-panic")) return message;
     return this.#simulation.violation({
       invariant: "delivery-does-not-panic",
       operation: `${label}: ${message}`,

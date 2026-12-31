@@ -8,7 +8,7 @@ import {
 import type { SimulatedCore } from "../../models/core";
 import { createLogs } from "../../models/logs";
 import type { CoreProduction } from "../../production";
-import { isLostDelivery, repairPublications } from "./known-faults";
+import { repairPublications } from "./known-faults";
 import type { CoreState } from "./state";
 
 const RESTART_MS = 1_000;
@@ -132,7 +132,7 @@ export class CoreLife {
   #requireNoPanic(generation: Generation, error: unknown): void {
     const { failedStatements } = generation;
     if (!(error instanceof Error) || error.name !== "Panic") return;
-    if (failedStatements.length > 0 || isLostDelivery(this.state, error)) return;
+    if (failedStatements.length > 0) return;
     // After an error that ends it, Core does not wait for what still runs before it closes its databases.
     const isOrderly = this.state.stopping.get(generation)?.isOrderly ?? true;
     if (!isOrderly && rootOf(error).message === "Cannot use a closed database") return;

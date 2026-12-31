@@ -1,4 +1,4 @@
-if not type_is(KEYS[1], "stream", false) then return {"panic", "source-type"} end
+if not type_is(KEYS[1], "stream", true) then return {"panic", "source-type"} end
 if not type_is(KEYS[2], "hash", true) then return {"panic", "state-type"} end
 if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or not type_is(KEYS[5], "zset", true) then
   return {"panic", "index-type"}
@@ -10,8 +10,9 @@ if not has_state and (redis.call("ZSCORE", KEYS[3], ARGV[1]) or redis.call("ZSCO
   or redis.call("ZSCORE", KEYS[5], ARGV[1])) then return {"panic", "index-orphan"} end
 local owner = pending_owner(KEYS[1], ARGV[2], ARGV[1])
 if owner == nil then
-  -- Another consumer can settle the entry before this command arrives. A trim then removes its source.
-  if not has_state and was_delivered(KEYS[1], ARGV[2], ARGV[1]) then return {"stale"} end
+  -- Another consumer can settle the entry before this command arrives, or Redis has lost the read in a
+  -- restart. The group then hands the entry out again.
+  if not has_state then return {"stale"} end
   return {"panic", "pending-missing"}
 end
 if owner == false then return {"panic", "pending-malformed"} end

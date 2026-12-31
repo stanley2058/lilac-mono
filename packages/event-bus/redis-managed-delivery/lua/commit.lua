@@ -1,4 +1,4 @@
-if not type_is(KEYS[1], "stream", false) then return {"panic", "source-type"} end
+if not type_is(KEYS[1], "stream", true) then return {"panic", "source-type"} end
 if not type_is(KEYS[2], "hash", true) then return {"panic", "state-type"} end
 if not type_is(KEYS[3], "zset", true) or not type_is(KEYS[4], "zset", true) or not type_is(KEYS[5], "zset", true) then
   return {"panic", "index-type"}
