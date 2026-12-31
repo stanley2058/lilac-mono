@@ -93,7 +93,8 @@ export class NativePage {
           threadId,
           entry,
           isBusy: entry.state === "preparing",
-          isRefused: entry.state === "rejected",
+          // Without a payload the page has nothing to repeat, and says what is missing.
+          isRefused: entry.state === "rejected" || !entry.input,
         })),
     );
     const creations = [...this.#creations].map(
