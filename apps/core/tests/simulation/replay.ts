@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { caseFile, readCase, type CaseFile } from "./engine/case-file";
@@ -12,7 +13,7 @@ const USAGE = `Replays or minimizes one recorded case.
   bun run fuzz:replay <case.json> [--root <checkout>] [--strict] [--trace] [--logs]
   bun run fuzz:minimize <case.json> [--root <checkout>] [--out <file>] [--budget <seconds>]
 
---root    Runs the production code of another checkout.
+--root    Runs the case in another checkout, with the simulator of that checkout.
 --strict  Requires the exact events of the original run, for the same build.
 --trace   Prints every event.
 --logs    Prints what production logs.`;
@@ -64,10 +65,39 @@ if (values.help || !file || (command !== "replay" && command !== "minimize")) {
   process.exit(values.help ? 0 : 64);
 }
 
+/**
+ * A simulator plays only the production code beside it. It throws errors of its own dependencies, for one, which
+ * the code of another checkout does not know by their class.
+ */
+async function runIn(root: string): Promise<number> {
+  const simulator = path.join(root, path.relative(REPOSITORY, import.meta.path));
+  if (!existsSync(simulator)) {
+    console.error(`${root} has no simulator, so no case can run there: ${simulator} is missing.`);
+    return 64;
+  }
+  const flags = (["strict", "trace", "logs"] as const).filter((flag) => values[flag]);
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      simulator,
+      command!,
+      path.resolve(file!),
+      ...flags.map((flag) => `--${flag}`),
+      ...(values.out ? ["--out", path.resolve(values.out)] : []),
+      "--budget",
+      values.budget,
+    ],
+    { cwd: root, stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+  );
+  return await child.exited;
+}
+
+const root = values.root ? path.resolve(values.root) : REPOSITORY;
+if (root !== REPOSITORY) process.exit(await runIn(root));
+
 silenceProduction(values.logs ? "debug" : undefined);
 const recorded = await readCase(file);
-const root = values.root ? path.resolve(values.root) : REPOSITORY;
-const production = await loadProduction(root);
+const production = await loadProduction();
 const scenario = scenarioNamed(recorded.scenario);
 const { parameters, decisions } = recorded;
 
@@ -80,7 +110,7 @@ if (command === "minimize") {
     budgetMs: Number(values.budget) * 1_000,
   });
   const out = values.out ?? file.replace(/(\.min)?\.json$/u, ".min.json");
-  const revision = await revisionOf(root);
+  const revision = await revisionOf(REPOSITORY);
   const written = caseFile(
     { scenario: scenario.name, parameters: reduced.parameters, revision },
     reduced.result,

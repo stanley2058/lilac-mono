@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SIMULATOR_VERSION, type CaseFile } from "./engine/case-file";
@@ -45,3 +45,48 @@ test("a replay has the same events when it prints the logs", async () => {
     await rm(directory, { recursive: true });
   }
 }, 60_000);
+
+const SIMULATOR = "apps/core/tests/simulation/replay.ts";
+
+/** Runs the command for a case that is not there, so that only another simulator can end it well. */
+async function replayIn(checkout: string) {
+  const command = [process.execPath, path.join(import.meta.dir, "replay.ts"), "replay"];
+  const child = Bun.spawn([...command, "case.json", "--trace", "--root", checkout], {
+    cwd: import.meta.dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [printed, complaint, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { printed, complaint, code };
+}
+
+test("a replay in another checkout uses the simulator there", async () => {
+  const checkout = await realpath(await mkdtemp(path.join(tmpdir(), "lilac-checkout-")));
+  try {
+    const missing = await replayIn(checkout);
+    expect(missing.code).toBe(64);
+    expect(missing.complaint).toContain(`${checkout} has no simulator`);
+
+    await mkdir(path.join(checkout, path.dirname(SIMULATOR)), { recursive: true });
+    await Bun.write(
+      path.join(checkout, SIMULATOR),
+      "console.log(JSON.stringify([process.cwd(), ...process.argv.slice(2)])); process.exit(2);",
+    );
+    const { printed, code } = await replayIn(checkout);
+    expect(code).toBe(2);
+    expect(JSON.parse(printed)).toEqual([
+      checkout,
+      "replay",
+      path.join(import.meta.dir, "case.json"),
+      "--trace",
+      "--budget",
+      "60",
+    ]);
+  } finally {
+    await rm(checkout, { recursive: true });
+  }
+});
