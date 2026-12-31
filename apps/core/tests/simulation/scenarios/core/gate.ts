@@ -8,14 +8,25 @@ const VERDICTS: Domain = ["forward", "refuse", "error"];
 /** How long the small model thinks. Production gives up after its own time limit, which this one never reaches. */
 const DELAYS: Domain = [0, 500, 4_000];
 
+/** As in production, how long the router asks a gate again that fails, and how long it waits before that. */
+const FAILURE_LIMIT_MS = 30_000;
+const waitAfter = (failures: number): number => Math.min(1_000 * 2 ** (failures - 1), 15_000);
+/** The turns of a busy process can cost the last attempt its time. */
+const TURNS_MS = 2_000;
+
+type Failures = { readonly generation: Generation; readonly since: number; readonly count: number };
+
 /**
  * Stands for the small model that decides which messages in an active channel are for the bot. When it fails, the
- * router drops a batch of plain messages, and forwards a reply to the bot.
+ * router forwards a reply to the bot. It asks again for a batch of plain messages, and drops it when that does not
+ * help. Until then a message that mentions the bot can still take the batch into its request.
  */
 export class SimulatedGate implements Check {
   readonly #checked = new Set<string>();
   /** The life of Core for which the gate has refused a message. */
   readonly #refusedIn = new Map<string, Generation>();
+  /** How often the gate has failed for a message in the newest life of Core. */
+  readonly #failures = new Map<string, Failures>();
 
   constructor(private readonly state: CoreState) {}
 
@@ -42,14 +53,26 @@ export class SimulatedGate implements Check {
       // A stopping router forwards what the gate still thinks about, unless the gate fails.
       const isPassed = isForwarded || (isStopping() && verdict !== "error");
       if (isPassed || this.#hasRequest(name)) continue;
+      const left = verdict === "error" ? this.#timeLeft(generation, name) : -Infinity;
+      if (left > TURNS_MS) continue;
       refused.add(name);
       // A router that stops while the gate thinks may have forwarded the message already.
-      if (isStopping()) this.#refusedIn.delete(name);
+      if (isStopping() || left >= 0) this.#refusedIn.delete(name);
       else this.#refusedIn.set(name, generation);
     }
     if (verdict === "error") throw new Error("The gate has no answer");
     return { forward: isForwarded, reason: verdict };
   };
+
+  /** Counts another failure. The router asks again unless its next attempt comes later than its limit allows. */
+  #timeLeft(generation: Generation, name: string): number {
+    const { now } = this.state.simulation;
+    const previous = this.#failures.get(name);
+    const { since, count } =
+      previous?.generation === generation ? previous : { since: now, count: 0 };
+    this.#failures.set(name, { generation, since, count: count + 1 });
+    return since + FAILURE_LIMIT_MS - now - waitAfter(count + 1);
+  }
 
   /** What an earlier life of Core has made a request of is answered, even when this one asks the gate again. */
   #hasRequest(name: string): boolean {

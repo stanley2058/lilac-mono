@@ -82,3 +82,24 @@ test("a prompt has older messages as they are after an edit and a deletion", asy
     "core#1 model reads channel-1/message-101 channel-1/message-103 channel-1/message-1 and 0 tool results",
   );
 });
+
+const FAILS = { "act:message-1": "plain", "gate:core#1>gate/channel-1/message-1": "error" };
+const GATED = { talk: "none", gate: "on" };
+
+test("a message that mentions the bot takes those with it for which the gate has failed", async () => {
+  const facts = await play({ ...FAILS, "gap:message-2": 3_000 }, { ...GATED, messages: 2 });
+  expect(facts.slice(0, 2)).toEqual([
+    "gate errors channel-1/message-1",
+    "core#1 model reads channel-1/message-1 channel-1/message-2 and 0 tool results",
+  ]);
+});
+
+test("nobody answers a message when its gate fails until the router gives up", async () => {
+  const again = [2, 3, 4, 5].map((n) => [`gate:core#1>gate/channel-1/message-1~${n}`, "error"]);
+  const slow = { "thinks:core#1>gate/channel-1/message-1~5": 4_000 };
+  const facts = await play({ ...FAILS, ...Object.fromEntries(again), ...slow }, GATED);
+  expect(facts.slice(0, 6)).toEqual([
+    ...Array(5).fill("gate errors channel-1/message-1"),
+    "core#1 routes a batch: skip, active_batch_gate:error",
+  ]);
+});
