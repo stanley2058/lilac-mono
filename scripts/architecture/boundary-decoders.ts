@@ -712,8 +712,8 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/surface-discord/src/discord-message-meta.ts": ["normalizeFlagsNumber"],
     "packages/surface-discord/src/discord-request-router.ts": [
-      "startDiscordRequestRouter.subscribeTopic.<callback@3>@3.captureRouterRouting.<callback@2>@2",
-      "startDiscordRequestRouter.publishDebouncedBatch",
+      "startDiscordRequestRouter.routeMessage",
+      "startDiscordRequestRouter.decideOnBatch",
       "startDiscordRequestRouter.publishMissedInput",
     ],
     "packages/surface-discord/src/discord-request-router/common.ts": ["getDiscordFlags"],

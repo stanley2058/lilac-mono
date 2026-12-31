@@ -492,6 +492,7 @@ const UNANSWERED_NOTICE =
 const BATCH_RETRY_LIMIT_MS = 30_000;
 /** Leaves the agent runner half of the time that Core has for an orderly stop. */
 const STOP_FLUSH_LIMIT_MS = 1_500;
+const STOP_LEAVE_LIMIT_MS = 1_000;
 /** Waiting messages have no other copy, so they go on without a gate that takes longer. */
 const STOP_GATE_LIMIT_MS = 500;
 const BATCHED_MESSAGE_LIMIT = 1_000;
@@ -510,16 +511,11 @@ function adapterDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDis
   }
 }
 
-async function captureRouterRouting(
+async function captureRouterRouting<T>(
   topic: "evt.request" | "evt.adapter",
-  operation: () => Promise<void | ResultType<void, BusRequestRouterRoutingError>>,
-): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-  const attempt = await Result.tryPromise({
-    try: async () => {
-      return (await operation()) ?? Result.ok(undefined);
-    },
-    catch: captureError,
-  });
+  operation: () => Promise<ResultType<T, BusRequestRouterRoutingError>>,
+): Promise<ResultType<T, BusRequestRouterRoutingError>> {
+  const attempt = await Result.tryPromise({ try: operation, catch: captureError });
 
   if (attempt.isErr()) {
     const cause = attempt.error.cause;
@@ -1019,6 +1015,7 @@ export async function startDiscordRequestRouter(
   const batchRetries = new RetryBudget(params.retryClock, BATCH_RETRY_LIMIT_MS);
   const stopGate = Promise.withResolvers<RouterGateDecision>();
   let stopping = false;
+  const unpublishedAtStop: BufferedMessage[] = [];
   const pendingMentionReplyBatchBySession = new Map<string, PendingMentionReplyBatch>();
   const debounceDefect = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
   const evaluateRouterGate = (input: RouterGateInput): Promise<RouterGateDecision> => {
@@ -1308,6 +1305,7 @@ export async function startDiscordRequestRouter(
               sourceRequestId: requestId,
             });
           }
+          return Result.ok(undefined);
         });
         if (routed.isErr()) {
           const gaveUp = await reportUnansweredMessage(routed.error, waiting?.msgRef, ctx);
@@ -1416,382 +1414,35 @@ export async function startDiscordRequestRouter(
         recordRequestLatencyStage(latencyRequestId, "adapterEventPublishedAt", msg.ts);
         recordRequestLatencyStage(latencyRequestId, "routerReceivedAt");
 
-        const routed = await captureRouterRouting("evt.adapter", async () => {
-          if (env.perf.log) {
-            const lagMs = Date.now() - msg.ts;
-            const shouldWarn = lagMs >= env.perf.lagWarnMs;
-            const shouldSample = env.perf.sampleRate > 0 && Math.random() < env.perf.sampleRate;
-            if (shouldWarn || shouldSample) {
-              if (shouldWarn) {
-                logger.warn("perf.bus_lag", {
-                  stage: "evt.adapter->router",
-                  lagMs,
-                  sessionId: msg.data.channelId,
-                  messageId: msg.data.messageId,
-                  userId: msg.data.userId,
-                });
-              } else {
-                logger.info("perf.bus_lag", {
-                  stage: "evt.adapter->router",
-                  lagMs,
-                  sessionId: msg.data.channelId,
-                  messageId: msg.data.messageId,
-                  userId: msg.data.userId,
-                });
-              }
+        if (env.perf.log) {
+          const lagMs = Date.now() - msg.ts;
+          const shouldWarn = lagMs >= env.perf.lagWarnMs;
+          const shouldSample = env.perf.sampleRate > 0 && Math.random() < env.perf.sampleRate;
+          if (shouldWarn || shouldSample) {
+            if (shouldWarn) {
+              logger.warn("perf.bus_lag", {
+                stage: "evt.adapter->router",
+                lagMs,
+                sessionId: msg.data.channelId,
+                messageId: msg.data.messageId,
+                userId: msg.data.userId,
+              });
+            } else {
+              logger.info("perf.bus_lag", {
+                stage: "evt.adapter->router",
+                lagMs,
+                sessionId: msg.data.channelId,
+                messageId: msg.data.messageId,
+                userId: msg.data.userId,
+              });
             }
           }
+        }
 
-          if (batchedMessageIds.has(msg.data.messageId)) return;
-
-          const evaluated = await evaluateAdapterSuppression(msg.data);
-          if (evaluated.isErr()) {
-            return Result.err(
-              new BusRequestRouterRoutingError({
-                cause: evaluated.error,
-                retryable: true,
-                message: evaluated.error.message,
-              }),
-            );
-          }
-          const suppression = evaluated.value;
-          if (suppression.suppress) {
-            logger.info("router suppressed adapter message", {
-              sessionId: msg.data.channelId,
-              messageId: msg.data.messageId,
-              userId: msg.data.userId,
-              reason: suppression.reason,
-            });
-            return;
-          }
-
-          // mtime cached in getCoreConfig. If reload fails, keep using the last known good config.
-          await reloadCoreConfigIfNeeded();
-
-          const sessionId = msg.data.channelId;
-          const msgRef = parseDiscordMsgRefFromAdapterEvent(msg.data);
-          const normalizedRaw = normalizeDiscordRaw(msg.data.raw);
-
-          const flags = getDiscordFlags(msg.data.raw);
-          const isDm = flags.isDMBased === true;
-          const parentChannelId = flags.parentChannelId;
-          const ingressMessage = surfaceMessageFromIngress({
-            event: msg.data,
-            raw: normalizedRaw,
-            parentChannelId,
-            guildId: flags.guildId,
-          });
-          const botMentionNames = resolveBotMentionNames({
-            cfg,
-            botUserId: flags.botUserId ?? (await adapter.getSelf()).userId,
-          });
-          const requestModelOverride = parseLeadingModelOverride({
-            text: msg.data.text,
-            botNames: botMentionNames,
-          });
-          const continueCount = parseLeadingContinueDirective({
-            text: msg.data.text,
-            botNames: botMentionNames,
-          });
-          const configuredSessionModelOverride = resolveSessionModelOverride(
-            cfg,
-            sessionId,
-            parentChannelId,
-            flags.guildId,
-          );
-          const modelOverride =
-            requestModelOverride ?? flags.sessionModelOverride ?? configuredSessionModelOverride;
-          const sessionConfigId = isDm
-            ? sessionId
-            : resolveSessionConfigId({
-                cfg,
-                sessionId,
-                parentChannelId,
-                guildId: flags.guildId,
-              });
-
-          const mode: SessionMode = isDm
-            ? "active"
-            : getSessionMode(cfg, sessionId, parentChannelId, flags.guildId);
-          sessionModeBySession.set(sessionId, mode);
-          rememberRelayRequest({
-            sessionId,
-            messageId: msgRef.messageId,
-            replyToMessageId: flags.replyToMessageId,
-            replyToBot: flags.replyToBot === true,
-            relay: normalizedRaw?.relay,
-          });
-          const gateEnabled = resolveSessionGateEnabled(
-            cfg,
-            sessionId,
-            parentChannelId,
-            flags.guildId,
-          );
-
-          const active = activeBySession.get(sessionId);
-          if (active?.requestId === latencyRequestId) return;
-
-          const logRouteDecision = (input: {
-            decision:
-              | "forward"
-              | "skip"
-              | "queue_followup"
-              | "queue_prompt"
-              | "steer"
-              | "interrupt";
-            reason: string;
-          }) => {
-            logger.info("router.route.decision", {
-              sessionId,
-              messageId: msgRef.messageId,
-              userId: msg.data.userId,
-              mode,
-              gateEnabled,
-              decision: input.decision,
-              reason: input.reason,
-              activeRequestId: active?.requestId,
-              sessionConfigId,
-              modelOverride,
-              requestModelOverride,
-              continueCount,
-            });
-          };
-
-          logger.debug("adapter.message.created", {
-            sessionId,
-            messageId: msgRef.messageId,
-            userId: msg.data.userId,
-            mode,
-            isDm,
-            mentionsBot: flags.mentionsBot === true,
-            replyToBot: flags.replyToBot === true,
-            activeRequestId: active?.requestId,
-            sessionConfigId,
-            modelOverride,
-            requestModelOverride,
-            continueCount,
-            textPreview:
-              typeof msg.data.text === "string" && msg.data.text.trim().length > 0
-                ? previewText(msg.data.text)
-                : undefined,
-          });
-
-          // A relay sent with mode steer always steers the session's running request, even
-          // before it posts output or right after a steer cleared its output ids.
-          if (active && normalizedRaw?.relay?.mode === "steer") {
-            logRouteDecision({ decision: "steer", reason: "relay_steer" });
-            const steered = await steerRelayIntoActiveRequest({
-              active,
-              sessionId,
-              sessionConfigId,
-              parentChannelId,
-              msgRef,
-              ingressMessage,
-              sessionMode: mode,
-              modelOverride,
-            });
-            return steered.map(() => undefined);
-          }
-
-          if (isDiscordContextTextCommand(msg.data.text)) {
-            if (active) {
-              const published = await publishSingleMessage({
-                cfg,
-                requestId: active.requestId,
-                sessionId,
-                sessionConfigId,
-                parentChannelId,
-                queue: "followUp",
-                msgRef,
-                ingressMessage,
-                sessionMode: mode,
-                modelOverride,
-              });
-              if (published.isErr()) return Result.err(published.error);
-            }
-
-            await reportContextTextCommand({
-              cfg,
-              sessionId,
-              parentChannelId,
-              guildId: flags.guildId,
-              msgRef,
-              ingressMessage,
-              ...(active ? { requestId: active.requestId } : {}),
-              modelOverride,
-              botMentionNames,
-            });
-            logRouteDecision(
-              active
-                ? { decision: "queue_followup", reason: "context_snapshot" }
-                : { decision: "skip", reason: "context_snapshot_no_active_run" },
-            );
-            return;
-          }
-
-          const customName = customCommands?.peekTextName(msg.data.text) ?? null;
-          if (customName) {
-            const requestId = formatDiscordMessageRequestId({
-              channelId: sessionId,
-              messageId: msgRef.messageId,
-            });
-            const failedCustomCommand = (error: string) => ({
-              customCommand: {
-                name: customName,
-                args: [],
-                text: msg.data.text,
-                source: "text" as const,
-                error,
-              },
-            });
-            const unknownCustomCommand = failedCustomCommand(
-              `Unknown custom command '${customName}'.`,
-            );
-            const raw = (() => {
-              const parsed = customCommands?.get(customName)
-                ? customCommands.parseText(msg.data.text)
-                : undefined;
-              if (!parsed) return unknownCustomCommand;
-              if (parsed.isErr()) {
-                return failedCustomCommand(parsed.error.message);
-              }
-              const value = parsed.value;
-              if (!value) return unknownCustomCommand;
-              return {
-                customCommand: {
-                  name: value.command.def.name,
-                  args: value.args,
-                  ...(value.prompt ? { prompt: value.prompt } : {}),
-                  text: value.text,
-                  source: value.source,
-                },
-              };
-            })();
-
-            const published = await publishSingleMessage({
-              cfg,
-              queue: "prompt",
-              requestId,
-              sessionId,
-              sessionConfigId,
-              parentChannelId,
-              msgRef,
-              ingressMessage,
-              sessionMode: mode,
-              modelOverride,
-              raw,
-            });
-            if (published.isErr()) return Result.err(published.error);
-
-            logRouteDecision({
-              decision: "forward",
-              reason: `custom_command:${customName}`,
-            });
-            return;
-          }
-
-          if (
-            !isDm &&
-            gateEnabled &&
-            shouldRunDirectReplyMentionGate({
-              replyToBot: flags.replyToBot === true,
-              mentionsBot: flags.mentionsBot === true,
-              text: msg.data.text,
-              botNames: botMentionNames,
-            })
-          ) {
-            const [previousMessageText, repliedToMessageText] = await Promise.all([
-              resolvePreviousMessageText({ msgRef, triggerTs: msg.data.ts }),
-              resolveRepliedToMessageText({
-                sessionId,
-                replyToMessageId: flags.replyToMessageId,
-              }),
-            ]);
-
-            const decision = await evaluateDirectReplyRouterGate({
-              sessionId,
-              gateInput: {
-                sessionId,
-                botName: cfg.surface.discord.botName,
-                messages: [
-                  {
-                    msgRef,
-                    userId: msg.data.userId,
-                    text: msg.data.text,
-                    ts: msg.data.ts,
-                    mentionsBot: flags.mentionsBot === true,
-                    replyToBot: flags.replyToBot === true,
-                  },
-                ],
-                context: {
-                  mode: "direct-reply-mention-disambiguation",
-                  triggerMessageText: normalizeGateText(msg.data.text),
-                  previousMessageText,
-                  repliedToMessageText,
-                },
-              },
-            });
-
-            if (!decision.forward) {
-              logRouteDecision({
-                decision: "skip",
-                reason: `direct_reply_gate:${decision.reason ?? "skip"}`,
-              });
-              return;
-            }
-
-            logRouteDecision({
-              decision: "forward",
-              reason: `direct_reply_gate:${decision.reason ?? "forward"}`,
-            });
-          }
-
-          if (mode === "active") {
-            const published = await handleActiveChannelMode({
-              cfg,
-              sessionId,
-              msgRef,
-              ingressMessage,
-              userId: msg.data.userId,
-              userText: msg.data.text,
-              messageTs: msg.data.ts,
-              mentionsBot: flags.mentionsBot === true,
-              replyToBot: flags.replyToBot === true,
-              replyToMessageId: flags.replyToMessageId,
-              botUserId: flags.botUserId,
-              parentChannelId,
-              guildId: flags.guildId,
-              isDm,
-              active,
-              sessionMode: mode,
-              sessionConfigId,
-              modelOverride,
-              requestModelOverride,
-              continueCount,
-              botMentionNames,
-            });
-            return published?.map(() => undefined);
-          }
-
-          return handleMentionMode({
-            cfg,
-            sessionId,
-            msgRef,
-            ingressMessage,
-            userText: msg.data.text,
-            mentionsBot: flags.mentionsBot,
-            replyToBot: flags.replyToBot,
-            replyToMessageId: flags.replyToMessageId,
-            active,
-            parentChannelId,
-            sessionMode: mode,
-            sessionConfigId,
-            modelOverride,
-            requestModelOverride,
-            continueCount,
-            botMentionNames,
-          });
-        });
+        const routed = await captureRouterRouting(
+          "evt.adapter",
+          async () => (await routeMessage(msg.data)) ?? Result.ok(undefined),
+        );
         if (routed.isErr()) {
           const isReported = await reportUnansweredMessage(
             routed.error,
@@ -1816,6 +1467,352 @@ export async function startDiscordRequestRouter(
     return finishRouterSubscriptionStartFailure(adapterStarted.error, startedSubscriptions);
   }
   startedSubscriptions.unshift(adapterStarted.value);
+
+  async function routeMessage(
+    event: EvtAdapterMessageCreatedData,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError> | undefined> {
+    const latencyRequestId = formatDiscordMessageRequestId({
+      channelId: event.channelId,
+      messageId: event.messageId,
+    });
+    if (batchedMessageIds.has(event.messageId)) return;
+
+    const evaluated = await evaluateAdapterSuppression(event);
+    if (evaluated.isErr()) {
+      return Result.err(
+        new BusRequestRouterRoutingError({
+          cause: evaluated.error,
+          retryable: true,
+          message: evaluated.error.message,
+        }),
+      );
+    }
+    const suppression = evaluated.value;
+    if (suppression.suppress) {
+      logger.info("router suppressed adapter message", {
+        sessionId: event.channelId,
+        messageId: event.messageId,
+        userId: event.userId,
+        reason: suppression.reason,
+      });
+      return;
+    }
+
+    // mtime cached in getCoreConfig. If reload fails, keep using the last known good config.
+    await reloadCoreConfigIfNeeded();
+
+    const sessionId = event.channelId;
+    const msgRef = parseDiscordMsgRefFromAdapterEvent(event);
+    const normalizedRaw = normalizeDiscordRaw(event.raw);
+
+    const flags = getDiscordFlags(event.raw);
+    const isDm = flags.isDMBased === true;
+    const parentChannelId = flags.parentChannelId;
+    const ingressMessage = surfaceMessageFromIngress({
+      event: event,
+      raw: normalizedRaw,
+      parentChannelId,
+      guildId: flags.guildId,
+    });
+    const botMentionNames = resolveBotMentionNames({
+      cfg,
+      botUserId: flags.botUserId ?? (await adapter.getSelf()).userId,
+    });
+    const requestModelOverride = parseLeadingModelOverride({
+      text: event.text,
+      botNames: botMentionNames,
+    });
+    const continueCount = parseLeadingContinueDirective({
+      text: event.text,
+      botNames: botMentionNames,
+    });
+    const configuredSessionModelOverride = resolveSessionModelOverride(
+      cfg,
+      sessionId,
+      parentChannelId,
+      flags.guildId,
+    );
+    const modelOverride =
+      requestModelOverride ?? flags.sessionModelOverride ?? configuredSessionModelOverride;
+    const sessionConfigId = isDm
+      ? sessionId
+      : resolveSessionConfigId({
+          cfg,
+          sessionId,
+          parentChannelId,
+          guildId: flags.guildId,
+        });
+
+    const mode: SessionMode = isDm
+      ? "active"
+      : getSessionMode(cfg, sessionId, parentChannelId, flags.guildId);
+    sessionModeBySession.set(sessionId, mode);
+    rememberRelayRequest({
+      sessionId,
+      messageId: msgRef.messageId,
+      replyToMessageId: flags.replyToMessageId,
+      replyToBot: flags.replyToBot === true,
+      relay: normalizedRaw?.relay,
+    });
+    const gateEnabled = resolveSessionGateEnabled(cfg, sessionId, parentChannelId, flags.guildId);
+
+    const active = activeBySession.get(sessionId);
+    if (active?.requestId === latencyRequestId) return;
+
+    const logRouteDecision = (input: {
+      decision: "forward" | "skip" | "queue_followup" | "queue_prompt" | "steer" | "interrupt";
+      reason: string;
+    }) => {
+      logger.info("router.route.decision", {
+        sessionId,
+        messageId: msgRef.messageId,
+        userId: event.userId,
+        mode,
+        gateEnabled,
+        decision: input.decision,
+        reason: input.reason,
+        activeRequestId: active?.requestId,
+        sessionConfigId,
+        modelOverride,
+        requestModelOverride,
+        continueCount,
+      });
+    };
+
+    logger.debug("adapter.message.created", {
+      sessionId,
+      messageId: msgRef.messageId,
+      userId: event.userId,
+      mode,
+      isDm,
+      mentionsBot: flags.mentionsBot === true,
+      replyToBot: flags.replyToBot === true,
+      activeRequestId: active?.requestId,
+      sessionConfigId,
+      modelOverride,
+      requestModelOverride,
+      continueCount,
+      textPreview:
+        typeof event.text === "string" && event.text.trim().length > 0
+          ? previewText(event.text)
+          : undefined,
+    });
+
+    // A relay sent with mode steer always steers the session's running request, even
+    // before it posts output or right after a steer cleared its output ids.
+    if (active && normalizedRaw?.relay?.mode === "steer") {
+      logRouteDecision({ decision: "steer", reason: "relay_steer" });
+      const steered = await steerRelayIntoActiveRequest({
+        active,
+        sessionId,
+        sessionConfigId,
+        parentChannelId,
+        msgRef,
+        ingressMessage,
+        sessionMode: mode,
+        modelOverride,
+      });
+      return steered.map(() => undefined);
+    }
+
+    if (isDiscordContextTextCommand(event.text)) {
+      if (active) {
+        const published = await publishSingleMessage({
+          cfg,
+          requestId: active.requestId,
+          sessionId,
+          sessionConfigId,
+          parentChannelId,
+          queue: "followUp",
+          msgRef,
+          ingressMessage,
+          sessionMode: mode,
+          modelOverride,
+        });
+        if (published.isErr()) return Result.err(published.error);
+      }
+
+      await reportContextTextCommand({
+        cfg,
+        sessionId,
+        parentChannelId,
+        guildId: flags.guildId,
+        msgRef,
+        ingressMessage,
+        ...(active ? { requestId: active.requestId } : {}),
+        modelOverride,
+        botMentionNames,
+      });
+      logRouteDecision(
+        active
+          ? { decision: "queue_followup", reason: "context_snapshot" }
+          : { decision: "skip", reason: "context_snapshot_no_active_run" },
+      );
+      return;
+    }
+
+    const customName = customCommands?.peekTextName(event.text) ?? null;
+    if (customName) {
+      const requestId = formatDiscordMessageRequestId({
+        channelId: sessionId,
+        messageId: msgRef.messageId,
+      });
+      const failedCustomCommand = (error: string) => ({
+        customCommand: {
+          name: customName,
+          args: [],
+          text: event.text,
+          source: "text" as const,
+          error,
+        },
+      });
+      const unknownCustomCommand = failedCustomCommand(`Unknown custom command '${customName}'.`);
+      const raw = (() => {
+        const parsed = customCommands?.get(customName)
+          ? customCommands.parseText(event.text)
+          : undefined;
+        if (!parsed) return unknownCustomCommand;
+        if (parsed.isErr()) {
+          return failedCustomCommand(parsed.error.message);
+        }
+        const value = parsed.value;
+        if (!value) return unknownCustomCommand;
+        return {
+          customCommand: {
+            name: value.command.def.name,
+            args: value.args,
+            ...(value.prompt ? { prompt: value.prompt } : {}),
+            text: value.text,
+            source: value.source,
+          },
+        };
+      })();
+
+      const published = await publishSingleMessage({
+        cfg,
+        queue: "prompt",
+        requestId,
+        sessionId,
+        sessionConfigId,
+        parentChannelId,
+        msgRef,
+        ingressMessage,
+        sessionMode: mode,
+        modelOverride,
+        raw,
+      });
+      if (published.isErr()) return Result.err(published.error);
+
+      logRouteDecision({
+        decision: "forward",
+        reason: `custom_command:${customName}`,
+      });
+      return;
+    }
+
+    if (
+      !isDm &&
+      gateEnabled &&
+      shouldRunDirectReplyMentionGate({
+        replyToBot: flags.replyToBot === true,
+        mentionsBot: flags.mentionsBot === true,
+        text: event.text,
+        botNames: botMentionNames,
+      })
+    ) {
+      const [previousMessageText, repliedToMessageText] = await Promise.all([
+        resolvePreviousMessageText({ msgRef, triggerTs: event.ts }),
+        resolveRepliedToMessageText({
+          sessionId,
+          replyToMessageId: flags.replyToMessageId,
+        }),
+      ]);
+
+      const decision = await evaluateDirectReplyRouterGate({
+        sessionId,
+        gateInput: {
+          sessionId,
+          botName: cfg.surface.discord.botName,
+          messages: [
+            {
+              msgRef,
+              userId: event.userId,
+              text: event.text,
+              ts: event.ts,
+              mentionsBot: flags.mentionsBot === true,
+              replyToBot: flags.replyToBot === true,
+            },
+          ],
+          context: {
+            mode: "direct-reply-mention-disambiguation",
+            triggerMessageText: normalizeGateText(event.text),
+            previousMessageText,
+            repliedToMessageText,
+          },
+        },
+      });
+
+      if (!decision.forward) {
+        logRouteDecision({
+          decision: "skip",
+          reason: `direct_reply_gate:${decision.reason ?? "skip"}`,
+        });
+        return;
+      }
+
+      logRouteDecision({
+        decision: "forward",
+        reason: `direct_reply_gate:${decision.reason ?? "forward"}`,
+      });
+    }
+
+    if (mode === "active") {
+      const published = await handleActiveChannelMode({
+        cfg,
+        sessionId,
+        msgRef,
+        ingressMessage,
+        event: event,
+        userId: event.userId,
+        userText: event.text,
+        messageTs: event.ts,
+        mentionsBot: flags.mentionsBot === true,
+        replyToBot: flags.replyToBot === true,
+        replyToMessageId: flags.replyToMessageId,
+        botUserId: flags.botUserId,
+        parentChannelId,
+        guildId: flags.guildId,
+        isDm,
+        active,
+        sessionMode: mode,
+        sessionConfigId,
+        modelOverride,
+        requestModelOverride,
+        continueCount,
+        botMentionNames,
+      });
+      return published?.map(() => undefined);
+    }
+
+    return handleMentionMode({
+      cfg,
+      sessionId,
+      msgRef,
+      ingressMessage,
+      userText: event.text,
+      mentionsBot: flags.mentionsBot,
+      replyToBot: flags.replyToBot,
+      replyToMessageId: flags.replyToMessageId,
+      active,
+      parentChannelId,
+      sessionMode: mode,
+      sessionConfigId,
+      modelOverride,
+      requestModelOverride,
+      continueCount,
+      botMentionNames,
+    });
+  }
 
   /** Resolves to true when the user was asked to send the message again. */
   async function reportUnansweredMessage(
@@ -2487,6 +2484,7 @@ export async function startDiscordRequestRouter(
     sessionId: string;
     msgRef: MsgRef;
     ingressMessage: SurfaceMessage;
+    event: EvtAdapterMessageCreatedData;
     userId: string;
     userText: string;
     messageTs: number;
@@ -2738,6 +2736,7 @@ export async function startDiscordRequestRouter(
       message: {
         msgRef,
         ingressMessage,
+        event: input.event,
         userId,
         text: userText,
         ts: messageTs,
@@ -2823,6 +2822,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function superviseDebounceFlush(sessionId: string): Promise<void> {
+    const newest = buffers.get(sessionId)?.messages.at(-1);
     const flushed = await captureRouterDebounceFlush({
       operation: () => flushDebounce(sessionId),
       reportFatalPanic: debounceDefect.reject,
@@ -2832,6 +2832,7 @@ export async function startDiscordRequestRouter(
         "router flushDebounce failed",
         formatBridgeTaggedErrorForLog(flushed.error, { sessionId }),
       );
+      if (newest) await sendUnansweredNotice(newest.msgRef);
     }
   }
 
@@ -2851,45 +2852,62 @@ export async function startDiscordRequestRouter(
     await publishDebouncedBatch(b).finally(() => flushingBatches.delete(b));
   }
 
+  /** Resolves to an error when nobody could say whether the batch needs an answer. */
+  async function decideOnBatch(
+    b: DebounceBuffer,
+  ): Promise<ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed>> {
+    const { sessionId } = b;
+    const decided = await captureRouterActiveBatchGate(async () => {
+      const previousMessageText = await resolvePreviousBatchMessageText(b.messages);
+      return Promise.race([
+        evaluateRouterGate({
+          sessionId,
+          botName: cfg.surface.discord.botName,
+          messages: b.messages,
+          context: {
+            mode: "active-batch",
+            previousMessageText,
+          },
+        }),
+        stopGate.promise,
+      ]);
+    });
+    if (decided.isErr()) {
+      logger.error(
+        "router gate failed",
+        formatBridgeTaggedErrorForLog(decided.error, {
+          sessionId,
+          ...extractAiErrorLogDetails(decided.error.cause),
+        }),
+      );
+      return decided;
+    }
+    if (!decided.value.failed) return decided;
+    return Result.err(
+      new BusRequestRouterActiveBatchGateFailed({
+        cause: null,
+        message: "Active-batch router gate failed",
+      }),
+    );
+  }
+
   async function publishDebouncedBatch(b: DebounceBuffer): Promise<void> {
     const { sessionId } = b;
     const superseded = () => !flushingBatches.has(b);
 
     const gateEnabled = resolveSessionGateEnabled(cfg, b.sessionId, b.parentChannelId, b.guildId);
-    const previousMessageText = gateEnabled
-      ? await resolvePreviousBatchMessageText(b.messages)
-      : undefined;
-
-    let decision: RouterGateDecision = { forward: true, reason: "disabled" };
-    if (gateEnabled) {
-      const evaluated = await captureRouterActiveBatchGate(() =>
-        Promise.race([
-          evaluateRouterGate({
-            sessionId,
-            botName: cfg.surface.discord.botName,
-            messages: b.messages,
-            context: {
-              mode: "active-batch",
-              previousMessageText,
-            },
-          }),
-          stopGate.promise,
-        ]),
-      );
-      decision = evaluated.match<() => RouterGateDecision>({
-        ok: (value) => () => value,
-        err: (error) => () => {
-          logger.error(
-            "router gate failed; skipping",
-            formatBridgeTaggedErrorForLog(error, {
-              sessionId,
-              ...extractAiErrorLogDetails(error.cause),
-            }),
-          );
-          return { forward: false, reason: "error" };
-        },
-      })();
-    }
+    const decided: ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed> =
+      gateEnabled
+        ? await retryTemporary(
+            batchRetries.fork(),
+            () => decideOnBatch(b),
+            () => (superseded() ? null : 0),
+          )
+        : Result.ok({ forward: true, reason: "disabled" });
+    const decision = decided.match<RouterGateDecision | null>({
+      ok: (value) => value,
+      err: () => (stopping ? null : { forward: false, reason: "error" }),
+    });
 
     if (superseded()) {
       logger.info(
@@ -2903,6 +2921,11 @@ export async function startDiscordRequestRouter(
           messageCount: b.messages.length,
         }),
       );
+      return;
+    }
+
+    if (!decision) {
+      unpublishedAtStop.push(...b.messages);
       return;
     }
 
@@ -2956,45 +2979,45 @@ export async function startDiscordRequestRouter(
     })();
     const modelOverride =
       overrideCarrier?.model ?? b.messages[b.messages.length - 1]?.sessionModelOverride;
-    const self = await adapter.getSelf();
-    if (superseded()) return;
     const active = activeBySession.get(sessionId);
     if (active) return publishBatchBehindActiveRequest(active, b);
     const newestBufferedMessage = b.messages.toSorted(compareBufferedMessages).at(-1);
 
     const requestId = randomRequestId();
     const publishBatch = () =>
-      publishActiveChannelPrompt({
-        cfg,
-        requestId,
-        sessionId,
-        sessionConfigId: b.sessionConfigId,
-        parentChannelId: b.parentChannelId,
-        // Context anchor, not a reply trigger.
-        triggerMsgRef: newestBufferedMessage?.msgRef,
-        ingressMessages: b.messages.flatMap((message) =>
-          message.ingressMessage ? [message.ingressMessage] : [],
-        ),
-        currentMessageIds: b.messages.map((message) => message.msgRef.messageId),
-        triggerType: undefined,
-        sessionMode: "active",
-        modelOverride,
-        botMentionNames: resolveBotMentionNames({
+      captureRouterRouting("evt.adapter", () =>
+        publishActiveChannelPrompt({
           cfg,
-          botUserId:
-            overrideCarrier?.botUserId ??
-            b.messages[b.messages.length - 1]?.botUserId ??
-            self.userId,
+          requestId,
+          sessionId,
+          sessionConfigId: b.sessionConfigId,
+          parentChannelId: b.parentChannelId,
+          // Context anchor, not a reply trigger.
+          triggerMsgRef: newestBufferedMessage?.msgRef,
+          ingressMessages: b.messages.flatMap((message) =>
+            message.ingressMessage ? [message.ingressMessage] : [],
+          ),
+          currentMessageIds: b.messages.map((message) => message.msgRef.messageId),
+          triggerType: undefined,
+          sessionMode: "active",
+          modelOverride,
+          botMentionNames: resolveBotMentionNames({
+            cfg,
+            botUserId:
+              overrideCarrier?.botUserId ??
+              b.messages[b.messages.length - 1]?.botUserId ??
+              self.userId,
+          }),
+          transformTriggerUserText: overrideCarrier
+            ? (text: string) =>
+                stripLeadingModelOverrideDirective({
+                  text,
+                  botNames: resolveBotMentionNames({ cfg, botUserId: overrideCarrier?.botUserId }),
+                })
+            : undefined,
+          transformUserTextForMessageId: overrideCarrier?.messageId,
         }),
-        transformTriggerUserText: overrideCarrier
-          ? (text: string) =>
-              stripLeadingModelOverrideDirective({
-                text,
-                botNames: resolveBotMentionNames({ cfg, botUserId: overrideCarrier?.botUserId }),
-              })
-          : undefined,
-        transformUserTextForMessageId: overrideCarrier?.messageId,
-      });
+      );
     // The event of each message is acknowledged, so the bus does not deliver the batch again.
     const published = await publishAndClaimSession(sessionId, requestId, () =>
       retryTemporary(batchRetries.fork(), publishBatch, (error) =>
@@ -3002,9 +3025,22 @@ export async function startDiscordRequestRouter(
       ),
     );
     if (superseded()) return;
-    if (published.isErr()) {
-      await reportUnansweredMessage(published.error, newestBufferedMessage?.msgRef);
+    await published.match({
+      ok: async () => undefined,
+      err: (error) => giveUpWaiting(b.messages, error),
+    });
+  }
+
+  async function giveUpWaiting(
+    messages: readonly BufferedMessage[],
+    error: BusRequestRouterRoutingError,
+  ): Promise<void> {
+    if (stopping && error.retryable) {
+      unpublishedAtStop.push(...messages);
+      return;
     }
+    const newest = messages.toSorted(compareBufferedMessages).at(-1);
+    await reportUnansweredMessage(error, newest?.msgRef);
   }
 
   /** The session got a request while the messages waited. */
@@ -3018,18 +3054,24 @@ export async function startDiscordRequestRouter(
       const published = await retryTemporary(
         batchRetries.fork(),
         () =>
-          publishBehindActiveRequest(active, {
-            sessionId: b.sessionId,
-            sessionConfigId: b.sessionConfigId,
-            parentChannelId: b.parentChannelId,
-            msgRef: message.msgRef,
-            ingressMessage: message.ingressMessage,
-            modelOverride: message.sessionModelOverride,
-            transformUserText: stripRoutingDirectives(message.text, botNames),
-          }),
+          captureRouterRouting("evt.adapter", () =>
+            publishBehindActiveRequest(active, {
+              sessionId: b.sessionId,
+              sessionConfigId: b.sessionConfigId,
+              parentChannelId: b.parentChannelId,
+              msgRef: message.msgRef,
+              ingressMessage: message.ingressMessage,
+              modelOverride: message.sessionModelOverride,
+              transformUserText: stripRoutingDirectives(message.text, botNames),
+            }),
+          ),
         (error) => (error.retryable ? 0 : null),
       );
-      if (published.isErr()) await reportUnansweredMessage(published.error, message.msgRef);
+      if (!flushingBatches.has(b)) return;
+      await published.match({
+        ok: async () => undefined,
+        err: (error) => giveUpWaiting([message], error),
+      });
       b.messages.splice(b.messages.indexOf(message), 1);
     }
   }
@@ -3081,10 +3123,37 @@ export async function startDiscordRequestRouter(
     ]);
     clearTimeout(gateTimer);
     clearTimeout(limitTimer);
-    if (outcome !== "late") return;
-    logger.warn("router stopped before it published all waiting messages", {
-      batchCount: flushingBatches.size + pendingMentionReplyBatchBySession.size,
+    if (outcome === "late") {
+      logger.warn("router stopped before it published all waiting messages", {
+        batchCount: flushingBatches.size + pendingMentionReplyBatchBySession.size,
+      });
+    }
+    const unfinished = [...flushingBatches].flatMap(({ messages }) => messages);
+    flushingBatches.clear();
+    await leaveToNextRouter([...unpublishedAtStop, ...unfinished]);
+  }
+
+  /** The next router takes the message as if it had just come. */
+  async function leaveToNextRouter(messages: readonly BufferedMessage[]): Promise<void> {
+    const published = messages.toSorted(compareBufferedMessages).map(async ({ event, msgRef }) => {
+      if (!event) return;
+      const sent = await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, event);
+      sent.match({
+        ok: () => undefined,
+        err: (error) =>
+          logger.error(
+            "router stopped without publishing a waiting message",
+            formatBridgeTaggedErrorForLog(error, {
+              sessionId: msgRef.channelId,
+              messageId: msgRef.messageId,
+            }),
+          ),
+      });
     });
+    const limit = Promise.withResolvers<void>();
+    const timer = setTimeout(limit.resolve, STOP_LEAVE_LIMIT_MS);
+    await Promise.race([Promise.all(published), limit.promise]);
+    clearTimeout(timer);
   }
 
   /**

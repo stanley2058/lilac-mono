@@ -2476,10 +2476,8 @@ describe("startBusRequestRouter", () => {
 
   it("releases the session claim when a batch fails to publish", async () => {
     const logger = new Logger({ module: "bus-request-router-claim-release-test" });
-    const batchFailed = Promise.withResolvers<void>();
-    const markFailed = () => batchFailed.resolve();
-    spyOn(logger, "warn").mockImplementation(markFailed);
-    spyOn(logger, "error").mockImplementation(markFailed);
+    spyOn(logger, "warn").mockImplementation(() => undefined);
+    spyOn(logger, "error").mockImplementation(() => undefined);
     const sessionId = "chan";
     const now = Date.now();
     const messages = [
@@ -2507,7 +2505,7 @@ describe("startBusRequestRouter", () => {
       config: routingConfig({ gate: false }),
     });
 
-    await triggerRouterDebounce(() => publishMessage("m1"), batchFailed.promise);
+    await triggerRouterDebounce(() => publishMessage("m1"), adapter.noticeSent);
 
     await publishMessage("m2", { mentionsBot: true });
 
@@ -4310,6 +4308,7 @@ describe("startBusRequestRouter", () => {
   it("fails closed for active-batch gate errors", async () => {
     const decision = observeRouterDecision();
 
+    const clock = instantClock();
     const sessionId = "chan-fail-closed";
     const msgId = "m1";
     const now = Date.now();
@@ -4321,13 +4320,35 @@ describe("startBusRequestRouter", () => {
       routerGate: async () => {
         throw new Error("batch gate failed");
       },
+      retryClock: clock,
       config: routingConfig({ sessionModes: { [sessionId]: { mode: "active", gate: true } } }),
     });
 
     await triggerRouterDebounce(() => publishMessage(msgId), decision.decided);
 
     expect(received.length).toBe(0);
+    expect(clock.waits.length).toBeGreaterThan(1);
 
+    await stop();
+  });
+
+  it("asks the gate again when it fails once", async () => {
+    let asked = 0;
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
+      routerGate: async () => {
+        asked += 1;
+        return asked === 1
+          ? { forward: false, reason: "error", failed: true }
+          : { forward: true, reason: null };
+      },
+      retryClock: instantClock(),
+    });
+
+    await triggerRouterDebounce(() => publishMessage("m1"), waitForRequest());
+
+    expect(asked).toBe(2);
+    expect(received).toHaveLength(1);
     await stop();
   });
 
@@ -4444,6 +4465,79 @@ describe("messages that wait for their debounce", () => {
 
     expect(received).toHaveLength(1);
     expect(collectUserText(received[0].data.messages)).toContain("hello there");
+  });
+
+  it("publishes them again when the first attempt throws", async () => {
+    const delivery = rememberingDelivery();
+    const published = Promise.withResolvers<void>();
+    let attempts = 0;
+    const { publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
+      requestDelivery: {
+        prepareAndPublish: async (input) => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("disk I/O error");
+          published.resolve();
+          return delivery.port.prepareAndPublish(input);
+        },
+      },
+      retryClock: instantClock(),
+      config: routingConfig({ gate: false }),
+    });
+
+    await triggerRouterDebounce(() => publishMessage("m1"), published.promise);
+
+    expect(delivery.requests).toHaveLength(1);
+    await stop();
+  });
+
+  it.each([
+    [
+      "cannot be published",
+      {
+        requestDelivery: {
+          prepareAndPublish: async () => {
+            throw new Error("disk I/O error");
+          },
+        },
+        config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+      },
+    ],
+    [
+      "wait for a gate that fails",
+      {
+        routerGate: async () => {
+          throw new Error("gate failed");
+        },
+        config: routingConfig({ activeDebounceMs: 60_000 }),
+      },
+    ],
+  ])("leaves them to the next router when they %s at the stop", async (_, options) => {
+    const { bus, router, received, publishMessage } = await startRouting({
+      messages: [
+        discordMessage("chan", "m1", { text: "hello there", ts: now }),
+        discordMessage("chan", "m2", { text: "and this", ts: now + 1 }),
+      ],
+      ...options,
+    });
+    await publishMessage("m1");
+    await publishMessage("m2");
+    const left: string[] = [];
+    const events = await subscribeTopicForTest(
+      bus,
+      "evt.adapter",
+      { mode: "fanout", subscriptionId: "next-router", consumerId: "c4" },
+      async (message) => {
+        if (message.type === lilacEventTypes.EvtAdapterMessageCreated) left.push(message.data.text);
+        return Result.ok(undefined);
+      },
+    );
+
+    await router.stop();
+
+    expect(received).toHaveLength(0);
+    expect(left).toEqual(["hello there", "and this"]);
+    await events.stop();
   });
 
   it("does not wait for a slow gate when the router stops", async () => {

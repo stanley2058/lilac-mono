@@ -21,9 +21,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The router tries five times within half a minute to make a request of a message. Discord does not answer for longer
   // than that, so Core gives up on the message, and tells nobody.
   "message-is-given-up-in-an-outage",
-  // The router collects what users write in a row before it makes a request. When the database fails once at that moment,
-  // only a log line tells of it. Redis has the events as done, so no later Core reads those messages.
-  "failed-batch-is-dropped",
   // Core ends after the runner has finished an answer and before the chat has it. The chat never gets it, and the next
   // prompts have neither that answer nor the message that it was for.
   "message-of-lost-answer-is-forgotten",
@@ -589,17 +586,6 @@ export function isCrowdedOut(state: CoreState, message: Message): boolean {
       ({ channel, queue, recordedAt }) =>
         channel === message.channel && queue === "prompt" && recordedAt >= message.writtenAt,
     )
-  );
-}
-
-/** Whether the router has failed to make a request of what it had collected, and this message was in that. */
-export function isInFailedBatch(state: CoreState, { channel, writtenAt }: Message): boolean {
-  if (!KNOWN_FAULTS.has("failed-batch-is-dropped") || !state.isActive) return false;
-  return state.logs.some(
-    ({ message, at, context }) =>
-      message === "router flushDebounce failed" &&
-      at >= writtenAt &&
-      state.chat.named(String(context.sessionId)) === channel,
   );
 }
 

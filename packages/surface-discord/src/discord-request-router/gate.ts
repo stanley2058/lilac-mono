@@ -8,6 +8,7 @@ import {
   resolveModelSlotResult,
   type CoreConfig,
 } from "@stanley2058/lilac-utils";
+import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import type { MsgRef, SurfaceMessage } from "@stanley2058/lilac-surface-contracts/types";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
@@ -21,6 +22,8 @@ export type RouterGateContextMode = "active-batch" | "direct-reply-mention-disam
 export type BufferedMessage = {
   msgRef: MsgRef;
   ingressMessage?: SurfaceMessage;
+  /** Lets a stopping router leave the message to the next one. */
+  event?: EvtAdapterMessageCreatedData;
   userId: string;
   text: string;
   ts: number;
@@ -48,7 +51,10 @@ const gateSchema = z.object({
   reason: z.string().nullable(),
 });
 
-export type RouterGateDecision = z.infer<typeof gateSchema>;
+export type RouterGateDecision = z.infer<typeof gateSchema> & {
+  /** The gate could not decide, so the answer is only what its mode does without one. */
+  readonly failed?: true;
+};
 
 class RouterGateExecutionFailed extends TaggedError("RouterGateExecutionFailed")<{
   readonly cause: unknown;
@@ -91,7 +97,7 @@ export async function shouldForwardByGate(params: {
             failOpen,
           }),
         );
-        return { forward: failOpen, reason: failOpen ? "error-fail-open" : "error" };
+        return { forward: failOpen, reason: failOpen ? "error-fail-open" : "error", failed: true };
       }
       const resolved = resolution.value;
 
