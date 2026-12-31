@@ -1,18 +1,13 @@
 import { eventsIn } from "../../models/jobs";
-import { namesIn, type ModelCall } from "../../models/language-model";
-import type { StoredInput } from "../../models/native-history";
+import type { ModelCall } from "../../models/language-model";
 import { KNOWN_FAULTS as CORE_FAULTS } from "../core/known-faults";
-import type { NativeState, Request } from "./state";
+import type { NativeState } from "./state";
 
 /**
  * Faults of the runner and of the native surface together that are not fixed. They end so many cases that they would
  * hide others, so a case excuses them. Remove one here with its fix.
  */
-export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // When Redis gives Core the messages for a run before the message that the run began with, the agent gets them in that
-  // order and answers all. The stored turn starts at its first message, so later prompts lack those before it.
-  "steer-before-its-prompt-is-forgotten",
-]);
+export const KNOWN_FAULTS: ReadonlySet<string> = new Set([]);
 
 /** Whether a Redis without `appendfsync always` has lost something that the runner had published for this run. */
 export function hasLostOutput(state: NativeState, requestId: string): boolean {
@@ -43,21 +38,3 @@ export function noteEndless(state: NativeState): void {
 
 /** The outcome of a message whose run has begun with a steer. */
 export const JOINED = "coalesced-into-active-run";
-
-function inputNamed({ history }: NativeState, name: string): StoredInput | undefined {
-  return history.inputs.find(({ text }) => namesIn(text).includes(name));
-}
-
-/** Whether a run got this message before the one that it began with. */
-export function isForgottenSteer(state: NativeState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("steer-before-its-prompt-is-forgotten")) return false;
-  const steer = inputNamed(state, name);
-  if (steer?.mode !== "steer") return false;
-  const first = state.history.inputs.find(
-    ({ turnId, mode }) => turnId === steer.turnId && mode !== "steer",
-  );
-  const [firstName = ""] = namesIn(first?.text ?? "");
-  return state.model.calls.some(
-    ({ inputs }) => inputs.includes(name) && inputs.indexOf(name) < inputs.indexOf(firstName),
-  );
-}

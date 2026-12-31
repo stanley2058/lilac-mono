@@ -3,7 +3,7 @@ import type { ModelCall } from "../../models/language-model";
 import { namesIn } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
 import type { Check } from "../core/state";
-import { hasLostOutput, isForgottenSteer } from "./known-faults";
+import { hasLostOutput } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 /** What the conversation had when a request was made of it. */
@@ -105,7 +105,6 @@ export class PromptChecks implements Check {
   #requireConversation(call: ModelCall, request: Request): void {
     const said = call.answers.join("");
     for (const { name, answer, requestId } of this.#earlier.get(request.id) ?? []) {
-      if (isForgottenSteer(this.state, name)) continue;
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
       if (call.isCompacted || hasLostOutput(this.state, requestId)) continue;

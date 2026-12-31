@@ -225,6 +225,30 @@ describe("lineage of queued input that a request has already", () => {
   });
 });
 
+describe("input that comes before the prompt of its request", () => {
+  const entry = (requestClient: string, queue: string, text: string) =>
+    ({
+      requestId: "request",
+      requestClient,
+      queue,
+      storedMessages: [{ role: "user", content: text }],
+      currentTurnUserId: `user of ${text}`,
+    }) as unknown as Enqueued;
+
+  it.each([
+    { client: "native", order: ["prompt", "first steer", "second steer"] },
+    { client: "discord", order: ["first steer", "prompt", "second steer"] },
+  ])("is merged in the order of a $client turn", ({ client, order }) => {
+    const first = entry(client, "steer", "first steer");
+    const queue = [entry(client, "prompt", "prompt"), entry(client, "steer", "second steer")];
+
+    const { storedMessages } = mergeQueuedForSameRequest(first, queue, new Set());
+
+    expect(storedMessages.map(({ content }) => content)).toEqual([...order]);
+    expect(first.currentTurnUserId).toBe("user of second steer");
+  });
+});
+
 describe("session queue admission", () => {
   function gatedBlobStore() {
     const gate = Promise.withResolvers<void>();

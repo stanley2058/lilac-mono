@@ -531,11 +531,15 @@ export function mergeQueuedForSameRequest(
     const missing = withoutDiscordInput(next.storedMessages, heldInput);
     if (holdsAllInput(next.storedMessages, missing)) continue;
     for (const key of discordInputKeys(missing)) heldInput.add(key);
-    storedMessages.push(...missing);
+    // The stored turn begins with its prompt, so a steer that came first goes behind it.
+    const isLatePrompt =
+      first.requestClient === "native" && first.queue !== "prompt" && next.queue === "prompt";
+    storedMessages.splice(isLatePrompt ? 0 : storedMessages.length, 0, ...missing);
     const isWhole =
       missing.length === next.storedMessages.length &&
       missing.every((message, index) => message === next.storedMessages[index]);
     joinedLineages.push(isWhole ? next.corePrimaryLineage : undefined);
+    if (isLatePrompt) continue;
     first.currentTurnUserId = next.currentTurnUserId;
     first.currentTurnMessageRef = next.currentTurnMessageRef;
   }
