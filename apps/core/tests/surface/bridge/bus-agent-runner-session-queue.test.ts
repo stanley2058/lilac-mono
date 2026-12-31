@@ -570,6 +570,96 @@ describe("session queue admission", () => {
       release.resolve(undefined);
     }
   });
+  it("breaks its runs off when it stops without a drain", async () => {
+    const asked = Promise.withResolvers<AbortSignal | undefined>();
+    const terminalized: TerminalizedDelivery[] = [];
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      doStream: async ({ abortSignal }) => {
+        asked.resolve(abortSignal);
+        await untilAborted(abortSignal);
+        throw abortSignal?.reason;
+      },
+    });
+    const { runner } = harness;
+    const [running, waiting] = ["first", "second"].map((name) =>
+      acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: `github:undrained:${name}`,
+        sessionId: "undrained",
+        queue: "prompt",
+        messages: [{ role: "user", content: name }],
+      }),
+    );
+    const lifecycle = await harness.observe(running!.requestId);
+    const next = await harness.observe(waiting!.requestId);
+    (await runner.resumeAcceptedDelivery(running!)).unwrap();
+    (await runner.resumeAcceptedDelivery(waiting!)).unwrap();
+    runner.activate();
+    const abortSignal = await asked.promise;
+    const idle = runner.waitForIdle();
+    await runner.stop({ deadlineAtMs: Date.now() });
+    expect(abortSignal?.reason).toBeInstanceOf(RunSuspended);
+    await idle;
+    expect(terminalized).toEqual([]);
+    expect(lifecycle.states).toEqual(["running"]);
+    expect(next.states).not.toContain("running");
+  });
+  it("ends nothing of a run that finishes after the runner has stopped", async () => {
+    const answered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const base = createLilacBus(createInMemoryRawBus());
+    const bus: typeof base = {
+      ...base,
+      publish: async (type, ...rest) => {
+        if (type === lilacEventTypes.EvtAgentOutputResponseText) {
+          answered.resolve();
+          await release.promise;
+        }
+        return base.publish(type, ...rest);
+      },
+    };
+    const terminalized: TerminalizedDelivery[] = [];
+    const panics: Panic[] = [];
+    const useClosedStore = (): never => {
+      throw new Panic({
+        message: "generator body threw",
+        cause: new RangeError("Cannot use a closed database"),
+      });
+    };
+    await using harness = await startScriptedRunner({
+      bus,
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      jobs: idleJobs({ onRunSettled: useClosedStore }),
+      onRequestSettled: useClosedStore,
+      reportFatalPanic: (panic) => panics.push(panic),
+      doStream: async () => level1TextStep("late answer"),
+    });
+    const { runner } = harness;
+    const delivery = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "github:late-answer:request",
+      sessionId: "late-answer",
+      queue: "prompt",
+      messages: [{ role: "user", content: "request" }],
+    });
+    try {
+      (await runner.resumeAcceptedDelivery(delivery)).unwrap();
+      runner.activate();
+      await answered.promise;
+      const idle = runner.waitForIdle();
+      await runner.beginDrain({ deadlineMs: 1 });
+      await runner.stop({ deadlineAtMs: Date.now() });
+      release.resolve();
+      await idle;
+      expect(panics).toEqual([]);
+      expect(terminalized).toEqual([]);
+    } finally {
+      release.resolve();
+    }
+  });
   it("aborts the active run at the drain deadline while a bus handler blocks shutdown", async () => {
     const bus = createLilacBus(createInMemoryRawBus({ waitForActiveHandlersOnStop: true }));
     const firstStarted = Promise.withResolvers<void>();

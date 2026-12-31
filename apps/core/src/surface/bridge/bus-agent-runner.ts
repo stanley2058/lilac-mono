@@ -1525,12 +1525,17 @@ export async function startBusAgentRunner(params: {
   /** A run repeats what a store does not take or give for this long, and then leaves its request accepted. */
   const storageRetries = new RetryBudget(params.retryClock, STORAGE_RETRY_LIMIT_MS);
   const unstoredAnswers = new Map<string, NewAnswerRun & { readonly isNumbered: boolean }>();
+  /** The next start reads what waits for the end of a request, because a stop closes the stores of the listeners. */
+  function onRequestSettled(requestDeliveryId: string): void {
+    if (!stopped) params.onRequestSettled?.(requestDeliveryId);
+  }
+
   const requestEnds = createRequestEnds({
     requestDelivery: params.requestDelivery,
     journal: runCheckpointWriter.journal,
     storeAnswerRun,
     releaseRunCheckpointBlobs,
-    onRequestSettled: params.onRequestSettled,
+    onRequestSettled,
     supervise: (repetition) => void ignoreDetachedFailure(superviseDetachedOperation(repetition)),
     logger,
     clock: params.retryClock,
@@ -3000,14 +3005,17 @@ export async function startBusAgentRunner(params: {
     if (await settlesBefore(pending(), deadlineAtMs - abortGraceMs))
       return await subscriptionStopped;
 
+    breakOffRuns();
+    if (await settlesBefore(pending(), deadlineAtMs)) await subscriptionStopped;
+  }
+
+  function breakOffRuns(): void {
     for (const state of bySession.values()) {
       if (!state.running || !state.activeRun) continue;
       shutdownAbortRequestIds.add(state.activeRun.requestId);
       state.agent?.abort(new RunSuspended());
       state.activeRun.notifyWaiters();
     }
-
-    if (await settlesBefore(pending(), deadlineAtMs)) await subscriptionStopped;
   }
 
   function nextDequeueableEntry(state: SessionQueue): Enqueued | undefined {
@@ -8048,8 +8056,13 @@ export async function startBusAgentRunner(params: {
         terminalPanic ??= panic;
       },
     );
+    /** The next start goes on with a run that a stop has left behind, so nothing of its request ends here. */
+    const isLeftBehind = (): boolean => state.activeRun?.checkpointWriter.abandoned === true;
+    const endsRequest = (): boolean =>
+      !terminalPanic && shouldTerminalizeRequest && !isLeftBehind();
     const ended = await watched.finally(async () => {
       level1ToolsetsClosed = true;
+      if (isLeftBehind()) preserveWorkflowClaim = true;
       const cleanupCoreNamedRuntime = getCoreNamedClaudeRuntime();
       const cleanupCorePrimaryRuntime = getCorePrimaryClaudeRuntime();
       const cleanupClaudeCodeRun = getClaudeCodeRun();
@@ -8223,12 +8236,11 @@ export async function startBusAgentRunner(params: {
         await params.questions?.cancelRequest(next.requestId);
         await Promise.all([...level1ToolsetReleases].map(releaseLevel1Toolset));
       }
-      if (!terminalPanic && shouldTerminalizeRequest)
-        await publishNativeTerminal(requestTerminalKind);
+      if (endsRequest()) await publishNativeTerminal(requestTerminalKind);
       switch (
         unconsumedControlDisposition({
           terminalPanic: terminalPanic !== null,
-          terminalized: shouldTerminalizeRequest,
+          terminalized: endsRequest(),
           cancelled: cancelledByRequestId.has(headers.request_id),
           workflowRequest: workflowHint !== null,
         })
@@ -8246,8 +8258,7 @@ export async function startBusAgentRunner(params: {
           releaseControlOwners(unconsumedControls);
           break;
       }
-      if (!terminalPanic && shouldTerminalizeRequest)
-        failUnreadJoinedDeliveries(state, requestTerminalKind);
+      if (endsRequest()) failUnreadJoinedDeliveries(state, requestTerminalKind);
       const terminalSurfaceWriteSatisfied =
         !terminalSurfaceWriteAttempted || terminalSurfaceWriteInitiated;
       if (terminalSurfaceWriteSatisfied) markActiveRunTerminal();
@@ -8256,7 +8267,6 @@ export async function startBusAgentRunner(params: {
       } else if (state.activeRun) {
         await flushRunCheckpointWriter(state.activeRun);
       }
-      const checkpointWriterAbandoned = state.activeRun?.checkpointWriter.abandoned === true;
       const taken = state.activeRun?.retainedRequestDeliveries;
       const retained = {
         *[Symbol.iterator]() {
@@ -8267,13 +8277,10 @@ export async function startBusAgentRunner(params: {
       const { nativeExecution } = params;
       const { requestDeliveryId } = next;
       const rememberNews = news.capture();
-      let isEndStored = shouldTerminalizeRequest && !(requestDeliveryId && params.requestDelivery);
-      if (
-        !terminalPanic &&
-        !checkpointWriterAbandoned &&
-        shouldTerminalizeRequest &&
-        terminalSurfaceWriteSatisfied
-      ) {
+      const isEnd = endsRequest();
+      const leftBehind = isLeftBehind();
+      let isEndStored = isEnd && !(requestDeliveryId && params.requestDelivery);
+      if (isEnd && terminalSurfaceWriteSatisfied) {
         isEndStored = await requestEnds.end({
           requestId: next.requestId,
           sessionId,
@@ -8294,8 +8301,8 @@ export async function startBusAgentRunner(params: {
         });
       } else {
         if (!terminalPanic && isEndStored) rememberNews();
-        if (requestDeliveryId) params.onRequestSettled?.(requestDeliveryId);
-        for (const input of retained) params.onRequestSettled?.(input.requestDeliveryId);
+        if (requestDeliveryId) onRequestSettled(requestDeliveryId);
+        for (const input of retained) onRequestSettled(input.requestDeliveryId);
       }
       releaseSession(state);
       cancelledByRequestId.delete(headers.request_id);
@@ -8316,14 +8323,14 @@ export async function startBusAgentRunner(params: {
           );
         }
       }
-      if (!terminalPanic && shouldTerminalizeRequest) {
+      if (!terminalPanic && isEnd) {
         await params.jobs?.onRunSettled({
           requestId: next.requestId,
           sessionId: next.sessionId,
           isPrimary: runProfile === "primary",
         });
       }
-      if (!terminalPanic && !checkpointWriterAbandoned) {
+      if (!terminalPanic && !leftBehind) {
         startSessionQueueDrain(sessionId, state);
       }
     });
@@ -8610,7 +8617,7 @@ export async function startBusAgentRunner(params: {
       outcome: { kind: "failed", code: "record-damaged" },
       ...(settleNative ? { settleNative: () => settleNative(requestDeliveryId) } : {}),
     });
-    return stored.map(() => params.onRequestSettled?.(requestDeliveryId));
+    return stored.map(() => onRequestSettled(requestDeliveryId));
   }
 
   function failedIntakeKind(
@@ -9370,6 +9377,9 @@ export async function startBusAgentRunner(params: {
     getTerminalCleanupOperations: () => terminalCleanupOperations,
     stop: async (opts?: { readonly deadlineAtMs?: number }) => {
       stopped = true;
+      // The drain can have been left out, or have run out of time before it broke off its runs.
+      draining = true;
+      breakOffRuns();
       const deadlineAtMs = opts?.deadlineAtMs ?? Date.now() + TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS;
       stopRunnerAdmission();
       // Subscription shutdown waits for in-flight bus handlers, so it must not outlive the caller's deadline.
