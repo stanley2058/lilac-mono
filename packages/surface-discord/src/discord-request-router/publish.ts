@@ -47,6 +47,8 @@ import {
   type DiscordRequestBlobCleanupFailed,
 } from "@stanley2058/lilac-request-delivery/request-blob-handles";
 
+const RECENT_CHANNEL_MESSAGES = 8;
+
 export type PublishBusRequestInput = {
   requestDeliveryId: string;
   takesOver?: RequestDeliveryTakeover;
@@ -415,6 +417,8 @@ export async function publishActiveChannelPrompt(
 
   const self = await params.adapter.getSelf();
   const discordUserAliasById = buildDiscordUserAliasById(params.cfg);
+  const currentMessageIds =
+    params.input.currentMessageIds ?? (triggerMsgRef ? [triggerMsgRef.messageId] : []);
 
   const composed = await composeRecentChannelMessages(params.adapter, {
     platform: "discord",
@@ -422,7 +426,7 @@ export async function publishActiveChannelPrompt(
     botUserId: self.userId,
     botName: params.cfg.surface.discord.botName,
     botMentionNames: params.input.botMentionNames,
-    limit: 8,
+    limit: Math.max(RECENT_CHANNEL_MESSAGES, currentMessageIds.length),
     transcriptStore: params.transcriptStore,
     blobStore: params.blobStore,
     resourceRegistry: params.resourceRegistry,
@@ -430,8 +434,7 @@ export async function publishActiveChannelPrompt(
     ingressMessages: params.input.ingressMessages,
     currentRequestId: params.input.requestId,
     endedRequestId: params.input.endedRequestId,
-    currentMessageIds:
-      params.input.currentMessageIds ?? (triggerMsgRef ? [triggerMsgRef.messageId] : []),
+    currentMessageIds,
     discordUserAliasById,
     transformUserText: params.input.transformTriggerUserText,
     transformUserTextForMessageId: params.input.transformUserTextForMessageId,

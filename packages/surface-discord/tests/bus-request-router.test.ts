@@ -4106,6 +4106,43 @@ describe("messages that wait for their debounce", () => {
     expect(collectUserText(delivery.requests[0]!.envelope.data.messages)).toContain("hello there");
   });
 
+  it("puts every message of a long batch in its prompt", async () => {
+    const names = Array.from({ length: 10 }, (_, index) => `m${index + 1}`);
+    const { received, router, publishMessage } = await startRouting({
+      messages: names.map((name, index) =>
+        discordMessage("chan", name, { text: `text of ${name}.`, ts: now + index }),
+      ),
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    for (const name of names) await publishMessage(name);
+
+    await router.stop();
+
+    expect(received).toHaveLength(1);
+    const text = collectUserText(received[0].data.messages);
+    for (const name of names) expect(text).toContain(`text of ${name}.`);
+  });
+
+  it("sends what the prompt of a batch leaves out behind it", async () => {
+    const { received, router, publishMessage } = await startRouting({
+      messages: [
+        discordMessage("chan", "answer", { userId: "bot", text: "earlier answer", ts: now - 9 }),
+        discordMessage("chan", "m1", { text: "also check the logs", ts: now }),
+        discordMessage("chan", "m2", { userId: "u2", text: "why?", ts: now + 1, raw: reply }),
+      ],
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    await publishMessage("m1");
+    await publishMessage("m2", { replyToMessageId: "answer" });
+
+    await router.stop();
+
+    expect(received).toHaveLength(2);
+    expect(collectUserText(received[0].data.messages)).not.toContain("also check the logs");
+    expect(received[1].headers?.request_id).toBe(`queued:${received[0].headers?.request_id}`);
+    expect(collectUserText(received[1].data.messages)).toContain("also check the logs");
+  });
+
   it("publishes them when the router stops", async () => {
     const { received, router, publishMessage } = await startRouting({
       messages: [discordMessage("chan", "m1", { text: "hello there" })],

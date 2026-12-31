@@ -1,7 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import { leftovers } from "../../models/redis-leftovers";
 import type { SubagentPrompt } from "../../models/subagents";
-import type { Cancel, CoreState, JobState, Message, Request } from "./state";
+import type { Cancel, CoreState, JobState, Request } from "./state";
 
 /**
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
@@ -50,12 +50,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
   // the engine then takes the runner for gone.
   "resumed-run-loses-its-result",
-  // In an active channel the router collects what is written in a row for one request, whose prompt has only the last eight
-  // messages. No model reads the ones before, and nobody tells their users.
-  "long-batch-loses-its-start",
-  // When the last message of such a burst is a reply, the prompt has the messages that it replies to in the place of the
-  // channel. The other messages of the burst are read by nobody.
-  "reply-hides-its-batch",
   // In an active channel a prompt has what the chat says at that time: also messages that have a request already or
   // have answered a workflow, and messages whose events the router still has to read and then makes another request of.
   "answered-message-is-routed-again",
@@ -144,8 +138,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
 ]);
 /** Core shows the end of a long answer after this, until the messages with all of it are there. */
 export const CUT = /^\.\.\./u;
-/** How many messages Core gives to a prompt for an active channel. */
-const PROMPT_MESSAGES = 8;
 
 /** The events that change what is shown of an answer while it is written. */
 const TEXT_EVENTS: ReadonlySet<string> = new Set([
@@ -563,35 +555,6 @@ export function isRoutedWithOthers(
 ): boolean {
   if (!KNOWN_FAULTS.has("answered-message-is-routed-again") || !isActive) return false;
   return queue === "prompt" && inputs.length > 1 && inputs.at(-1) !== name;
-}
-
-/** Whether so many messages came after this one that the prompt of its request could not have it. */
-export function isCrowdedOut(state: CoreState, message: Message): boolean {
-  if (!KNOWN_FAULTS.has("long-batch-loses-its-start") || !state.isActive) return false;
-  const messages = state.chat.list(message.channel);
-  const later = messages.length - 1 - messages.findIndex(({ id }) => id === message.id);
-  return (
-    later >= PROMPT_MESSAGES &&
-    [...state.requests.values()].some(
-      ({ channel, queue, recordedAt }) =>
-        channel === message.channel && queue === "prompt" && recordedAt >= message.writtenAt,
-    )
-  );
-}
-
-/** Whether a later message of the same batch was a reply, with whose prompt alone the router then works. */
-export function isHiddenByReply(state: CoreState, message: Message): boolean {
-  if (!KNOWN_FAULTS.has("reply-hides-its-batch") || !state.isActive) return false;
-  return [...state.requests.values()].some(({ channel, queue, recordedAt, inputs }) => {
-    const last = state.messageNamed(inputs.at(-1) ?? "");
-    const isLater = last?.replyTo !== undefined && last.writtenAt >= message.writtenAt;
-    return (
-      isLater &&
-      channel === message.channel &&
-      queue === "prompt" &&
-      recordedAt >= message.writtenAt
-    );
-  });
 }
 
 /** Whether an earlier Core accepted something for the request besides the message that its ID names. */

@@ -2314,7 +2314,7 @@ export async function startDiscordRequestRouter(
           });
         }
         case "buffered_prompt": {
-          return publishBehindActiveRequest(active, {
+          return publishBehindActiveRequest(active.requestId, {
             sessionId,
             sessionMode,
             sessionConfigId,
@@ -2406,7 +2406,7 @@ export async function startDiscordRequestRouter(
   }
 
   async function publishBehindActiveRequest(
-    active: ActiveSessionState,
+    activeRequestId: string,
     input: Pick<
       Parameters<typeof publishSingleMessage>[0],
       | "sessionId"
@@ -2423,8 +2423,8 @@ export async function startDiscordRequestRouter(
       ...input,
       cfg,
       queue: "prompt",
-      requestId: bufferedPromptRequestIdForActiveRequest(active.requestId),
-      raw: { bufferedForActiveRequestId: active.requestId },
+      requestId: bufferedPromptRequestIdForActiveRequest(activeRequestId),
+      raw: { bufferedForActiveRequestId: activeRequestId },
     });
     return published.map((publication) => {
       // A second copy of its event could otherwise join a later batch, which has another delivery ID.
@@ -2636,7 +2636,7 @@ export async function startDiscordRequestRouter(
     const modelOverride =
       overrideCarrier?.model ?? b.messages[b.messages.length - 1]?.sessionModelOverride;
     const active = activeBySession.get(sessionId);
-    if (active) return publishBatchBehindActiveRequest(active, b);
+    if (active) return publishBatchBehindActiveRequest(active.requestId, b);
     const newestBufferedMessage = b.messages.toSorted(compareBufferedMessages).at(-1);
 
     const requestId = randomRequestId();
@@ -2682,7 +2682,12 @@ export async function startDiscordRequestRouter(
     );
     if (superseded()) return;
     await published.match({
-      ok: async () => undefined,
+      ok: async ({ alreadyHandled, messageIds }) => {
+        b.messages = b.messages.filter(
+          ({ msgRef }) => !alreadyHandled && !messageIds.includes(msgRef.messageId),
+        );
+        await publishBatchBehindActiveRequest(requestId, b);
+      },
       err: (error) => giveUpWaiting(b.messages, error),
     });
   }
@@ -2699,9 +2704,9 @@ export async function startDiscordRequestRouter(
     await reportUnansweredMessage(error, newest?.msgRef);
   }
 
-  /** The session got a request while the messages waited. */
+  /** The session got a request while the messages waited, or the prompt of the batch has no room for them. */
   async function publishBatchBehindActiveRequest(
-    active: ActiveSessionState,
+    activeRequestId: string,
     b: DebounceBuffer,
   ): Promise<void> {
     for (const message of b.messages.toSorted(compareBufferedMessages)) {
@@ -2711,7 +2716,7 @@ export async function startDiscordRequestRouter(
         batchRetries.fork(),
         () =>
           captureRouterRouting(() =>
-            publishBehindActiveRequest(active, {
+            publishBehindActiveRequest(activeRequestId, {
               sessionId: b.sessionId,
               sessionMode: "active",
               sessionConfigId: b.sessionConfigId,
@@ -2945,7 +2950,7 @@ export async function startDiscordRequestRouter(
 
         return Result.ok(undefined);
       }
-      const published = await publishBehindActiveRequest(active, {
+      const published = await publishBehindActiveRequest(active.requestId, {
         sessionId,
         sessionMode: input.sessionMode,
         sessionConfigId: input.sessionConfigId,

@@ -1,5 +1,5 @@
 import type { Generation } from "../../engine/simulation";
-import { isCrowdedOut, isHiddenByReply, KNOWN_FAULTS } from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, CoreState, Message } from "./state";
 import { TopicLog } from "./topic-log";
 
@@ -83,6 +83,5 @@ export function isDropped(state: CoreState, message: Message): boolean {
   // Redis delivers it to the next router.
   if (!handledBy && isLostByRedis(state, entry)) return true;
   if (!handledBy) return false;
-  if (!handledBy.alive && !stopped.has(handledBy)) return true;
-  return isCrowdedOut(state, message) || isHiddenByReply(state, message);
+  return !handledBy.alive && !stopped.has(handledBy);
 }
