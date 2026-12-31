@@ -327,6 +327,8 @@ export type SessionQueue = {
   running: boolean;
   agent: AiSdkPiAgent<ToolSet> | null;
   queue: Enqueued[];
+  /** What the current drain took from the queue. */
+  dequeued?: Enqueued;
   activeRequestId: string | null;
   activeRun: {
     mcpImages: McpImageCheckpointRegistry;

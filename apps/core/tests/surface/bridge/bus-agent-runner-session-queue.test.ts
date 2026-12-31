@@ -956,6 +956,9 @@ describe("session queue admission", () => {
   async function startNativeStoreRunner(
     readFails: (validation: number) => boolean,
     failure: Error = nativeFailure("sqlite", "database is locked"),
+    createNativeOutput?: NonNullable<
+      Parameters<typeof startBusAgentRunner>[0]["createNativeOutput"]
+    >,
   ) {
     const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
@@ -973,6 +976,7 @@ describe("session queue admission", () => {
     const harness = await startScriptedRunner({
       startPaused: true,
       requestDelivery: recordingDelivery(terminalized),
+      createNativeOutput,
       nativeExecution: {
         validate: () => {
           validations += 1;
@@ -1211,6 +1215,93 @@ describe("session queue admission", () => {
     ]);
     expect(removed).toEqual(["run"]);
     expect(rejected).toEqual(["run"]);
+  });
+
+  it("starts a native run again when its output could not begin", async () => {
+    let refusals = 1;
+    await using harness = await startNativeStoreRunner(
+      () => false,
+      undefined,
+      () => {
+        refusals -= 1;
+        if (refusals === 0) throw nativeFailure("sqlite", "disk I/O error");
+        return undefined;
+      },
+    );
+    const lifecycle = await harness.observe(harness.delivery.requestId);
+    (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
+    harness.runner.activate();
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+
+    expect(harness.modelCalls).toEqual(["native"]);
+    expect(harness.terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+  });
+
+  it("reports a request as unheld only when no part of the runner knows it", async () => {
+    const terminalized: TerminalizedDelivery[] = [];
+    const modelStarted = Promise.withResolvers<void>();
+    const releaseModel = Promise.withResolvers<void>();
+    const cleanupStarted = Promise.withResolvers<void>();
+    const releaseCleanup = Promise.withResolvers<void>();
+    let cleanups = 0;
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      questions: {
+        subscribe: () => () => {},
+        listDeferred: () => Result.ok([]),
+        cancelRequest: async () => {
+          cleanups += 1;
+          if (cleanups > 1) return;
+          cleanupStarted.resolve(undefined);
+          await releaseCleanup.promise;
+          throw new Error("disk I/O error");
+        },
+      } as unknown as NonNullable<Parameters<typeof startBusAgentRunner>[0]["questions"]>,
+      doStream: async ({ prompt }) => {
+        if (!JSON.stringify(prompt).includes("first")) return level1TextStep("second answer");
+        modelStarted.resolve(undefined);
+        await releaseModel.promise;
+        return level1TextStep("first answer");
+      },
+    });
+    const sessionId = "unheld";
+    const [first, second] = ["first", "second"].map((name) =>
+      acceptedRunnerDelivery({
+        requestDeliveryId: name,
+        requestId: `github:unheld:${name}`,
+        sessionId,
+        queue: "prompt",
+        messages: [{ role: "user", content: name }],
+      }),
+    );
+    const unheld = (names = ["first", "second"]) =>
+      harness.runner.unheldDeliveries(
+        names.map((requestDeliveryId) => ({ requestDeliveryId, sessionId })),
+      );
+    const lifecycle = await harness.observe("github:unheld:second");
+    expect(unheld()).toEqual([]);
+    for (const delivery of [first!, second!])
+      (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+    harness.runner.activate();
+    await modelStarted.promise;
+    expect(unheld(["first", "second", "stranger"])).toEqual(["stranger"]);
+
+    releaseModel.resolve(undefined);
+    await cleanupStarted.promise;
+    expect(unheld(["first", "second", "stranger"])).toEqual([]);
+
+    releaseCleanup.resolve(undefined);
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+    expect(terminalized).toEqual([
+      { requestDeliveryId: "second", kind: "completed", code: undefined },
+    ]);
+    expect(unheld(["first"])).toEqual(["first"]);
+
+    await harness.runner.beginDrain({ deadlineMs: 1 });
+    expect(unheld(["first"])).toEqual([]);
   });
 
   it("waits for a finalizing native run when another drain starts during its cleanup", async () => {

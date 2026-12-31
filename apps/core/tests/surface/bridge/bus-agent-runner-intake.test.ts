@@ -1565,6 +1565,58 @@ describe("storage errors at intake", () => {
     }
   });
 
+  it.each([
+    ["once", 1],
+    ["for good", Number.POSITIVE_INFINITY],
+  ])(
+    "publishes no end of a workflow agent before its receipt, refused %s",
+    async (_name, refusals) => {
+      const root = await mkdtemp(path.join(tmpdir(), "workflow-receipt-"));
+      const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+      const record = store.recordWorkflowRequestTerminal.bind(store);
+      let attempts = 0;
+      store.recordWorkflowRequestTerminal = (input) => {
+        attempts += 1;
+        if (attempts <= refusals) throw new Error("disk I/O error");
+        return record(input);
+      };
+      let waited = 0;
+      const answered = Promise.withResolvers<void>();
+      await using harness = await startScriptedRunner({
+        durableWorkflowStore: store,
+        retryClock: {
+          now: () => waited,
+          sleep: async (durationMs) => {
+            waited += durationMs;
+          },
+        },
+        doStream: async () => {
+          answered.resolve(undefined);
+          return level1TextStep("done");
+        },
+      });
+      const engine = delegatingEngine(harness.bus, store, root);
+      try {
+        await engine.start();
+        const runId = await delegateToAgent(store, root);
+        await answered.promise;
+        await harness.runner.waitForIdle();
+
+        if (refusals === 1) {
+          await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
+          expect(attempts).toBe(2);
+          return;
+        }
+        expect(attempts).toBeGreaterThan(2);
+        expect(store.listOperations(runId).unwrap()[0]?.state).toBe("running");
+      } finally {
+        await engine.stop();
+        store.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("ends a workflow agent only for a cancel of its own dispatch", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "workflow-stale-cancel-"));
     const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));

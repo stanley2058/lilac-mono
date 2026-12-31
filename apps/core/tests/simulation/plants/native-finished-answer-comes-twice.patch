@@ -3,11 +3,11 @@ cases: 300
 A Core that finds a finished answer in its journal publishes it again. `an-answer-is-stored-as-written` must notice.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 618ea36..9139992 100644
+index f837fec3c..99f470483 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -3495,5 +3495,5 @@ export async function startBusAgentRunner(params: {
-     });
+@@ -3575,5 +3575,5 @@ export async function startBusAgentRunner(params: {
+     const nativeOutput = openedNativeOutput.value;
      let nativeStep = 0;
 -    let nativeHasText = Boolean(recoveredReply || next.recovery?.partialText);
 +    let nativeHasText = Boolean(!recoveredReply && next.recovery?.partialText);

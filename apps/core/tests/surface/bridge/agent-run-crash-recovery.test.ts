@@ -32,6 +32,8 @@ import {
   createAgentRunCheckpoint,
   type AgentRunJournal,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import type { RetryClock } from "@stanley2058/lilac-utils/retry-temporary";
+import { createUnheldRunRecovery } from "../../../src/runtime/unheld-agent-runs";
 import { startBusAgentRunner } from "../../../src/surface/bridge/bus-agent-runner";
 import type { NativeRunnerLifecycle } from "@stanley2058/lilac-surface-native/runner-port";
 import {
@@ -253,6 +255,7 @@ type RecoveredRun = {
   readonly journal: SqliteAgentRunJournal;
   readonly bus: ReturnType<typeof createLilacBus>;
   readonly manager: CoreToolPluginManager;
+  readonly recoverUnheldRuns: () => Promise<void>;
 };
 
 async function waitForTerminal(
@@ -297,6 +300,8 @@ async function reconstruct(input: {
   readonly dbPath: string;
   readonly blobStore: BlobStore;
   readonly onEffect?: () => void;
+  readonly onModelCall?: () => void;
+  readonly retryClock?: RetryClock;
   readonly transcriptStore?: TranscriptStore;
   readonly beforeActivate?: (bus: ReturnType<typeof createLilacBus>) => Promise<void>;
   readonly createAgent?: (options: AiSdkPiAgentOptions<ToolSet>) => AiSdkPiAgent<ToolSet>;
@@ -350,6 +355,7 @@ async function reconstruct(input: {
     requestDelivery: delivery,
     agentRunJournal: journalPort,
     transcriptStore: input.transcriptStore,
+    retryClock: input.retryClock,
     ...(input.nativeExecution ? { nativeExecution: input.nativeExecution } : {}),
     subscriptionId: `crash-recovery-${crypto.randomUUID()}`,
     config: scriptedModelConfig(input.createAgent ? { agent: { retry: { enabled: false } } } : {}),
@@ -370,6 +376,7 @@ async function reconstruct(input: {
         model: new MockLanguageModelV4({
           modelId: "crash-recovery",
           doStream: async (modelCall) => {
+            input.onModelCall?.();
             const promptKey = JSON.stringify(modelCall.prompt);
             const observed = prompts.get(promptKey) ?? [];
             observed.push(structuredClone(modelCall.prompt));
@@ -420,7 +427,14 @@ async function reconstruct(input: {
   });
   await input.beforeActivate?.(bus);
   runner.activate();
-  return { prompts, order, runner, store, journal, bus, manager };
+  const recoverUnheldRuns = createUnheldRunRecovery({
+    journal,
+    requestDelivery: { store, coordinator: delivery },
+    runner,
+    transcriptStore: { releaseAgentRunCheckpointBlobs: () => Result.ok(undefined) },
+    logger: { warn: () => undefined, error: () => undefined },
+  });
+  return { prompts, order, runner, store, journal, bus, manager, recoverUnheldRuns };
 }
 
 async function closeRecovered(run: RecoveredRun): Promise<void> {
@@ -591,77 +605,99 @@ describe("agent run hard-crash recovery", () => {
     },
   );
 
-  it.each(["result", "throw"] as const)(
-    "reports transcript save %s failures as failed durable outcomes",
-    async (failureMode) => {
-      const initial = await fixture();
-      const accepted = acceptWork(initial.store, { label: "transcript-save-failure" }, Date.now());
-      initial.store.close();
-      initial.journal.close();
-      const transcripts = new TemporaryTranscriptStore();
-      const error = new TranscriptStoreSqliteDriverFailure({
-        operation: "save-request-transcript",
-        code: "SQLITE_FULL",
-        message: "Transcript storage is full",
-      });
-      const save = spyOn(transcripts, "saveRequestTranscript").mockImplementation(() => {
-        if (failureMode === "throw") throw error;
-        return Result.err(error);
-      });
-      const states: string[] = [];
-      const finalTexts: string[] = [];
-      const run = await reconstruct({
-        dbPath: initial.dbPath,
-        blobStore: initial.blobStore,
-        transcriptStore: transcripts,
-        beforeActivate: async (bus) => {
-          (
-            await bus.subscribeTopic(
-              "evt.request",
-              { mode: "tail", offset: { type: "now" } },
-              async (message) => {
-                if (message.type === lilacEventTypes.EvtRequestLifecycleChanged)
-                  states.push(message.data.state);
-                return Result.ok(undefined);
-              },
-              () => "dead-letter",
-            )
-          ).unwrap();
-          (
-            await bus.subscribeTopic(
-              outReqTopic(accepted.requestId),
-              { mode: "tail", offset: { type: "now" } },
-              async (message) => {
-                if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
-                  finalTexts.push(message.data.finalText);
-                return Result.ok(undefined);
-              },
-              () => "dead-letter",
-            )
-          ).unwrap();
+  it.each([
+    ["for a moment", 2],
+    ["until the maintenance takes the request up again", Number.POSITIVE_INFINITY],
+  ])("answers once when the storage refuses the transcript %s", async (_name, refusals) => {
+    const initial = await fixture();
+    const accepted = acceptWork(initial.store, { label: "transcript-save-failure" }, Date.now());
+    initial.store.close();
+    initial.journal.close();
+    const transcripts = new TemporaryTranscriptStore();
+    let isFull = true;
+    let refused = 0;
+    let modelCalls = 0;
+    let waited = 0;
+    const error = new TranscriptStoreSqliteDriverFailure({
+      operation: "save-request-transcript",
+      code: "SQLITE_FULL",
+      message: "Transcript storage is full",
+    });
+    const save = spyOn(transcripts, "saveRequestTranscript").mockImplementation(() => {
+      refused += 1;
+      return refused <= refusals && isFull ? Result.err(error) : Result.ok(undefined);
+    });
+    const states: string[] = [];
+    const finalTexts: string[] = [];
+    const run = await reconstruct({
+      dbPath: initial.dbPath,
+      blobStore: initial.blobStore,
+      transcriptStore: transcripts,
+      retryClock: {
+        now: () => waited,
+        sleep: async (durationMs) => {
+          waited += durationMs;
         },
-      });
-      try {
-        await waitForTerminal(run.store, [accepted.requestDeliveryId]);
-        expect(states).toContain("failed");
-        expect(states).not.toContain("resolved");
-        expect(finalTexts).toHaveLength(1);
-        expect(finalTexts[0]).toContain("Error:");
-        expect(finalTexts[0]).toContain("Transcript storage is full");
-        expect(run.store.load(accepted.requestDeliveryId).unwrap()).toMatchObject({
-          state: "terminal",
-          outcome: { kind: "failed" },
-        });
-        expect(
-          transcripts.getRequestTranscript({ requestId: accepted.requestId }).unwrap(),
-        ).toBeNull();
-      } finally {
-        await closeRecovered(run);
-        save.mockRestore();
-        transcripts.close();
+      },
+      onModelCall: () => {
+        modelCalls += 1;
+      },
+      beforeActivate: async (bus) => {
+        (
+          await bus.subscribeTopic(
+            "evt.request",
+            { mode: "tail", offset: { type: "now" } },
+            async (message) => {
+              if (message.type === lilacEventTypes.EvtRequestLifecycleChanged)
+                states.push(message.data.state);
+              return Result.ok(undefined);
+            },
+            () => "dead-letter",
+          )
+        ).unwrap();
+        (
+          await bus.subscribeTopic(
+            outReqTopic(accepted.requestId),
+            { mode: "tail", offset: { type: "now" } },
+            async (message) => {
+              if (message.type === lilacEventTypes.EvtAgentOutputResponseText)
+                finalTexts.push(message.data.finalText);
+              return Result.ok(undefined);
+            },
+            () => "dead-letter",
+          )
+        ).unwrap();
+      },
+    });
+    try {
+      if (refusals === Number.POSITIVE_INFINITY) {
+        await run.runner.waitForIdle();
+        expect(run.store.load(accepted.requestDeliveryId).unwrap().state).toBe("accepted");
+        expect(states).toEqual(["running"]);
+        expect(finalTexts).toEqual([]);
+        expect(waited).toBeGreaterThan(10_000);
+
+        isFull = false;
+        await run.recoverUnheldRuns();
+        expect(run.store.load(accepted.requestDeliveryId).unwrap().state).toBe("accepted");
+        await run.recoverUnheldRuns();
       }
-    },
-  );
+      await waitForTerminal(run.store, [accepted.requestDeliveryId]);
+      await run.runner.waitForIdle();
+      expect(states.at(-1)).toBe("resolved");
+      expect(states).not.toContain("failed");
+      expect(finalTexts).toEqual(["recovered"]);
+      expect(modelCalls).toBe(1);
+      expect(run.store.load(accepted.requestDeliveryId).unwrap()).toMatchObject({
+        state: "terminal",
+        outcome: { kind: "completed" },
+      });
+    } finally {
+      await closeRecovered(run);
+      save.mockRestore();
+      transcripts.close();
+    }
+  });
 
   it("retains exhausted native steering and recovers only input absent from its checkpoint", async () => {
     const initial = await fixture();

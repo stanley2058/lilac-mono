@@ -4,7 +4,7 @@ import { isOpen } from "../workflow/tables";
 import { StepFailed, type Plan } from "../workflow/plans";
 import { unfinished as isActive, type TriggerRules } from "../workflow/schedule";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import { hasFailedWrites, hasLostItsStorage, hasOtherModel, waitsInVain } from "./known-faults";
+import { hasLostItsStorage, hasOtherModel, waitsInVain } from "./known-faults";
 import { isFromTool, type RunUsers } from "./run-users";
 import { isLeftByItsModel, type Check, type CoreState } from "./state";
 import {
@@ -192,9 +192,11 @@ export function runChecks(
     );
   };
 
-  /** Whether the end of a request can have been refused, which only the next start of Core notes again. */
+  /**
+   * Whether the end of a request can have been refused. Core repeats it or takes the request up again, and the checks
+   * of what settles know how long that may take.
+   */
   const hasRefusedAnEnd = (): boolean =>
-    hasFailedWrites(state.live!.generation) &&
     state.live!.generation.failedStatements.some(
       (label) => label.startsWith(REQUEST_DB) || label === RELEASES_AGENT,
     );

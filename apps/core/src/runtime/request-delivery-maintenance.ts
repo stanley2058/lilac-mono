@@ -28,6 +28,7 @@ type MaintenanceInput = {
     ReturnType<typeof createCoreRequestDelivery>["coordinator"],
     "maintain"
   >;
+  readonly recoverUnheldRuns: () => Promise<void>;
   readonly sweepRequestedSecrets?: () => Promise<void>;
   readonly maintainMcpFiles?: () => Promise<void>;
   readonly logger: {
@@ -40,6 +41,7 @@ type MaintenanceInput = {
 async function maintainOnce(input: MaintenanceInput): Promise<void> {
   const { logger, pipeline, stores } = input;
   const activeBlobStore = stores.blobStore();
+  await input.recoverUnheldRuns();
   await input.sweepRequestedSecrets?.();
   const nativeMaintenance = await pipeline.native?.maintain();
   nativeMaintenance?.match({

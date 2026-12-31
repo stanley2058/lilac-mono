@@ -777,6 +777,8 @@ export class RequestDeliveryCoordinator<
     resume: (record: AcceptedRequestDelivery<TWork>) => Promise<ResultType<void, Error>>,
     input?: {
       readonly limit?: number;
+      /** Leaves the other accepted requests alone. */
+      readonly only?: ReadonlySet<string>;
       readonly prepareTerminalRecovery?: (
         record: AcceptedRequestDelivery<TWork>,
       ) => Promise<ResultType<void, Error>>;
@@ -810,6 +812,7 @@ export class RequestDeliveryCoordinator<
       });
       if (page.kind === "error") return Result.err(page.error);
       for (const row of page.rows) {
+        if (input?.only && !input.only.has(row.requestDeliveryId)) continue;
         const decoded = row.record.match<
           | { readonly kind: "record"; readonly record: AcceptedRequestDelivery<TWork> }
           | { readonly kind: "error"; readonly error: Error }

@@ -51,6 +51,7 @@ import {
   startSurfaceAdapterIngress,
   startSurfaceOutputs,
 } from "./surface-runtime-lifecycle";
+import { createUnheldRunRecovery } from "./unheld-agent-runs";
 
 export class RequestPipelineStartFailed extends TaggedError("RequestPipelineStartFailed")<{
   readonly cause: Error | undefined;
@@ -82,7 +83,7 @@ export type RequestPipelineParts = {
   readonly blobStore: BlobStore;
   readonly transcriptStore: SqliteTranscriptStore;
   readonly workflowStore: DurableWorkflowStore;
-  /** `null` when the journal is off for this boot. */
+  /** `null` when this Core keeps no journal. */
   readonly journal: () => SqliteAgentRunJournal | null;
   /** What the periodic maintenance uses. */
   readonly maintenance: {
@@ -122,7 +123,7 @@ export type RequestPipelineParts = {
     readonly create: (surfaces: SurfaceRuntimeRegistry) => PipelineToolServer;
     readonly port: number;
   };
-  /** Must start it paused. `journal` is what recovery left of it. */
+  /** Must start it paused. */
   readonly startAgentRunner: (input: {
     readonly surfaces: SurfaceRuntimeRegistry;
     readonly journal: SqliteAgentRunJournal | null;
@@ -293,7 +294,13 @@ async function recoverAgentRuns(
   pipeline: RequestPipeline,
   surfaces: SurfaceRuntimeRegistry,
   parts: RequestPipelineParts,
-): Promise<StepResult<{ readonly agentRunner: AgentRunner; readonly parents: readonly string[] }>> {
+): Promise<
+  StepResult<{
+    readonly agentRunner: AgentRunner;
+    readonly journal: SqliteAgentRunJournal | null;
+    readonly parents: readonly string[];
+  }>
+> {
   const { logger, requestDelivery, transcriptStore } = parts;
   const loaded = await loadAgentRunStartupRecovery({
     journal: parts.journal(),
@@ -330,7 +337,11 @@ async function recoverAgentRuns(
     logger,
   });
   return resumed
-    .map(() => ({ agentRunner, parents: recovery.join.recoverableRootParentRequestIds }))
+    .map(() => ({
+      agentRunner,
+      journal: recovery.journal,
+      parents: recovery.join.recoverableRootParentRequestIds,
+    }))
     .mapError(
       (cause) =>
         new RequestPipelineStartFailed({
@@ -434,6 +445,7 @@ function startSteps(pipeline: RequestPipeline, parts: RequestPipelineParts): rea
   let surfaces!: SurfaceRuntimeRegistry;
   let progressPorts!: ProgressPorts;
   let agentRunner!: AgentRunner;
+  let journal!: SqliteAgentRunJournal | null;
   let parents!: readonly string[];
 
   return [
@@ -502,7 +514,7 @@ function startSteps(pipeline: RequestPipeline, parts: RequestPipelineParts): rea
     async () => {
       const accepted = await recoverAgentRuns(pipeline, surfaces, parts);
       if (accepted.isErr()) return Result.err(accepted.error);
-      ({ agentRunner, parents } = accepted.value);
+      ({ agentRunner, journal, parents } = accepted.value);
       return Result.ok(undefined);
     },
     () => pipeline.liveParents!.enableOrphanHandling(),
@@ -520,6 +532,14 @@ function startSteps(pipeline: RequestPipeline, parts: RequestPipelineParts): rea
         ...parts.maintenance,
         pipeline,
         requestDelivery: parts.requestDelivery.coordinator,
+        recoverUnheldRuns: createUnheldRunRecovery({
+          journal,
+          requestDelivery: parts.requestDelivery,
+          runner: agentRunner,
+          transcriptStore: parts.transcriptStore,
+          workflowAuthority: parts.workflowStore,
+          logger,
+        }),
         logger,
         reportFatalError: parts.reportFatalError,
       });

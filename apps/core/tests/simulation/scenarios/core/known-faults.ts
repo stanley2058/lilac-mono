@@ -57,10 +57,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The router collects what users write in a row before it makes a request. When the database fails once at that moment,
   // only a log line tells of it. Redis has the events as done, so no later Core reads those messages.
   "failed-batch-is-dropped",
-  // When the database refuses the end of a request once, only a log line tells of it or none at all. The request stays
-  // open, and Core ends it at its next start. A rewind in the web client that fails halfway waits for that too, and its
-  // conversation refuses every message until then.
-  "failed-write-waits-for-a-start",
   // Core ends after the runner has finished an answer and before the chat has it. The chat never gets it, and the next
   // prompts have neither that answer nor the message that it was for.
   "message-of-lost-answer-is-forgotten",
@@ -330,11 +326,6 @@ export function isInUnmadeRequest(
     ({ deliveryId, generation }) =>
       requests.get(deliveryId)?.channel === channel && endedAt! >= generation.startedAt,
   );
-}
-
-/** Whether a database has refused something in this life of Core, which only the next one does again. */
-export function hasFailedWrites({ failedStatements }: Generation): boolean {
-  return KNOWN_FAULTS.has("failed-write-waits-for-a-start") && failedStatements.length > 0;
 }
 
 /** The events that change what is shown of an answer while it is written. */

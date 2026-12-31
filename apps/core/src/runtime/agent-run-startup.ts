@@ -141,14 +141,49 @@ export async function loadAgentRunStartupRecovery(
   return read.map((join) => ({ journal, join }));
 }
 
+/** What the journal knows of these accepted requests, which no run holds. Leaves the progress of live runs alone. */
+export function loadUnheldRunRecovery(
+  input: Omit<AgentRunStartupInput, "transcriptStore" | "retryClock">,
+  unheld: ReadonlySet<string>,
+): ResultType<
+  AgentRunStartupRecovery,
+  AgentRunJournalSqliteFailure | RequestDeliverySqliteFailure
+> {
+  const { journal } = input;
+  if (!journal) return Result.ok({ journal, join: emptyAgentRunRecoveryJoin() });
+  return Result.gen(function* () {
+    const { heads } = yield* journal.loadRecoveryHeads();
+    const concerned = heads.filter(
+      ({ handle, checkpoint, state }) =>
+        unheld.has(handle.runId) ||
+        (state === "terminal" &&
+          checkpoint?.retainedRequestDeliveries.some(({ requestDeliveryId }) =>
+            unheld.has(requestDeliveryId),
+          )),
+    );
+    const requestDeliveryStore = yield* loadRecoveryOwners(concerned, input.requestDeliveryStore);
+    return Result.ok({
+      journal,
+      join: joinAgentRunRecoveryHeads({
+        ...input,
+        journal,
+        heads: concerned,
+        requestDeliveryStore,
+      }),
+    });
+  });
+}
+
 /** Hands every accepted request to the paused runner, or ends it if its run already ended. */
 export async function resumeAcceptedAgentRuns(input: {
   readonly recovery: AgentRunStartupRecovery;
   readonly runner: Pick<AgentRunner, "resumeAcceptedDelivery" | "discardPausedRecoveredDelivery">;
   readonly requestDelivery: CoreRequestDelivery["coordinator"];
   readonly requestDeliveryStore: CoreRequestDelivery["store"];
-  readonly transcriptStore: SqliteTranscriptStore;
+  readonly transcriptStore: Pick<SqliteTranscriptStore, "releaseAgentRunCheckpointBlobs">;
   readonly logger: AgentRunStartupLogger;
+  /** Leaves the other accepted requests alone. */
+  readonly only?: ReadonlySet<string>;
 }): Promise<ResultType<void, Error>> {
   const { recovery, runner, logger } = input;
   const accepted = await input.requestDelivery.recoverAccepted(
@@ -162,6 +197,7 @@ export async function resumeAcceptedAgentRuns(input: {
           );
     },
     {
+      ...(input.only ? { only: input.only } : {}),
       terminalRecovery: (record) => {
         const decision = selectAgentRunAcceptedRecovery(recovery.join, record.requestDeliveryId);
         if (decision.kind !== "terminal") return undefined;
@@ -177,7 +213,7 @@ export async function resumeAcceptedAgentRuns(input: {
     },
   );
   if (accepted.isErr()) return Result.err(accepted.error);
-  // One bad record must not keep Core down; it stays accepted for the next start.
+  // One bad record must not keep Core down. It stays accepted, and the maintenance tries it again.
   for (const failure of accepted.value.failures) {
     logger.error("Accepted request recovery skipped a record", {
       requestDeliveryId: failure.requestDeliveryId,

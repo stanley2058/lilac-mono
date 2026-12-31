@@ -507,6 +507,7 @@ describe("request delivery maintenance", () => {
     const passes: Array<PromiseWithResolvers<void>> = [];
     const started = Promise.withResolvers<void>();
     const maintenance = startRequestDeliveryMaintenance({
+      recoverUnheldRuns: async () => undefined,
       pipeline: { native: null, resources: null, liveParents: null },
       stores: { blobStore: () => null, transcriptStore: () => null, workflowStore: () => null },
       requestDelivery: {

@@ -1,5 +1,5 @@
 import { AGENT_IDLE_TIMEOUT_MS } from "../../models/model-conduct";
-import { hasFailedWrites, isDeaf, keepsAnAnswer } from "./known-faults";
+import { isDeaf, keepsAnAnswer } from "./known-faults";
 import type { Check, RunState } from "./state";
 
 /**
@@ -50,9 +50,8 @@ export function settlingChecks(
       if (first === undefined || !state.live?.generation.alive) return;
       if (isDeaf(state, state.live.generation)) return;
       if (simulation.now <= quietSince + settlesWithin(state)) return;
-      const { generation } = state.live;
       if (input.isKept?.()) return input.restart();
-      if (keepsAnAnswer(state) || hasFailedWrites(generation)) return input.restart();
+      if (keepsAnAnswer(state)) return input.restart();
       simulation.violation({
         invariant: "work-settles-in-one-life",
         operation: first.replace(/\d+/gu, "N").replaceAll(/channel-N\/message-N\s?/gu, "M "),
