@@ -251,8 +251,7 @@ export async function logoutHttp(): Promise<Result<void, WebRequestFailed>> {
 export const UPLOAD_INTERRUPTED_ERROR = "Upload interrupted. Retry this file.";
 export const UPLOAD_ALREADY_ACTIVE_ERROR = "This file is already uploading";
 export const UPLOAD_REFUSED_ERROR = "Upload expired. Retry this file.";
-
-const uploadErrorSchema = z.object({ error: z.string() });
+export const UPLOAD_FORBIDDEN_ERROR = "You no longer have access to this thread";
 
 export function decodeWebUploadError(value: unknown): Result<string, WebRequestFailed> {
   const parsed = uploadErrorSchema.safeParse(value);
@@ -278,6 +277,8 @@ function uploadConflict(xhr: XMLHttpRequest): string | undefined {
 }
 
 function uploadResult(
+  // Core has deleted the upload, for example with its conversation.
+  if (xhr.status === 404) return UPLOAD_REFUSED_ERROR;
   resourceId: string,
   file: File,
   onProgress: (fraction: number) => void,
@@ -325,7 +326,7 @@ function uploadResult(
             return;
           }
           if (current.status === 403) {
-            finish(Result.err(failed("forbidden", "You no longer have access to this thread")));
+            finish(Result.err(failed("forbidden", UPLOAD_FORBIDDEN_ERROR)));
             return;
           }
           const conflict = uploadConflict(current);

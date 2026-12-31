@@ -5,6 +5,7 @@ import { attempt } from "./components/ui";
 import { isConnectionFailure } from "./connection-lifecycle";
 import {
   UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_FORBIDDEN_ERROR,
   UPLOAD_INTERRUPTED_ERROR,
   UPLOAD_REFUSED_ERROR,
 } from "./http";
@@ -19,6 +20,11 @@ function isTransferConnectionFailure(error: string, recovering: boolean): boolea
     error === UPLOAD_INTERRUPTED_ERROR ||
     (recovering && error === UPLOAD_ALREADY_ACTIVE_ERROR)
   );
+}
+
+/** Whether Core would refuse each further try, too. */
+function isFinalRefusal(error: string | undefined): boolean {
+  return error === UPLOAD_REFUSED_ERROR || error === UPLOAD_FORBIDDEN_ERROR;
 }
 
 export class UploadPool {
@@ -288,8 +294,8 @@ export class UploadPool {
         if (signal.aborted) return;
         if (isTransferConnectionFailure(error, recovering))
           retryNow = this.queueReconnectRetry(key, attemptGeneration);
-        // Core gave up on the message. The page keeps the file, so that its user can send it again.
-        if (error === UPLOAD_REFUSED_ERROR) this.released.delete(key);
+        // The page keeps the file, so that its user can send it again.
+        if (isFinalRefusal(error)) this.released.delete(key);
         else if (!retryNow && this.released.has(key)) this.retryReleased(threadId, key);
         this.update(threadId, key, { state: "failed", error });
       },
@@ -347,7 +353,7 @@ export class UploadPool {
       else this.remove(threadId, key);
       return;
     }
-    if (item.error === UPLOAD_REFUSED_ERROR) return;
+    if (isFinalRefusal(item.error)) return;
     this.released.set(key, 0);
     this.retry(threadId, key, true);
   }
@@ -364,6 +370,10 @@ export class UploadPool {
     if (remaining.length) this.threads.set(threadId, remaining);
     else this.threads.delete(threadId);
     for (const listener of this.listeners.get(threadId) ?? []) listener();
+  }
+  /** For a conversation that is gone for this user. */
+  removeThread(threadId: string) {
+    for (const { key } of this.get(threadId)) this.remove(threadId, key);
   }
   dispose() {
     this.stopConnection?.();

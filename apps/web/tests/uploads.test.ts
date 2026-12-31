@@ -5,6 +5,7 @@ import { canUseStagedUpload, readyUploadReference } from "../src/attachment-refe
 import { UploadPool } from "../src/uploads";
 import {
   UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_FORBIDDEN_ERROR,
   UPLOAD_INTERRUPTED_ERROR,
   UPLOAD_REFUSED_ERROR,
 } from "../src/http";
@@ -526,24 +527,27 @@ it("tries the file of a sent message again until Core has it", async () => {
   }
 });
 
-it("keeps the file of a sent message that Core gave up on, and stops trying", async () => {
-  jest.useFakeTimers();
-  try {
-    const f = sentFile(async (attempt) => {
-      throw new Error(attempt === 1 ? "Upload failed. Retry this file." : UPLOAD_REFUSED_ERROR);
-    });
-    await f.until(() => f.pool.get("thread")[0]?.state === "failed");
-    f.pool.release("thread", f.key);
-    await f.until(() => f.pool.get("thread")[0]?.error === UPLOAD_REFUSED_ERROR);
-    jest.advanceTimersByTime(10 * 60_000);
+it.each([UPLOAD_REFUSED_ERROR, UPLOAD_FORBIDDEN_ERROR])(
+  "keeps the file of a sent message that Core refused (%s), and stops trying",
+  async (refusal) => {
+    jest.useFakeTimers();
+    try {
+      const f = sentFile(async (attempt) => {
+        throw new Error(attempt === 1 ? "Upload failed. Retry this file." : refusal);
+      });
+      await f.until(() => f.pool.get("thread")[0]?.state === "failed");
+      f.pool.release("thread", f.key);
+      await f.until(() => f.pool.get("thread")[0]?.error === refusal);
+      jest.advanceTimersByTime(10 * 60_000);
 
-    expect(f.attempts()).toBe(2);
-    expect(f.pool.get("thread")[0]).toMatchObject({ key: f.key, state: "failed" });
-    f.pool.dispose();
-  } finally {
-    jest.useRealTimers();
-  }
-});
+      expect(f.attempts()).toBe(2);
+      expect(f.pool.get("thread")[0]).toMatchObject({ key: f.key, state: "failed" });
+      f.pool.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  },
+);
 
 it("reserves a new upload when Core takes no more bytes for the old one", async () => {
   const ids: string[] = [];
@@ -570,5 +574,34 @@ it("reserves a new upload when Core takes no more bytes for the old one", async 
 
   expect(await pool.get("thread")[0]!.reservation).toBe("resource-1");
   expect(ids).toEqual(["resource-0", "resource-1"]);
+  pool.dispose();
+});
+
+it("stops the uploads of a conversation that is gone, and no others", async () => {
+  const signals: AbortSignal[] = [];
+  const pool = new UploadPool(
+    { rpc: { resources: { reserve: async () => resource() } } },
+    async (_id, _file, _progress, signal) => {
+      signals.push(signal!);
+      await new Promise(() => {});
+    },
+  );
+  const add = async (threadId: string) => {
+    const uploading = Promise.withResolvers<void>();
+    const stop = pool.subscribe(threadId, () => {
+      if (pool.get(threadId)[0]?.state === "uploading") uploading.resolve();
+    });
+    pool.add(threadId, new File(["x"], "x.txt"));
+    await uploading.promise;
+    stop();
+  };
+  await add("gone");
+  await add("kept");
+
+  pool.removeThread("gone");
+
+  expect(pool.get("gone")).toEqual([]);
+  expect(pool.get("kept")).toHaveLength(1);
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
   pool.dispose();
 });

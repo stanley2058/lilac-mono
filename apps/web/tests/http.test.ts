@@ -12,6 +12,7 @@ import {
   openNativeSocket,
   resourceUrl,
   UPLOAD_ALREADY_ACTIVE_ERROR,
+  UPLOAD_FORBIDDEN_ERROR,
   UPLOAD_REFUSED_ERROR,
   displayImageUrl,
 } from "../src/http";
@@ -272,6 +273,14 @@ describe("native web HTTP", () => {
         constructor(url: URL) {
           urls.push(String(url));
         }
+
+    const deleted = uploadResource("resource", file, progress);
+    UploadRequest.instances.at(-1)!.complete(404);
+    await expect(deleted).rejects.toThrow(UPLOAD_REFUSED_ERROR);
+
+    const forbidden = uploadResource("resource", file, progress);
+    UploadRequest.instances.at(-1)!.complete(403);
+    await expect(forbidden).rejects.toThrow(UPLOAD_FORBIDDEN_ERROR);
       },
     );
     openNativeSocket();

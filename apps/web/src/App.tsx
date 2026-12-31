@@ -645,6 +645,7 @@ function Workspace(props: AppProps) {
             queries.removeQueries({ queryKey: ["participants", event.threadId] });
             drafts.current.delete(event.threadId);
             showPending(event.threadId, null);
+            pool.removeThread(event.threadId);
             if (activeRef.current && selectedRef.current === event.threadId) createThread();
             removeComposerDrafts(queries, event.threadId);
             return;
@@ -661,7 +662,7 @@ function Workspace(props: AppProps) {
             return;
         }
       }),
-    [client, props.scope, upsert, setThreads, showPending],
+    [client, props.scope, upsert, setThreads, showPending, pool],
   );
   useEffect(() => {
     void client.selectThread(selectedId?.startsWith("draft:") ? undefined : selectedId);
@@ -1012,6 +1013,7 @@ function Workspace(props: AppProps) {
     void refreshSidebar(queries);
     drafts.current.delete(id);
     void patchPending(id, () => []);
+    pool.removeThread(id);
     setConfirmDelete(undefined);
     if (activeRef.current && selectedRef.current === id) createThread();
   }
