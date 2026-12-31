@@ -1012,6 +1012,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   async function stopOutput() {
     outputStopping = true;
     outputRetries.cancel();
+    secretRequests.stop();
     const active = output;
     output = undefined;
     const workflowActive = workflowOutput;

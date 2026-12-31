@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +72,14 @@ function fixture() {
     const directory = requestedSecretsDir(dir);
     return existsSync(directory) ? readdirSync(directory) : [];
   };
-  return { dir, db, store, thread, input, secrets, ask, cards, files };
+  /** Every transaction is refused as busy, also one that only reads. */
+  const refuse = () => {
+    db.run("PRAGMA busy_timeout = 0");
+    const other = new Database(join(dir, "native.db"));
+    other.run("BEGIN IMMEDIATE");
+    return () => other.close();
+  };
+  return { dir, db, store, thread, input, secrets, ask, cards, files, refuse };
 }
 
 describe("native secret requests", () => {
@@ -192,6 +199,112 @@ describe("native secret requests", () => {
     controller.abort();
     expect((await outcome).unwrap()).toEqual({ status: "cancelled" });
     expect(f.cards().map((card) => card.view.state)).toEqual(["cancelled"]);
+  });
+
+  describe("when the store refuses its transactions", () => {
+    const states = (f: ReturnType<typeof fixture>) => f.cards().map((card) => card.view.state);
+
+    test("a cancelled run goes on at once, and its card closes later", async () => {
+      jest.useFakeTimers({ now: 0 });
+      const f = fixture();
+      const controller = new AbortController();
+      const { outcome, target } = f.ask(controller.signal);
+      const accept = f.refuse();
+      controller.abort();
+      expect((await outcome).unwrap()).toEqual({ status: "cancelled" });
+      jest.advanceTimersByTime(60_000);
+      accept();
+      expect(states(f)).toEqual(["pending"]);
+      expect((await f.secrets.answer("alice", { ...target, answer: save })).isErr()).toBe(true);
+
+      jest.advanceTimersByTime(5_000);
+      expect(states(f)).toEqual(["cancelled"]);
+      expect(f.files()).toEqual([]);
+    });
+
+    test("a request whose time is up stays open until the store takes that", async () => {
+      jest.useFakeTimers({ now: 0 });
+      const f = fixture();
+      const { outcome } = f.ask();
+      const accept = f.refuse();
+      jest.advanceTimersByTime(10 * 60_000);
+      jest.advanceTimersByTime(60_000);
+      accept();
+      expect(states(f)).toEqual(["pending"]);
+
+      jest.advanceTimersByTime(5_000);
+      expect((await outcome).unwrap()).toEqual({ status: "expired" });
+      expect(states(f)).toEqual(["expired"]);
+    });
+
+    test("the respondent can still answer a request whose end it has refused", async () => {
+      jest.useFakeTimers({ now: 0 });
+      const f = fixture();
+      const { outcome, target } = f.ask();
+      const accept = f.refuse();
+      jest.advanceTimersByTime(10 * 60_000);
+      accept();
+      (await f.secrets.answer("alice", { ...target, answer: save })).unwrap();
+      expect((await outcome).unwrap().status).toBe("saved");
+      jest.advanceTimersByTime(60_000);
+      expect(states(f)).toEqual(["saved"]);
+    });
+
+    test("a refused answer leaves no file and keeps the request open", async () => {
+      const f = fixture();
+      const { outcome, target } = f.ask();
+      const settle = f.store.settleSecretRequest.bind(f.store);
+      let written = 0;
+      spyOn(f.store, "settleSecretRequest").mockImplementationOnce((...args) => {
+        written = f.files().length;
+        const accept = f.refuse();
+        const refused = settle(...args);
+        accept();
+        return refused;
+      });
+      expect((await f.secrets.answer("alice", { ...target, answer: save })).isErr()).toBe(true);
+      expect(written).toBe(1);
+      expect(f.files()).toEqual([]);
+      expect(states(f)).toEqual(["pending"]);
+
+      (await f.secrets.answer("alice", { ...target, answer: save })).unwrap();
+      expect((await outcome).unwrap().status).toBe("saved");
+      expect(f.files()).toHaveLength(1);
+    });
+
+    test("an answer on its way to a cancelled run leaves no file", async () => {
+      jest.useFakeTimers({ now: 0 });
+      const f = fixture();
+      const controller = new AbortController();
+      const { outcome, target } = f.ask(controller.signal);
+      const answering = f.secrets.answer("alice", { ...target, answer: save });
+      // The answer has passed its checks then, and waits for its file.
+      for (let index = 0; index < 50; index += 1) await Promise.resolve();
+      const accept = f.refuse();
+      controller.abort();
+      accept();
+      expect((await answering).isErr()).toBe(true);
+      expect((await outcome).unwrap()).toEqual({ status: "cancelled" });
+      expect(f.files()).toEqual([]);
+      jest.advanceTimersByTime(5_000);
+      expect(states(f)).toEqual(["cancelled"]);
+    });
+
+    test("a stop leaves the card to the next start", async () => {
+      jest.useFakeTimers({ now: 0 });
+      const f = fixture();
+      const controller = new AbortController();
+      const { outcome } = f.ask(controller.signal);
+      const accept = f.refuse();
+      controller.abort();
+      expect((await outcome).unwrap()).toEqual({ status: "cancelled" });
+      f.secrets.stop();
+      accept();
+      jest.advanceTimersByTime(60_000);
+      expect(states(f)).toEqual(["pending"]);
+      f.store.closeAbandonedPrompts().unwrap();
+      expect(states(f)).toEqual(["cancelled"]);
+    });
   });
 
   test("a stopped run accepts no answer before the tool call is cancelled", async () => {

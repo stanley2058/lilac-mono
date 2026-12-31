@@ -9,6 +9,7 @@ import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeStore, NativeStoreResult } from "@stanley2058/lilac-native-store/store";
 import { QUESTION_INACTIVITY_TIMEOUT_MS } from "@stanley2058/lilac-request-delivery/question-service";
 import { Result } from "better-result";
+import { isRefusal, LateCloses, STORE_RETRY_MS } from "./store-refusal";
 import type { NativeSecretRequestOutcome, NativeSecretRequestPort } from "./tool-port";
 
 function requestedValues(
@@ -32,6 +33,7 @@ function requestedValues(
 
 export class NativeSecretRequests {
   private readonly waiting = new Map<string, (outcome: NativeSecretRequestOutcome) => void>();
+  private readonly lateCloses = new LateCloses();
 
   constructor(
     private readonly store: NativeStore,
@@ -57,13 +59,25 @@ export class NativeSecretRequests {
 
     const answered = Promise.withResolvers<NativeSecretRequestOutcome>();
     this.waiting.set(secretRequestId, answered.resolve);
-    const close = (status: "cancelled" | "expired") => {
-      // Settling fails once the thread is gone or rewound. The tool call ends either way.
+    const close = (status: "cancelled" | "expired") =>
       this.store.closeSecretRequest(threadId, secretRequestId, status);
-      answered.resolve({ status });
+    /** Whether the store can take it later. Any other failure means that the thread is gone or rewound. */
+    const isRefused = (status: "cancelled" | "expired") =>
+      close(status).match({ ok: () => false, err: isRefusal });
+    const cancel = () => {
+      this.waiting.delete(secretRequestId);
+      if (isRefused("cancelled")) this.lateCloses.add(() => close("cancelled"));
+      answered.resolve({ status: "cancelled" });
     };
-    const cancel = () => close("cancelled");
-    const timeout = setTimeout(() => close("expired"), QUESTION_INACTIVITY_TIMEOUT_MS);
+    // Until the store takes the end, the respondent can still answer.
+    const expire = () => {
+      if (isRefused("expired")) {
+        timeout = setTimeout(expire, STORE_RETRY_MS);
+        return;
+      }
+      answered.resolve({ status: "expired" });
+    };
+    let timeout = setTimeout(expire, QUESTION_INACTIVITY_TIMEOUT_MS);
     signal?.addEventListener("abort", cancel, { once: true });
     if (signal?.aborted) cancel();
 
@@ -73,6 +87,10 @@ export class NativeSecretRequests {
     signal?.removeEventListener("abort", cancel);
     return Result.ok(outcome);
   };
+
+  stop(): void {
+    this.lateCloses.stop();
+  }
 
   answer(actorId: string, { threadId, messageId, answer }: NativeRpcInputs["secrets"]["answer"]) {
     return Result.gen(async function* (this: NativeSecretRequests) {
@@ -86,7 +104,10 @@ export class NativeSecretRequests {
       }
       const values = yield* requestedValues(request.view.fields, answer.values);
       const files = yield* Result.await(saveRequestedSecrets(this.dataDir, values));
-      const settled = this.store.settleSecretRequest(actorId, threadId, messageId, "saved");
+      // The run can have been cancelled in the meantime, also when the store does not have that yet.
+      const settled = this.waiting.has(messageId)
+        ? this.store.settleSecretRequest(actorId, threadId, messageId, "saved")
+        : Result.err(nativeFailure("stale", "Secret request is no longer pending"));
       if (settled.isErr()) {
         await deleteRequestedSecrets(Object.values(files));
         return Result.err(settled.error);

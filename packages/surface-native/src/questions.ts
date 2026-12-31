@@ -16,16 +16,10 @@ import type { SurfaceQuestionPort } from "@stanley2058/lilac-surface-contracts/q
 import { nativeSurfaceError } from "./adapter";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeStore, NativeStoreError } from "@stanley2058/lilac-native-store/store";
-
-/** After this, a transaction that the store has refused gets another attempt. */
-const STORE_RETRY_MS = 5_000;
+import { isRefusal, LateCloses, STORE_RETRY_MS } from "./store-refusal";
 
 type QuestionOutcome = Result<QuestionAnswers, QuestionServiceError>;
 type ClosedState = "cancelled" | "expired" | "interrupted";
-
-function isRefusal(error: NativeStoreError): boolean {
-  return error._tag === "NativeStoreFailure" && error.temporary === true;
-}
 
 function questionFailure(error: { message: string }): QuestionUnavailable {
   return new QuestionUnavailable({ message: error.message });
@@ -40,7 +34,7 @@ function incompleteQuestion() {
 
 export class NativeQuestions {
   private readonly syncStops = new Set<() => void>();
-  private readonly lateCloses = new Set<ReturnType<typeof setTimeout>>();
+  private readonly lateCloses = new LateCloses();
 
   constructor(private readonly store: NativeStore) {}
 
@@ -53,9 +47,7 @@ export class NativeQuestions {
     subscribeAnswers: async () => ({
       stop: async () => {
         for (const stop of this.syncStops) stop();
-        // The next start closes these questions.
-        for (const timer of this.lateCloses) clearTimeout(timer);
-        this.lateCloses.clear();
+        this.lateCloses.stop();
       },
     }),
   };
@@ -158,19 +150,6 @@ export class NativeQuestions {
     }, this);
   }
 
-  /** Nobody waits for the question any more, so only its card is left to close. */
-  private closeLater(input: QuestionRequest, messageId: string, state: ClosedState): void {
-    const timer = setTimeout(() => {
-      this.lateCloses.delete(timer);
-      this.store
-        .finishQuestion(input.userId, input.sessionId, messageId, state)
-        .tapError((error) => {
-          if (isRefusal(error)) this.closeLater(input, messageId, state);
-        });
-    }, STORE_RETRY_MS);
-    this.lateCloses.add(timer);
-  }
-
   private waitForReply(input: QuestionRequest, initial: NativeQuestion): Promise<QuestionOutcome> {
     const messageId = initial.questionCallId;
     return new Promise((resolve) => {
@@ -201,8 +180,10 @@ export class NativeQuestions {
           },
         });
       };
+      const close = (state: ClosedState) =>
+        this.store.finishQuestion(input.userId, input.sessionId, messageId, state);
       const finish = (state: ClosedState, onRefusal: () => void) => {
-        this.store.finishQuestion(input.userId, input.sessionId, messageId, state).match({
+        close(state).match({
           // An answer that came first counts.
           ok: check,
           err: (error) => {
@@ -217,7 +198,7 @@ export class NativeQuestions {
           timeout = setTimeout(expire, STORE_RETRY_MS);
         });
       const leave = (state: ClosedState, error: QuestionServiceError) => {
-        finish(state, () => this.closeLater(input, messageId, state));
+        finish(state, () => this.lateCloses.add(() => close(state)));
         settle(Result.err(error));
       };
       const abort = () =>
