@@ -44,6 +44,13 @@ function subagentDispatchFailure(message: string): WorkflowSubagentDispatchFaile
   return new WorkflowSubagentDispatchFailed({ message });
 }
 
+function acceptedMessageIdempotency(requestDeliveryId: string) {
+  return {
+    key: `subagent-message:${requestDeliveryId}`,
+    fingerprintSha256: canonicalJsonSha256({ requestDeliveryId }),
+  };
+}
+
 function workflowSubagentFinalText(result: WorkflowRun["result"]): string {
   return typeof result === "string" ? result : JSON.stringify(result);
 }
@@ -257,14 +264,78 @@ export class WorkflowSubagentDispatcher {
     }, this);
   }
 
+  /** `acceptedMessage` is a message that Core has accepted for the subagent before. */
   async delegate(
     registration: TrustedSubagentDelegationRegistration,
+    acceptedMessage?: { readonly requestDeliveryId: string },
   ): Promise<SubagentDelegationHandle> {
-    return adaptWorkflowSubagentResultToHost(await this.delegateResult(registration));
+    return adaptWorkflowSubagentResultToHost(
+      await this.delegateResult(registration, acceptedMessage?.requestDeliveryId),
+    );
+  }
+
+  /** Whether an accepted message has a run of its own, or its sender knows that it cannot have one. */
+  hasContinued(requestDeliveryId: string): ResultType<boolean, Error> {
+    return this.input.store
+      .getInvocationRunId(acceptedMessageIdempotency(requestDeliveryId).key)
+      .map((runId) => runId !== null);
+  }
+
+  /**
+   * Stores a failed run, which the sender reads like the report of any subagent. Resolves to
+   * "continued" when the message has a run already.
+   */
+  reportUndelivered(input: {
+    readonly endedRun: WorkflowRun;
+    readonly revision: WorkflowRevision;
+    readonly sender: { readonly parentRequestId: string; readonly parentToolCallId: string };
+    readonly requestDeliveryId: string;
+    readonly task: string;
+    readonly detail: string;
+  }): ResultType<"continued" | "reported", Error> {
+    const { endedRun, revision, sender, requestDeliveryId, task, detail } = input;
+    const target = endedRun.completionTarget;
+    if (target.kind !== "live_parent")
+      return Result.err(subagentDispatchFailure("The run is not a subagent"));
+    const now = this.input.now?.() ?? Date.now();
+    const runId = `${SUBAGENT_RUN_ID_PREFIX}${crypto.randomUUID()}`;
+    const args = { task, profile: target.profile };
+    return this.input.store
+      .createInvocation({
+        revision,
+        run: {
+          ...endedRun,
+          runId,
+          state: "queued",
+          args,
+          argsSha256: canonicalJsonSha256(args),
+          origin: { ...endedRun.origin, requestId: sender.parentRequestId },
+          completionTarget: { ...target, ...sender, deferredDelivery: true },
+          terminalDetail: null,
+          result: null,
+          resultArtifact: null,
+          claimedBy: null,
+          claimedAt: null,
+          createdAt: now,
+          startedAt: null,
+          updatedAt: now,
+          terminalAt: null,
+        },
+        idempotency: acceptedMessageIdempotency(requestDeliveryId),
+        maxActiveRuns: Number.MAX_SAFE_INTEGER,
+      })
+      .map((invocation) => {
+        // An earlier try can have stored the follow-up although it failed after that.
+        if (invocation.status !== "accepted" || invocation.run.runId !== runId) return "continued";
+        this.input.store.transitionRun({ runId, from: "queued", to: "running", now });
+        this.input.store.transitionRun({ runId, from: "running", to: "failed", now, detail });
+        return "reported";
+      });
   }
 
   private async delegateResult(
     registration: TrustedSubagentDelegationRegistration,
+    acceptedMessageId?: string,
   ): Promise<WorkflowSubagentDispatchResult<SubagentDelegationHandle>> {
     return Result.gen(async function* (this: WorkflowSubagentDispatcher) {
       const definitions = yield* Result.await(this.definitions(registration.projectRoot));
@@ -319,7 +390,6 @@ export class WorkflowSubagentDispatcher {
         args: { task: registration.task, profile: registration.profile },
         maxInputBytes: revision.limits.maxInputBytes,
       }).mapError((error) => subagentDispatchFailure(error.message));
-      const runId = `${SUBAGENT_RUN_ID_PREFIX}${crypto.randomUUID()}`;
       const completionTarget: WorkflowCompletionTarget = {
         kind: "live_parent",
         parentRequestId: registration.parentRequestId,
@@ -339,7 +409,7 @@ export class WorkflowSubagentDispatcher {
         deferredDelivery: registration.mode === "deferred",
       };
       const requestedRun: WorkflowRun = {
-        runId,
+        runId: `${SUBAGENT_RUN_ID_PREFIX}${crypto.randomUUID()}`,
         revisionId,
         state: "queued",
         inputSchemaSnapshot: revision.inputSchema,
@@ -373,7 +443,12 @@ export class WorkflowSubagentDispatcher {
         .createInvocation({
           revision,
           run: requestedRun,
-          maxActiveRuns,
+          ...(acceptedMessageId === undefined
+            ? { maxActiveRuns }
+            : {
+                maxActiveRuns: Number.MAX_SAFE_INTEGER,
+                idempotency: acceptedMessageIdempotency(acceptedMessageId),
+              }),
         })
         .mapError((error) => subagentDispatchFailure(error.message));
       if (invocation.status === "rejected_capacity") {
@@ -384,6 +459,7 @@ export class WorkflowSubagentDispatcher {
         );
       }
       const { run } = invocation;
+      const { runId } = run;
       yield* Result.await(captureSubagentExternal(async () => this.input.onRunCreated?.(run)));
       const waitForCompletion = async () =>
         adaptWorkflowSubagentResultToHost(await this.waitForCompletion(runId));

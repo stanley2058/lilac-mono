@@ -182,6 +182,7 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
     bus,
     store,
     prompts,
+    projectRoot,
     runId: handle.runId,
     releaseFirst: () => releaseFirst.resolve(),
     send: async (args: { message: string; mode?: "queue" }) =>
@@ -198,6 +199,29 @@ async function startAuditSubagent(input: { followUpAnswer: string; idleTimeoutMs
       store.close();
     },
   };
+}
+
+function steerLate(bus: ReturnType<typeof createLilacBus>, requestId: string) {
+  return bus.publish(
+    lilacEventTypes.CmdRequestMessage,
+    {
+      requestDeliveryId: crypto.randomUUID(),
+      queue: "steer",
+      messages: [{ role: "user", content: "And the logout flow" }],
+      raw: {
+        requiresActive: true,
+        autoFollowUp: { parentRequestId: "parent:2", parentToolCallId: "tool:late-steer" },
+        subagent: { profile: "full", depth: 1 },
+      },
+    },
+    {
+      headers: {
+        request_id: requestId,
+        session_id: "sub:channel:1:named:audit",
+        request_client: "unknown",
+      },
+    },
+  );
 }
 
 it("steers a running subagent, and sends an automatic steer that misses it as a follow-up", async () => {
@@ -218,26 +242,7 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
     .listOperations(runId)
     .unwrap()
     .find((operation) => operation.kind === "agent");
-  await bus.publish(
-    lilacEventTypes.CmdRequestMessage,
-    {
-      requestDeliveryId: crypto.randomUUID(),
-      queue: "steer",
-      messages: [{ role: "user", content: "And the logout flow" }],
-      raw: {
-        requiresActive: true,
-        autoFollowUp: { parentRequestId: "parent:2", parentToolCallId: "tool:late-steer" },
-        subagent: { profile: "full", depth: 1 },
-      },
-    },
-    {
-      headers: {
-        request_id: ended!.requestId!,
-        session_id: "sub:channel:1:named:audit",
-        request_client: "unknown",
-      },
-    },
-  );
+  await steerLate(bus, ended!.requestId!);
   const followUp = () =>
     store
       .listSubagentRuns("channel:1")
@@ -252,6 +257,40 @@ it("steers a running subagent, and sends an automatic steer that misses it as a 
     sessionName: "audit",
   });
   expect(prompts.at(-1)).toContain("And the logout flow");
+}, 20_000);
+
+it("continues a missed steer after the store has failed once", async () => {
+  await using subagent = await startAuditSubagent({
+    followUpAnswer: "Checked.",
+    idleTimeoutMs: 10_000,
+  });
+  const { bus, store, prompts, runId } = subagent;
+  subagent.releaseFirst();
+  await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
+  const [ended] = store.listOperations(runId).unwrap();
+  using failed = spyOn(store, "getOperationByRequestId").mockReturnValueOnce(
+    Result.err(new Error("database is locked") as never),
+  );
+  await steerLate(bus, ended!.requestId!);
+  await waitFor(() => prompts.at(-1)!.includes("And the logout flow"));
+  expect(failed).toHaveBeenCalled();
+}, 20_000);
+
+it("tells the sender of a steer that no run of the subagent can read", async () => {
+  await using subagent = await startAuditSubagent({ followUpAnswer: "", idleTimeoutMs: 10_000 });
+  const { bus, store, projectRoot, runId } = subagent;
+  subagent.releaseFirst();
+  await waitFor(() => store.getRun(runId).unwrap()?.state === "succeeded");
+  const [ended] = store.listOperations(runId).unwrap();
+  await fs.rm(projectRoot, { recursive: true });
+  await steerLate(bus, ended!.requestId!);
+  const reports = () => store.listPendingLiveParentCompletions("parent:2").unwrap();
+  await waitFor(() => reports().length === 1);
+  expect(reports()[0]).toMatchObject({
+    state: "failed",
+    completionTarget: { parentToolCallId: "tool:late-steer" },
+  });
+  expect(reports()[0]?.terminalDetail).toContain("And the logout flow");
 }, 20_000);
 
 it("runs a queued follow-up after a long child, also when it was paused or timed while it waited", async () => {

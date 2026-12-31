@@ -89,12 +89,13 @@ describe("orchestrate tool", () => {
     )) as Record<string, any>;
   }
 
-  it("steers a running child through its active request", async () => {
+  it.each([undefined, "steer"])("steers a running child in mode %s", async (mode) => {
     const child = seedRun({ id: "steer", subagent: { parentSessionId: PARENT_SESSION } });
     const result = await call(build(), {
       action: "send",
       ref: child.runId,
       message: "Focus on the auth module.",
+      ...(mode ? { mode } : {}),
     });
     expect(result).toEqual({ kind: "subagent", disposition: "steered", runId: child.runId });
     expect(published).toHaveLength(1);

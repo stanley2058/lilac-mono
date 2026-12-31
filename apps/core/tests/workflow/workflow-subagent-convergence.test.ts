@@ -375,6 +375,54 @@ describe("workflow subagent convergence", () => {
     expect(db.query("SELECT revision_id FROM workflow_revisions").all()).toHaveLength(1);
     store.close();
   });
+  it("runs an accepted message once, also at global capacity", async () => {
+    const { projectRoot, store, dispatcher } = await setup(1);
+    await dispatcher.delegate(registration(projectRoot, "parent:first"));
+    const message = { requestDeliveryId: "delivery:accepted" };
+    expect(dispatcher.hasContinued(message.requestDeliveryId).unwrap()).toBe(false);
+
+    const followUp = registration(projectRoot, "parent:accepted");
+    const started = await dispatcher.delegate(followUp, message);
+    const repeated = await dispatcher.delegate(followUp, message);
+
+    expect(repeated.runId).toBe(started.runId);
+    expect(dispatcher.hasContinued(message.requestDeliveryId).unwrap()).toBe(true);
+    expect(store.listActiveLiveParentRuns("parent:accepted").unwrap()).toHaveLength(1);
+    store.close();
+  });
+  it("reports a message that cannot have a run, unless it has one", async () => {
+    const { store, dispatcher, projectRoot, run } = await createRun();
+    const revision = store.getRevision(run.revisionId).unwrap()!;
+    const report = (requestDeliveryId: string) =>
+      dispatcher
+        .reportUndelivered({
+          endedRun: run,
+          revision,
+          sender: { parentRequestId: "parent:2", parentToolCallId: "tool:late" },
+          requestDeliveryId,
+          task: "Check the cookies",
+          detail: "not delivered: Check the cookies",
+        })
+        .unwrap();
+
+    expect(report("delivery:lost")).toBe("reported");
+    expect(report("delivery:lost")).toBe("continued");
+    const pending = store.listPendingLiveParentCompletions("parent:2").unwrap();
+    expect(pending).toMatchObject([
+      {
+        state: "failed",
+        terminalDetail: "not delivered: Check the cookies",
+        completionTarget: { parentToolCallId: "tool:late" },
+      },
+    ]);
+
+    await dispatcher.delegate(registration(projectRoot, "parent:3"), {
+      requestDeliveryId: "delivery:running",
+    });
+    expect(report("delivery:running")).toBe("continued");
+    expect(store.listPendingLiveParentCompletions("parent:2").unwrap()).toHaveLength(1);
+    store.close();
+  });
   it("creates an immutable run under the project root when the tool workspace differs", async () => {
     const { root, projectRoot, store, dispatcher, handle, run } = await createRun();
     const revision = store.getRevision(run.revisionId).unwrap();

@@ -2033,6 +2033,70 @@ describe("durable accepted runner recovery", () => {
     };
   }
 
+  it.each([
+    ["with its run", true],
+    ["without its run", false],
+  ])("ends a steer resumed %s when a follow-up has it", async (_, hasRun) => {
+    const outcomes = new Map<string, unknown>();
+    const prompts: string[] = [];
+    const followUps: unknown[] = [];
+    const run = { runId: "run", revisionId: "revision", completionTarget: { kind: "deferred" } };
+    await using harness = await startScriptedRunner({
+      startPaused: true,
+      requestDelivery: {
+        terminalize: async (input: { requestDeliveryId: string; outcome: unknown }) => {
+          outcomes.set(input.requestDeliveryId, input.outcome);
+          return Result.ok(undefined);
+        },
+      } as unknown as BusAgentRunnerRequestDelivery,
+      durableWorkflowStore: {
+        getOperationByRequestId: () => Result.ok({ runId: "run" }),
+        getRun: () => Result.ok(run),
+        getRevision: () => Result.ok({}),
+        getWorkflowRequestDispatchPolicy: () => Result.ok(null),
+      } as unknown as RunnerParams["durableWorkflowStore"],
+      workflowSubagentDispatcher: {
+        hasContinued: () => Result.ok(hasRun),
+        reportUndelivered: (input: unknown) => {
+          followUps.push(input);
+          return Result.ok("continued");
+        },
+      } as unknown as RunnerParams["workflowSubagentDispatcher"],
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return level1TextStep("done");
+      },
+    });
+    const sessionId = "sub:channel:resumed";
+    const requestId = "sub:resumed-request";
+    const deliver = (requestDeliveryId: string, queue: "prompt" | "steer", raw: object) =>
+      harness.runner.resumeAcceptedDelivery(
+        acceptedRunnerDelivery({
+          requestDeliveryId,
+          requestId,
+          sessionId,
+          queue,
+          messages: [{ role: "user", content: `text of ${requestDeliveryId}` }],
+          raw: { ...raw, subagent: { profile: "explore", depth: 1 } },
+        }),
+      );
+    const lifecycle = await harness.observe(requestId);
+    if (hasRun) (await deliver("task", "prompt", {})).unwrap();
+    (
+      await deliver("note", "steer", {
+        requiresActive: true,
+        autoFollowUp: { parentRequestId: "parent", parentToolCallId: "call" },
+      })
+    ).unwrap();
+    harness.runner.activate();
+    if (hasRun) await lifecycle.terminal;
+    await harness.runner.waitForIdle();
+    expect(outcomes.get("note")).toEqual({ kind: "completed", code: "continued-as-follow-up" });
+    expect(followUps).toHaveLength(hasRun ? 0 : 1);
+    expect(prompts).toHaveLength(hasRun ? 1 : 0);
+    expect(prompts.join()).not.toContain("text of note");
+  });
+
   it("restores trusted Discord authority and its live cache owner from durable accepted work", async () => {
     const recovered = await recoverDiscordWork({
       provenMessageId: "accepted-message",

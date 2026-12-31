@@ -221,15 +221,11 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
               messages: [{ role: "user", content: input.message }],
               raw: {
                 requiresActive: true,
-                // The runner sends an automatic steer that misses the run as a follow-up.
-                ...((input.mode ?? "auto") === "auto"
-                  ? {
-                      autoFollowUp: {
-                        parentRequestId: requestContext.requestId,
-                        parentToolCallId: toolCallId,
-                      },
-                    }
-                  : {}),
+                // The runner sends a steer that misses the run as a follow-up.
+                autoFollowUp: {
+                  parentRequestId: requestContext.requestId,
+                  parentToolCallId: toolCallId,
+                },
                 subagent: { profile: target.profile, depth: target.depth },
               },
             },

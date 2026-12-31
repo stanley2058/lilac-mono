@@ -385,7 +385,7 @@ import {
   type RunningAgentControlTarget,
   userInputText,
 } from "./bus-agent-runner/controls";
-import { subagentFollowUpRegistration } from "@stanley2058/lilac-workflow/subagent-follow-up";
+import { continueMissedSteer, type MissedSteerOutcome } from "./bus-agent-runner/missed-steer";
 import { projectAssistantTextHistory } from "@stanley2058/lilac-transcript/assistant-text-history";
 
 export class CoreStableNamedContinuationInvalid extends TaggedError(
@@ -2966,76 +2966,20 @@ export async function startBusAgentRunner(params: {
     return resumeAcceptedDelivery(record);
   }
 
-  async function followUpMissedSteer(entry: Enqueued): Promise<"started" | "skipped" | "failed"> {
-    const store = params.durableWorkflowStore;
-    const dispatcher = params.workflowSubagentDispatcher;
-    const sender = parseRequestControlFromRaw(entry.raw).autoFollowUp;
-    if (!store || !dispatcher || !sender) return "skipped";
-    const task = entry.storedMessages
-      .flatMap((message) => {
-        if (typeof message.content === "string") return [message.content];
-        return message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
-      })
-      .join("\n\n");
-    const registration = Result.gen(function* () {
-      const operation = yield* store.getOperationByRequestId(entry.requestId);
-      const run = operation ? yield* store.getRun(operation.runId) : null;
-      const revision = run ? yield* store.getRevision(run.revisionId) : null;
-      if (!run || !revision || !task.trim()) return Result.ok(null);
-      const policy = yield* store.getWorkflowRequestDispatchPolicy(entry.requestId);
-      return Result.ok(
-        subagentFollowUpRegistration({
-          run,
-          revision,
-          policy,
-          task,
-          idleTimeoutMs: deriveSubagentIdleTimeoutMs(cfg.agent.idleTimeoutMs),
-          config: cfg,
-          sender,
-        }),
-      );
-    }).match({
-      ok: (value) => value,
-      err: (error) => {
-        logger.error(
-          "could not read a subagent to continue a missed automatic steer",
-          formatBridgeTaggedErrorForLog(error, {
-            requestId: entry.requestId,
-            sessionId: entry.sessionId,
-          }),
-        );
-        return null;
+  function followUpMissedSteer(entry: Enqueued): Promise<MissedSteerOutcome> {
+    return continueMissedSteer(
+      {
+        store: params.durableWorkflowStore,
+        dispatcher: params.workflowSubagentDispatcher,
+        config: cfg,
+        logger,
       },
-    });
-    if (!registration) return "failed";
-    const started = await Result.tryPromise({
-      try: () => dispatcher.delegate(registration),
-      catch: captureError,
-    });
-    return started.match({
-      ok: (handle) => {
-        logger.info("sent a missed automatic subagent steer as a follow-up", {
-          requestId: entry.requestId,
-          sessionId: entry.sessionId,
-          followUpRunId: handle.runId,
-        });
-        return "started" as const;
-      },
-      err: ({ cause }) => {
-        // Keeping the delivery would replay it under the ended child request, which lacks
-        // dispatch authority, so the message is recorded as lost instead.
-        logger.error("could not send a missed automatic subagent steer as a follow-up", {
-          requestId: entry.requestId,
-          sessionId: entry.sessionId,
-          error: cause.message,
-        });
-        return "failed" as const;
-      },
-    });
+      entry,
+    );
   }
 
   function followUpOutcome<Kind extends string>(
-    followUp: "started" | "skipped" | "failed",
+    followUp: MissedSteerOutcome,
     fallback: { readonly kind: Kind; readonly code: string },
   ): { readonly kind: Kind | "completed" | "abandoned"; readonly code: string } {
     switch (followUp) {
@@ -3250,6 +3194,18 @@ export async function startBusAgentRunner(params: {
     if (isCancelControlEntry(next)) {
       // Only a restart queues a cancel, and the run that it stops would have taken it.
       await dropRecoveredCancel(next);
+      releaseDequeuedSession();
+      startSessionQueueDrain(sessionId, state);
+      return;
+    }
+    if (next.queue !== "prompt" && parseRequestControlFromRaw(next.raw).autoFollowUp) {
+      // A restart queues a steer, and the run that it is for would have taken it.
+      const followUp = await followUpMissedSteer(next);
+      await endMissedInput(
+        next,
+        followUpOutcome(followUp, { kind: "abandoned", code: "control-target-absent" }),
+      );
+      releaseControlOwners([next]);
       releaseDequeuedSession();
       startSessionQueueDrain(sessionId, state);
       return;
@@ -8765,6 +8721,16 @@ export async function startBusAgentRunner(params: {
     return { identityOwner: owner.value, projection: cachedProjection };
   }
 
+  /** Core stopped after it had started the follow-up and before it could store that. */
+  async function endContinuedSteer(requestDeliveryId: string): Promise<ResultType<void, Error>> {
+    const terminalized = await params.requestDelivery?.terminalize({
+      requestDeliveryId,
+      outcome: followUpOutcome("started", { kind: "completed", code: "continued-as-follow-up" }),
+      transportCommitRequired: true,
+    });
+    return terminalized?.map(() => undefined) ?? Result.ok(undefined);
+  }
+
   async function resumeAcceptedDelivery(
     record: AcceptedRequestDelivery<CoreAcceptedRequestWork>,
     recoveryHead?: AgentRunRecoveryHead,
@@ -8792,6 +8758,13 @@ export async function startBusAgentRunner(params: {
     }
     if (recoveryHead?.state === "terminal") return Result.ok(undefined);
     if (holdsRequestDelivery(record.requestDeliveryId)) return Result.ok(undefined);
+    const continued =
+      (work.data.queue === "prompt"
+        ? undefined
+        : params.workflowSubagentDispatcher?.hasContinued(record.requestDeliveryId)) ??
+      Result.ok(false);
+    if (continued.isErr()) return Result.err(continued.error);
+    if (continued.value) return endContinuedSteer(record.requestDeliveryId);
     const restoredIdentity = restoreAcceptedRequestIdentity(record);
     const restoredCurrentTurnUserId =
       recoveryHead?.checkpoint?.currentTurnUserId ??

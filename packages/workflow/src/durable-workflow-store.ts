@@ -1002,6 +1002,17 @@ export class DurableWorkflowStore {
     );
   }
 
+  getInvocationRunId(idempotencyKey: string): ResultType<string | null, DurableWorkflowReadError> {
+    return captureWorkflowRead(() => {
+      const receipt = this.db
+        .query<{ run_id: string }, [string]>(
+          "SELECT run_id FROM workflow_invocation_receipts WHERE idempotency_key = ?",
+        )
+        .get(idempotencyKey);
+      return Result.ok(receipt?.run_id ?? null);
+    });
+  }
+
   /**
    * Pages hold 100 runs plus one that signals another page. `terminal` keeps only ended (true) or
    * unended (false) runs. `throughWorkflows` also follows subagents that agent steps of scripted

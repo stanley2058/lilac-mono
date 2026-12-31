@@ -303,9 +303,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // ends only after that goes on with its next step. The result of the tool is missing then, so the run fails, and the
   // next life does not go on with it.
   "broken-off-run-fails-in-a-stop",
-  // A subagent that has just given its answer takes no message any more, although its run has not ended yet. Core tells
-  // its parent that the message has steered it, and drops the message.
-  "note-to-ending-subagent-is-dropped",
   // The dispatch of a workflow agent keeps its model. When that agent has to start again after the default model was
   // changed, Core asks for the new model, refuses its own request because it is not the old one, and the run fails.
   "changed-model-fails-a-repeated-agent",
@@ -320,12 +317,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // between, the history has the call as an interrupted one, and Core adds the one that it stored, because it takes them
   // for two. From then on each request of the channel fails as soon as its agent has used a tool.
   "interrupted-wait-is-repeated",
-  // A message to a subagent that ended before it could read the message starts a run of its own. When the limit of runs
-  // is reached at that moment, Core only logs that the message is lost. The agent that sent it was told that it arrived.
-  "note-is-dropped-at-the-limit",
-  // Such a run starts before Core has stored that the message is done with. After a crash in between, the subagent that
-  // should have read it goes on and gets it as well, or it gets a second run, so what it asks for is done twice.
-  "missed-note-is-given-twice",
   // The runner takes one command after the other. When a message with a file joins a run, it first waits until it has the
   // file, for up to 15 s without a byte. A cancel that comes meanwhile waits too, also that of a run in another channel,
   // which works on and can even complete.
@@ -1044,50 +1035,6 @@ export function hasOtherModel(
   if (!KNOWN_FAULTS.has("changed-model-fails-a-repeated-agent")) return false;
   const models = new Set(settings?.history.map((entry) => entry.settings.model));
   return models.size > 1 && detail === "Workflow dispatch authorization was rejected";
-}
-
-/** Whether a note has a run of its own, although a restarted run of the same subagent has got it too. */
-export function isGivenTwice(
-  { requests }: CoreState,
-  note: string,
-  session: string | undefined,
-  all: readonly { readonly name: string; readonly session: string }[],
-): boolean {
-  if (!KNOWN_FAULTS.has("missed-note-is-given-twice")) return false;
-  const runs = all.filter((row) => row.name === note && row.session === session);
-  if (runs.length !== 1) return runs.length > 1;
-  return [...requests.values()].some(
-    ({ channel, outcome }) =>
-      channel === session && outcome?.code === "active-control-projection-recovered",
-  );
-}
-
-/** Whether these are the runs of one note, each of which another life of Core has made. */
-export function areRunsOfOneNote(
-  runs: readonly { readonly name: string; readonly by: Generation | undefined }[],
-): boolean {
-  if (!KNOWN_FAULTS.has("missed-note-is-given-twice")) return false;
-  const [{ name } = { name: "" }] = runs;
-  if (!name.startsWith("note-") || runs.some((run) => run.name !== name)) return false;
-  return new Set(runs.map(({ by }) => by)).size === runs.length;
-}
-
-/** By the outcome of a message that Core drops, the fault that it shows. */
-const DROPS: ReadonlyMap<string | undefined, string> = new Map([
-  ["active-request-mismatch", "note-to-ending-subagent-is-dropped"],
-  ["active-run-required", "note-to-ending-subagent-is-dropped"],
-  ["follow-up-failed", "note-is-dropped-at-the-limit"],
-]);
-
-/** Whether a message to a subagent came when that had given its answer, or could not start another run. */
-export function hasDroppedNote(state: CoreState, requestId: string | undefined): boolean {
-  return [...state.requests.values()].some(
-    ({ requestId: target, queue, outcome }) =>
-      target === requestId &&
-      queue !== "prompt" &&
-      outcome?.kind === "abandoned" &&
-      KNOWN_FAULTS.has(DROPS.get(outcome.code) ?? ""),
-  );
 }
 
 /** Whether the agent of a workflow run has got its prompt in two deliveries. */

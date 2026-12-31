@@ -4,15 +4,12 @@ import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
 import {
-  areRunsOfOneNote,
   continuesItself,
   goesOnInAStop,
-  hasDroppedNote,
   hasForgottenReport,
   hasLostItsStorage,
   hasTwoPrompts,
   isCancelledByAStop,
-  isGivenTwice,
   lostItsJournal,
 } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
@@ -52,8 +49,7 @@ export function subagentChecks(
   const ends = new Map<string, End>();
   /** The sessions with a run that has taken its own conversation for an earlier one. */
   const continued = new Set<string>();
-  /** By run ID, the life of Core that has made it. */
-  const seen = new Map<string, Generation>();
+  const seen = new Set<string>();
   const finished = new Set<string>();
   /** The notes that Core has accepted for a subagent. */
   const accepted = new Map<string, Order>();
@@ -87,11 +83,10 @@ export function subagentChecks(
 
   const requireOneRun = (row: SubagentRow, all: readonly SubagentRow[]): void => {
     if (seen.has(row.id)) return;
-    seen.set(row.id, state.core!);
+    seen.add(row.id);
     simulation.note(`${row.name} is ${row.state}`);
     const same = all.filter(({ toolCallId }) => toolCallId === row.toolCallId);
     if (same.length === 1) return;
-    if (areRunsOfOneNote(same.map(({ id, name }) => ({ name, by: seen.get(id) })))) return;
     violation(
       "order-is-given-once",
       row.isSync ? "sync" : "deferred",
@@ -198,7 +193,7 @@ export function subagentChecks(
     const again = prompt.orders.find((name, index) => prompt.orders.indexOf(name) !== index);
     const session = requests.get(call.deliveryId)?.channel;
     if (again && session && continuesItself(state, call)) continued.add(session);
-    if (again && !hasRepeatedWork(session) && !isGivenTwice(state, again, session, rows.all()))
+    if (again && !hasRepeatedWork(session))
       violation("order-is-given-once", "prompt", `One prompt has ${again} twice`);
     for (const name of prompt.orders) read.add(name);
     for (const { id, output } of prompt.calls) {
@@ -299,8 +294,7 @@ export function subagentChecks(
         row.state === "cancelled" ||
         row.state === "failed" ||
         isCancelled(row.parent) ||
-        hasTwoPrompts(state, row.request) ||
-        hasDroppedNote(state, row.request),
+        hasTwoPrompts(state, row.request),
     );
   };
 
