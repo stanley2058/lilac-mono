@@ -27,7 +27,12 @@ async function startHeartbeatService(
     Parameters<typeof startHeartbeatServiceResult>[0],
     "reportFatalError" | "hasUnfinishedRequest"
   > &
-    Partial<Pick<Parameters<typeof startHeartbeatServiceResult>[0], "hasUnfinishedRequest">>,
+    Partial<
+      Pick<
+        Parameters<typeof startHeartbeatServiceResult>[0],
+        "reportFatalError" | "hasUnfinishedRequest"
+      >
+    >,
 ) {
   const started = await startHeartbeatServiceResult({
     reportFatalError: (error) => {
@@ -405,6 +410,50 @@ describe("heartbeat service", () => {
     if (fetched.status === "ok") expect(fetched.value.messages).toHaveLength(1);
 
     await service.stop();
+  });
+
+  it("keeps waking after the request of a timer wake is refused", async () => {
+    const logged = spyOn(Logger.prototype, "error");
+    const rawOptions: { publishFailure: Error | null } = {
+      publishFailure: new Error("heartbeat transport unavailable"),
+    };
+    const bus = createLilacBus(createHeartbeatRawBus(rawOptions));
+    const fakeTimers = createFakeTimers();
+    const fatal: Error[] = [];
+    let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
+    const service = await startHeartbeatService({
+      bus,
+      subscriptionId: "hb-timer-publish-failure",
+      config: createHeartbeatConfig(),
+      now: () => nowMs,
+      timers: fakeTimers.timers,
+      reportFatalError: (error) => fatal.push(error),
+    });
+    const wake = async () => {
+      nowMs += 30 * 60 * 1000;
+      [...fakeTimers.timeouts.values()].find((entry) => entry.ms === 30 * 60 * 1000)?.fn();
+      // Bun fails the running test when nobody handles a rejection.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+
+    try {
+      await wake();
+      expect(logged.mock.calls.map((call) => call[0])).toContain("heartbeat wake failed");
+      expect(fatal).toEqual([]);
+
+      const panic = new Panic({ message: "heartbeat publish invariant failed" });
+      rawOptions.publishFailure = panic;
+      await wake();
+      expect(fatal).toEqual([panic]);
+
+      rawOptions.publishFailure = null;
+      await wake();
+      const fetched = await bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 10 });
+      expect(fetched.unwrap().messages).toHaveLength(1);
+    } finally {
+      logged.mockRestore();
+      await service.stop();
+    }
   });
 
   it("includes configured default output session in the heartbeat prompt", async () => {

@@ -248,7 +248,7 @@ export async function startHeartbeatServiceResult(params: {
         scheduledWakeAtMs = null;
         ensureScheduledWake(callbackNowMs);
         const isDue = delayMs <= MAX_TIMER_DELAY_MS || callbackNowMs >= nextWakeAtMs;
-        if (isDue) void tick("interval");
+        if (isDue) void tickFromTimer("interval");
       },
       Math.min(delayMs, MAX_TIMER_DELAY_MS),
     );
@@ -259,7 +259,7 @@ export async function startHeartbeatServiceResult(params: {
 
     retryHandle = timers.setTimeout(() => {
       retryHandle = null;
-      void tick("retry");
+      void tickFromTimer("retry");
     }, cfg.surface.heartbeat.retryBusyMs);
   }
 
@@ -374,6 +374,21 @@ export async function startHeartbeatServiceResult(params: {
       if (activeTick === runningTick) {
         activeTick = null;
       }
+    });
+  }
+
+  async function tickFromTimer(reason: HeartbeatWakeReason): Promise<void> {
+    const ticked = await Result.tryPromise({ try: () => tick(reason), catch: captureError });
+    ticked.match({
+      ok: () => undefined,
+      err: ({ cause }) => {
+        if (isPanic(cause)) return params.reportFatalError(cause);
+        logger.error("heartbeat wake failed", {
+          reason,
+          error: safeRuntimeErrorText(cause, "Heartbeat wake failed"),
+          outcome: "waiting-for-next-wake",
+        });
+      },
     });
   }
 
