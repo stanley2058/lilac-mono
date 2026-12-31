@@ -102,6 +102,29 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(recheckDelayMs()).toBeNull();
   });
 
+  it.each([true, false])(
+    "posts the answer although a preview above a steer has all of it, recorded: %p",
+    async (isRecorded) => {
+      const started = answer("preview", {}, "embed");
+      const above = started.output(0);
+      await show(above, text("Done."));
+      (await above.abort("reanchor")).unwrap();
+      await show(started.output(1), text("Done."));
+      const previews = [...started.createdMessageIds];
+      expect(previews).toHaveLength(2);
+
+      if (isRecorded) started.restartIn("preview");
+      else started.restartWithoutRecords();
+      const last = started.output(1);
+      await show(last, text("Done."));
+      const { created } = (await last.finish()).unwrap();
+
+      expect(previews).not.toContain(created.at(-1)!.messageId);
+      expect(started.shown()).toContain("Done.");
+      if (isRecorded) expect(started.shown()).toEqual(["Done."]);
+    },
+  );
+
   it("goes on with inline text above and below a steer, and removes what is too much", async () => {
     const { output, restart, shown, recheckDelayMs } = answer("inline");
     const above = output(0);

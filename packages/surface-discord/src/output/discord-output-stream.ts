@@ -1213,7 +1213,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.findEarlier(
         (message) =>
           !used.has(message.id) &&
-          message.components.length === 0 &&
+          isDone(message) &&
           mayReplyTo(message, repliesTo) &&
           showsContent(message, content) &&
           hasFilesOf(message, content),
