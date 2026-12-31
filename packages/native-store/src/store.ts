@@ -2778,16 +2778,16 @@ export class NativeStore {
     );
   }
 
+  /**
+   * Inputs run in the order of their positions. Creation times follow the clock, which can be set
+   * back, so they only decide whether a turn is recent enough.
+   */
   selectCanonicalInput(
     threadId: string,
     options: { since?: number; before?: number } = {},
   ): NativeStoreResult<NativeInputRecord | null> {
-    const index =
-      options.before === undefined ? "native_input_created" : "native_records_thread_position";
-    const order =
-      options.before === undefined
-        ? "json_extract(i.data_json,'$.value.createdAt'),i.position"
-        : "i.position DESC";
+    const index = options.since ? "native_input_created" : "native_records_thread_position";
+    const order = options.before === undefined ? "i.position" : "i.position DESC";
     return nativeStoreTransaction(this.db, () =>
       this.readRows(
         `SELECT i.* FROM native_records i INDEXED BY ${index} WHERE i.kind='input' AND i.thread_id=${THREAD_ID_PARAM} AND json_extract(i.data_json,'$.value.createdAt')>=? AND i.position<? AND ${CANONICAL_INPUT_FILTER} ORDER BY ${order} LIMIT 1`,

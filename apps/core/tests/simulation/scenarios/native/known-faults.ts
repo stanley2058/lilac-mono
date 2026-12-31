@@ -17,9 +17,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // When Redis gives Core the messages for a run before the message that the run began with, the agent gets them in that
   // order and answers all. The stored turn starts at its first message, so later prompts lack those before it.
   "steer-before-its-prompt-is-forgotten",
-  // The oldest message of a conversation is looked for by its time. When the clock was set back, a later message is the
-  // oldest, and the model gets nothing of what came before that any more.
-  "clock-set-back-cuts-the-history",
   // A Core that stops in the middle of an answer keeps the text that it had. The next one tells the model that the user
   // sees that text already and that it has to go on from there, but does not show the text to the model. The model
   // begins again, and the answer has the same text twice.
@@ -276,21 +273,5 @@ export function isForgottenSteer(state: NativeState, name: string): boolean {
   const [firstName = ""] = namesIn(first?.text ?? "");
   return state.model.calls.some(
     ({ inputs }) => inputs.includes(name) && inputs.indexOf(name) < inputs.indexOf(firstName),
-  );
-}
-
-/** Whether a message that came after this one, or after the one that its run began with, has an earlier time. */
-export function isBeforeSetClock(state: NativeState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("clock-set-back-cuts-the-history")) return false;
-  const { inputs } = state.history;
-  const input = inputNamed(state, name);
-  const first = inputs.find(({ turnId, mode }) => turnId === input?.turnId && mode !== "steer");
-  return [input, first].some(
-    (one) =>
-      one &&
-      inputs.some(
-        ({ threadId, position, createdAt }) =>
-          threadId === one.threadId && position > one.position && createdAt < one.createdAt,
-      ),
   );
 }

@@ -7,7 +7,6 @@ import type { Check } from "../core/state";
 import {
   hasFailedAgain,
   hasLostOutput,
-  isBeforeSetClock,
   isForgottenSteer,
   isLostSteer,
   isRepeatedByOrder,
@@ -119,7 +118,7 @@ export class PromptChecks implements Check {
     if (hasCutHistory(call)) return;
     const said = call.answers.join("");
     for (const { name, answer, requestId } of this.#earlier.get(request.id) ?? []) {
-      if (isForgottenSteer(this.state, name) || isBeforeSetClock(this.state, name)) continue;
+      if (isForgottenSteer(this.state, name)) continue;
       if (isLostSteer(this.state, name) || isReplacedSteer(this.state, name)) continue;
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
