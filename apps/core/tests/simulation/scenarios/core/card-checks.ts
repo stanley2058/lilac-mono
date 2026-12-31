@@ -19,7 +19,13 @@ const ENDS: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
 type RunRow = { readonly state: string; readonly detail: string | null };
 type BindingRow = { readonly nextAttemptAt: number | null; readonly retryCount: number };
 /** A change of the run, and which button asks for it. */
-type Change = { readonly by: string | undefined; readonly to: string; readonly at: number };
+export type Change = {
+  readonly by: string | undefined;
+  readonly to: string;
+  readonly at: number;
+  /** How many presses came before it. Time does not tell, because much can happen in one millisecond. */
+  readonly afterPresses: number;
+};
 
 function offersIn({ state, detail }: RunRow): string {
   if (ENDS.has(state)) return "";
@@ -35,6 +41,35 @@ function buttonFor(from: string, { state, detail }: RunRow): string | undefined 
   if (state === "paused") return needsAttention(detail) ? undefined : "Pause";
   if (state === "cancelled" && detail === CANCELLED_BY_USER) return "Cancel";
   return from === "paused" && !ENDS.has(state) ? "Resume" : undefined;
+}
+
+/** Whether a run in this state already does what the button asks for. */
+function hasNothingToDo(kind: string, state: string | undefined): boolean {
+  if (kind === "Pause") return state === "paused";
+  return kind === "Resume" && state !== undefined && state !== "paused";
+}
+
+/**
+ * Whether the run has done what the button says since somebody first pressed it, did it already, or has ended. What it
+ * did after the press of a newer button of the kind is no answer to this one.
+ */
+export function hasActed(
+  { kind, token }: Pick<Press, "kind" | "token">,
+  presses: readonly Pick<Press, "kind" | "token">[],
+  changes: readonly Omit<Change, "at">[],
+): boolean {
+  const first = presses.findIndex((press) => press.token === token);
+  const before = changes.findLast(({ afterPresses }) => afterPresses <= first);
+  if (hasNothingToDo(kind, before?.to)) return true;
+  const known = new Set(presses.slice(0, first + 1).map((press) => press.token));
+  const newer = presses.findIndex(
+    (press, index) => index > first && press.kind === kind && !known.has(press.token),
+  );
+  const last = newer < 0 ? Number.POSITIVE_INFINITY : newer;
+  return changes.some(
+    ({ by, to, afterPresses }) =>
+      ENDS.has(to) || (by === kind && afterPresses > first && afterPresses <= last),
+  );
 }
 
 export type CardCheck = Check & { unfinished(): readonly string[] };
@@ -69,29 +104,16 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
 
   const follow = (row: RunRow): void => {
     if (row.state === known) return;
-    const change = { by: buttonFor(known ?? "", row), to: row.state, at: simulation.now };
+    const change = {
+      by: buttonFor(known ?? "", row),
+      to: row.state,
+      at: simulation.now,
+      afterPresses: users.presses.length,
+    };
     known = row.state;
     changes.push(change);
     simulation.note(`run is ${row.state}${change.by ? ` by ${change.by}` : ""}`);
     requirePress(change);
-  };
-
-  /**
-   * Whether the run has done what the button says since somebody first pressed it, or has ended. What it did after the
-   * press of a newer button of the kind is no answer to this one.
-   */
-  const hasActed = ({ kind, token }: Press): boolean => {
-    const { presses } = users;
-    const first = presses.findIndex((press) => press.token === token);
-    const { at } = presses[first]!;
-    const known = new Set(presses.slice(0, first + 1).map((press) => press.token));
-    const newer = presses
-      .slice(first)
-      .find((press) => press.kind === kind && !known.has(press.token));
-    const until = newer?.at ?? Number.POSITIVE_INFINITY;
-    return changes.some(
-      ({ by, to, at: then }) => ENDS.has(to) || (by === kind && then >= at && then < until),
-    );
   };
 
   const requireActs = (): void => {
@@ -100,7 +122,7 @@ export function cardChecks(state: CoreState, users: CardUsers): CardCheck {
       if (notice !== RECEIVED) continue;
       deadlines.require(
         press.id,
-        hasActed(press),
+        hasActed(press, users.presses, changes),
         () =>
           violation(
             "press-acts",
