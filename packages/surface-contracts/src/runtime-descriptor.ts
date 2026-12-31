@@ -2,8 +2,19 @@ import type { AdapterPlatform, SurfaceMsgRef } from "@stanley2058/lilac-event-bu
 import type { WorkflowCard } from "@stanley2058/lilac-client-protocol";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
-import type { SurfaceAdapter, SurfaceOperationError, SurfaceOperationResult } from "./adapter";
-import type { ContentOpts, MsgRefFor, RegisteredSurfacePlatform, SessionRefFor } from "./types";
+import type {
+  FindCardOptions,
+  SurfaceAdapter,
+  SurfaceOperationError,
+  SurfaceOperationResult,
+} from "./adapter";
+import type {
+  ContentOpts,
+  MsgRef,
+  MsgRefFor,
+  RegisteredSurfacePlatform,
+  SessionRefFor,
+} from "./types";
 import {
   createDescriptorBoundSurfaceAdapter,
   createDescriptorBoundWorkflowProgressPort,
@@ -257,6 +268,11 @@ export type SurfaceWorkflowProgressPort<P extends RegisteredSurfacePlatform> = {
   checkMessage(
     target: WorkflowProgressMessageTarget,
   ): Promise<ResultType<"found" | "missing", WorkflowProgressCheckFailure>>;
+  /** See `SurfaceAdapter.findCard`. */
+  findCard?(
+    channelId: string,
+    options: FindCardOptions,
+  ): Promise<ResultType<MsgRefFor<P> | null, WorkflowProgressCheckFailure>>;
   send(
     input: WorkflowProgressSendInput,
   ): Promise<ResultType<MsgRefFor<P>, WorkflowProgressSendFailure<P>>>;
@@ -302,6 +318,16 @@ export function createSurfaceWorkflowProgressPort<P extends RegisteredSurfacePla
             ? Result.ok("missing")
             : Result.err(failed("check-message", error)),
       });
+    },
+    findCard: async (channelId, search) => {
+      const found = await withAdapter<MsgRef | null>(
+        channelId,
+        async (adapter) =>
+          (await adapter.findCard?.(sessionRef(channelId), search)) ?? Result.ok(null),
+      );
+      return found
+        .map((ref) => ref && messageRef(ref))
+        .mapError((error) => failed("check-message", error));
     },
     send: async (requested) => {
       const input = options.prepareSend ? await options.prepareSend(requested) : requested;

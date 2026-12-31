@@ -104,6 +104,9 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
   /** What each message shows, by what Core has edited. */
   readonly edits: Array<{ readonly messageId: string; readonly shows: string }> = [];
   readonly recovered: string[] = [];
+  /** The tokens on the cards in the channel. */
+  unheard: readonly string[] = [];
+  searches = 0;
 
   async present(input: {
     readonly sessionRef: SessionRefFor<"discord">;
@@ -141,6 +144,11 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     if (this.editFailure) return Result.err(this.editFailure);
     this.recovered.push(input.questionCallId);
     return Result.ok(cardContext.messageRef);
+  }
+
+  async findCard({ hasToken }: { readonly hasToken: (token: string) => boolean }) {
+    this.searches += 1;
+    return Result.ok(this.unheard.some(hasToken) ? cardContext.messageRef : null);
   }
 
   private edit(messageId: string, shows: string) {
@@ -784,6 +792,34 @@ describe("question service", () => {
     expect(service.listDeferred("request-1").unwrap()).toEqual([]);
 
     await service.stop();
+    store.close();
+  });
+
+  it.each<{ found: string; isOwn: boolean; shown: string[] }>([
+    { found: "its own", isOwn: true, shown: ["cancelled"] },
+    { found: "another", isOwn: false, shown: [] },
+  ])("looks for the buttons of an old card and finds $found", async ({ isOwn, shown }) => {
+    const { store, port, service } = await startedService();
+    port.presentFailure = unavailable;
+    port.editFailure = unavailable;
+    expect((await service.begin(askInput("tool-call-old"))).isErr()).toBe(true);
+    await service.stop();
+
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = [isOwn ? port.prompts[0]!.customToken : "other"];
+    const next = createService(store, nextPort);
+    jest.useFakeTimers({ now: Date.now() + 5 * 60_000 + 1_000 });
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    jest.useRealTimers();
+
+    expect({ searches: nextPort.searches, recovered: nextPort.recovered }).toEqual({
+      searches: 1,
+      recovered: [],
+    });
+    expect(nextPort.edits.map(({ shows }) => shows)).toEqual(shown);
+    await next.stop();
     store.close();
   });
 

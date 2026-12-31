@@ -28,8 +28,11 @@ import {
   SurfaceMessageNotFound,
   SurfaceOperationPartiallyCompleted,
   SurfaceOperationUnsupported,
+  SurfacePermissionDenied,
   SurfaceRateLimited,
   SurfaceUnavailable,
+  type FindCardOptions,
+  type PostedCard,
   type SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import { createDiscordWorkflowProgressPort } from "@stanley2058/lilac-surface-discord/discord-runtime-descriptor";
@@ -150,6 +153,7 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   readonly contents: ContentOpts[] = [];
   readonly messages = new Map<string, SurfaceMessage>();
   readonly cardKeys: Array<string | undefined> = [];
+  readonly sent: ContentOpts[] = [];
   sends = 0;
   edits = 0;
   reads = 0;
@@ -162,6 +166,7 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   }
   override async sendMsg(session: SessionRef, content: ContentOpts, opts?: SendOpts) {
     this.cardKeys.push(opts?.cardKey);
+    this.sent.push(content);
     if (this.sendFailure) return Result.err(this.sendFailure);
     if (this.partialNextSend) {
       this.partialNextSend = false;
@@ -199,6 +204,23 @@ class ProjectionAdapter extends SurfaceAdapterStub {
       text: content.text ?? "",
       ts: Date.now(),
     });
+    return Result.ok(ref);
+  }
+  /** The messages that Core has not heard of. */
+  readonly posted: PostedCard[] = [];
+  searches = 0;
+  searchFailure: SurfaceOperationError | null = null;
+  async findCard(session: SessionRef, { isCard }: FindCardOptions) {
+    this.searches += 1;
+    if (this.searchFailure) return Result.err(this.searchFailure);
+    const card = this.posted.find(isCard);
+    if (!card) return Result.ok(null);
+    const ref = {
+      platform: "discord",
+      channelId: session.channelId,
+      messageId: card.messageId,
+    } as const;
+    this.messages.set(card.messageId, { ref, session, userId: "bot", text: card.text, ts: 0 });
     return Result.ok(ref);
   }
   override async readMsg(ref: MsgRef) {
@@ -1011,7 +1033,7 @@ describe("WorkflowProgressProjector", () => {
       nextAttemptAt: null,
     });
   });
-  const unavailable = (operation: "send-message" | "edit-message") =>
+  const unavailable = (operation: "send-message" | "edit-message" | "list-messages") =>
     new SurfaceUnavailable({ platform: "discord", operation, message: "Discord is unavailable" });
   const cancelRun = (store: DurableWorkflowStore, now: number) =>
     expect(store.transitionRun({ runId: "run-1", from: "queued", to: "cancelled", now })).toBe(
@@ -1106,6 +1128,109 @@ describe("WorkflowProgressProjector", () => {
     await projector.reconcile();
     expect(adapter.cardKeys).toHaveLength(3);
     expect(adapter.cardKeys[2]).not.toBe(adapter.cardKeys[0]);
+  });
+
+  describe("a card that an earlier start may have posted", () => {
+    const LATER = 20 + 5 * 60_000 + 1;
+    const HEADING = "## audit\nAudit routes\n\n**Queued** · 0s";
+
+    /** A start of Core sends the card, and dies before it hears of it. */
+    async function postUnheard() {
+      const clock = { now: 20 };
+      const fixture = createProjectorFixture({ now: () => clock.now });
+      const { store, adapter, projector } = fixture;
+      createInvocation(store);
+      adapter.sendFailure = unavailable("send-message");
+      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("could not be created");
+      adapter.sendFailure = null;
+      await projector.stop();
+      const actionIds = adapter.sent.at(-1)!.actions!.map(({ actionId }) => actionId);
+      return { clock, fixture, store, adapter, actionIds, next: restart(fixture, () => clock.now) };
+    }
+
+    it.each(["its buttons", "its heading"])("is found by %s and not posted again", async (by) => {
+      const { clock, fixture, store, adapter, actionIds, next } = await postUnheard();
+      await using _ = fixture;
+      const byButtons = by === "its buttons";
+      expect(actionIds).not.toEqual([]);
+      adapter.posted.push({
+        messageId: "unheard",
+        text: byButtons ? "anything" : HEADING,
+        actionIds: byButtons ? actionIds : [],
+      });
+
+      clock.now = LATER;
+      await next.ensureInitialCard("run-1");
+
+      expect({ sends: adapter.sends, edits: adapter.edits }).toEqual({ sends: 0, edits: 1 });
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef?.messageId).toBe("unheard");
+      await next.stop();
+    });
+
+    it("is posted when the channel only has cards of other runs", async () => {
+      const { clock, fixture, store, adapter, next } = await postUnheard();
+      await using _ = fixture;
+      createInvocation(store, { runId: "run-2" });
+      await next.ensureInitialCard("run-2");
+      const other = store.getSurfaceBinding("run-2").unwrap()!.messageRef!.messageId;
+      adapter.posted.push(
+        { messageId: other, text: HEADING, actionIds: [] },
+        { messageId: "of-other-buttons", text: HEADING, actionIds: ["unknown"] },
+        { messageId: "of-other-workflow", text: "## audit\nOther routes", actionIds: [] },
+      );
+
+      clock.now = LATER;
+      const sends = adapter.sends;
+      await next.ensureInitialCard("run-1");
+
+      expect(adapter.searches).toBe(1);
+      expect(adapter.sends).toBe(sends + 1);
+      await next.stop();
+    });
+
+    it("is not looked for while the surface still knows its key", async () => {
+      const { clock, fixture, adapter, next } = await postUnheard();
+      await using _ = fixture;
+      clock.now = LATER - 1;
+      await next.ensureInitialCard("run-1");
+      expect({ searches: adapter.searches, sends: adapter.sends }).toEqual({
+        searches: 0,
+        sends: 1,
+      });
+      await next.stop();
+    });
+
+    it("waits when the surface cannot say whether it is there", async () => {
+      const { clock, fixture, adapter, next } = await postUnheard();
+      await using _ = fixture;
+      clock.now = LATER;
+      adapter.searchFailure = unavailable("list-messages");
+      await expect(next.ensureInitialCard("run-1")).rejects.toThrow();
+      expect(adapter.sends).toBe(0);
+
+      adapter.searchFailure = null;
+      clock.now += 300_000;
+      await next.ensureInitialCard("run-1");
+      expect({ searches: adapter.searches, sends: adapter.sends }).toEqual({
+        searches: 2,
+        sends: 1,
+      });
+      await next.stop();
+    });
+
+    it("is posted when the surface refuses to list its messages", async () => {
+      const { clock, fixture, adapter, next } = await postUnheard();
+      await using _ = fixture;
+      clock.now = LATER;
+      adapter.searchFailure = new SurfacePermissionDenied({
+        platform: "discord",
+        operation: "list-messages",
+        message: "Missing Access",
+      });
+      await next.ensureInitialCard("run-1");
+      expect(adapter.sends).toBe(1);
+      await next.stop();
+    });
   });
 
   it("writes a card once more after an edit that nobody has heard back from", async () => {

@@ -3570,6 +3570,17 @@ export class DurableWorkflowStore {
     });
   }
 
+  /** The run whose card a message is. */
+  getSurfaceMessageOwner(channelId: string, messageId: string): string | null {
+    const row = this.db
+      .query<{ run_id: string }, [string, string]>(
+        `SELECT run_id FROM workflow_surface_bindings
+         WHERE message_ref_json ->> 'channelId' = ? AND message_ref_json ->> 'messageId' = ?`,
+      )
+      .get(channelId, messageId);
+    return row?.run_id ?? null;
+  }
+
   listSurfaceBindings(options?: {
     dueBefore?: number;
     limit?: number;

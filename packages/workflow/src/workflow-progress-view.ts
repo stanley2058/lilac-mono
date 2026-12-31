@@ -424,6 +424,11 @@ function renderResult(result: JsonValue): { text: string; truncated: boolean } {
   return renderTextBlock(JSON.stringify(result, null, 2), 1_200, "json");
 }
 
+/** Begins the card of a run, whatever its state. */
+export function workflowProgressHeading({ revision }: WorkflowProgressView): string {
+  return `## ${revision.name}\n${oneLine(revision.metadata.description, 240)}`;
+}
+
 export function renderWorkflowProgressView(input: {
   view: WorkflowProgressView;
   platform: SurfacePlatform;
@@ -432,8 +437,7 @@ export function renderWorkflowProgressView(input: {
   const view = input.view;
   const terminal = ["succeeded", "failed", "cancelled"].includes(view.run.state);
   const lines = [
-    `## ${view.revision.name}`,
-    oneLine(view.revision.metadata.description, 240),
+    workflowProgressHeading(view),
     "",
     `**${presentationState(view)}** · ${formatDuration(view.elapsedMs)}`,
   ];

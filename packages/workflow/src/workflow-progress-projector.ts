@@ -14,6 +14,7 @@ import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type {
   RegisteredSurfacePlatform,
   RegisteredSurfaceWorkflowProgressRegistration,
+  WorkflowProgressCheckFailure,
   WorkflowProgressContent,
   WorkflowProgressOperationFailed,
   WorkflowProgressSendFailure,
@@ -37,6 +38,7 @@ import {
   buildWorkflowProgressViewResult,
   renderWorkflowProgressView,
   toSurfaceActions,
+  workflowProgressHeading,
   type WorkflowProgressView,
 } from "./workflow-progress-view";
 
@@ -47,6 +49,8 @@ const MAX_WORKFLOW_PROGRESS_RECONCILIATION_RETRY_DELAY_MS = 60_000;
 const SLOW_EDIT_MS = 10_000;
 /** A surface can carry out an edit that its client has given up, and so put an older state back. */
 const RECHECK_AFTER_MS = 2 * 60_000;
+/** For as long as this, a surface surely returns the message that it has posted for a card key before. */
+const CARD_KEY_LIFETIME_MS = 5 * 60_000;
 
 export interface WorkflowProgressCardService {
   resolveTarget(platform: string): RegisteredSurfacePlatform | null;
@@ -883,6 +887,44 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     return null;
   }
 
+  /** A card can be there although its answer was lost, and the surface then has forgotten its key after a while. */
+  private async findPostedCard(
+    port: RegisteredSurfaceWorkflowProgressRegistration["port"],
+    { runId, target, createdAt }: WorkflowSurfaceBinding,
+    view: WorkflowProgressView,
+  ): Promise<ResultType<MsgRef | null, WorkflowProgressSurfaceCallFailed>> {
+    const isUnheard = this.unheardWrites.get(runId) ?? true;
+    const now = this.input.now?.() ?? Date.now();
+    if (!port.findCard || !isUnheard || now - createdAt <= CARD_KEY_LIFETIME_MS)
+      return Result.ok(null);
+    const { store } = this.input;
+    const heading = workflowProgressHeading(view);
+    const found: ResultType<MsgRef | null, WorkflowProgressCheckFailure> = await port.findCard(
+      target.channelId,
+      {
+        postedAfter: createdAt,
+        isCard: ({ messageId, text, actionIds }) => {
+          if (actionIds.length === 0)
+            return (
+              text.startsWith(heading) &&
+              store.getSurfaceMessageOwner(target.channelId, messageId) === null
+            );
+          return actionIds.some(
+            (token) =>
+              store.getSurfaceActionByTokenSha256(sha256(token)).unwrapOr(null)?.runId === runId,
+          );
+        },
+      },
+    );
+    return found.match<ResultType<MsgRef | null, WorkflowProgressSurfaceCallFailed>>({
+      ok: (ref) => Result.ok(ref),
+      err: ({ error }) =>
+        error.reason === "unavailable" || error.reason === "rate-limited"
+          ? Result.err(progressSurfaceCallFailed(error))
+          : Result.ok(null),
+    });
+  }
+
   private async projectRun(
     runId: string,
     requireMessage: boolean,
@@ -1066,6 +1108,19 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       if (checked.value === "missing") {
         replacedMessageId = messageRef.messageId;
         messageRef = null;
+      }
+    }
+
+    if (!messageRef) {
+      const found = await this.findPostedCard(port, existing, view);
+      if (found.isErr()) {
+        const { error } = found;
+        this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs);
+        return Result.err(error);
+      }
+      if (found.value) {
+        messageRef = found.value;
+        existing = { ...existing, lastRenderedSha256: null };
       }
     }
 

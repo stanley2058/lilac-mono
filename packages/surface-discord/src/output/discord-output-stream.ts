@@ -88,7 +88,7 @@ import {
 } from "./discord-markdown-math-renderer";
 import { renderMarkdownTablesAsCodeBlocks } from "./markdown-table-renderer";
 import { buildCancelCustomId } from "../discord-cancel";
-import { EarlierMessages } from "./earlier-messages";
+import { EarlierMessages, idBefore } from "./earlier-messages";
 import { renderDiscordTableImages } from "./discord-table-image-renderer";
 import { buildDiscordTableChunks, type DiscordPlainChunk } from "./discord-table-chunks";
 import { isTextSendableChannel, type SendableDiscordChannel } from "../discord-channel-guards";
@@ -224,8 +224,6 @@ type DiscordPartContent = Pick<MessageCreateOptions, "content" | "embeds" | "fil
 
 /** For how long Discord answers a repeated nonce with the first message. */
 const NONCE_LIFETIME_MS = 5 * 60_000;
-/** How far the clock of Core can be ahead of the one that Discord dates its messages with. */
-const CLOCK_DIFFERENCE_MS = 60_000;
 /** From this length on, no two answers begin with the same text by chance. */
 const LONG_TEXT_CHARS = 1_000;
 /** Discord can still apply an edit for this long after the client has given up on it. */
@@ -1166,10 +1164,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   ): Promise<Message | null> {
     const { client, opts, sessionRef } = this.deps;
     const behind = opts?.replyTo ? [opts.replyTo.messageId] : [];
-    if (createdAt !== undefined) {
-      const timestamp = createdAt - CLOCK_DIFFERENCE_MS;
-      behind.push(SnowflakeUtil.generate({ timestamp }).toString());
-    }
+    if (createdAt !== undefined) behind.push(idBefore(createdAt));
     return await this.earlier.find(
       (message) =>
         message.author.id === client.user?.id &&

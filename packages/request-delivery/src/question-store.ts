@@ -391,6 +391,17 @@ export class SqliteQuestionStore {
     });
   }
 
+  hasToken(questionCallId: string, tokenSha256: string): ResultType<boolean, QuestionStoreFailed> {
+    return captureStoreOperation("has-token", () => {
+      const token = this.#database
+        .query<QuestionTokenRow, [string]>(
+          "SELECT * FROM agent_question_tokens WHERE token_sha256 = ?",
+        )
+        .get(tokenSha256);
+      return token?.question_call_id === questionCallId;
+    });
+  }
+
   /** The buttons of the earlier parts keep their tokens, so that a press on one of them still finds its question. */
   addTokens(
     questionCallId: string,

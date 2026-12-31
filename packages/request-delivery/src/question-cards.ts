@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { SurfaceOperationError } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceQuestionInteractionUpdate,
@@ -10,6 +12,7 @@ import type {
   QuestionCall,
   QuestionPlatform,
 } from "@stanley2058/lilac-surface-contracts/question-domain";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { Result, type Result as ResultType } from "better-result";
 
@@ -37,6 +40,10 @@ type Card = {
   recheckAt: number | null;
   timer: ReturnType<typeof setTimeout> | null;
 };
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
 
 type Failure = { readonly _tag: string; readonly message: string; readonly retryAfterMs?: number };
 
@@ -218,14 +225,18 @@ export class QuestionCards {
     const { state, platform, sessionId, questionCallId } = call;
     if (card.messageIds.size > 0 || state === "pending" || state === "answered")
       return Result.ok(undefined);
-    if (Date.now() - call.createdAt > FINDS_CARD_MS) return Result.ok(undefined);
-    const found = await port.presentEnd({
-      sessionRef: { platform, channelId: sessionId },
-      questionCallId,
-      state,
-    });
-    return found.map(({ messageId }) => {
-      card.messageIds.add(messageId);
+    const sessionRef = { platform, channelId: sessionId };
+    const isForgotten = Date.now() - call.createdAt > FINDS_CARD_MS;
+    const found: ResultType<MsgRef | null, SurfaceOperationError> = isForgotten
+      ? ((await port.findCard?.({
+          sessionRef,
+          postedAfter: call.createdAt,
+          hasToken: (token) =>
+            this.input.store.hasToken(questionCallId, sha256(token)).unwrapOr(false),
+        })) ?? Result.ok(null))
+      : await port.presentEnd({ sessionRef, questionCallId, state });
+    return found.map((ref) => {
+      if (ref) card.messageIds.add(ref.messageId);
     });
   }
 

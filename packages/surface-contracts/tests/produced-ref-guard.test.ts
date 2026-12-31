@@ -170,6 +170,14 @@ describe("descriptor-bound produced ref guard", () => {
           ).listMsg(DISCORD_SESSION),
       },
       {
+        name: "findCard",
+        run: () =>
+          createDescriptorBoundSurfaceAdapter(
+            "discord",
+            faultyAdapter({ findCard: async () => Result.ok(WRONG_SESSION_REF) }),
+          ).findCard!(DISCORD_SESSION, { postedAfter: 0, isCard: () => true }),
+      },
+      {
         name: "getReplyContext",
         run: () =>
           createDescriptorBoundSurfaceAdapter(

@@ -1,0 +1,12 @@
+scenario: core
+cases: 2000
+Core does not look for the card of a run that an earlier start can have posted, when Discord has forgotten its nonce.
+The invariant run-has-one-card must notice.
+
+diff --git a/packages/workflow/src/workflow-progress-projector.ts b/packages/workflow/src/workflow-progress-projector.ts
+--- a/packages/workflow/src/workflow-progress-projector.ts
++++ b/packages/workflow/src/workflow-progress-projector.ts
+@@ -898,2 +898,2 @@
+-    if (!port.findCard || !isUnheard || now - createdAt <= CARD_KEY_LIFETIME_MS)
++    if (now >= createdAt || !port.findCard || !isUnheard)
+       return Result.ok(null);

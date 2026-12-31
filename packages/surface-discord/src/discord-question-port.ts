@@ -1,3 +1,5 @@
+import { Result } from "better-result";
+
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceQuestionAnswerHandler,
@@ -11,12 +13,15 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/question";
 import type {
   ContentOpts,
+  MsgRef,
+  MsgRefFor,
   SendOpts,
   SessionRefFor,
 } from "@stanley2058/lilac-surface-contracts/types";
 import {
   buildDiscordQuestionCustomActionId,
   buildDiscordQuestionOptionActionId,
+  parseDiscordQuestionActionId,
 } from "./discord-question-interactions";
 
 export type DiscordQuestionAnswerSource = {
@@ -115,6 +120,10 @@ function terminalContent(state: SurfaceQuestionTerminalState): ContentOpts {
   };
 }
 
+function toDiscordRef({ channelId, messageId }: MsgRef): MsgRefFor<"discord"> {
+  return { platform: "discord", channelId, messageId };
+}
+
 export function createDiscordQuestionPort(input: {
   readonly adapter: SurfaceAdapter;
   readonly answers: DiscordQuestionAnswerSource;
@@ -127,11 +136,7 @@ export function createDiscordQuestionPort(input: {
   ) => {
     const cardKey = JSON.stringify(["question-card", questionCallId]);
     const sent = await input.adapter.sendMsg(sessionRef, content, { ...options, cardKey });
-    return sent.map(({ channelId, messageId }) => ({
-      platform: "discord" as const,
-      channelId,
-      messageId,
-    }));
+    return sent.map(toDiscordRef);
   };
   return {
     present: async ({ sessionRef, questionCallId, replyTo, prompt }) =>
@@ -147,6 +152,17 @@ export function createDiscordQuestionPort(input: {
       await input.adapter.editMsg(messageRef, terminalContent(state)),
     presentEnd: async ({ sessionRef, questionCallId, state }) =>
       await send(sessionRef, questionCallId, terminalContent(state), { silent: true }),
+    findCard: async ({ sessionRef, postedAfter, hasToken }) => {
+      const found = await input.adapter.findCard?.(sessionRef, {
+        postedAfter,
+        isCard: ({ actionIds }) =>
+          actionIds.some((actionId) => {
+            const action = parseDiscordQuestionActionId(actionId);
+            return action !== null && hasToken(action.token);
+          }),
+      });
+      return (found ?? Result.ok(null)).map((ref) => ref && toDiscordRef(ref));
+    },
     subscribeAnswers: async (handler, handleActivity) =>
       await input.answers.subscribeQuestionAnswers(handler, handleActivity),
   };

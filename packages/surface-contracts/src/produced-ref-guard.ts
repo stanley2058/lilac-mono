@@ -1,6 +1,7 @@
 import { Panic, Result } from "better-result";
 
 import type {
+  FindCardOptions,
   SurfaceAdapter,
   SurfaceToolSendResult,
   SurfaceAdapterEventSource,
@@ -463,6 +464,30 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
     return listed;
   }
 
+  async findCard(
+    sessionRef: SessionRef,
+    options: FindCardOptions,
+  ): Promise<SurfaceOperationResult<MsgRef | null>> {
+    if (!this.adapter.findCard) return Result.ok(null);
+    const found = await this.adapter.findCard(sessionRef, options);
+    requireOperationResult(
+      this.descriptorPlatform,
+      found,
+      "findCard",
+      sessionRef.channelId,
+      (ref) => {
+        if (!ref) return;
+        requireProducedMsgRef(
+          this.descriptorPlatform,
+          ref,
+          "findCard.result",
+          sessionRef.channelId,
+        );
+      },
+    );
+    return found;
+  }
+
   async editMsg(msgRef: MsgRef, content: Parameters<SurfaceAdapter["editMsg"]>[1]) {
     const edited = await this.adapter.editMsg(msgRef, content);
     requireOperationResult(this.descriptorPlatform, edited, "editMsg", msgRef.channelId);
@@ -652,8 +677,25 @@ export function createDescriptorBoundWorkflowProgressPort<P extends RegisteredSu
   descriptorPlatform: P,
   port: SurfaceWorkflowProgressPort<P>,
 ): SurfaceWorkflowProgressPort<P> {
+  const { findCard } = port;
   return {
     ...port,
+    ...(findCard
+      ? {
+          findCard: async (channelId, options) => {
+            const found = await findCard(channelId, options);
+            return found.tap((ref) => {
+              if (!ref) return;
+              requireProducedMsgRef(
+                descriptorPlatform,
+                ref,
+                "workflowProgress.findCard.result",
+                channelId,
+              );
+            });
+          },
+        }
+      : {}),
     send: async (input) => {
       const sent = await port.send(input);
       if (sent.isErr()) {

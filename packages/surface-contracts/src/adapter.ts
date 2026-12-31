@@ -223,6 +223,19 @@ export type StartTypingOpts = {
   onStarted?: () => void;
 };
 
+/** A message that this account has posted. */
+export type PostedCard = {
+  readonly messageId: string;
+  readonly text: string;
+  readonly actionIds: readonly string[];
+};
+
+export type FindCardOptions = {
+  /** By the clock of Core. */
+  readonly postedAfter: number;
+  readonly isCard: (card: PostedCard) => boolean;
+};
+
 export interface SurfaceAdapter {
   connect(): Promise<void>;
   /** The caller waits for no longer than `deadlineMs`. */
@@ -270,6 +283,11 @@ export interface SurfaceAdapter {
     sessionRef: SessionRef,
     opts?: LimitOpts,
   ): Promise<SurfaceOperationResult<SurfaceMessage[]>>;
+  /** Looks for a card that nobody has heard back about, after the surface has forgotten its `cardKey`. */
+  findCard?(
+    sessionRef: SessionRef,
+    options: FindCardOptions,
+  ): Promise<SurfaceOperationResult<MsgRef | null>>;
   editMsg(msgRef: MsgRef, content: ContentOpts): Promise<SurfaceOperationResult<void>>;
   deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>>;
   getReplyContext(

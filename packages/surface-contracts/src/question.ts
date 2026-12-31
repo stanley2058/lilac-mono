@@ -111,6 +111,12 @@ export type SurfaceQuestionPort<P extends RegisteredSurfacePlatform> = {
     readonly questionCallId: string;
     readonly state: SurfaceQuestionTerminalState;
   }): Promise<ResultType<MsgRefFor<P>, SurfaceOperationError>>;
+  /** The same after the surface has forgotten the name: finds the card by the token of one of its buttons. */
+  findCard?(input: {
+    readonly sessionRef: SessionRefFor<P>;
+    readonly postedAfter: number;
+    readonly hasToken: (token: string) => boolean;
+  }): Promise<ResultType<MsgRefFor<P> | null, SurfaceOperationError>>;
   subscribeAnswers(
     handler: SurfaceQuestionAnswerHandler<P>,
     handleActivity: SurfaceQuestionActivityHandler<P>,

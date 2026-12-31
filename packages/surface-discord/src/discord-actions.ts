@@ -1,4 +1,10 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  type Message,
+} from "discord.js";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
 import type { SurfaceAction } from "@stanley2058/lilac-surface-contracts/types";
@@ -28,6 +34,12 @@ export function parseDiscordActionCustomId(customId: string): string | null {
   if (!customId.startsWith(ACTION_PREFIX)) return null;
   const actionId = customId.slice(ACTION_PREFIX.length);
   return actionId.length > 0 ? actionId : null;
+}
+
+export function discordActionIdsOf({ components }: Message): readonly string[] {
+  return components
+    .flatMap((row) => (row.type === ComponentType.ActionRow ? row.components : []))
+    .flatMap(({ customId }) => (customId && parseDiscordActionCustomId(customId)) ?? []);
 }
 
 function buttonStyle(style: SurfaceAction["style"]): ButtonStyle {

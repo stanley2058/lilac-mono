@@ -1115,6 +1115,59 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     expect(unnamed).not.toHaveProperty("nonce");
   });
 
+  it("finds a card that it has posted by its buttons, among later messages", async () => {
+    const postedAfter = Date.UTC(2026, 0, 1);
+    const card = (name: string, afterMs: number, authorId = "bot") => ({
+      id: SnowflakeUtil.generate({ timestamp: postedAfter + afterMs, increment: 0n }).toString(),
+      author: { id: authorId },
+      embeds: [{ description: name }],
+      components: [
+        { type: ComponentType.ActionRow, components: [{ customId: `lilac_action:v1:${name}` }] },
+      ],
+    });
+    const messages = [
+      card("old", -120_000),
+      card("of-a-user", 1_000, "user"),
+      card("wanted", 2_000),
+      ...Array.from({ length: 120 }, (_, index) => card("later", 10_000 + index * 1_000)),
+    ];
+    const adapter = createTestDiscordAdapter();
+    (adapter as unknown as { client: unknown }).client = {
+      user: { id: "bot" },
+      channels: {
+        fetch: async () => ({
+          messages: {
+            fetch: async ({ after, limit }: { after?: string; limit: number }) => {
+              const page = after
+                ? messages.filter(({ id }) => BigInt(id) > BigInt(after)).slice(0, limit)
+                : messages.slice(-limit);
+              return new Collection(page.map((message) => [message.id, message]));
+            },
+          },
+        }),
+      },
+    };
+    const find = async (name: string) =>
+      (
+        await adapter.findCard(
+          { platform: "discord", channelId: "c1" },
+          {
+            postedAfter,
+            isCard: ({ text, actionIds }) => text === name && actionIds.includes(name),
+          },
+        )
+      ).unwrap();
+
+    expect(await find("wanted")).toEqual({
+      platform: "discord",
+      channelId: "c1",
+      messageId: messages[2]!.id,
+    });
+    expect(await find("later")).not.toBeNull();
+    expect(await find("old")).toBeNull();
+    expect(await find("of-a-user")).toBeNull();
+  });
+
   it("notifies action-card replies only when explicitly requested", async () => {
     const sends: unknown[] = [];
     const adapter = createTestDiscordAdapter();

@@ -1,6 +1,13 @@
-import type { Collection, Message } from "discord.js";
+import { SnowflakeUtil, type Collection, type Message } from "discord.js";
 
 const PAGE_SIZE = 100;
+/** How far the clock of Core can be ahead of the one that Discord dates its messages with. */
+const CLOCK_DIFFERENCE_MS = 60_000;
+
+/** An ID that is older than every message that Core has posted since then. */
+export function idBefore(postedAt: number): string {
+  return SnowflakeUtil.generate({ timestamp: postedAt - CLOCK_DIFFERENCE_MS }).toString();
+}
 
 type ReadPage = (options: {
   readonly after?: string;

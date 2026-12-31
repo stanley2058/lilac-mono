@@ -95,7 +95,10 @@ import {
   type StartTypingOpts,
   type SurfaceAdapter,
 } from "@stanley2058/lilac-surface-contracts/adapter";
-import type { SurfaceChannelScope } from "@stanley2058/lilac-surface-contracts/adapter";
+import type {
+  FindCardOptions,
+  SurfaceChannelScope,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import {
   createDiscordEntityMapper,
   type EntityMapper,
@@ -106,6 +109,7 @@ import {
 } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
 import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
+import { EarlierMessages, idBefore } from "./output/earlier-messages";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
 import { DiscordGatewayStrategy } from "./discord-gateway-strategy";
@@ -118,7 +122,11 @@ import {
   captureExternalCallSync,
   discordExternalCallFailure,
 } from "./discord-external-call";
-import { buildDiscordActionComponentsResult, parseDiscordActionCustomId } from "./discord-actions";
+import {
+  buildDiscordActionComponentsResult,
+  discordActionIdsOf,
+  parseDiscordActionCustomId,
+} from "./discord-actions";
 import {
   buildDiscordQuestionModal,
   DISCORD_QUESTION_CUSTOM_INPUT_ID,
@@ -1856,6 +1864,38 @@ export class DiscordAdapter
       projected.push(result.value);
     }
     return Result.ok(projected);
+  }
+
+  async findCard(
+    sessionRef: SessionRef,
+    { postedAfter, isCard }: FindCardOptions,
+  ): Promise<SurfaceOperationResult<MsgRef | null>> {
+    const refResult = discordSessionRefResult("list-messages", sessionRef);
+    if (refResult.isErr()) return Result.err(refResult.error);
+    const { channelId } = refResult.value;
+    const clientResult = this.clientResult("list-messages");
+    if (clientResult.isErr()) return Result.err(clientResult.error);
+    const client = clientResult.value;
+    const after = idBefore(postedAfter);
+    const found = await captureDiscordOperation("list-messages", async () => {
+      const channel = await client.channels.fetch(channelId);
+      if (!channel || !("messages" in channel)) return null;
+      const messages = new EarlierMessages((options) =>
+        channel.messages.fetch({ ...options, cache: false }),
+      );
+      return await messages.find(
+        (message) =>
+          message.author.id === client.user?.id &&
+          BigInt(message.id) > BigInt(after) &&
+          isCard({
+            messageId: message.id,
+            text: message.embeds[0]?.description ?? "",
+            actionIds: discordActionIdsOf(message),
+          }),
+        [after],
+      );
+    });
+    return found.map((message) => message && asDiscordMsgRef(channelId, message.id));
   }
 
   async editMsg(msgRef: MsgRef, content: ContentOpts): Promise<SurfaceOperationResult<void>> {
