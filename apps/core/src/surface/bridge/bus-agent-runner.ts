@@ -4199,6 +4199,98 @@ export async function startBusAgentRunner(params: {
         markRunTerminal(run, outcome, finalReplayDeadline());
       })();
     };
+    /** A run that ends before it has an agent leaves what its checkpoint has from before the restart. */
+    const readUnfinishedRun = () => {
+      const { recovery } = next;
+      const held = runStats.finalMessages ?? activeAgent?.getRecoverableMessages();
+      const messages = buildSafeRecoveryCheckpoint(held ?? recovery?.checkpointMessages ?? []);
+      const start = held ? responseStartIndex : (recoveredResponseStart ?? recoveredReply?.start);
+      return { messages, response: start === undefined ? [] : messages.slice(start) };
+    };
+    /** Without any message, a prompt shows the text of the chat, which also has the error. */
+    const withInterruptedText = (
+      messages: readonly ModelMessage[],
+      response: readonly ModelMessage[],
+    ): ModelMessage[] => {
+      const text = interruptedReplyText(state.activeRun?.partialText ?? "", response);
+      if (!text || messages.length === 0) return [...messages];
+      return [...messages, { role: "assistant", content: text }];
+    };
+    const selectUnfinishedRunMessages = (finalText: string) => {
+      if (isHeartbeatSessionId(headers.session_id))
+        return buildPersistedHeartbeatMessages(finalText);
+      const { messages, response } = readUnfinishedRun();
+      const isNative = next.requestClient === "native";
+      const known: readonly ModelMessage[] =
+        isNative && messages.length === 0 ? next.messages : messages;
+      // The steps that a compaction summarized stand only in its summary.
+      const needsAll =
+        runProfile !== "primary" ||
+        completedCompactionCount > 0 ||
+        (isNative && recoveredAnthropicThinking);
+      if (needsAll) return withInterruptedText(known, response);
+      const own = isNative
+        ? selectNativeRunMessages(known, headers.request_id, next.messages)
+        : response;
+      return withInterruptedText(own, response);
+    };
+    const saveUnfinishedRun = async (finalText: string): Promise<void> => {
+      const { transcriptStore } = params;
+      if (!transcriptStore) return;
+      const persisted = await captureBusAgentRunnerOperation(
+        "unfinished run transcript persistence",
+        async () => {
+          // A process that ended before it closed the request may have stored its answer.
+          const stored = transcriptStore.getRequestTranscript?.({ requestId: headers.request_id });
+          if (readUnfinishedRun().response.length === 0 && stored?.unwrapOr(null)?.messages.length)
+            return Result.ok(undefined);
+          const persistedMessages = await projectTranscriptMessagesForPersistence({
+            identityProjection: storedMessageIdentity,
+            providerMessages: selectUnfinishedRunMessages(finalText),
+            blobStore: params.blobStore,
+            transcriptStore,
+          });
+          const lineage = resolveTerminalCorePrimaryLineage({
+            lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
+            requestId: headers.request_id,
+            sessionId: headers.session_id,
+            transcriptStore,
+          });
+          return saveTranscript(transcriptStore, {
+            requestId: headers.request_id,
+            sessionId: headers.session_id,
+            requestClient: headers.request_client,
+            messages: persistedMessages,
+            finalText,
+            modelLabel: resolvedModelLabel,
+            loadedCatalogIds: toolAuthority.snapshot(),
+            ...(runProfile === "primary"
+              ? {
+                  providerState: resolveCorePrimaryTranscriptProviderState({
+                    targetFamily: resolvedProviderFamily,
+                    lineage,
+                    transcriptStore,
+                  }),
+                  ...persistedCompleteLineage(lineage),
+                }
+              : {}),
+          });
+        },
+      );
+      persisted
+        .andThen((saved) => saved)
+        .match({
+          ok: () => undefined,
+          err: (error) =>
+            logger.error(
+              "failed to persist transcript of an unfinished run",
+              formatBridgeTaggedErrorForLog(error, {
+                requestId: headers.request_id,
+                sessionId: headers.session_id,
+              }),
+            ),
+        });
+    };
     const publishTerminalResponseText = async (
       input: Parameters<typeof outputPublisher.publishResponseText>[0],
       terminalKind: typeof requestTerminalKind = requestTerminalKind,
@@ -6979,6 +7071,7 @@ export async function startBusAgentRunner(params: {
           if (cancelledByRequestId.has(headers.request_id)) {
             requestTerminalKind = "cancelled";
             const finalText = "Cancelled.";
+            if (next.recovery) await saveUnfinishedRun(finalText);
             await publishCurrentLifecycle({
               state: "cancelled",
               detail: "cancelled by interrupt",
@@ -7260,6 +7353,7 @@ export async function startBusAgentRunner(params: {
                     const lineage = state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage;
                     return finalMessagesForPersistence.slice(lineage?.currentCanonicalStart ?? 0);
                   }
+                  if (isCancelled) return selectUnfinishedRunMessages(finalText);
                   return selectPersistedTranscriptMessages({
                     finalMessages: finalMessagesForPersistence,
                     responseStartIndex,
@@ -7740,6 +7834,7 @@ export async function startBusAgentRunner(params: {
             );
           }
           const finalText = "Cancelled.";
+          if (next.recovery) await saveUnfinishedRun(finalText);
           await publishCurrentLifecycle({
             state: "cancelled",
             detail: "cancelled by interrupt",
@@ -7756,86 +7851,7 @@ export async function startBusAgentRunner(params: {
         );
 
         const failureTranscriptStore = params.transcriptStore;
-        if (failureTranscriptStore) {
-          const persistedFailure = await captureBusAgentRunnerOperation(
-            "failed run transcript persistence",
-            async () => {
-              const finalMessagesForPersistence =
-                runStats.finalMessages ?? activeAgent?.getRecoverableMessages() ?? [];
-              const safeFinalMessages = buildSafeRecoveryCheckpoint(finalMessagesForPersistence);
-              const responseMessages = safeFinalMessages.slice(responseStartIndex);
-              // A process that ended before it closed the request may have stored its answer.
-              const stored = failureTranscriptStore.getRequestTranscript?.({
-                requestId: headers.request_id,
-              });
-              if (responseMessages.length === 0 && stored?.unwrapOr(null)?.messages.length)
-                return Result.ok(undefined);
-              const persistenceCandidates = (() => {
-                if (isHeartbeatSessionId(headers.session_id)) {
-                  return buildPersistedHeartbeatMessages(`Error: ${msg}`);
-                }
-
-                if (recoveredAnthropicThinking && next.requestClient === "native")
-                  return safeFinalMessages.length > 0
-                    ? safeFinalMessages
-                    : buildSafeRecoveryCheckpoint(
-                        next.recovery?.checkpointMessages ?? next.messages,
-                      );
-                if (next.requestClient === "native") {
-                  const messages = safeFinalMessages.length > 0 ? safeFinalMessages : next.messages;
-                  return runProfile === "primary" && completedCompactionCount === 0
-                    ? selectNativeRunMessages(messages, headers.request_id, next.messages)
-                    : messages;
-                }
-                return runProfile === "primary" ? responseMessages : safeFinalMessages;
-              })();
-              const persistedMessages = await projectTranscriptMessagesForPersistence({
-                identityProjection: storedMessageIdentity,
-                providerMessages: persistenceCandidates,
-                blobStore: params.blobStore,
-                transcriptStore: failureTranscriptStore,
-              });
-              const failurePrimaryLineage = resolveTerminalCorePrimaryLineage({
-                lineage: state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage,
-                requestId: headers.request_id,
-                sessionId: headers.session_id,
-                transcriptStore: failureTranscriptStore,
-              });
-
-              return saveTranscript(failureTranscriptStore, {
-                requestId: headers.request_id,
-                sessionId: headers.session_id,
-                requestClient: headers.request_client,
-                messages: persistedMessages,
-                finalText: `Error: ${msg}`,
-                modelLabel: resolvedModelLabel,
-                loadedCatalogIds: toolAuthority.snapshot(),
-                ...(runProfile === "primary"
-                  ? {
-                      providerState: resolveCorePrimaryTranscriptProviderState({
-                        targetFamily: resolvedProviderFamily,
-                        lineage: failurePrimaryLineage,
-                        transcriptStore: failureTranscriptStore,
-                      }),
-                    }
-                  : {}),
-                ...(runProfile === "primary"
-                  ? persistedCompleteLineage(failurePrimaryLineage)
-                  : {}),
-              });
-            },
-          );
-          const persistence = persistedFailure.andThen((saved) => saved);
-          if (persistence.isErr()) {
-            logger.error(
-              "failed to persist transcript after error",
-              formatBridgeTaggedErrorForLog(persistence.error, {
-                requestId: headers.request_id,
-                sessionId: headers.session_id,
-              }),
-            );
-          }
-        }
+        await saveUnfinishedRun(`Error: ${msg}`);
 
         failureDetail = msg;
 
@@ -7843,12 +7859,6 @@ export async function startBusAgentRunner(params: {
           const persistedFailureHandoffs = await captureBusAgentRunnerOperation(
             "failed run heartbeat handoff persistence",
             () => {
-              const finalMessagesForPersistence =
-                runStats.finalMessages ?? activeAgent?.getRecoverableMessages() ?? [];
-              const responseMessages = buildSafeRecoveryCheckpoint(
-                finalMessagesForPersistence,
-              ).slice(responseStartIndex);
-
               persistHeartbeatSurfaceHandoffs({
                 logger,
                 transcriptStore: failureTranscriptStore,
@@ -7856,7 +7866,7 @@ export async function startBusAgentRunner(params: {
                 requestClient: headers.request_client,
                 sessionId: headers.session_id,
                 modelLabel: resolvedModelLabel,
-                responseMessages,
+                responseMessages: readUnfinishedRun().response,
               });
             },
           );
