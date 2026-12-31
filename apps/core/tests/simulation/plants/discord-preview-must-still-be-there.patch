@@ -1,7 +1,7 @@
 scenario: chat
 cases: 300
-An answer fails to end when its preview is already gone, as after the reply to its deletion was lost. The
-invariant steady-write must notice.
+Core comes back forever to an answer whose preview is already gone, as after the reply to its deletion was lost.
+The invariant steady-write must notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
 index 6d750787b..6d9fcd2ec 100644

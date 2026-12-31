@@ -211,7 +211,13 @@ export const chatScenario: Scenario = {
       } while (recheckMs !== null && attempt < ATTEMPTS);
       answer.state = end;
       if (end === "finished") requireText(answer);
-      if (recheckMs === null) requireTidy(answer, end);
+      if (recheckMs === null) return requireTidy(answer, end);
+      if (isSteady)
+        violation(
+          "steady-write",
+          "settle",
+          `${answer.id} is ${end}, and Core still comes back to it`,
+        );
     };
 
     const hear = (generation: Generation, connected: ConnectedChat, event: AdapterEvent): void => {
