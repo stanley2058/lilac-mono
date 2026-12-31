@@ -49,6 +49,11 @@ const FORCED_EXIT_MS = DEFAULT_EXIT_TIMEOUT_MS;
 const TIMESTAMP_MS = 20_000;
 const GAPS: Domain = [0, 10, 500, 20_000, 65_000];
 
+/** Whether a commit has failed in a way that does not tell what it has stored. */
+const leavesDatabaseUnknown = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.message.endsWith("atomicity is unknown") || leavesDatabaseUnknown(error.cause));
+
 /**
  * Core's workflow engine, trigger scheduler, wait resolver and workflow tool with a model of the agent runner.
  * Users start, repeat, pause, cancel and edit workflows, and the agents of those can fail, stall or say too much.
@@ -207,9 +212,9 @@ export const workflow: Scenario = {
       });
     };
 
-    /** The engine ends all of Core with a panic, which no user and no fault here can cause rightly. */
-    const requireNoPanic = (panic: Panic, generation: Generation): void => {
-      if (generation.failedStatements.length > 0) return;
+    /** The engine ends all of Core with a panic, which is right only when nobody can tell what the database holds. */
+    const requireNoPanic = (panic: Panic): void => {
+      if (leavesDatabaseUnknown(panic)) return;
       const cause = panic.cause instanceof Error ? panic.cause.message : panic.message;
       simulation.violation({
         invariant: "core-does-not-panic",
@@ -229,9 +234,9 @@ export const workflow: Scenario = {
     const fail = (generation: Generation, error: unknown): void => {
       if (error instanceof SimulationStopped) throw error;
       if (!generation.alive) return;
-      if (Panic.is(error)) requireNoPanic(error, generation);
       const reason = error instanceof Error ? error.message : String(error);
-      programs.requireStartup(generation, reason);
+      if (Panic.is(error)) requireNoPanic(error);
+      else programs.requireStartup(generation, reason);
       generation.after("exit", 0, () => process.exit(reason));
     };
     const start = (generation: Generation): Promise<void> =>
