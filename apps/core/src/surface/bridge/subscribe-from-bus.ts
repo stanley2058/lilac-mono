@@ -64,7 +64,6 @@ import {
 import {
   answerValueOr,
   changedLanes,
-  CONTINUE_ATTEMPTS,
   continueDelayMs,
   openAnswerMessages,
   missingFilesNotice,
@@ -786,7 +785,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             terminalLifecycleByRequestId.delete(requestId);
           }
           // A request can end in the queue after an earlier start of Core has begun its answer.
-          if (!relay && findUnsettledAnswer(requestId)) scheduleContinuation(requestId);
+          if (!relay && findUnsettledAnswer(requestId) !== null) scheduleContinuation(requestId);
         }
 
         return Result.ok(undefined);
@@ -1121,6 +1120,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         ...formatTaggedErrorForLog(unlinked.error),
       });
     };
+    const linkedRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     const messages = openAnswerMessages({
       store,
       stored,
@@ -1141,7 +1141,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     /** The files that wait for the end of the answer, because an output that is given up loses its own. */
     let files: SurfaceAttachment[] = [];
     let missingFiles: string[] = [];
-    const linkedRefs = input.outputStart ? [] : resolveRecoveredOutputRefs();
     let recoveredOutputRefs = messages.list().length > 0 ? [] : linkedRefs;
     const recoveredOutputRef = recoveredOutputRefs.at(-1);
     // The database can have refused the record of a message, and only the transcript then knows it.
@@ -2421,29 +2420,48 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     });
   }
 
-  function findUnsettledAnswer(requestId: string): StoredAnswer | null {
-    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
-    return answer && answer.settledRun < answer.run ? answer : null;
+  /** Undefined when the store cannot tell. */
+  function findUnsettledAnswer(requestId: string): StoredAnswer | null | undefined {
+    if (!params.answers) return null;
+    const answer = answerValueOr(params.answers.get(requestId), undefined, logger, requestId);
+    return answer && answer.settledRun >= answer.run ? null : answer;
   }
 
   function scheduleContinuation(requestId: string, attempt = 0, minDelayMs = 0): void {
-    if (ingressStopped || attempt >= CONTINUE_ATTEMPTS) return;
-    continuationTimers.get(requestId)?.();
     const delayMs = Math.max(minDelayMs, continueDelayMs(attempt));
+    scheduleOnce(requestId, delayMs, () => void continueAnswer(requestId, attempt));
+  }
+
+  function scheduleOnce(key: string, delayMs: number, run: () => void): void {
+    if (ingressStopped) return;
+    continuationTimers.get(key)?.();
     const timeout = setTimeout(() => {
-      continuationTimers.delete(requestId);
-      void continueAnswer(requestId, attempt);
+      continuationTimers.delete(key);
+      run();
     }, delayMs);
     timeout.unref();
-    continuationTimers.set(requestId, () => clearTimeout(timeout));
+    continuationTimers.set(key, () => clearTimeout(timeout));
+  }
+
+  function continueAnswers(answers: readonly StoredAnswer[]): void {
+    void Promise.all(answers.map(({ requestId }) => continueAnswer(requestId, 0)));
+  }
+
+  /** Without the list, nobody would come back to an answer of an earlier start. */
+  function readUnsettledAgain(attempt: number): void {
+    scheduleOnce("unsettled answers", continueDelayMs(attempt), () => {
+      const read = answerValueOr(params.answers?.listUnsettled(platform), null, logger);
+      if (read) continueAnswers(read);
+      else readUnsettledAgain(attempt + 1);
+    });
   }
 
   /** Brings the surface to the end of an answer that no run writes any more. */
   async function continueAnswer(requestId: string, attempt: number): Promise<void> {
     if (ingressStopped || activeRelays.has(requestId) || startingRelays.has(requestId)) return;
     const answer = findUnsettledAnswer(requestId);
-    if (!answer) return;
-    if (!answer.ended) return scheduleContinuation(requestId, attempt + 1);
+    if (answer === null) return;
+    if (!answer?.ended) return scheduleContinuation(requestId, attempt + 1);
     const { sessionId, run, firstRun, cancelled } = answer;
     using _starting = markStarting(requestId);
     const continued = await captureBusToAdapterEffect("continue-answer", async () => {
@@ -2508,7 +2526,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   }
 
   // A run that has not ended starts again and gets a relay. A late cancel of an ended one starts nothing.
-  void Promise.all(unsettled.map(({ requestId }) => continueAnswer(requestId, 0)));
+  if (isUnsettledUnread) readUnsettledAgain(0);
+  else continueAnswers(unsettled);
 
   const handle = {
     platform,

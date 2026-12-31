@@ -99,9 +99,11 @@ export function changedLanes(lanes: readonly EndedLane[], fullText: string): rea
 
 const CONTINUE_FIRST_DELAY_MS = 5_000;
 const CONTINUE_MAX_DELAY_MS = 60_000;
-/** After this many attempts, the next start of Core goes on. */
-export const CONTINUE_ATTEMPTS = 10;
+/** After this many attempts, only a long outage or a lasting refusal is left. */
+const CONTINUE_OFTEN_ATTEMPTS = 10;
+const CONTINUE_RARELY_DELAY_MS = 60 * 60_000;
 
 export function continueDelayMs(attempt: number): number {
+  if (attempt >= CONTINUE_OFTEN_ATTEMPTS) return CONTINUE_RARELY_DELAY_MS;
   return Math.min(CONTINUE_MAX_DELAY_MS, CONTINUE_FIRST_DELAY_MS * 2 ** attempt);
 }

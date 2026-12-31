@@ -1396,6 +1396,37 @@ describe("bridgeBusToAdapter", () => {
       await restartedBridge.stop();
     });
 
+    it.each([
+      ["for a moment", "listUnsettled", 1_000, 60_000],
+      ["for a moment", "get", 1_000, 60_000],
+      ["for many attempts", "get", 10 * 60_000, 60 * 60_000],
+    ] as const)(
+      "comes back to an ended answer when the store cannot be read %s (%s)",
+      async (_name, read, failsForMs, repairedWithinMs) => {
+        const answer = await startStoredAnswer("discord:chan:unread");
+        await answer.bridge.stop();
+        await answer.publishUnread("Done.");
+        answer.endRequest();
+        jest.useFakeTimers();
+        const failed = spyOn(answer.answers, read).mockImplementation(() =>
+          Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk" })),
+        );
+        const restarted = new FakeAdapter();
+        const restartedBridge = await answer.startBridge(restarted);
+        jest.advanceTimersByTime(failsForMs);
+        expect(failed).toHaveBeenCalled();
+        expect(restarted.starts).toEqual([]);
+
+        failed.mockRestore();
+        jest.advanceTimersByTime(repairedWithinMs);
+        jest.useRealTimers();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(finishedAnswers(restarted)).toEqual(["Done."]);
+      },
+    );
+
     it("repeats the moves of an earlier start where they were", async () => {
       const answer = await startStoredAnswer("discord:chan:moved");
       const { run, publishOutput, publishReanchor } = answer;
