@@ -94,26 +94,12 @@ export class PageChecks {
       // A page that cannot store a message still has it, until the page ends.
       if (sent && !this.isReliable) continue;
       if (sent && history.inputs.some(({ commandId }) => commandId === sent.commandId)) continue;
-      if (!sent && this.#gaveWay(name, threadId)) continue;
       simulation.violation({
         invariant: "a-written-text-is-not-lost",
         operation: sent ? "message" : "draft",
         detail: `${name} is neither in the browser nor in Core`,
       });
     }
-  }
-
-  /** Whether the page tried again to store a message from the same field. Each such message counts once. */
-  #gaveWay(name: string, threadId: string): boolean {
-    if (!KNOWN_FAULTS.has("message-stored-late-deletes-a-newer-draft")) return false;
-    const { refused } = this.profile;
-    const index = refused.findIndex(({ store, row }) => {
-      const { kind, threadId: field, send } = row as Partial<SendRow>;
-      return store === "drafts" && kind === "send" && field === threadId && send!.text !== name;
-    });
-    if (index === -1) return false;
-    refused.splice(index, 1);
-    return true;
   }
 
   /** Whether nobody looks for this text any more. The last of two tabs that write in one field wins. */

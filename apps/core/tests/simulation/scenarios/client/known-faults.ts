@@ -10,9 +10,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A page stores a message before it sends it, and does not wait until the store has what it sends. When the
   // page ends in between, the next page says that the message was not sent.
   "sent-message-is-shown-as-unsent",
-  // A page stores a message and empties the stored field in one transaction. When the disk is full, it makes the
-  // same changes again later, and so deletes what the user wrote into the field in between.
-  "message-stored-late-deletes-a-newer-draft",
   // Core announces a deletion only to the clients that are connected, and only for conversations that are in
   // the list. A page keeps the others that it opened before in its memory and in the browser. The same happens when
   // the owner stops sharing a conversation.

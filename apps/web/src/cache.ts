@@ -974,6 +974,12 @@ export class WebNativeCache implements NativeCache {
       }
     });
   }
+  /** After a failed write the draft can have changed or gone, and the old text must not come back. */
+  private isCurrentDraft({ scope, threadId, value }: PendingDraft): boolean {
+    return (
+      this.drafts.get(threadKey(scope, threadId)) === (draftIsEmpty(value) ? undefined : value)
+    );
+  }
   private putDrafts(store: IDBObjectStore, drafts: readonly PendingDraft[]): void {
     for (const { scope, threadId, value } of drafts) {
       const key = threadKey(scope, threadId);
@@ -986,12 +992,13 @@ export class WebNativeCache implements NativeCache {
     if (!this.factory) return settled.resolve();
     const key = threadKey(scope, threadId);
     const cleared = draftIsEmpty(value);
-    const store = () => (cleared ? this.deleteDraftRow(key) : this.writeDraft(draft));
+    const store = async () => {
+      if (!this.isCurrentDraft(draft)) return true;
+      return cleared ? this.deleteDraftRow(key) : this.writeDraft(draft);
+    };
     if (!(await store())) {
       await this.dropCopies();
-      // Meanwhile the draft can have changed or gone, and the old text must not come back.
-      const current = this.drafts.get(key) === (cleared ? undefined : value);
-      if (current && !(await store()))
+      if (!(await store()))
         return cleared ? this.reportFailedDeletion(settled, key) : this.reportFailedSave(settled);
     }
     if (!cleared) this.saveFailureReported = false;
@@ -1162,7 +1169,10 @@ export class WebNativeCache implements NativeCache {
       (store) => {
         const latest = this.latestSend(send.commandId);
         if (latest) store.put(latest);
-        this.putDrafts(store, drafts);
+        this.putDrafts(
+          store,
+          drafts.filter((draft) => this.isCurrentDraft(draft)),
+        );
       },
       () => this.latestSend(send.commandId) !== undefined,
     );

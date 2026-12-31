@@ -279,6 +279,27 @@ describe("files", () => {
 
   test("an unconfirmed send names its files already, until Core refuses it", () => {
     const input = { ...payload, attachmentIds: ["resource"] };
+  test("does not come back over a newer one when the send is stored again", async () => {
+    const { cache } = tabs.open({ draftWriteDelayMs: 60_000 });
+    const original = IDBObjectStore.prototype.put;
+    let isFull = true;
+    const put = spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+      this: IDBObjectStore,
+      ...args
+    ) {
+      if (!isFull || this.name !== "drafts") return original.apply(this, args);
+      isFull = false;
+      void cache.saveDraft(scope, "thread", { text: "Newer", skillIds: [] });
+      void cache.flushDrafts();
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    void cache.saveDraft(scope, "thread", { text: "Older", skillIds: [] });
+    await cache.createSend(scope, "thread", storedSend(entry(), []));
+    await cache.flushDrafts();
+    put.mockRestore();
+    expect((await tabs.open().cache.readDraft(scope, "thread")).text).toBe("Newer");
+  });
+
     const restored = restoredInput(storedSend(withFile("uploading", { input }), []));
     expect(restored.state).toBe("uncertain");
     expect(canRetryInput(restored)).toBe(true);

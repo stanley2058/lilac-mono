@@ -55,8 +55,6 @@ export class BrowserProfile {
   #calm = 0;
   /** Grows with every transaction that ends. */
   version = 0;
-  /** The rows that did not fit on the disk, with the name of their store. */
-  readonly refused: Array<{ readonly store: string; readonly row: unknown }> = [];
 
   constructor(
     private readonly simulation: Simulation,
@@ -164,7 +162,6 @@ export class BrowserProfile {
         const request = put(...row);
         request.addEventListener("success", () => {
           if (simulation.now >= this.#fullUntil) return;
-          this.refused.push({ store: name, row: row[0] });
           (transaction as unknown as Transaction)._abort("QuotaExceededError");
         });
         return request;
