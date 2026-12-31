@@ -10,7 +10,7 @@ import type {
 import { discordInputMessageIds } from "./discord-input";
 import { completedSkipReply } from "./skip-reply";
 
-function isWakeRequest(requestId: string): boolean {
+export function isWakeRequest(requestId: string): boolean {
   const parsed = parseRequestId(requestId);
   if (parsed?.kind === "discord_message") return parsed.wakeId !== undefined;
   return parsed?.kind === "discord_wake";
@@ -25,13 +25,17 @@ function isPromptOfAWake(message: StoredMessageV1): boolean {
   );
 }
 
+export function findPromptOfAWake(messages: readonly StoredMessageV1[]): number {
+  return messages.findLastIndex(isPromptOfAWake);
+}
+
 /** A silent wake that compacted has the history before it in its row too, and so has one of an earlier version. */
 export function ownTurnOfASilentWake({
   requestId,
   messages,
 }: TranscriptSnapshot): StoredMessageV1[] | null {
   if (!isWakeRequest(requestId) || !completedSkipReply(messages)) return null;
-  const start = messages.findLastIndex(isPromptOfAWake);
+  const start = findPromptOfAWake(messages);
   return start < 0 ? null : messages.slice(start);
 }
 

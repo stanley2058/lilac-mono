@@ -225,6 +225,85 @@ describe("each message is in a prompt once", () => {
     },
   );
 
+  describe("when a late answer comes from a summarized conversation too", () => {
+    const chat = [
+      said(-1, "ask-old"),
+      said(0, "ask-first"),
+      said(1, "ask-second"),
+      said(2, "say-second", "bot"),
+      said(3, "say-late", "bot"),
+      said(4, "ask-newest"),
+    ];
+    const newer = [
+      "Condensed",
+      "ask-old",
+      "say-old",
+      "ask-first",
+      "ask-second",
+      "say-work",
+      "say-second",
+    ];
+    beforeEach(() =>
+      save({
+        request: 1,
+        answeredAt: 2,
+        isCompacted: true,
+        messages: [
+          summary,
+          input(-1, "ask-old"),
+          answer("say-old"),
+          input(0, "ask-first"),
+          input(1, "ask-second"),
+          answer("say-work"),
+          answer("say-second"),
+        ],
+      }),
+    );
+
+    it("has the work of both", async () => {
+      save({
+        request: 0,
+        answeredAt: 3,
+        isCompacted: true,
+        messages: [
+          summary,
+          input(-1, "ask-old"),
+          answer("say-old"),
+          input(0, "ask-first"),
+          answer("say-other"),
+          answer("say-late"),
+        ],
+      });
+      expect(await compose(chat)).toEqual([...newer, "say-other", "say-late", "ask-newest"]);
+    });
+
+    it("has the summary of the late one when that can hold its first steps", async () => {
+      save({
+        request: 0,
+        answeredAt: 3,
+        isCompacted: true,
+        messages: [summary, input(0, "ask-first"), answer("say-other"), answer("say-late")],
+      });
+      expect(await compose(chat)).toEqual([
+        ...newer,
+        "Condensed",
+        "say-other",
+        "say-late",
+        "ask-newest",
+      ]);
+    });
+
+    it("takes the conversation of a later wake, which does not say how far it goes", async () => {
+      save({
+        request: `${requestAt(1)}:wake:one`,
+        answeredAt: 3,
+        isCompacted: true,
+        messages: [summary, { role: "user", content: "news-job" }, answer("say-late")],
+      });
+      expect(await compose(chat)).toEqual(["Condensed", "news-job", "say-late", "ask-newest"]);
+    });
+  });
+
   it("does not reach back over a divider for what a summarized conversation lacks", async () => {
     save({
       request: 0,

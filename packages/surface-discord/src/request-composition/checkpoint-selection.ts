@@ -12,6 +12,7 @@ import {
 } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import { discordInputMessageIds } from "../discord-input";
 import { compareSnowflakes, requestOriginId } from "../discord-message-position";
+import { findPromptOfAWake, isWakeRequest } from "../wake-history";
 
 const logger = createLogger({ module: "request-composition:checkpoint" });
 
@@ -70,6 +71,19 @@ export function holdsEarlierConversation(snapshot: TranscriptSnapshot): boolean 
   );
 }
 
+/**
+ * What a compacted run adds to a prompt that has the conversation before it from another row. When recent messages
+ * stand between the summary and the turn, the summary has nothing of the turn. Otherwise it can have the first steps.
+ */
+export function ownTurnOfACompactedRun(snapshot: TranscriptSnapshot): StoredMessageV1[] {
+  const { requestId, sessionId, messages } = snapshot;
+  const origin = requestOriginId(requestId, sessionId);
+  const start = isWakeRequest(requestId)
+    ? findPromptOfAWake(messages)
+    : messages.findIndex((message) => discordInputMessageIds([message]).has(origin ?? ""));
+  return start > 1 ? messages.slice(start) : messages;
+}
+
 /** A compaction keeps the newest input word for word, so its ID tells how far a checkpoint goes. */
 function newestInputId(snapshot: TranscriptSnapshot): string | undefined {
   return [...discordInputMessageIds(snapshot.messages)].toSorted(compareSnowflakes).at(-1);
@@ -83,15 +97,23 @@ function newestTurnInputId(turn: TranscriptSnapshot): string | undefined {
     .at(-1);
 }
 
-function findNewestCheckpoint(
+/** Runs can overlap, so the newest answer can be to an older message than the one before it. */
+function findFurthestCheckpoint(
   messageIds: readonly string[],
   snapshots: SurfaceSnapshots,
 ): { checkpoint: TranscriptSnapshot | null; index: number } {
-  const index = messageIds.findLastIndex((messageId) => {
-    const snapshot = snapshots.get(messageId);
-    return snapshot ? holdsEarlierConversation(snapshot) : false;
-  });
-  return { checkpoint: snapshots.get(messageIds[index] ?? "") ?? null, index };
+  let furthest: { checkpoint: TranscriptSnapshot | null; index: number } = {
+    checkpoint: null,
+    index: -1,
+  };
+  for (const [index, messageId] of [...messageIds.entries()].toReversed()) {
+    const checkpoint = snapshots.get(messageId);
+    if (!checkpoint || !holdsEarlierConversation(checkpoint)) continue;
+    const isUnknown = furthest.checkpoint && newestInputId(furthest.checkpoint) === undefined;
+    if (!isUnknown && goesFurther(checkpoint, furthest.checkpoint))
+      furthest = { checkpoint, index };
+  }
+  return furthest;
 }
 
 /** The newest message that the compacted conversation behind these messages or the ended turn has. */
@@ -101,7 +123,7 @@ export function newestCoveredMessageId(input: {
   endedTurn: TranscriptSnapshot | null;
 }): string | undefined {
   const { endedTurn } = input;
-  const { checkpoint } = findNewestCheckpoint(input.messageIds, input.snapshots);
+  const { checkpoint } = findFurthestCheckpoint(input.messageIds, input.snapshots);
   if (endedTurn && holdsEarlierConversation(endedTurn) && goesFurther(endedTurn, checkpoint))
     return newestInputId(endedTurn);
   return checkpoint ? newestInputId(checkpoint) : undefined;
@@ -122,9 +144,9 @@ export function selectNewestReachableCheckpoint<T>(input: {
     input.snapshots.get(input.getMessageId(original[index]!)) ?? null;
   const isCurrent = (item: T): boolean => currentMessageIds?.has(input.getMessageId(item)) ?? false;
 
-  const newest = findNewestCheckpoint(original.map(input.getMessageId), input.snapshots);
-  let checkpoint = newest.checkpoint;
-  let frontierIndex = newest.index;
+  const furthest = findFurthestCheckpoint(original.map(input.getMessageId), input.snapshots);
+  let checkpoint = furthest.checkpoint;
+  let frontierIndex = furthest.index;
   if (endedTurn && holdsEarlierConversation(endedTurn) && goesFurther(endedTurn, checkpoint)) {
     const firstCurrent = original.findIndex(isCurrent);
     checkpoint = endedTurn;

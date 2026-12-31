@@ -71,6 +71,7 @@ import {
 } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   holdsEarlierConversation,
+  ownTurnOfACompactedRun,
   newestCoveredMessageId,
   resolveSurfaceSnapshots,
   selectNewestReachableCheckpoint,
@@ -816,13 +817,17 @@ async function composeSelectedDiscordChain(input: {
         }
         const snapshot = snapshots.get(message.messageId);
         if (!snapshot) continue;
-        // Only one row can stand for the conversation before it.
-        if (holdsEarlierConversation(snapshot)) continue;
         if (snapshot.requestClient !== "discord" || snapshot.sessionId !== input.sessionId) {
           lineageComplete = false;
           continue;
         }
-        transcriptSnapshotByMessageId.set(message.messageId, snapshot);
+        // Only one row can stand for the conversation before it.
+        const isCompacted = holdsEarlierConversation(snapshot);
+        if (isCompacted) lineageComplete = false;
+        transcriptSnapshotByMessageId.set(
+          message.messageId,
+          isCompacted ? { ...snapshot, messages: ownTurnOfACompactedRun(snapshot) } : snapshot,
+        );
         const aliases = aliasMessageIdsByRequestId.get(snapshot.requestId) ?? [];
         aliases.push(message.messageId);
         aliasMessageIdsByRequestId.set(snapshot.requestId, aliases);
