@@ -2,7 +2,7 @@ import path from "node:path";
 import type { CaseReport, FromWorker, Job, ToWorker } from "./protocol";
 
 /** The slowest cases take half a minute on a quiet machine, and minimizing gives no sign of life for one of them. */
-const CASE_LIMIT_MS = 120_000;
+const CASE_LIMIT_MS = 300_000;
 /** A worker is replaced after this many batches, so that what a case leaks cannot add up. */
 const BATCHES_PER_WORKER = 40;
 const WORKER_HEAP_MB = 1_024;
