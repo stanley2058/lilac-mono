@@ -1,0 +1,59 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 5,
+    "workflow": "nap",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "none",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "small",
+    "editing": "patch"
+  },
+  "decisions": {
+    "many:message-1": 5,
+    "gap:message-1": 40000,
+    "gap:run-1": 40000,
+    "send:core#1>redis/9.xreadgroup(evt.adapter)~6": 61000,
+    "reply:core#1>redis/17.xreadgroup(cmd.request)~6": 61000,
+    "many:message-5": 5,
+    "reply:core#1>redis.maintain-subscription(cmd.surface:subscription-owner:uuid:uuid)~7": 29999,
+    "order:core#1>redis.maintain-subscription(evt.request:subscription-owner:uuid:uuid)~14<": 1,
+    "cpu:core#1@core#1>redis.append(discord:channel-1:message-1) answered": 1,
+    "reply:core#1>redis.maintain-subscription(evt.adapter:subscription-owner:uuid:uuid)~9": 61000,
+    "reply:core#1>model.part~5": 40,
+    "reply:core#1>redis/18.claim-recoverable(cmd.request)~36": 61000,
+    "cpu:core#1@core#1/interval(250)~848": 900,
+    "reply:core#1>redis.xadd(evt.adapter)~6": 30001,
+    "together:core#1>model-5": 5,
+    "reply:core#1>redis.publish-output(out.req.discord:channel-1:message-1)~14": 61000,
+    "order:core#1>redis/18.claim-recoverable(cmd.request)~69<": 1,
+    "reply:core#1>redis/17.xreadgroup(cmd.request)~69": 29999,
+    "order:core#1>redis/17.xreadgroup(cmd.request)~69<": -1,
+    "order:core#1>redis.xadd(evt.request)~11>": 1,
+    "order:core#1>redis.xadd(evt.request)~13>": -1
+  },
+  "observed": {
+    "revision": "4efc3290704bdd86dd26b86a3a5a84fcfd8df3e7",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "gap",
+      "detail": "A prompt has channel-1/message-1 channel-1/message-2 channel-1/message-3 channel-1/message-5 channel-1/message-6, but not channel-1/message-4"
+    },
+    "traceHash": "775b8c02606bd466"
+  }
+}
