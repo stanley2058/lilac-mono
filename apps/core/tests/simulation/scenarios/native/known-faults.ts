@@ -1,7 +1,6 @@
 import { eventsIn } from "../../models/jobs";
 import { namesIn, type ModelCall } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
-import { compareStreamIds, parseStreamId } from "../../models/redis-streams";
 import { KNOWN_FAULTS as CORE_FAULTS } from "../core/known-faults";
 import type { NativeState, Request } from "./state";
 
@@ -21,26 +20,11 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // sees that text already and that it has to go on from there, but does not show the text to the model. The model
   // begins again, and the answer has the same text twice.
   "interrupted-text-is-not-in-the-prompt",
-  // A starting Core sends what waits before its runner subscribes. When Redis has lost the subscription of the earlier
-  // Core, the new one begins after that request. Nobody ever hears of it, and its conversation waits for its end.
-  "request-before-the-subscription-is-missed",
 ]);
 
 /** Whether Redis has lost something that the runner had published for this run. */
 export function hasLostOutput(state: NativeState, requestId: string): boolean {
   return KNOWN_FAULTS.has("web-output-lost-by-redis-is-missed") && state.lostOutputs.has(requestId);
-}
-
-/** Whether the runner has begun to listen after this request had come. */
-function isMissed({ redis }: NativeState, { state, streamId }: Request): boolean {
-  if (state !== "prepared" || streamId === null) return false;
-  const stream = redis.keyspace.stream(redis.streamKey("cmd.request"));
-  if (!stream?.entries.some(({ id }) => id === streamId)) return false;
-  return [...stream.groups.values()].some(
-    ({ lastDelivered, pending }) =>
-      compareStreamIds(parseStreamId(streamId), lastDelivered) <= 0 &&
-      pending.every(({ id }) => id !== streamId),
-  );
 }
 
 /** Whether a run went on in a later life after its whole answer had been published. */
@@ -54,14 +38,9 @@ export function hasSaidMoreInALaterLife(calls: readonly ModelCall[]): boolean {
 
 /** Notes what will never end, so that nobody waits for it. */
 export function noteEndless(state: NativeState): void {
-  const { history, open } = state;
+  const { history } = state;
   // A later start of Core can send the request again.
   history.blocked.clear();
-  if (KNOWN_FAULTS.has("request-before-the-subscription-is-missed"))
-    for (const request of open) {
-      const input = isMissed(state, request) && state.inputOf(request);
-      if (input) history.blocked.add(input.threadId);
-    }
   for (const requestId of state.lostOutputs) {
     const owner = state.ownerOf(requestId);
     if (!owner?.outcome || !hasLostOutput(state, requestId)) continue;

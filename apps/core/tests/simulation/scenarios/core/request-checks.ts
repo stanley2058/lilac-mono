@@ -8,7 +8,6 @@ import {
   ranAgain,
   repeatsAWait,
 } from "./known-faults";
-import { EarlyRequests } from "./reception";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -23,7 +22,6 @@ export function requestChecks(state: CoreState): Check {
   /** When Redis last had no memory for what somebody wanted to write. */
   let fullAt = Number.NEGATIVE_INFINITY;
   let fullReplies = 0;
-  const entries = new EarlyRequests(state.redis);
 
   /** Reads a new record while it still has the request. One of a workflow has no messages of users. */
   const recordRequest = (row: Row, current: ReadonlyMap<string, Row>): void => {
@@ -82,7 +80,6 @@ export function requestChecks(state: CoreState): Check {
       endedAt: undefined,
       endedOn: undefined,
       writer: undefined,
-      entry: undefined,
     });
   };
 
@@ -164,7 +161,6 @@ export function requestChecks(state: CoreState): Check {
 
   return {
     check() {
-      entries.look();
       const refused = state.core?.failedStatements.length ?? 0;
       if (refused > 0 && refused !== refusals) refusedAt = simulation.now;
       refusals = refused;
@@ -187,11 +183,6 @@ export function requestChecks(state: CoreState): Check {
       for (const [id, row] of current) {
         if (!requests.has(id)) recordRequest(row, current);
         const request = requests.get(id)!;
-        if (row.streamId && row.streamId !== request.entry) {
-          request.entry = row.streamId;
-          if (entries.has(row.streamId)) state.early.add(id);
-          else state.early.delete(id);
-        }
         if (row.writing) request.writer ??= state.core;
         if (row.state !== "terminal") {
           // A cancel that has found nothing to end leaves no record, so Core can be told of it again. A wake whose

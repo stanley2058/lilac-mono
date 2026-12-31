@@ -84,8 +84,6 @@ export type Request = {
   endedOn: number | undefined;
   /** The life of Core that wrote the last output. */
   writer: Generation | undefined;
-  /** The entry in which Redis has it. A starting Core can publish it again. */
-  entry: string | undefined;
 };
 
 export type Cancel = {
@@ -158,8 +156,6 @@ export class CoreState {
   readonly relayed = new Map<string, Generation>();
   /** The requests whose answers Core has moved below another message, or is about to. */
   readonly moved = new Set<string>();
-  /** The requests that nobody ever reads. */
-  readonly early = new Set<string>();
   /** By answer in the chat, the life of Core that began it. */
   readonly posters = new Map<string, Generation>();
   /** By message, how far it has come. */

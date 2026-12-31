@@ -495,6 +495,30 @@ describe("surface production contracts over Redis", () => {
     );
   });
 
+  it("reads a request that came before the first subscription of the relay", async () => {
+    const f = await fixture();
+    const early = (
+      await f.bus.publish(
+        lilacEventTypes.CmdRequestMessage,
+        {
+          requestDeliveryId: crypto.randomUUID(),
+          queue: "interrupt",
+          messages: [],
+          raw: { cancel: true },
+        },
+        {
+          headers: {
+            request_id: "discord:channel:message",
+            session_id: "channel",
+            request_client: "discord",
+          },
+        },
+      )
+    ).unwrap();
+    await relay(f, new RecordingAdapter());
+    await f.waitForCommit(early.cursor, "cmd.request");
+  });
+
   it("delivers an ingress cancellation to an active output relay", async () => {
     const f = await fixture();
     const adapter = new RecordingAdapter();

@@ -1,5 +1,4 @@
 import type { Generation } from "../../engine/simulation";
-import type { SimulatedRedis } from "../../models/redis";
 import {
   isCrowdedOut,
   isHeldBack,
@@ -12,9 +11,7 @@ import { TopicLog } from "./topic-log";
 
 /** The events of the chat adapter, and the reader of them that makes requests. */
 const TOPIC = "evt.adapter";
-const REQUESTS = "cmd.request";
 const ROUTER = /:router(?::|$)/u;
-const RUNNER = /:agent-runner(?::|$)/u;
 
 /** What stood between a message and Core when a user wrote it. */
 export type Reception =
@@ -27,8 +24,6 @@ export type Reception =
 export type Arrival = {
   /** The ID of its entry in Redis. */
   entry?: string;
-  /** Redis had no router to keep it for. */
-  isEarly?: boolean;
   /** The life of Core whose router took the entry for handled. */
   handledBy?: Generation;
 };
@@ -56,10 +51,7 @@ export function receptionChecks(state: CoreState): Check {
         names.set(id, name);
         // The log begins again when Redis has lost its newest entry.
         if (arrivals.get(name)?.entry === id) continue;
-        arrivals.set(name, { ...arrivals.get(name), entry: id, isEarly: false });
-      }
-      if (!redis.groups(TOPIC).some((group) => ROUTER.test(group))) {
-        for (const arrival of arrivals.values()) if (!arrival.handledBy) arrival.isEarly = true;
+        arrivals.set(name, { ...arrivals.get(name), entry: id });
       }
       for (const id of log.handled()) {
         const arrival = arrivals.get(names.get(id) ?? "");
@@ -67,27 +59,6 @@ export function receptionChecks(state: CoreState): Check {
       }
     },
   };
-}
-
-/** Finds the entries of requests that nobody ever reads, because Redis got them before it knew of the runner. */
-export class EarlyRequests {
-  readonly #entries = new Set<string>();
-  readonly #log: TopicLog;
-
-  constructor(private readonly redis: SimulatedRedis) {
-    this.#log = new TopicLog(redis, REQUESTS, RUNNER);
-  }
-
-  /** Call it after each event, because Core records an entry only later. */
-  look(): void {
-    if (!KNOWN_FAULTS.has("first-subscription-starts-late")) return;
-    if (this.redis.groups(REQUESTS).some((group) => RUNNER.test(group))) return;
-    for (const { id } of this.#log.published()) this.#entries.add(id);
-  }
-
-  has(entry: string): boolean {
-    return this.#entries.has(entry);
-  }
 }
 
 /** Whether Redis had the event of a message and lost it in a restart. */
@@ -118,7 +89,7 @@ export function isDropped(state: CoreState, message: Message): boolean {
     return KNOWN_FAULTS.has("message-in-lost-session-is-dropped") && chat.gateway.hasLost(id);
   // A Core that stops while Redis is gone says in its log what it could not publish.
   if (chat.unheard.has(id) && stopping.has(core)) return true;
-  const { entry, isEarly, handledBy } = state.arrivals.get(id) ?? {};
+  const { entry, handledBy } = state.arrivals.get(id) ?? {};
   if (entry === undefined) {
     // Only the memory of Core had it.
     if (!core.alive && !stopped.has(core)) return true;
@@ -129,7 +100,7 @@ export function isDropped(state: CoreState, message: Message): boolean {
   if (!handledBy && isLostByRedis(state, entry))
     return KNOWN_FAULTS.has("message-lost-by-redis-is-forgotten");
   if (!handledBy && isParked(state, entry)) return KNOWN_FAULTS.has("failed-message-is-parked");
-  if (!handledBy) return isEarly === true && KNOWN_FAULTS.has("first-subscription-starts-late");
+  if (!handledBy) return false;
   if (!handledBy.alive && !stopped.has(handledBy)) return true;
   return (
     isHeldBack(state, message) ||

@@ -2830,6 +2830,7 @@ export async function startBusAgentRunner(params: {
           mode: "work",
           subscriptionId,
           consumerId: consumerId(subscriptionId),
+          startFrom: "beginning",
           batch: { maxWaitMs: 1000 },
         },
         async (msg, ctx) => {

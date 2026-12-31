@@ -483,6 +483,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       mode: "fanout",
       subscriptionId: `${subscriptionId}:cmd_request`,
       consumerId: consumerId(`${subscriptionId}:cmd_request`),
+      startFrom: "beginning",
       batch: { maxWaitMs: 1000 },
     },
     async (msg): Promise<ResultType<void, CmdRequestDeliveryError>> => {

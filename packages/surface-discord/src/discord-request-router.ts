@@ -1400,6 +1400,7 @@ export async function startDiscordRequestRouter(
         mode: "fanout",
         subscriptionId: `${subscriptionId}:adapter`,
         consumerId: consumerId(`${subscriptionId}:adapter`),
+        startFrom: "beginning",
         batch: { maxWaitMs: 1000 },
       },
       async (msg, ctx) => {

@@ -17,8 +17,15 @@ import {
   startBusAgentRunner,
 } from "./bus-agent-runner-test-support";
 
-async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()) {
+type Transport = Awaited<ReturnType<typeof createRealCoreBusFixture>>;
+
+async function fixture(
+  model: MockLanguageModelV4,
+  toolset = level1TestToolset(),
+  beforeStart?: (transport: Transport) => Promise<void>,
+) {
   const transport = await createRealCoreBusFixture();
+  await beforeStart?.(transport);
   const config = parseCoreConfigV2ToUniversal({});
   config.models.main = { model: "openai/redis-contract" };
   config.models.capability = FICTIONAL_OPENAI_MODELS;
@@ -101,6 +108,35 @@ async function fixture(model: MockLanguageModelV4, toolset = level1TestToolset()
 }
 
 describe("runner contracts through Redis", () => {
+  it("answers a request that came before its first subscription", async () => {
+    const model = new MockLanguageModelV4({ doStream: async () => level1TextStep("early answer") });
+    const f = await fixture(model, undefined, async ({ bus }) => {
+      const published = await bus.publish(
+        lilacEventTypes.CmdRequestMessage,
+        {
+          requestDeliveryId: crypto.randomUUID(),
+          queue: "prompt",
+          messages: [{ role: "user", content: "Synthetic request" }],
+        },
+        {
+          headers: {
+            request_id: "request-early",
+            session_id: "redis-session",
+            request_client: "github",
+          },
+        },
+      );
+      published.unwrap();
+    });
+    try {
+      const observed = await f.observe("request-early");
+      expect(await withBusDeadline(observed.output, "early output")).toBe("early answer");
+      await withBusDeadline(f.runner.waitForIdle(), "runner idle");
+    } finally {
+      await f.close();
+    }
+  }, 15_000);
+
   it("queues another prompt while a session is running and executes it after the first settles", async () => {
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

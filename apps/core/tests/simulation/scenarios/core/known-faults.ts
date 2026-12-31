@@ -27,10 +27,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A stopping Core takes no event of its adapter any more, but stays connected to Discord until its runs have ended.
   // What users write or cancel in that time is gone.
   "stopping-core-hears-nothing",
-  // Core connects to Discord before its router subscribes, and the router works before the runner subscribes. The very
-  // first subscription of each, or the first one after Redis has lost its data, begins with what comes after it. So a
-  // new installation never answers what users write while it starts.
-  "first-subscription-starts-late",
   // When the session with the gateway of Discord ends, Core begins a new one, and asks for nothing that was written in
   // between, or that the old one had not delivered yet.
   "message-in-lost-session-is-dropped",
@@ -682,21 +678,6 @@ export function waitsForEndedAgent(
   );
 }
 
-/** Whether the runner never hears of what this agent is to do, because it subscribed after it. */
-export function isUnheardAgent(
-  { early, requests }: CoreState,
-  requestId: string | undefined,
-): boolean {
-  return (
-    requestId !== undefined && [...early].some((id) => requests.get(id)?.requestId === requestId)
-  );
-}
-
-/** Whether the runner never hears of a request of the workflow run, because it subscribed after it. */
-export function isNeverRead({ early, requests }: CoreState): boolean {
-  return [...early].some((id) => requests.get(id)?.channel.startsWith("workflow:"));
-}
-
 /** Whether the workflow engine has refused the result of an agent, and waits for another. */
 function hasLostAResult(state: CoreState, run: string): boolean {
   if (!KNOWN_FAULTS.has("resumed-run-loses-its-result")) return false;
@@ -733,10 +714,7 @@ export function waitsInVain(state: CoreState, run: string): boolean {
       run,
     )
     .map(({ requestId }) => state.chat.named(requestId))
-    .some(
-      (request) =>
-        isUnheardAgent(state, request) || waitsForEndedAgent(state, { state: "running", request }),
-    );
+    .some((request) => waitsForEndedAgent(state, { state: "running", request }));
 }
 
 /** Whether an agent of the workflow run has said the same twice, because it went on with its prompt. */

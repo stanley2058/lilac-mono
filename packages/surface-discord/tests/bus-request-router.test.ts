@@ -382,7 +382,9 @@ function createInMemoryRawBus(): TestRawBus {
       const entry = { topic, opts, handler, done };
       deliverySubs.add(entry);
 
-      if (opts.mode === "tail" && opts.offset?.type === "begin") {
+      const isFromBeginning =
+        opts.mode === "tail" ? opts.offset?.type === "begin" : opts.startFrom === "beginning";
+      if (isFromBeginning) {
         for (const message of topics.get(topic) ?? []) {
           await handler(message, deliveryContext(topic, message.id, opts));
         }
@@ -1458,6 +1460,42 @@ describe("startBusRequestRouter", () => {
     expect(raw.activeSubscriptionCount()).toBe(0);
     expect(raw.stoppedTopics).toEqual([]);
     getSelf.mockRestore();
+  });
+
+  it("handles a message that came before its first subscription", async () => {
+    const raw = createInMemoryRawBus();
+    const bus = createLilacBus(raw);
+    const message = discordMessage("dm", "early", { text: "hello" });
+    (
+      await bus.publish(lilacEventTypes.EvtAdapterMessageCreated, {
+        platform: "discord",
+        channelId: "dm",
+        messageId: "early",
+        userId: message.userId,
+        text: message.text,
+        ts: message.ts,
+        raw: { discord: { isDMBased: true, mentionsBot: true, replyToBot: false } },
+      })
+    ).unwrap();
+    const published = Promise.withResolvers<string | undefined>();
+    const requests = await subscribeTopicForTest(
+      bus,
+      "cmd.request",
+      { mode: "fanout", subscriptionId: "test", consumerId: "c1" },
+      async ({ headers }) => {
+        published.resolve(headers?.request_id);
+        return Result.ok(undefined);
+      },
+    );
+    const router = await startBusRequestRouter({
+      adapter: new FakeAdapter(messagesByRef([message])),
+      bus,
+      subscriptionId: "router-first-subscription",
+      config: parseCoreConfigV1ToUniversal({}),
+    });
+    await router.stop();
+    expect(await published.promise).toBe("discord:dm:early");
+    await requests.stop();
   });
 
   it("rejects a non-Discord adapter before starting subscriptions", async () => {

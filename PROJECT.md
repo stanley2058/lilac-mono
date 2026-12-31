@@ -123,7 +123,7 @@ Every handler returns `Result<void, TaggedError>` and supplies an explicit deliv
 
 - Delivery is at least once. A handler with external effects owns its idempotency.
 - Native output uses an `ordered` subscription because its projection appends. Groups whose entries are independent do not, so one entry cannot hold up the rest.
-- Durable consumers need a stable `subscriptionId`. A new group starts at the current stream end; `startFrom: "beginning"` applies only when the group is first created.
+- Durable consumers need a stable `subscriptionId`. A new group starts at the current stream end; `startFrom: "beginning"` applies only when the group is first created. The Discord router, the runner, and the relay of cancels start at the beginning, because Core publishes before they subscribe.
 - A subscription outlives every temporary failure of Redis. The bus repeats the failed command itself, with its place in the stream and its lease, and tells `onInterruption`. It creates a lost durable group again from the beginning of the stream. So a subscription that ends unasked has a defect, and its consumer reports that as fatal.
 - A publication outlives them too. `repeatPublications` sends an event again until Redis takes it, in the order of its topic, so a producer needs no retry of its own. When Core stops, this ends before the producers have to, and a run that could not publish stays accepted for the next start. The workflow engine repeats its own publications, because they end with their run.
 - Publication takes a finite Redis fencing claim before its final durable-state reread, so an expired or superseded producer cannot append a request.

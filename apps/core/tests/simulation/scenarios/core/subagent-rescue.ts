@@ -1,7 +1,7 @@
 import type { WorkflowTables } from "../workflow/tables";
-import { isUnheardAgent, KNOWN_FAULTS, waitsForEndedAgent } from "./known-faults";
+import { KNOWN_FAULTS, waitsForEndedAgent } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState } from "./state";
-import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
+import { SubagentRows, type SubagentRow } from "./subagent-rows";
 import type { Users } from "./users";
 import { isUnclearWhetherIdle, needsAttention } from "./workflow-checks";
 
@@ -22,9 +22,7 @@ export function subagentRescue(state: CoreState, tables: WorkflowTables, users: 
   const noticed = new Set<string>();
 
   const isHopeless = (row: SubagentRow): boolean =>
-    isInDoubt(state, row) ||
-    waitsForEndedAgent(state, row) ||
-    (!isOver(row) && isUnheardAgent(state, row.request));
+    isInDoubt(state, row) || waitsForEndedAgent(state, row);
 
   /** The request of a person that the subagent works for in the end. */
   const rootOf = ({ parent }: SubagentRow): string => {

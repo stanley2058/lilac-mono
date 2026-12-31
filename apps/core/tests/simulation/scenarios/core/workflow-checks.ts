@@ -1,10 +1,4 @@
-import {
-  hasLostItsStorage,
-  hasOtherModel,
-  isNeverRead,
-  isSaidTwice,
-  waitsInVain,
-} from "./known-faults";
+import { hasLostItsStorage, hasOtherModel, isSaidTwice, waitsInVain } from "./known-faults";
 import { staysAfterARetry } from "./model-faults";
 import type { Check, CoreState, RunRow } from "./state";
 
@@ -96,8 +90,7 @@ export function workflowChecks(
     check() {
       const row = run.started() ? state.workflowRun(run.name) : undefined;
       isLocked = row?.state === "paused" && isUnclear(row);
-      if (row?.state === "running")
-        isWaitingInVain ||= waitsInVain(state, run.name) || isNeverRead(state);
+      if (row?.state === "running") isWaitingInVain ||= waitsInVain(state, run.name);
       if (!row || ACTIVE.has(row.state) || end === row.state) return;
       if (end) {
         simulation.violation({

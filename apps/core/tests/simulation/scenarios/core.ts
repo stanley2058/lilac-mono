@@ -341,7 +341,7 @@ export const core: Scenario = {
     const unfinished = (counts = (_requestId: string): boolean => true): readonly string[] => {
       const waiting = state
         .rows()
-        .filter((row) => row.state !== "terminal" && !state.early.has(row.id))
+        .filter((row) => row.state !== "terminal")
         .filter((row) => counts(row.requestId))
         .map((row) => {
           const inputs = state.requests.get(row.id)?.inputs.join(" ");
