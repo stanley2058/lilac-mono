@@ -1206,9 +1206,16 @@ export class WorkflowEngine {
     semaphore: Semaphore,
     launch: AbortController,
   ): Promise<WorkflowExecutionResult<JsonValue>> {
-    const captured = await captureWorkflowExternal(() =>
-      this.handleCall(runId, revision, call, semaphore, launch.signal),
+    return await this.endLaunchWithTemporaryFailure(launch, () =>
+      this.handleCall(runId, revision, call, semaphore, launch),
     );
+  }
+
+  private async endLaunchWithTemporaryFailure(
+    launch: AbortController,
+    operation: () => Promise<WorkflowExecutionResult<JsonValue>>,
+  ): Promise<WorkflowExecutionResult<JsonValue>> {
+    const captured = await captureWorkflowExternal(operation);
     return captured
       .andThen((answered) => answered)
       .mapError((error) => {
@@ -1217,13 +1224,24 @@ export class WorkflowEngine {
       });
   }
 
+  /** An agent can still work after a temporary failure, so its launch has to end before another one gets its place. */
+  private runAgentInPlace(
+    semaphore: Semaphore,
+    launch: AbortController,
+    dispatch: () => Promise<WorkflowExecutionResult<JsonValue>>,
+    reservedId?: string,
+  ): Promise<WorkflowExecutionResult<JsonValue>> {
+    return semaphore.use(() => this.endLaunchWithTemporaryFailure(launch, dispatch), reservedId);
+  }
+
   private async handleCall(
     runId: string,
     revision: WorkflowRevision,
     call: WorkflowSandboxCall,
     semaphore: Semaphore,
-    signal: AbortSignal,
+    launch: AbortController,
   ): Promise<WorkflowExecutionResult<JsonValue>> {
+    const { signal } = launch;
     const runResult = this.input.store.getRun(runId);
     const runOutcome = runResult.match<
       | { readonly kind: "ok"; readonly run: WorkflowRun | null }
@@ -1299,7 +1317,9 @@ export class WorkflowEngine {
         return await this.waitDurably(run, revision, existing, decodedCall, signal);
       }
       if (decodedCall.kind === "agent") {
-        return await semaphore.use(
+        return await this.runAgentInPlace(
+          semaphore,
+          launch,
           () => this.dispatchAgentSafely(run, revision, existing, decodedCall.input, signal, true),
           id,
         );
@@ -1387,7 +1407,7 @@ export class WorkflowEngine {
     const publicationError = published.match({ ok: () => null, err: (error) => error });
     if (publicationError) return Result.err(publicationError);
     if (decodedCall.kind === "agent") {
-      return await semaphore.use(() =>
+      return await this.runAgentInPlace(semaphore, launch, () =>
         this.dispatchAgentSafely(run, revision, operation, decodedCall.input, signal, false),
       );
     }

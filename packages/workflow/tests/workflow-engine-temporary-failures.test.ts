@@ -23,6 +23,7 @@ import { waitFor } from "./helpers/workflow-wait";
 import {
   agentWorkflowSource,
   blobStore,
+  cancelledOnAbort,
   claimDispatch,
   createApprovedRun,
   firstOperationId,
@@ -231,6 +232,62 @@ describe("WorkflowEngine with a temporary failure", () => {
     await waitFor(hasEnded(store));
     expect(endOf(store)).toMatchObject({ state: "succeeded", result: "found it" });
     expect(refused.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("keeps the place of an agent that still works when the database refused to dispatch it again", async () => {
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store);
+    const loadSnapshot = async () =>
+      workflowSource(
+        "agent, parallel",
+        'return await parallel([agent("one", { profile: "explore" }), agent("two", { profile: "explore" }), agent("three", { profile: "explore" })]);',
+      );
+    const first = harness.engine({
+      subscriptionId: "place-first",
+      loadSnapshot,
+      dispatchAgentRequest: ({ signal }) => cancelledOnAbort(signal, "stopped"),
+    });
+    await first.start();
+    const agents = () =>
+      store
+        .listOperations("run-1")
+        .unwrap()
+        .filter(({ kind }) => kind === "agent");
+    await waitFor(() => agents().length === 3 && store.listDispatchedAgents("run-1").length === 2);
+    await first.stop();
+    store.releaseClaimsOfEndedProcess();
+    const working = store.listDispatchedAgents("run-1");
+    expect(working).toHaveLength(2);
+    const waiting = agents().find(({ operationId }) => !working.includes(operationId))?.operationId;
+
+    const read = spyOn(store, "getOperation");
+    const refused = spyOn(store, "authorizeAgentDispatch").mockImplementationOnce(databaseIsFull);
+    const end = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const second = harness.engine({
+      subscriptionId: "place-second",
+      unavailableRetryMs: 1,
+      loadSnapshot,
+      // The database refuses the dispatch only once the third agent waits for a place.
+      resolveAgentFallbacks: async () => {
+        await waitFor(() => read.mock.calls.some(([, operationId]) => operationId === waiting));
+        return [];
+      },
+      dispatchAgentRequest: async ({ operation, signal }) => {
+        if (signal.aborted)
+          return { state: "cancelled", output: "", detail: "launch ended", usage: null };
+        asked.push(operation.operationId);
+        await Promise.race([cancelledOnAbort(signal, "launch ended"), end.promise]);
+        return { state: "resolved", output: "done", detail: null, usage: null };
+      },
+    });
+    await second.start();
+    await waitFor(() => refused.mock.calls.length > 2 && working.every((id) => asked.includes(id)));
+    expect(store.listDispatchedAgents("run-1").toSorted()).toEqual(working.toSorted());
+    end.resolve();
+    await waitFor(hasEnded(store));
+    expect(endOf(store)).toMatchObject({ state: "succeeded", result: ["done", "done", "done"] });
   });
 
   it("starts a run again while its clock has gone back", async () => {
