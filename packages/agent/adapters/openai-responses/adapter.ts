@@ -24,7 +24,7 @@ import {
   isAgentPanic,
   type OpaqueAgentValue,
 } from "../../failure-adapters";
-import { resultOutcome, lengthRecoveryContinueMessage } from "../../agent-runtime-support";
+import { LengthRecovery, resultOutcome } from "../../agent-runtime-support";
 import { snapshotAgentMessage } from "../../message-clone";
 import { openAIRequestCodec } from "./input";
 import { openAIResponseCodec } from "./output";
@@ -168,7 +168,7 @@ class OpenAIResponsesExecution implements AgentExecution {
   private interrupted = false;
   private controlDiagnosticFailure: AgentAdapterFailure | undefined;
   private boundaryDeliveryRequired = false;
-  private lengthRecoveryAttempted = false;
+  private readonly lengthRecovery = new LengthRecovery();
   constructor(
     private readonly options: OpenAIResponsesAdapterOptions,
     private readonly context: Parameters<AgentAdapter<AgentExecutionHost>["createExecution"]>[0],
@@ -1128,14 +1128,14 @@ class OpenAIResponsesExecution implements AgentExecution {
     parent: ParentResponse,
     signal: AbortSignal,
   ): Promise<ResultType<"continue" | "complete", AgentAdapterFailure>> {
-    if (parent.complete!.finishReason === "length" && !this.lengthRecoveryAttempted) {
-      this.lengthRecoveryAttempted = true;
+    const recovery = this.lengthRecovery.after(parent.complete!.finishReason);
+    if (parent.complete!.finishReason === "length") {
       const action = await this.context.host.finishBoundary({
         finishReason: "length",
         modelInputMessages: parent.prepared.messages,
         executedToolCallCount: 0,
         naturallyRequiresContinuation: false,
-        continuationMessage: lengthRecoveryContinueMessage(),
+        ...recovery,
         signal,
       });
       if (action === "break") return Result.ok("complete");

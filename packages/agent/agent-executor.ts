@@ -1191,6 +1191,14 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       }
     }
 
+    if (input.unfinished) {
+      return signalExternalToolCallHost(
+        new AgentExternalHostFailed({
+          cause: input.unfinished,
+          message: input.unfinished.message,
+        }),
+      );
+    }
     if (naturallyRequiresNextTurn) {
       return "continue" as const;
     }

@@ -16,6 +16,7 @@ import {
   type AgentExecution,
 } from "../../agent-adapter";
 import { AgentExecutor } from "../../agent-executor";
+import { MAX_LENGTH_RECOVERIES } from "../../agent-runtime-support";
 import { AiSdkPiAgent } from "../../ai-sdk-pi-agent";
 import { textStream } from "../../tests/test-support";
 import { createTransientModelRetryController } from "../../transient-model-retry";
@@ -1369,7 +1370,35 @@ describe("OpenAI Responses native execution", () => {
     transport.close();
   });
 
-  test("recovers once from a length limit through an explicit continuation", async () => {
+  test("fails after too many turns in a row that reach the output limit", async () => {
+    const { socket, agent } = fixture();
+    const run = agent.prompt("question");
+    const failed = expect(run).rejects.toThrow("limit of its output 4 times");
+    for (let turn = 0; turn <= MAX_LENGTH_RECOVERIES; turn += 1) {
+      await socket.nextSend();
+      socket.created(`r${turn}`, turn > 0 ? `r${turn - 1}` : undefined);
+      socket.emit({
+        type: "response.incomplete",
+        response: {
+          id: `r${turn}`,
+          status: "incomplete",
+          incomplete_details: { reason: "max_output_tokens" },
+          output: [
+            {
+              type: "message",
+              id: `m${turn}`,
+              role: "assistant",
+              content: [{ type: "output_text", text: `part ${turn}` }],
+            },
+          ],
+        },
+      });
+    }
+    await failed;
+    expect(socket.sent).toHaveLength(MAX_LENGTH_RECOVERIES + 1);
+  });
+
+  test("recovers from a length limit through an explicit continuation", async () => {
     const { socket, agent } = fixture();
     const run = agent.prompt("question");
     await socket.nextSend();

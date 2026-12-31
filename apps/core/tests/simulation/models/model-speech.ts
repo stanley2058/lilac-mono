@@ -95,7 +95,7 @@ export function speak(input: {
   readonly name: string;
   readonly act: Act;
   readonly inputTokens: number;
-  /** Core asks for the rest only once. */
+  /** Core has asked for the rest. */
   readonly isLast: boolean;
 }): Speech {
   const { conduct, generation, name, act, inputTokens, isLast } = input;

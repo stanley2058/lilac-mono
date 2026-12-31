@@ -1,4 +1,4 @@
-import { lengthRecoveryContinueMessage } from "../agent-runtime-support";
+import { lengthRecoveryContinueMessage, MAX_LENGTH_RECOVERIES } from "../agent-runtime-support";
 import { Result } from "better-result";
 import { AgentStateTransitionFailed } from "../agent-runtime-support";
 import { describe, expect, it, spyOn } from "bun:test";
@@ -828,6 +828,64 @@ describe("auto-compaction internals", () => {
     expect(summaryCalls).toBeGreaterThan(0);
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
     expect(JSON.stringify(agent.state.messages)).toContain("finished answer");
+  });
+
+  describe("turns in a row that reach the output limit", () => {
+    let calls = 0;
+    const truncated = () =>
+      streamOf(toolCallPart(`truncated-${(calls += 1)}`, "write_file", "{}"), finish("length"));
+    const written = () =>
+      streamOf(toolCallPart("whole-call", "write_file", "{}"), finish("tool-calls"));
+
+    function writer(turns: () => ReturnType<typeof streamOf>[]) {
+      const model = new MockLanguageModelV4({ doStream: turns() });
+      const agent = new AiSdkPiAgent({
+        system: "test",
+        model,
+        modelSpecifier: "test/main",
+        tools: {
+          write_file: tool({ inputSchema: jsonSchema({ type: "object" }), execute: () => "ok" }),
+        },
+      });
+      return { agent, model };
+    }
+
+    it("fail the run when there are too many", async () => {
+      const { agent, model } = writer(() => [
+        ...Array.from({ length: MAX_LENGTH_RECOVERIES + 1 }, truncated),
+        summaryResponse("never asked"),
+      ]);
+      await expect(agent.prompt("write the file")).rejects.toThrow("limit of its output 4 times");
+      expect(agent.state.error).toContain("limit of its output 4 times");
+      expect(model.doStreamCalls).toHaveLength(MAX_LENGTH_RECOVERIES + 1);
+    });
+
+    it("count from anew after a turn that ends well", async () => {
+      const { agent, model } = writer(() => [
+        ...Array.from({ length: MAX_LENGTH_RECOVERIES }, truncated),
+        written(),
+        ...Array.from({ length: MAX_LENGTH_RECOVERIES }, truncated),
+        summaryResponse("finished"),
+      ]);
+      await agent.prompt("write the file");
+      expect(model.doStreamCalls).toHaveLength(2 * MAX_LENGTH_RECOVERIES + 2);
+      expect(JSON.stringify(agent.state.messages.at(-1))).toContain("finished");
+    });
+
+    it("go on with a message that waits", async () => {
+      const { agent } = writer(() => [
+        ...Array.from({ length: MAX_LENGTH_RECOVERIES + 1 }, truncated),
+        summaryResponse("read the other message"),
+      ]);
+      let turns = 0;
+      agent.subscribe((event) => {
+        if (event.type !== "turn_start") return;
+        turns += 1;
+        if (turns === MAX_LENGTH_RECOVERIES + 1) agent.steer("do something else");
+      });
+      await agent.prompt("write the file");
+      expect(JSON.stringify(agent.state.messages.at(-1))).toContain("read the other message");
+    });
   });
 
   it("does not execute a length-truncated tool call and closes it before recovery", async () => {

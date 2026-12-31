@@ -24,6 +24,7 @@ import {
 } from "./failure-adapters";
 import { cloneAgentMessage as cloneQueuedMessageValue, cloneMessage } from "./message-clone";
 import type { AgentToolCall } from "./tool-call";
+import type { ExecutionBoundaryInput } from "./agent-execution-host";
 import type { ToolBatchExecutionFailed } from "./agent-tool-host";
 import type { AgentRecoveryRequired } from "./agent-adapter";
 export type { StepToolSnapshot, ExternalToolExecutionOutcome } from "./agent-tool-host";
@@ -598,6 +599,36 @@ export function lengthRecoveryContinueMessage(): ModelMessage {
     content: [{ type: "text", text: LENGTH_RECOVERY_CONTINUE_TEXT }],
     providerOptions: LENGTH_RECOVERY_PROVIDER_OPTIONS,
   };
+}
+
+/** How often in a row the model may go on after it has reached the limit of its output. */
+export const MAX_LENGTH_RECOVERIES = 3;
+
+export class ModelOutputLimitReached extends TaggedError("ModelOutputLimitReached")<{
+  readonly message: string;
+}> {}
+
+/** Counts the turns in a row that reached the limit of the output, and says how each of them goes on. */
+export class LengthRecovery {
+  #recoveries = 0;
+
+  after(
+    finishReason: FinishReason,
+  ): Pick<ExecutionBoundaryInput, "continuationMessage" | "unfinished"> {
+    if (finishReason !== "length") {
+      this.#recoveries = 0;
+      return {};
+    }
+    if (this.#recoveries >= MAX_LENGTH_RECOVERIES) {
+      return {
+        unfinished: new ModelOutputLimitReached({
+          message: `The model reached the limit of its output ${this.#recoveries + 1} times in a row and did not finish`,
+        }),
+      };
+    }
+    this.#recoveries += 1;
+    return { continuationMessage: lengthRecoveryContinueMessage() };
+  }
 }
 
 export function completedAssistantPrefix(

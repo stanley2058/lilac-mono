@@ -13,7 +13,7 @@ import {
   signalAgentStateHost,
   signalExternalToolCallHost,
   hasInlineToolResult,
-  lengthRecoveryContinueMessage,
+  LengthRecovery,
   type TurnErrorPhase,
 } from "../../agent-runtime-support";
 import { normalizeModelMessagesToolCallIds } from "../../tool-call-id-normalization";
@@ -132,7 +132,7 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
     attemptId: string,
     usage: (responseId: string, usage: import("ai").LanguageModelUsage) => void,
   ): Promise<void> {
-    let lengthRecoveryAttempted = false;
+    const lengthRecovery = new LengthRecovery();
     let providerExecutedTool = false;
     let activePersistentAttemptIdentity: string | undefined;
     host.recordExecutionTransport?.("ai-sdk");
@@ -254,14 +254,12 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
               )
             : Result.ok(0);
           if (execution.isErr()) return signalExternalToolCallHost(execution.error);
-          const recoverFromLength = turn.finishReason === "length" && !lengthRecoveryAttempted;
-          if (recoverFromLength) lengthRecoveryAttempted = true;
           return await host.finishBoundary({
             finishReason: turn.finishReason,
             modelInputMessages: turn.modelInputMessages,
             executedToolCallCount: execution.value,
             naturallyRequiresContinuation: hasLocalTools || hasCompletedToolExchange,
-            ...(recoverFromLength ? { continuationMessage: lengthRecoveryContinueMessage() } : {}),
+            ...lengthRecovery.after(turn.finishReason),
           });
         }),
       );

@@ -54,6 +54,8 @@ export type ExecutionBoundaryInput = {
   executedToolCallCount: number;
   naturallyRequiresContinuation: boolean;
   continuationMessage?: ModelMessage;
+  /** Why the run fails unless a waiting message continues it. */
+  unfinished?: Error;
   signal?: AbortSignal;
 };
 export type ExecutionFailureContext = {

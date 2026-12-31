@@ -8,6 +8,9 @@ function paragraphsOf(text: string): readonly string[] {
   return text.split("\n\n").filter((paragraph) => paragraph !== "" && paragraph !== NO_REPLY);
 }
 
+/** How often in a row a run goes on after its model has reached the limit of its output. */
+const LENGTH_RECOVERIES = 3;
+
 /** What a user reads when Core could not reach Redis. */
 const PUBLISH_FAILED = "Error: Event publish failed";
 
@@ -122,11 +125,14 @@ export class SpeechChecks implements Check {
 }
 
 /**
- * Core takes an answer without a text for an error, unless the model has said that nobody needs one. A run also goes on
- * only once after its model has reached the limit of its output.
+ * Core takes an answer without a text for an error, unless the model has said that nobody needs one. A run also ends
+ * with an error when too many turns in a row have reached the limit of the output.
  */
 export function failsWithoutText(calls: readonly ModelCall[]): boolean {
   const last = calls.at(-1);
-  if (last?.answer !== undefined) return last.answer === "";
-  return calls.filter(({ isTooLong }) => isTooLong).length > 1 && last?.isTooLong === true;
+  if (last?.isTooLong) {
+    const inARow = calls.length - 1 - calls.findLastIndex(({ isTooLong }) => !isTooLong);
+    return inARow > LENGTH_RECOVERIES;
+  }
+  return last?.answer === "";
 }
