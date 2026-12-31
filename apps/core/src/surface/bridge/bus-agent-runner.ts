@@ -6032,9 +6032,9 @@ export async function startBusAgentRunner(params: {
               }),
             );
           };
-          const publishSkipPreviewReset = () => {
+          const publishSkipPreviewReset = async (): Promise<void> => {
             if (next.requestClient !== "discord") return;
-            return outputPublisher.publishTextReset({
+            await outputPublisher.publishTextReset({
               text: stablePartialText,
               phase: retainedTextPhase,
               discardPreview: true,
@@ -6063,7 +6063,10 @@ export async function startBusAgentRunner(params: {
             turnPartialTextStartIndex = stablePartialText.length;
             pendingNoReplyTurnText = "";
             pendingNoReplyTurnOutputs = [];
-            void publishSkipPreviewReset();
+            void publishAuxiliaryOutput(
+              "failed to take back the preview of a skipped reply",
+              publishSkipPreviewReset,
+            );
           };
           const finishSkipReplyCall = (
             event: Extract<AiSdkPiAgentEvent<ToolSet>, { type: "tool_execution_end" }>,

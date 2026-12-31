@@ -702,6 +702,58 @@ Alex, can you check?`,
     }
   });
 
+  it("ends a skipped reply whose preview cannot be taken back", async () => {
+    const logged = spyOn(Logger.prototype, "error");
+    try {
+      await using transcripts = await temporaryTranscriptStore();
+      const { store } = transcripts;
+      let refusedResets = 0;
+      await using harness = await startScriptedRunner({
+        bus: createLilacBus(
+          createInMemoryRawBus({
+            onPublish: (type) => {
+              if (type !== lilacEventTypes.EvtAgentOutputTextReset) return;
+              refusedResets += 1;
+              throw new Error("Redis refused the write");
+            },
+          }),
+        ),
+        config: fictionalModelConfig("openai/skip-refused"),
+        pluginManager: skipReplyPluginManager(),
+        transcriptStore: store,
+        doStream: async () =>
+          level1ToolCallStep([
+            {
+              toolName: "skip_reply",
+              toolCallId: "skip",
+              input: JSON.stringify({ reason: "Others are talking." }),
+            },
+          ]),
+      });
+      const requestId = "discord:channel:101";
+      const lifecycle = await harness.observe(requestId);
+      await harness.publish({
+        requestId,
+        sessionId: "channel",
+        requestClient: "discord",
+        text: "Alex, can you check?",
+        raw: originRaw("discord", "user", "channel", "101"),
+        corePrimaryLineage: createCorePrimaryLineageFreshOnlyV2("empty-selection", 0).unwrap(),
+      });
+
+      expect(await lifecycle.terminal).toBe("resolved");
+      // Bun fails the running test when nobody handles a rejection.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(refusedResets).toBeGreaterThan(0);
+      expect(logged.mock.calls.map((call) => call[0])).toContain(
+        "failed to take back the preview of a skipped reply",
+      );
+      expect(store.getRequestTranscript({ requestId }).unwrap()?.finalText).toBe("");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("silences an intermediate NO_REPLY turn while preserving its tool exchange", async () => {
     const config = fictionalModelConfig("openai/silent-turn");
     config.agent.retry = { enabled: false, maxRetries: 0, baseDelayMs: 0, maxDelayMs: 0 };
