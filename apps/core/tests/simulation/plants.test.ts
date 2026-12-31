@@ -73,7 +73,6 @@ test("a plant is caught only by a check that passes without it", async () => {
     "still-missed": patch(MISSED, "isStable"),
   });
   expect(good.lines).toEqual([
-    "any without a plant: clean, 40 cases",
     "caught: caught by any/is/correct, after 4 of 40 cases",
     'no-longer-missed: caught by any/is/correct, after 4 of 40 cases. Remove its line "expected: missed"',
     "still-missed: missed, as expected, 40 cases",
@@ -93,14 +92,14 @@ test("a missed plant, one that does not apply, and a failure without a plant are
   expect(stale.lines).toContainEqual(expect.stringContaining("stale: DOES NOT APPLY"));
   expect(stale.isGood).toBe(false);
 
-  const broken = await run(PRODUCT.replace("isCorrect = true", "isCorrect = false"), {
-    missed: patch(HEADER, "isStable").replace(
-      " export const isCorrect = true;",
-      " export const isCorrect = false;",
-    ),
+  const old = await run(PRODUCT.replace("isCorrect = true", "isCorrect = false"), {
+    unseen: HARMLESS.replaceAll("isCorrect = true", "isCorrect = false"),
   });
-  expect(broken.lines[0]).toBe("any without a plant: FAILS, 40 cases");
-  expect(broken.isGood).toBe(false);
+  expect(old.lines.slice(-2)).toEqual([
+    "unseen: MISSED, 40 cases",
+    "  any/is/correct FAILS without the plant too, in case 4",
+  ]);
+  expect(old.isGood).toBe(false);
 });
 
 test("every plant of the repository can be read", async () => {

@@ -1,12 +1,11 @@
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { failureOf, type Failure } from "./findings";
-import type { WorkerPool } from "./pool";
+import type { JobOutcome, WorkerPool } from "./pool";
 import type { Job } from "./protocol";
 
-/** Fixed, so that the answer does not depend on the number of workers. */
-const CASES_PER_ROUND = 120;
-const CASES_PER_BATCH = 20;
+/** Small, so that all workers share the first cases, where most plants are caught. */
+const CASES_PER_BATCH = 4;
 const SUFFIX = ".patch";
 
 export type Plant = {
@@ -69,58 +68,91 @@ function seeded(scenario: string, index: number): Job {
   return { kind: "seed", index, scenario, seed, repeat: false, avoid: [] };
 }
 
-/** The first case of every failure, until `isEnough` or until all cases have run. */
-async function failuresOf(
+function foundIn(scenario: string, index: number, { reports, failure }: JobOutcome): Found[] {
+  const failures: Pick<Failure, "key" | "kind">[] = reports.flatMap(
+    (report) => failureOf(scenario, report) ?? [],
+  );
+  if (failure !== undefined) failures.push({ key: `${scenario}/host/${failure}`, kind: "host" });
+  return failures.map(({ key, kind }) => ({ key, kind, cases: index + 1 }));
+}
+
+/** Plays single cases in the checkout without a plant. */
+class Control {
+  readonly #failures = new Map<string, Promise<readonly Found[]>>();
+
+  constructor(private readonly pool: WorkerPool) {}
+
+  async hasToo(scenario: string, { key, cases }: Found): Promise<boolean> {
+    const name = `${scenario}/${cases}`;
+    const failures = this.#failures.get(name) ?? this.#play(scenario, cases - 1);
+    this.#failures.set(name, failures);
+    return (await failures).some((failure) => failure.key === key);
+  }
+
+  async #play(scenario: string, index: number): Promise<readonly Found[]> {
+    const outcomes = await this.pool.run([[seeded(scenario, index)]]);
+    return foundIn(scenario, index, outcomes.get(index)!);
+  }
+}
+
+type Search = {
+  readonly caught?: Found;
+  /** What only the plant causes, but no check says. */
+  readonly others: readonly Found[];
+  /** What also fails without the plant. */
+  readonly old: readonly Found[];
+};
+
+/** Stops at the first case that a check fails only because of the plant. The number of workers does not change it. */
+async function searchFor(
+  { scenario, cases }: Plant,
   pool: WorkerPool,
-  { scenario, cases }: Pick<Plant, "scenario" | "cases">,
-  isEnough: (failures: ReadonlyMap<string, Found>) => boolean,
-): Promise<ReadonlyMap<string, Found>> {
-  const found = new Map<string, Found>();
-  for (let start = 0; start < cases && !isEnough(found); start += CASES_PER_ROUND) {
-    const jobs = Array.from({ length: Math.min(CASES_PER_ROUND, cases - start) }, (_, offset) =>
-      seeded(scenario, start + offset),
-    );
-    const batches = Array.from({ length: Math.ceil(jobs.length / CASES_PER_BATCH) }, (_, batch) =>
-      jobs.slice(batch * CASES_PER_BATCH, (batch + 1) * CASES_PER_BATCH),
-    );
-    const outcomes = await pool.run(batches);
-    for (const { index } of jobs) {
-      const { reports, failure } = outcomes.get(index)!;
-      const failures: Pick<Failure, "key" | "kind">[] = reports.flatMap(
-        (report) => failureOf(scenario, report) ?? [],
-      );
-      if (failure !== undefined)
-        failures.push({ key: `${scenario}/host/${failure}`, kind: "host" });
-      for (const { key, kind } of failures) {
-        if (!found.has(key)) found.set(key, { key, kind, cases: index + 1 });
-      }
+  control: Control,
+): Promise<Search> {
+  const failures = new Map<number, readonly Found[]>();
+  const old = new Map<string, Found>();
+  let next = 0;
+  // A plant that breaks the simulator or its process has not failed a check.
+  const isNew = ({ key, kind }: Found): boolean => kind === "violation" && !old.has(key);
+  const candidate = (): Found | undefined => {
+    for (; failures.has(next); next += 1) {
+      const found = failures.get(next)!.find(isNew);
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  for (;;) {
+    const isEnough = new AbortController();
+    const rest = Array.from({ length: cases }, (_, index) => index)
+      .filter((index) => !failures.has(index))
+      .map((index) => seeded(scenario, index));
+    await pool.run(inBatches(rest), isEnough.signal, (index, outcome) => {
+      failures.set(index, foundIn(scenario, index, outcome));
+      if (candidate()) isEnough.abort();
+    });
+    const found = candidate();
+    if (!found) break;
+    if (!(await control.hasToo(scenario, found)))
+      return { caught: found, others: [], old: [...old.values()] };
+    old.set(found.key, found);
+  }
+
+  const others = new Map<string, Found>();
+  for (let index = 0; index < cases; index += 1) {
+    for (const found of failures.get(index)!) {
+      if (old.has(found.key) || others.has(found.key)) continue;
+      const known = (await control.hasToo(scenario, found)) ? old : others;
+      known.set(found.key, found);
     }
   }
-  return found;
+  return { others: [...others.values()], old: [...old.values()] };
 }
 
-async function runControl(
-  pools: Pools,
-  root: string,
-  scenario: string,
-  cases: number,
-): Promise<ReadonlyMap<string, Found>> {
-  using pool = pools(root);
-  return await failuresOf(pool, { scenario, cases }, () => false);
-}
-
-async function runPlant(
-  pools: Pools,
-  root: string,
-  plant: Plant,
-  known: ReadonlyMap<string, Found>,
-): Promise<{ readonly caught?: Found; readonly others: readonly Found[] }> {
-  // A plant that breaks the simulator or its process has not failed a check.
-  const isCaught = ({ key, kind }: Found): boolean => kind === "violation" && !known.has(key);
-  using pool = pools(root);
-  const found = await failuresOf(pool, plant, (failures) => [...failures.values()].some(isCaught));
-  const failures = [...found.values()];
-  return { caught: failures.find(isCaught), others: failures.filter(({ key }) => !known.has(key)) };
+function inBatches(jobs: readonly Job[]): readonly (readonly Job[])[] {
+  return Array.from({ length: Math.ceil(jobs.length / CASES_PER_BATCH) }, (_, batch) =>
+    jobs.slice(batch * CASES_PER_BATCH, (batch + 1) * CASES_PER_BATCH),
+  );
 }
 
 function verdictOn(plant: Plant, caught: Found | undefined): string {
@@ -133,8 +165,8 @@ function verdictOn(plant: Plant, caught: Found | undefined): string {
 }
 
 /**
- * Tells for each planted bug whether a check notices it. What also fails without the bug does not count.
- * Returns whether every plant applied and was caught, and the cases without a plant passed.
+ * Tells for each planted bug whether a check notices it. What the same case also fails without the bug does not count.
+ * Returns whether every plant applied and was caught, and no case failed without its plant.
  */
 export async function runPlants(input: {
   readonly plants: readonly Plant[];
@@ -147,17 +179,13 @@ export async function runPlants(input: {
   readonly log: (line: string) => void;
 }): Promise<boolean> {
   const { plants, control, copies, copy, pools, log } = input;
-  const controls = new Map<string, ReadonlyMap<string, Found>>();
+  using controlPool = pools(control);
+  const withoutPlant = new Control(controlPool);
+  const search = async (root: string, plant: Plant): Promise<Search> => {
+    using pool = pools(root);
+    return await searchFor(plant, pool, withoutPlant);
+  };
   let isGood = true;
-
-  for (const [scenario, group] of Map.groupBy(plants, (plant) => plant.scenario)) {
-    const cases = Math.max(...group.map((plant) => plant.cases));
-    const failures = await runControl(pools, control, scenario, cases);
-    controls.set(scenario, failures);
-    log(`${scenario} without a plant: ${failures.size === 0 ? "clean" : "FAILS"}, ${cases} cases`);
-    for (const { key, cases: at } of failures.values()) log(`  ${key}, first in case ${at}`);
-    if (failures.size > 0) isGood = false;
-  }
 
   for (const plant of plants) {
     const directory = path.join(copies, plant.name);
@@ -168,14 +196,11 @@ export async function runPlants(input: {
       isGood = false;
       continue;
     }
-    const { caught, others } = await runPlant(
-      pools,
-      directory,
-      plant,
-      controls.get(plant.scenario)!,
-    );
+    const { caught, others, old } = await search(directory, plant);
     await rm(directory, { recursive: true, force: true });
     log(`${plant.name}: ${verdictOn(plant, caught)}`);
+    for (const { key, cases } of old) log(`  ${key} FAILS without the plant too, in case ${cases}`);
+    if (old.length > 0) isGood = false;
     if (caught) continue;
     for (const { key, cases } of others) log(`  no check, but ${key} in case ${cases}`);
     if (!plant.isExpectedToBeMissed) isGood = false;

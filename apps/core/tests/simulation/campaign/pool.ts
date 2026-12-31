@@ -37,15 +37,20 @@ export class WorkerPool implements Disposable {
   async run(
     batches: readonly (readonly Job[])[],
     timeIsOver?: AbortSignal,
+    onOutcome?: (index: number, outcome: JobOutcome) => void,
   ): Promise<Map<number, JobOutcome>> {
     const outcomes = new Map<number, JobOutcome>();
+    const settle = (index: number, outcome: JobOutcome): void => {
+      outcomes.set(index, outcome);
+      onOutcome?.(index, outcome);
+    };
     const queue = [...batches];
     await Promise.all(
       this.#workers.map(async (_, slot) => {
         for (let batch = queue.shift(); batch; batch = queue.shift()) {
           let rest: readonly Job[] = batch;
           while (rest.length > 0) {
-            rest = await this.#runBatch(slot, rest, outcomes, timeIsOver);
+            rest = await this.#runBatch(slot, rest, settle, timeIsOver);
           }
         }
       }),
@@ -57,7 +62,7 @@ export class WorkerPool implements Disposable {
   async #runBatch(
     slot: number,
     jobs: readonly Job[],
-    outcomes: Map<number, JobOutcome>,
+    settle: (index: number, outcome: JobOutcome) => void,
     timeIsOver?: AbortSignal,
   ): Promise<readonly Job[]> {
     if (timeIsOver?.aborted) return [];
@@ -67,6 +72,7 @@ export class WorkerPool implements Disposable {
     const reports = new Map<number, CaseReport[]>();
     const finished = Promise.withResolvers<string | undefined>();
     let current = jobs[0]!.index;
+    let isComplete = false;
     let watchdog = setTimeout(() => {}, 0);
     const watch = (): void => {
       clearTimeout(watchdog);
@@ -84,8 +90,9 @@ export class WorkerPool implements Disposable {
       }
       if (message.kind === "case") reports.get(message.index)?.push(message.report);
       if (message.kind !== "done") return;
-      outcomes.set(message.index, { reports: reports.get(message.index) ?? [] });
-      if (message.index === jobs.at(-1)!.index) finished.resolve(undefined);
+      isComplete = message.index === jobs.at(-1)!.index;
+      settle(message.index, { reports: reports.get(message.index) ?? [] });
+      if (isComplete) finished.resolve(undefined);
     };
     void worker.child.exited.then((code) => finished.resolve(`its process ended with ${code}`));
     const stop = (): void => finished.resolve(undefined);
@@ -94,7 +101,7 @@ export class WorkerPool implements Disposable {
     const failure = await finished.promise;
     timeIsOver?.removeEventListener("abort", stop);
     clearTimeout(watchdog);
-    if (failure === undefined && !outcomes.has(jobs.at(-1)!.index)) {
+    if (failure === undefined && !isComplete) {
       this.#retire(slot);
       return [];
     }
@@ -104,7 +111,7 @@ export class WorkerPool implements Disposable {
       return [];
     }
     this.#retire(slot);
-    outcomes.set(current, { reports: reports.get(current) ?? [], failure });
+    settle(current, { reports: reports.get(current) ?? [], failure });
     return jobs.slice(jobs.findIndex((job) => job.index === current) + 1);
   }
 

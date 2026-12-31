@@ -421,9 +421,10 @@ To triage a campaign:
 
 `plants/<name>.patch` holds a bug that a check must catch: a small patch for the production code after the lines
 `scenario: <name>`, `cases: <count>` and a sentence about the check. `fuzz:plants` applies each one to a copy of the commit
-(`--dirty`: of this checkout) and runs that many cases. It first runs the cases without a plant, which must pass. It ends
-with exit code 1 if a plant is missed or no longer applies, or if a case fails without one. `expected: missed` marks a bug
-that no check catches yet. Remove that line when the command says so. Add a plant with every new check.
+(`--dirty`: of this checkout) and runs up to that many cases, until one fails that passes without the plant. It ends with
+exit code 1 if a plant is missed or no longer applies, or if one of these cases fails without its plant too. It does not
+show that the commit itself is clean: run a campaign for that. `expected: missed` marks a bug that no check catches yet.
+Remove that line when the command says so. Add a plant with every new check.
 
 A new Redis command needs a model that matches Redis. `redis-parity.test.ts` compares the two. `REDIS_PARITY_SEEDS=300`
 compares more seeds. Raise `SIMULATOR_VERSION`
