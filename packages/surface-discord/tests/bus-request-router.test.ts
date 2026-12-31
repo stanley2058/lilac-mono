@@ -4517,6 +4517,36 @@ describe("messages that wait for their debounce", () => {
     ]);
   });
 
+  it("does not wait for its subscriptions when the router stops", async () => {
+    const released = Promise.withResolvers<void>();
+    const { router, received, waitForRequest, publishMessage } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+      routerBus: (shared) => ({
+        ...shared,
+        subscribeTopic: async (...input) => {
+          const started = await shared.subscribeTopic(...input);
+          return started.map((subscription) => ({
+            ...subscription,
+            stop: async () => {
+              await released.promise;
+              return subscription.stop();
+            },
+          }));
+        },
+      }),
+    });
+    await publishMessage("m1");
+
+    const requested = waitForRequest();
+    const stopped = router.stop();
+    await requested;
+    released.resolve();
+    await stopped;
+
+    expect(received).toHaveLength(1);
+  });
+
   it("does not wait for a slow gate when the router stops", async () => {
     const gateEntered = Promise.withResolvers<void>();
     const { received, router, publishMessage } = await startRouting({

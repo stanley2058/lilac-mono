@@ -502,9 +502,10 @@ const UNANSWERED_NOTICE =
   "I could not start on this message. Please send it again in a few minutes.";
 /** About as long as the repeated deliveries of a message that is not part of a batch. */
 const BATCH_RETRY_LIMIT_MS = 30_000;
-/** The limits of the flush, the leave and the store follow each other. Core gives a stopping router 2 s. */
+/** These limits follow each other, up to the one of the store. Core gives a stopping router 2 s. */
+const STOP_SUBSCRIPTIONS_LIMIT_MS = 100;
 const STOP_FLUSH_LIMIT_MS = 900;
-const STOP_LEAVE_LIMIT_MS = 700;
+const STOP_LEAVE_LIMIT_MS = 600;
 const STOP_STORE_LIMIT_MS = 300;
 /** Waiting messages have no other copy, so they go on without a gate that takes longer. */
 const STOP_GATE_LIMIT_MS = 500;
@@ -3009,7 +3010,7 @@ export async function startDiscordRequestRouter(
     }
     const unfinished = [...flushingBatches].flatMap(({ messages }) => messages);
     flushingBatches.clear();
-    await leaveToNextRouter([...unpublishedAtStop, ...unfinished]);
+    await leaveToNextRouter([...unpublishedAtStop.splice(0), ...unfinished]);
   }
 
   /** The next router takes the message as if it had just come. */
@@ -3370,7 +3371,13 @@ export async function startDiscordRequestRouter(
       stop: async () => {
         stopping = true;
         batchRetries.cancel();
-        await adaptRouterSubscriptionsStop(subscriptions).finally(publishWaitingMessages);
+        const stopped = adaptRouterSubscriptionsStop(subscriptions);
+        const settled = Promise.allSettled([stopped]).then(() => undefined);
+        // Without Redis, a subscription takes longer to stop than the router has.
+        await settlesWithin(STOP_SUBSCRIPTIONS_LIMIT_MS, [settled]);
+        await publishWaitingMessages();
+        // An event that was still being handled can have added a message.
+        await stopped.finally(publishWaitingMessages);
       },
     }),
   };

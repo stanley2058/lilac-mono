@@ -49,6 +49,30 @@ test("a stop while a tool runs lets the run go on in the next life", async () =>
   ]);
 });
 
+/** A message waits for the gate when Redis goes away and Core stops. */
+const HELD = {
+  others: { redis: "outages", stops: "anytime", mode: "active", users: "anytime", gate: "on" },
+  decisions: {
+    "act:message-1": "plain",
+    "gap:message-1": 200,
+    "outage:core@core#1>redis/10.commit(evt.adapter 1798761600200-0) answered": 40_000,
+    "stop:core@core#1/interval(250)~6": 1_000,
+    "thinks:core#1>gate/channel-1/message-1": 4_000,
+  },
+};
+
+test("a stop without Redis leaves the messages that the router holds to the next life", async () => {
+  const history = await play(LIFE, HELD);
+  expect(history.slice(0, 5)).toEqual([
+    "core#1 ready",
+    "core#1 receives SIGTERM",
+    "core#1 exits: with 0",
+    "core#2 ready",
+    `core#2 ${READS} 0 tool results`,
+  ]);
+  expect(history).toContain(`${MESSAGE} ended: completed`);
+});
+
 test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {
     others: { stops: "anytime" },
