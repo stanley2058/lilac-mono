@@ -82,6 +82,7 @@ import {
   SurfaceRateLimited,
   SurfaceSessionMismatch,
   SurfaceUnavailable,
+  surfaceRetryAfterMs,
   type SurfaceOperation,
   type SurfaceOperationError,
   type SurfaceOperationResult,
@@ -298,11 +299,6 @@ export function classifyDiscordSurfaceError(
     return new SurfaceUnavailable({ platform: "discord", operation, message });
   }
   return null;
-}
-
-function temporaryRetryAfterMs(error: SurfaceOperationError): number | null {
-  if (error._tag === "SurfaceRateLimited") return error.retryAfterMs ?? 0;
-  return error._tag === "SurfaceUnavailable" ? 0 : null;
 }
 
 const DISCORD_LOGIN_RETRY = {
@@ -4071,7 +4067,7 @@ export class DiscordAdapter
         captureDiscordOperation("list-messages", () =>
           client.channels.fetch(channelId, { force: true }),
         ),
-      temporaryRetryAfterMs,
+      surfaceRetryAfterMs,
     );
     fetched.match({
       ok: () => undefined,
@@ -4120,7 +4116,7 @@ export class DiscordAdapter
           });
           return [...page.values()];
         }),
-      temporaryRetryAfterMs,
+      surfaceRetryAfterMs,
     );
     return listed.match({
       ok: (messages) => messages.filter(({ createdTimestamp }) => createdTimestamp >= since),
