@@ -21,6 +21,10 @@ import type { AgentToolCall } from "./tool-call";
 
 const logger = createLogger({ module: "atomic-tool-execution" });
 const UNSERIALIZABLE_TOOL_RESULT = "[tool result is not JSON-serializable]";
+/** How long a tool may take to stop. */
+export const TOOL_STOP_GRACE_MS = 5_000;
+export const UNSTOPPED_TOOL_CALL_ERROR =
+  "This tool call was told to stop but did not. It may still be running and may still take effect. Check before you repeat it.";
 
 export type ToolResultOutput = Extract<
   ToolModelMessage["content"][number],
@@ -603,7 +607,63 @@ export function finalizeSettledAtomicToolCall(
   return { ...settled, toolOutput };
 }
 
+function toolStopDeadline(signal: AbortSignal) {
+  const expired = Promise.withResolvers<"expired">();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = () => {
+    timer = setTimeout(() => expired.resolve("expired"), TOOL_STOP_GRACE_MS);
+  };
+  if (signal.aborted) start();
+  else signal.addEventListener("abort", start, { once: true });
+  return {
+    expired: expired.promise,
+    clear: () => {
+      signal.removeEventListener("abort", start);
+      clearTimeout(timer);
+    },
+  };
+}
+
+/** Gives up on a tool that does not stop, so that it cannot hold its run for ever. */
 export async function executeAtomicToolCallResult(
+  options: ExecuteAtomicToolCallOptions,
+): Promise<ResultType<AtomicToolExecutionOutcome, AtomicToolExecutionFailed>> {
+  const { abortSignal, call } = options;
+  if (!abortSignal) return executeToCompletion(options);
+
+  let isAbandoned = false;
+  const execution = executeToCompletion({
+    ...options,
+    onEvent: (event) => {
+      if (!isAbandoned) options.onEvent?.(event);
+    },
+    assertNotAborted: () => {
+      // The run can have another signal by now.
+      if (isAbandoned) abortSignal.throwIfAborted();
+      (options.assertNotAborted ?? (() => abortSignal.throwIfAborted()))();
+    },
+  });
+  const deadline = toolStopDeadline(abortSignal);
+  const first = await Promise.race([execution, deadline.expired]).finally(deadline.clear);
+  if (first !== "expired") return first;
+
+  isAbandoned = true;
+  const context = { toolCallId: call.toolCallId, toolName: call.toolName };
+  logger.warn("tool did not stop; its run goes on without it", {
+    ...context,
+    graceMs: TOOL_STOP_GRACE_MS,
+  });
+  void execution.then(() => logger.info("abandoned tool has ended", context));
+  const abandoned: AtomicToolExecutionOutcome = {
+    result: UNSTOPPED_TOOL_CALL_ERROR,
+    isError: true,
+    toolOutput: { type: "error-text", value: UNSTOPPED_TOOL_CALL_ERROR },
+    outcome: "error",
+  };
+  return Result.ok(finalizeSettledAtomicToolCall(options, abandoned, abandoned.toolOutput));
+}
+
+async function executeToCompletion(
   options: ExecuteAtomicToolCallOptions,
 ): Promise<ResultType<AtomicToolExecutionOutcome, AtomicToolExecutionFailed>> {
   const attempted = await captureAgentPromise(async () => {

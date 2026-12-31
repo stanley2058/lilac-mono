@@ -1,4 +1,3 @@
-import type { Generation } from "../../engine/simulation";
 import type { ModelCall } from "../../models/language-model";
 import type { Exchange } from "../../models/model-stream";
 import { CONTINUE } from "../../models/model-speech";
@@ -52,21 +51,6 @@ export function hasRetriedText(state: CoreState, requestId: string, text: string
   return ["", ...ends]
     .filter((end) => text.endsWith(end))
     .some((end) => isOfTheTries(squeeze(text.slice(0, text.length - end.length))));
-}
-
-/** Whether a run, or the one of this request, waits for a tool that Core has told to stop, and that has not heard it. */
-export function isHeldUpByTool(
-  { model, requests }: RunState,
-  core: Generation,
-  requestId?: string,
-): boolean {
-  if (!KNOWN_FAULTS.has("deaf-tool-blocks-its-session")) return false;
-  return model.streams.silences.some(({ isDeaf, stoppedAt, generation, deliveryId }) => {
-    const request = requests.get(deliveryId);
-    if (requestId !== undefined && request?.requestId !== requestId) return false;
-    const isStopped = isDeaf && stoppedAt !== undefined;
-    return isStopped && generation === core && request !== undefined && !request.outcome;
-  });
 }
 
 /** Whether the message had joined a run that ended without it, before it got a request of its own. */

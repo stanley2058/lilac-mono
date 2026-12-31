@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, jest } from "bun:test";
 import { jsonSchema, tool, type ModelMessage } from "ai";
 import { Panic } from "better-result";
 
@@ -6,10 +6,63 @@ import {
   AtomicToolOperationAndCleanupError,
   consumeAtomicToolResultStream,
   executeAtomicToolCall,
+  TOOL_STOP_GRACE_MS,
+  UNSTOPPED_TOOL_CALL_ERROR,
   type AtomicToolExecutionEvent,
 } from "../atomic-tool-execution";
 
 describe("executeAtomicToolCall", () => {
+  it("gives up on a tool that does not stop, and ignores what it does later", async () => {
+    const running = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    const abortController = new AbortController();
+    const events: AtomicToolExecutionEvent[] = [];
+    const pendingToolCalls = new Set<string>();
+    jest.useFakeTimers({ now: 0 });
+    try {
+      const execution = executeAtomicToolCall({
+        call: { toolCallId: "call-1", toolName: "deaf", input: {} },
+        tools: {
+          deaf: tool({
+            inputSchema: jsonSchema({ type: "object" }),
+            execute: async function* () {
+              running.resolve();
+              await release.promise;
+              ended.resolve();
+              yield "late";
+            },
+          }),
+        },
+        messages: [],
+        abortSignal: abortController.signal,
+        // The run has moved on to a signal that nobody has aborted.
+        assertNotAborted: () => undefined,
+        pendingToolCalls,
+        inputValidation: { type: "prevalidated" },
+        onEvent: (event) => events.push(event),
+      });
+      await running.promise;
+      abortController.abort();
+      jest.advanceTimersByTime(TOOL_STOP_GRACE_MS - 1);
+      expect(pendingToolCalls).toEqual(new Set(["call-1"]));
+      jest.advanceTimersByTime(1);
+
+      const outcome = await execution;
+      expect(outcome.toolOutput).toEqual({ type: "error-text", value: UNSTOPPED_TOOL_CALL_ERROR });
+      expect(pendingToolCalls.size).toBe(0);
+      const seen = events.map(({ type }) => type);
+      expect(seen).toEqual(["tool_execution_start", "tool_execution_end"]);
+
+      release.resolve();
+      await ended.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(events.map(({ type }) => type)).toEqual(seen);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("validates input and preserves execution options, updates, conversion, and normalization", async () => {
     const messages: ModelMessage[] = [{ role: "user", content: "run" }];
     const context = { workspace: "test" };

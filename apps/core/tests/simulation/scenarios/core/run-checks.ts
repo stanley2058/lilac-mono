@@ -5,7 +5,6 @@ import { StepFailed, type Plan } from "../workflow/plans";
 import { unfinished as isActive, type TriggerRules } from "../workflow/schedule";
 import { Deadlines, mustHaveStopped } from "./deadline";
 import { hasFailedWrites, hasLostItsStorage, hasOtherModel, waitsInVain } from "./known-faults";
-import { isHeldUpByTool } from "./model-faults";
 import { isFromTool, type RunUsers } from "./run-users";
 import { isLeftByItsModel, type Check, type CoreState } from "./state";
 import {
@@ -212,12 +211,7 @@ export function runChecks(
       if (!requestId.startsWith("wfr:")) continue;
       const phase = phaseOf(requestId);
       const isLeft =
-        !outcome &&
-        phase !== undefined &&
-        hasEnded(phase) &&
-        hasRunner(id) &&
-        !hasRefusedAnEnd() &&
-        !isHeldUpByTool(state, state.live!.generation, requestId);
+        !outcome && phase !== undefined && hasEnded(phase) && hasRunner(id) && !hasRefusedAnEnd();
       const complain = (): never =>
         violation(
           "ended-run-leaves-no-request",

@@ -521,6 +521,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "consumeAtomicToolResultStream",
       "settleAtomicToolCallImpl",
       "cleanupFailedAtomicToolCall",
+      "executeAtomicToolCallResult",
       "finalizeSettledAtomicToolCall",
     ],
     "packages/agent/auto-compaction.ts": [
@@ -539,7 +540,12 @@ export const BOUNDARY_DECODERS: Readonly<
       "summarizePrompt.onError",
     ],
     "packages/agent/context-overflow.ts": ["visit", "isLikelyContextOverflowError"],
-    "packages/agent/provider-error-status.ts": ["errorChain", "readErrorStatus", "readNumber"],
+    "packages/agent/provider-error-status.ts": [
+      "errorChain",
+      "readErrorStatus",
+      "readNumber",
+      "readRetryAfterMs",
+    ],
     "packages/agent/session-continuation.ts": [
       "parseStrictJsonValue",
       "normalizeCanonicalValue",

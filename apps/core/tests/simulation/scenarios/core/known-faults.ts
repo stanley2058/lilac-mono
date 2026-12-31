@@ -237,9 +237,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A provider that refuses a request can say when to ask again. Core reads that only while the AI SDK asks again. With
   // a second model configured, it waits as long as after any other error, and uses up its tries too early.
   "retry-ignores-the-provider",
-  // Core gives up on a tool that says nothing, but first waits until that has stopped. One that does not hear of it
-  // keeps its request, and every later message of the session, until Core starts again.
-  "deaf-tool-blocks-its-session",
   // A message joins a run that ends, mostly because it fails, before its model has read the message. The router makes a
   // new request of it, but the history that Core stores of that run has it already, so the next prompt has it twice.
   "failed-run-keeps-its-joined-message",
