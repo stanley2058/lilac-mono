@@ -12,7 +12,6 @@ import { texts } from "../../models/model-prompt";
 import { NO_REPLY } from "../../models/model-speech";
 import type { AnswerSource, WrittenAnswer } from "../../models/native-ledger";
 import {
-  hasForgottenNews,
   hasLostOutput,
   hasSaidMoreInALaterLife,
   isFailedByOldDelivery,
@@ -151,10 +150,7 @@ export class AgentAnswers implements AnswerSource {
 
   #lastVersions(requestId: string, { state, text, versions }: WrittenAnswer): readonly string[] {
     const calls = this.callsOf(requestId);
-    const mayBeEarlier =
-      state === "running" ||
-      hasForgottenNews(this.state, requestId, calls) ||
-      hasSaidMoreInALaterLife(calls);
+    const mayBeEarlier = state === "running" || hasSaidMoreInALaterLife(calls);
     return mayBeEarlier ? versions : [text];
   }
 

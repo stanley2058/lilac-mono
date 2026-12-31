@@ -1,5 +1,4 @@
-import type { Generation } from "../../engine/simulation";
-import { eventsIn, JOB_DB } from "../../models/jobs";
+import { eventsIn } from "../../models/jobs";
 import { namesIn, type ModelCall } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
 import { compareStreamIds, parseStreamId } from "../../models/redis-streams";
@@ -44,9 +43,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // turn, and because the run has stored something already, it only marks the message as completed. The turn of the
   // failed message runs for good.
   "unread-message-leaves-its-turn-running",
-  // A rewind cannot store that nobody wants to hear of its jobs any more, for example because the disk is full. Only a
-  // log line tells of it, and the rewind counts as done. The conversation then hears of a job that it no longer has.
-  "job-is-heard-of-after-a-refused-rewind",
   // Redis refuses the text of an error once. Core publishes the end of a finished answer again, but not that of a run that
   // has failed. The turn shows the error, but its request stays open until the next start, and later messages wait.
   "refused-error-waits-for-a-start",
@@ -63,9 +59,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // later message is a part of what it stores, and stands behind that once more. When that has a tool, Core refuses to
   // store any later run, so every message to the conversation fails from then on.
   "requeued-message-repeats-a-later-one",
-  // A rewind looks for its jobs by the time of the oldest message that it takes away. When the clock was set back
-  // between the two, the job is older than that. It goes on, and the conversation hears of it.
-  "clock-set-back-keeps-discarded-jobs",
   // Core can end when an answer is out, but not in the checkpoint of its run yet. The next one repeats the run. When
   // Redis then refuses an event of it, the run fails, and the transcript has no answer. The user still sees the whole
   // one, but no later prompt has it.
@@ -140,19 +133,6 @@ export function isReplacedSteer(state: NativeState, name: string): boolean {
   });
 }
 
-/** Whether a run has heard of a job at last, and has then ended in a later Core that went on from before that. */
-export function hasForgottenNews(
-  state: NativeState,
-  requestId: string,
-  calls: readonly ModelCall[],
-): boolean {
-  if (!CORE_FAULTS.has("told-job-news-is-lost-by-a-restart")) return false;
-  const [before, last] = calls.slice(-2);
-  const endedBy = state.ownerOf(requestId)?.endedBy;
-  if (!before || !last || endedBy === undefined || endedBy === last.generation) return false;
-  return last.texts.flatMap(eventsIn).length > before.texts.flatMap(eventsIn).length;
-}
-
 /** Whether a run went on in a later life after its whole answer had been published. */
 export function hasSaidMoreInALaterLife(calls: readonly ModelCall[]): boolean {
   if (!CORE_FAULTS.has("earlier-text-ends-answer")) return false;
@@ -199,27 +179,6 @@ export function keepsAnError(state: NativeState): boolean {
     const { turns } = state.history.latest(input.threadId);
     return turns.find(({ id }) => id === input.turnId)?.state === "failed";
   });
-}
-
-/** Whether a job seems older than all that a rewind has taken away with it. */
-export function isBeforeItsRewind(
-  { history }: NativeState,
-  { turnId, threadId }: StoredInput,
-  createdAt: number,
-): boolean {
-  if (!KNOWN_FAULTS.has("clock-set-back-keeps-discarded-jobs")) return false;
-  const discardedIn = history.discarded.get(turnId ?? "");
-  const [first] = history.inputs
-    .filter((one) => one.threadId === threadId && one.mode !== "steer")
-    .filter((one) => history.discarded.get(one.turnId ?? "") === discardedIn)
-    .toSorted((one, other) => one.position - other.position);
-  return discardedIn !== undefined && first !== undefined && createdAt < first.createdAt;
-}
-
-/** Whether this Core could not store something about a job, after what it had failed to store before. */
-export function hasRefusedJobs(core: Generation | undefined, before: number): boolean {
-  if (!KNOWN_FAULTS.has("job-is-heard-of-after-a-refused-rewind")) return false;
-  return core?.failedStatements.slice(before).some((label) => label.startsWith(JOB_DB)) ?? false;
 }
 
 /** Whether the request came again that this message had before it became one of its own. */

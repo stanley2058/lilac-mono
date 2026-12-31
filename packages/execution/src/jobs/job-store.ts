@@ -13,6 +13,7 @@ import {
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
   JOB_LIMITS,
+  isJobActive,
   jobDeliverySchema,
   jobModeSchema,
   jobPlatformSchema,
@@ -302,6 +303,7 @@ export class SqliteJobStore {
     });
   }
 
+  /** An event that was suppressed while the job still ran stays so. */
   finish(jobId: string, input: FinishJobInput): ResultType<JobRecord | null, JobStoreError> {
     return runBunSqliteTransaction(
       this.#database,
@@ -314,7 +316,8 @@ export class SqliteJobStore {
                 this.#database
                   .query(
                     `UPDATE background_jobs
-                     SET status = ?, exit_code = ?, stop_reason = ?, delivery = ?, output_bytes = ?,
+                     SET status = ?, exit_code = ?, stop_reason = ?, output_bytes = ?,
+                         delivery = CASE delivery WHEN 'suppressed' THEN delivery ELSE ? END,
                          output_truncated = ?, ended_at = ?
                      WHERE job_id = ? AND status IN ${ACTIVE_STATES}`,
                   )
@@ -322,8 +325,8 @@ export class SqliteJobStore {
                     input.status,
                     input.exitCode,
                     input.stopReason,
-                    input.delivery,
                     input.outputBytes,
+                    input.delivery,
                     input.outputTruncated ? 1 : 0,
                     this.#now(),
                     jobId,
@@ -424,6 +427,21 @@ export class SqliteJobStore {
       );
       for (const jobId of jobIds) statement.run(jobId);
     });
+  }
+
+  /** Returns the jobs that still run. */
+  suppressForRequests(
+    sessionId: string,
+    requestIds: readonly string[],
+  ): ResultType<JobRecord[], JobStoreError> {
+    return this.list(
+      "suppressForRequests",
+      `UPDATE background_jobs SET delivery = 'suppressed'
+       WHERE session_id = ? AND request_id IN (SELECT value FROM json_each(?))
+         AND (delivery = 'pending' OR status IN ${ACTIVE_STATES})
+       RETURNING *`,
+      [sessionId, JSON.stringify(requestIds)],
+    ).map((jobs) => jobs.filter((job) => isJobActive(job.status)));
   }
 
   suppressPendingForSession(sessionId: string): ResultType<void, JobStoreError> {

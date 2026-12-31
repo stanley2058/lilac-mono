@@ -737,6 +737,7 @@ export async function createCoreRuntime(
         store,
         logDir: path.join(env.dataDir, "background-jobs"),
         reportPanic: reportFatalError,
+        unfinishedRequestIds: () => activeRequestDeliveryStore.listUnfinishedRequestIds(),
       });
     },
     catch: captureRuntimeError,

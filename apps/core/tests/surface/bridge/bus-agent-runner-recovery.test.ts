@@ -53,6 +53,7 @@ import {
 } from "@stanley2058/lilac-request-delivery";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 import type { JobEvent } from "@stanley2058/lilac-execution/jobs/job-domain";
+import type { JobEventReader } from "@stanley2058/lilac-execution/jobs/job-service";
 import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
 import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { testDeliveriesRemainOpenOnPolicyStop } from "../../../../../packages/event-bus/tests/helpers/result-raw-bus";
@@ -2986,7 +2987,7 @@ describe("restart after a finished answer", () => {
         { start: 3, text: "an answer" },
       ),
       jobs: idleJobs({
-        hasPendingEvents: (_sessionId: string, known: ReadonlySet<string>) => !known.has("job-1"),
+        hasPendingEvents: (_sessionId: string, reader: JobEventReader) => !reader.read.has("job-1"),
         pendingEvents: async () => [event],
         acknowledgeEvents: (jobIds: readonly string[]) => {
           acknowledged.push(...jobIds);
@@ -3044,7 +3045,8 @@ describe("restart after a finished answer", () => {
       await using harness = await startScriptedRunner({
         pluginManager: corePrimaryTestPluginManager(undefined, level1TestToolset()),
         jobs: idleJobs({
-          hasPendingEvents: (_sessionId: string, known: ReadonlySet<string>) => !known.has("job-1"),
+          hasPendingEvents: (_sessionId: string, reader: JobEventReader) =>
+            !reader.read.has("job-1"),
           pendingEvents: async () => [event],
           acknowledgeEvents: (jobIds: readonly string[]) => {
             if (jobIds.length > 0) note("acknowledged");

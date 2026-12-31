@@ -163,13 +163,6 @@ export function jobChecks(
     return jobs.news.some(({ call, name }) => call === last && name === job.name);
   };
 
-  /** Whether another request has taken the end of the job. */
-  const isTaken = ({ id }: JobRow, request: RunRequest): boolean =>
-    KNOWN_FAULTS.has("job-news-goes-to-another-request") &&
-    jobs.news.some(
-      ({ jobId, call }) => jobId === id && call.complete && call.deliveryId !== request.id,
-    );
-
   /** A request ends only after its await jobs, and with the knowledge of how they ended. */
   const requireAwaited = (row: JobRow): void => {
     if (row.mode !== "await") return;
@@ -184,7 +177,7 @@ export function jobChecks(
     checked.add(row.id);
     if (jobs.stopped.has(row.id) || row.status === "failed") return;
     const job = jobs.jobs.get(row.label)!;
-    if (modelHeard(job, request) || isTaken(row, request)) return;
+    if (modelHeard(job, request)) return;
     if (lostItsJournal(state, request.id)) return;
     violation(
       "awaited-job-is-heard",

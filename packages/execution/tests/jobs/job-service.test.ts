@@ -12,7 +12,7 @@ import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { localRunner, RunnerFailure, RunnerProcess } from "@stanley2058/lilac-remote-runner";
-import { Panic, Result } from "better-result";
+import { Panic, Result, type Result as ResultType } from "better-result";
 
 import { LOCAL_TARGET } from "../../src/command-target";
 import { JOB_LIMITS, type JobOwner, type JobRecord } from "../../src/jobs/job-domain";
@@ -51,6 +51,8 @@ function launch(command: string, literalSecrets: readonly string[] = []) {
   };
 }
 
+const diskFull = () => new JobStoreFailed({ code: "SQLITE_FULL", message: "disk full" });
+
 describe("JobService", () => {
   let dir: string;
   let store: SqliteJobStore;
@@ -58,7 +60,7 @@ describe("JobService", () => {
   const services: JobService[] = [];
 
   function createService(
-    options: { now?: () => number; reportPanic?: (panic: Panic) => void } = {},
+    options: Partial<ConstructorParameters<typeof JobService>[0]> = {},
   ): JobService {
     const created = new JobService({ store, logDir: path.join(dir, "logs"), ...options });
     services.push(created);
@@ -685,15 +687,116 @@ describe("JobService", () => {
     expect(service.hasPendingEvents(owner.sessionId)).toBe(false);
   });
 
-  it("stops only jobs from the rewound turns", async () => {
-    const earlier = (await start(service, "sleep 60", { mode: "service" })).unwrap();
-    const later = (await start(service, "sleep 60", { mode: "service" })).unwrap();
-    const cutoff = later.createdAt + 1;
-    await service.stopSessionJobsSince(owner.sessionId, cutoff, "thread_rewound");
-    expect(store.get(earlier.jobId).unwrap()?.status).toBe("running");
+  it("discards only the jobs of the given requests", async () => {
+    const discardedOwner = { ...owner, requestId: "request-2" };
+    const kept = (await start(service, "sleep 60", { mode: "service" })).unwrap();
+    const running = (
+      await start(service, "sleep 60", { mode: "service", owner: discardedOwner })
+    ).unwrap();
+    const ended = (
+      await start(service, "true", { mode: "service", owner: discardedOwner })
+    ).unwrap();
+    await untilEnded(service, ended.jobId);
 
-    await service.stopSessionJobsSince(owner.sessionId, later.createdAt, "thread_rewound");
-    expect(store.get(later.jobId).unwrap()?.stopReason).toBe("thread_rewound");
+    (await service.discardRequestJobs(owner.sessionId, ["request-2"], "thread_rewound")).unwrap();
+
+    expect(store.get(kept.jobId).unwrap()?.status).toBe("running");
+    expect(store.get(running.jobId).unwrap()).toMatchObject({
+      stopReason: "thread_rewound",
+      delivery: "suppressed",
+    });
+    expect(store.get(ended.jobId).unwrap()).toMatchObject({
+      status: "exited",
+      delivery: "suppressed",
+    });
+  });
+
+  it("does not report a discarded job that a restart finds lost", async () => {
+    const job = (await start(service, "sleep 60", { mode: "service" })).unwrap();
+    using _finish = spyOn(store, "finish").mockReturnValue(Result.err(diskFull()));
+    (
+      await service.discardRequestJobs(owner.sessionId, [owner.requestId], "thread_rewound")
+    ).unwrap();
+    _finish.mockRestore();
+    await service.close();
+
+    createService().reconcileAfterRestart();
+
+    expect(store.get(job.jobId).unwrap()).toMatchObject({ status: "lost", delivery: "suppressed" });
+  });
+
+  it("says so when it cannot discard the jobs of a request", async () => {
+    const job = (await start(service, "true", { mode: "service" })).unwrap();
+    await untilEnded(service, job.jobId);
+    using _suppress = spyOn(store, "suppressForRequests").mockReturnValue(Result.err(diskFull()));
+
+    const discarded = await service.discardRequestJobs(
+      owner.sessionId,
+      [owner.requestId],
+      "thread_rewound",
+    );
+
+    expect(discarded.isErr()).toBeTrue();
+  });
+
+  describe("when the store refuses a write or a read once", () => {
+    it("stores the end of an await job later, so that its request goes on", async () => {
+      using finish = spyOn(store, "finish").mockReturnValueOnce(Result.err(diskFull()));
+      const job = (await start(service, "exit 3")).unwrap();
+      const ended = await untilEnded(service, job.jobId);
+
+      expect(finish).toHaveBeenCalledTimes(2);
+      expect(ended).toMatchObject({ status: "exited", exitCode: 3, delivery: "pending" });
+      expect(service.hasActiveAwait(owner.requestId)).toBe(false);
+    });
+
+    it("keeps the end silent when its request stops before it is stored", async () => {
+      const refused = Promise.withResolvers<void>();
+      using _finish = spyOn(store, "finish").mockImplementationOnce(() => {
+        refused.resolve();
+        return Result.err(diskFull());
+      });
+      const job = (await start(service, "true")).unwrap();
+      await refused.promise;
+      await service.stopAwaitJobs(owner.requestId, "user_stop");
+
+      expect(await untilEnded(service, job.jobId)).toMatchObject({ delivery: "suppressed" });
+    });
+
+    it("reports the jobs lost that it could not read at its start, and no new ones", async () => {
+      const lost = (await start(service, "sleep 300", { mode: "service" })).unwrap();
+      const restarted = createService();
+      using _active = spyOn(store, "listActive").mockReturnValueOnce(Result.err(diskFull()));
+      restarted.reconcileAfterRestart();
+      const own = (await start(restarted, "sleep 300", { mode: "service" })).unwrap();
+
+      expect(await untilEnded(restarted, lost.jobId)).toMatchObject({
+        status: "lost",
+        delivery: "pending",
+      });
+      expect(store.get(own.jobId).unwrap()?.status).toBe("running");
+    });
+  });
+
+  it("tells no other request of an await job while its own request is unfinished", async () => {
+    let unfinished: ResultType<readonly string[], Error> = Result.ok([owner.requestId]);
+    const shared = createService({ unfinishedRequestIds: () => unfinished });
+    const job = (await start(shared, "true")).unwrap();
+    await untilEnded(shared, job.jobId);
+    const own = { requestId: owner.requestId, read: new Set<string>() };
+    const other = { requestId: "request-2", read: new Set<string>() };
+    const heardBy = async (reader: typeof own) =>
+      (await shared.pendingEvents(owner.sessionId, reader)).map((event) => event.job.jobId);
+
+    expect(await heardBy(own)).toEqual([job.jobId]);
+    expect(await heardBy(other)).toEqual([]);
+    expect(shared.hasPendingEvents(owner.sessionId, other)).toBe(false);
+
+    unfinished = Result.err(new Error("disk I/O error"));
+    expect(await heardBy(other)).toEqual([]);
+
+    unfinished = Result.ok([]);
+    expect(await heardBy(other)).toEqual([job.jobId]);
   });
 
   describe("after a restart", () => {

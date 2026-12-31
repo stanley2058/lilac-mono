@@ -18,6 +18,7 @@ export const JOB_LIMITS = {
   maxReadBytes: 64 * 1024,
   maxConsecutiveWakes: 10,
   retentionMs: 7 * 24 * 60 * 60 * 1000,
+  storeRetryMs: 1_000,
   wakeDebounceMs: 250,
   wakeRetryDelaysMs: [5_000, 30_000, 120_000, 600_000],
   hardKillDelayMs: 2_000,

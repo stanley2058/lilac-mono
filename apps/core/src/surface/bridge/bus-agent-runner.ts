@@ -3758,8 +3758,9 @@ export async function startBusAgentRunner(params: {
     });
     const stopJobNotifications = params.jobs?.subscribe(notifyContinuationWaiters);
     const news = new RunNews({ liveParent: () => liveParentSession, jobs: params.jobs, logger });
+    const jobEventReader = { requestId: next.requestId, read: news.readJobs };
     const hasPendingJobEvents = () =>
-      params.jobs?.hasPendingEvents(next.sessionId, news.readJobs) ?? false;
+      params.jobs?.hasPendingEvents(next.sessionId, jobEventReader) ?? false;
     const deferredQuestions = () =>
       params.questions ? adaptToolResultToHost(params.questions.listDeferred(next.requestId)) : [];
     const waitForContinuationSignalSince = async (version: number, abortSignal?: AbortSignal) => {
@@ -5729,7 +5730,7 @@ export async function startBusAgentRunner(params: {
             if (!jobs || !hasPendingJobEvents()) {
               return { append: [], forceNextTurn: false };
             }
-            const events = await jobs.pendingEvents(next.sessionId, news.readJobs);
+            const events = await jobs.pendingEvents(next.sessionId, jobEventReader);
             const plan = planJobEventBoundary({
               canonicalMessages: [...agent.state.messages, ...unsentMessages],
               modelInputMessages,

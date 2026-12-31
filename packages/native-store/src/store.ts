@@ -3316,19 +3316,15 @@ export class NativeStore {
     );
   }
 
-  /**
-   * When the first discarded turn was requested, for the rewind that began this generation. The rewind
-   * commits its receipt with the new generation and keeps the canceled input, so a restart finds both.
-   */
-  getRewindCutoff(threadId: string, historyGeneration: number): NativeStoreResult<number | null> {
+  /** The requests of the turns that rewinds have deleted. A rewind keeps their canceled inputs. */
+  listDiscardedRequestIds(threadId: string): NativeStoreResult<string[]> {
     return nativeStoreTransaction(this.db, () =>
       this.readRows(
-        "SELECT i.* FROM native_records c JOIN native_records i ON i.kind='input' AND i.thread_id=c.thread_id AND json_extract(i.data_json,'$.value.turnId')=json_extract(c.data_json,'$.value.result.turnId') AND json_extract(i.data_json,'$.value.mode')!='steer' WHERE c.kind='command' AND c.thread_id=? AND json_extract(c.data_json,'$.value.result.historyGeneration')=? LIMIT 1",
-        [threadId, historyGeneration],
-      ).map((rows) => {
-        const input = rows[0];
-        return input?.kind === "input" ? input.value.createdAt : null;
-      }),
+        "SELECT i.* FROM native_records i WHERE i.kind='input' AND i.thread_id=? AND json_extract(i.data_json,'$.value.state')='canceled' AND json_extract(i.data_json,'$.value.turnId') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.thread_id=i.thread_id AND t.id=json_extract(i.data_json,'$.value.turnId'))",
+        [threadId],
+      ).map((records) =>
+        records.flatMap((record) => (record.kind === "input" ? [record.value.requestId] : [])),
+      ),
     );
   }
 

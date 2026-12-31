@@ -141,9 +141,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A run starts with the ends of jobs that no run has marked as told. The history that it got can have one already,
   // from a run that was cancelled or cut off while a model read it. The runner compares with an empty history.
   "unread-job-news-comes-again",
-  // The end of an await job belongs to its session, not to its request. After a restart another request of the session can
-  // take it first, and the one that waits for the job then ends without it.
-  "job-news-goes-to-another-request",
   // A run that a job has woken and that says nothing stores all of the history that it got as its own turn. A later
   // message gets that turn in addition to the history of the chat, so its prompt has the earlier work twice. If Core
   // then goes on with it after a restart, it refuses the repeated tool calls and the request fails.

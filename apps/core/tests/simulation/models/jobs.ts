@@ -133,7 +133,14 @@ export class SimulatedJobs implements ModelExtension, Disposable {
     return this.processes.all.filter(({ program }) => program.name === name);
   }
 
-  readonly extendCore: ExtendCore = ({ generation, pipeline, directory, fatal, closing }) => {
+  readonly extendCore: ExtendCore = ({
+    generation,
+    pipeline,
+    requests,
+    directory,
+    fatal,
+    closing,
+  }) => {
     const { SqliteJobStore } = this.production.store;
     const { JobService } = this.production.service;
     const store = new SqliteJobStore({ dbPath: path.join(directory, JOB_DB) });
@@ -141,6 +148,7 @@ export class SimulatedJobs implements ModelExtension, Disposable {
       store,
       logDir: path.join(directory, "background-jobs"),
       reportPanic: fatal,
+      unfinishedRequestIds: () => requests.listUnfinishedRequestIds(),
       maxOutputBytes: MAX_LOG_BYTES,
     });
     pipeline.jobs.reconcileAfterRestart();

@@ -79,7 +79,7 @@ export function createNativeExecution(options: {
   deliveryState?: (
     deliveryId: string,
   ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
-  jobs?: Pick<JobService, "stopSession" | "stopSessionJobsSince">;
+  jobs?: Pick<JobService, "stopSession" | "discardRequestJobs">;
   warn?: (message: string, error: Error) => void;
 }) {
   const { store } = options;
@@ -934,19 +934,15 @@ export function createNativeExecution(options: {
     });
   }
 
-  async function stopDiscardedJobs(
-    threadId: string,
-    historyGeneration: number,
-  ): Promise<ResultType<void, Error>> {
-    const cutoff = store.getRewindCutoff(threadId, historyGeneration);
-    if (cutoff.isErr()) return Result.err(cutoff.error);
-    if (cutoff.value !== null)
-      await options.jobs?.stopSessionJobsSince(
-        nativeSessionId(threadId),
-        cutoff.value,
-        "thread_rewound",
-      );
-    return Result.ok(undefined);
+  async function stopDiscardedJobs(threadId: string): Promise<ResultType<void, Error>> {
+    const requestIds = store.listDiscardedRequestIds(threadId);
+    if (requestIds.isErr()) return Result.err(requestIds.error);
+    const discarded = await options.jobs?.discardRequestJobs(
+      nativeSessionId(threadId),
+      requestIds.value,
+      "thread_rewound",
+    );
+    return discarded ?? Result.ok(undefined);
   }
 
   async function finishRewind(
@@ -958,7 +954,7 @@ export function createNativeExecution(options: {
       const runner = options.runner();
       if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       yield* Result.await(runner.cancelNativeSession(nativeSessionId(threadId)));
-      yield* Result.await(stopDiscardedJobs(threadId, historyGeneration));
+      yield* Result.await(stopDiscardedJobs(threadId));
       yield* reconcileCanonical(threadId);
       yield* store.finishMutation(threadId, historyGeneration);
       return Result.ok({ text, historyGeneration });
@@ -1023,7 +1019,7 @@ export function createNativeExecution(options: {
         return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
       for (const thread of pending) {
         if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
-        const stopped = await stopDiscardedJobs(thread.id, thread.historyGeneration);
+        const stopped = await stopDiscardedJobs(thread.id);
         const finished = stopped
           .andThen(() => reconcileCanonical(thread.id))
           .andThen(() => store.finishMutation(thread.id, thread.historyGeneration));

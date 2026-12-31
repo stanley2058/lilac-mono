@@ -8,7 +8,7 @@ import { Result } from "better-result";
 
 import type { JobOwner, JobRecord } from "@stanley2058/lilac-execution/jobs/job-domain";
 import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
-import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
+import { JobStoreFailed, SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
@@ -84,10 +84,10 @@ async function harness(
     originMessageId: null,
     runProfile: "primary",
   };
-  const startService = async () =>
+  const startService = async (requestId = owner.requestId) =>
     (
       await jobs.start({
-        owner,
+        owner: { ...owner, requestId },
         toolCallId: crypto.randomUUID(),
         mode: "service",
         label: "dev server",
@@ -126,6 +126,7 @@ async function harness(
     client,
     thread,
     jobs,
+    jobStore,
     prompts,
     /** What a new Core process does with the jobs of one that crashed. */
     reconcileJobs: () =>
@@ -149,6 +150,10 @@ async function submit(h: Harness, text: string) {
   await completed(h.fixture.store, receipt.inputId);
   return receipt;
 }
+
+const requestOf = (h: Harness, inputId: string) =>
+  h.fixture.store.getInput(inputId).unwrap().requestId;
+const submitAs = async (h: Harness, text: string) => requestOf(h, (await submit(h, text)).inputId);
 
 const deliver = (h: Harness, wakeId: string) =>
   h.fixture.runtime.deliverJobWake({
@@ -244,10 +249,9 @@ describe("rewinding", () => {
   test("stops jobs from the discarded turns and keeps earlier ones", async () => {
     const h = await harness();
     try {
-      const kept = await h.startService();
-      await submit(h, "first");
+      const kept = await h.startService(await submitAs(h, "first"));
       const target = await submit(h, "second");
-      const discarded = await h.startService();
+      const discarded = await h.startService(requestOf(h, target.inputId));
       if (!target.turnId) throw new Error("Full turn missing stable identity");
       const before = await h.client.threads.sync({ threadId: h.thread.id });
 
@@ -269,10 +273,9 @@ describe("rewinding", () => {
   test("a restart that finishes the rewind silences the same jobs", async () => {
     const h = await harness();
     try {
-      await submit(h, "first");
-      const kept = await h.startService();
+      const kept = await h.startService(await submitAs(h, "first"));
       const target = await submit(h, "second");
-      const discarded = await h.startService();
+      const discarded = await h.startService(requestOf(h, target.inputId));
       if (!target.turnId) throw new Error("Full turn missing stable identity");
       const { store, runtime } = h.fixture;
       await turnSettled(store, h.thread.id, target.turnId);
@@ -292,6 +295,42 @@ describe("rewinding", () => {
       expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(false);
       expect(h.read(discarded.jobId)).toMatchObject({ status: "lost", delivery: "suppressed" });
       expect(h.read(kept.jobId)).toMatchObject({ status: "lost", delivery: "pending" });
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a rewind that cannot silence the jobs stays unfinished until it can", async () => {
+    const h = await harness();
+    try {
+      await submit(h, "first");
+      const target = await submit(h, "second");
+      const discarded = await h.startService(requestOf(h, target.inputId));
+      if (!target.turnId) throw new Error("Full turn missing stable identity");
+      const { store, runtime } = h.fixture;
+      await turnSettled(store, h.thread.id, target.turnId);
+      using _suppress = spyOn(h.jobStore, "suppressForRequests").mockReturnValueOnce(
+        Result.err(new JobStoreFailed({ code: "SQLITE_FULL", message: "disk full" })),
+      );
+
+      const rewound = await runtime.execution.rewind("owner", {
+        threadId: h.thread.id,
+        commandId: crypto.randomUUID(),
+        turnId: target.turnId,
+        historyGeneration: 0,
+        revision: store.getThreadRecord(h.thread.id).unwrap().revision,
+      });
+
+      expect(rewound.isErr()).toBe(true);
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(true);
+
+      (await runtime.execution.recoverMutations()).unwrap();
+
+      expect(store.getThreadRecord(h.thread.id).unwrap().mutationPending).toBe(false);
+      expect(h.read(discarded.jobId)).toMatchObject({
+        stopReason: "thread_rewound",
+        delivery: "suppressed",
+      });
     } finally {
       await h.close();
     }
