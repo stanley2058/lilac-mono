@@ -58,8 +58,8 @@ export class Users {
   readonly schedules: Map<string, Schedule>;
   readonly cancelledRuns = new Set<string>();
   readonly pausedRuns = new Set<string>();
-  /** The life of Core that has saved the definition last. */
-  #savedIn: Generation | undefined;
+  /** The life in which a save has begun that has no answer yet. */
+  #savingIn: Generation | undefined;
   #lockedSince: number | undefined;
   /** The runs that a user has gone on with after the faults, by the moment of the pause. */
   readonly #settled = new Set<string>();
@@ -209,11 +209,15 @@ export class Users {
     const input = { ...DEFINITION, source, ...replaced };
     this.#current = new Set([...this.#current, version]);
     for (const { versions } of this.#readers) versions.add(version);
-    const isAfterCrash = this.#savedIn !== undefined && this.#savedIn !== core.generation;
-    this.#savedIn = core.generation;
-    const saved = await this.#call(core, "workflow.definition.save", input, "save");
+    // The first refusal for the lock can be taken for another failure of the same moment.
+    if (this.#savingIn && this.#savingIn !== core.generation)
+      this.#lockedSince = this.input.simulation.now;
+    this.#savingIn = core.generation;
+    const saved = await this.#call(core, "workflow.definition.save", input, "save").finally(() => {
+      if (core.generation.alive) this.#savingIn = undefined;
+    });
     if ("refusal" in saved) {
-      this.#waitsForLock(saved.refusal, isAfterCrash);
+      this.#waitsForLock(saved.refusal);
       return this.input.simulation.violation({
         invariant: "definition-can-be-saved",
         operation: "workflow.definition.save",
@@ -227,10 +231,9 @@ export class Users {
   }
 
   /** The user saves again while the lock of a save that a crash broke off can still count. */
-  #waitsForLock({ message }: Refusal, isLeft: boolean): void {
+  #waitsForLock({ message }: Refusal): void {
     if (!message.startsWith(LOCKED)) return;
     const { simulation } = this.input;
-    if (isLeft) this.#lockedSince ??= simulation.now;
     if (simulation.now - (this.#lockedSince ?? -Infinity) > LOCK_MS) return;
     throw new StorageFailed(LOCKED);
   }
