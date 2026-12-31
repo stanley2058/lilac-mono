@@ -273,11 +273,11 @@ export function groupQueueCancellationEntries(
   return [...groups.values()].sort((a, b) => Number(b.isMissedInput) - Number(a.isMissedInput));
 }
 
-export type UnconsumedControlDisposition = "requeue" | "abandon" | "release";
+export type UnconsumedControlDisposition = "requeue" | "abandon" | "cancel" | "release";
 
 /**
  * Unconsumed controls normally go back to the session queue. A run left for recovery keeps
- * them, and a cancel that landed during cleanup has cleared them. A workflow request runs only
+ * them, and a cancel ends them with the run. A workflow request runs only
  * under its dispatch authority, so its controls cannot start another run and end with it instead.
  */
 export function unconsumedControlDisposition(input: {
@@ -287,8 +287,10 @@ export function unconsumedControlDisposition(input: {
   readonly workflowRequest: boolean;
 }): UnconsumedControlDisposition {
   switch (true) {
-    case input.terminalPanic || !input.terminalized || input.cancelled:
+    case input.terminalPanic || !input.terminalized:
       return "release";
+    case input.cancelled:
+      return "cancel";
     case input.workflowRequest:
       return "abandon";
     default:
@@ -383,8 +385,10 @@ export type SessionQueue = {
     heldDiscordInput: Set<string>;
     /** Go back to the session queue if the run never takes them. */
     queuedControlEntries: Map<AgentInputQueueId, Enqueued>;
-    /** Merged into a restarted run, which has not asked the model since. */
-    unreadRecoveredControls: readonly Enqueued[];
+    /** Taken by the run, which has not asked the model since. They go back to the session queue too. */
+    unreadControls: readonly Enqueued[];
+    /** Deliveries that started with the run, which has not asked the model since. They fail with it. */
+    unreadJoinedDeliveryIds: ReadonlySet<string>;
     journalHandle: AgentRunJournalHandle | null;
     nativeOutput: NativeOutputPublisher | undefined;
     checkpointWriter: {
@@ -406,6 +410,8 @@ export type SessionQueue = {
       abandoned: boolean;
       retryInputIds: Set<AgentInputQueueId>;
       inFlightInputIds: ReadonlySet<AgentInputQueueId> | null;
+      /** Go with the next checkpoint that is taken, because one that already waits does not have them. */
+      deferredInputIds: Set<AgentInputQueueId>;
       lastCommittedAnthropicThinkingRepaired: boolean;
       lastCommittedProviderMessages: readonly ModelMessage[];
       lastCommittedStoredMessages: readonly StoredMessageV1[];

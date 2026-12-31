@@ -336,14 +336,23 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     }
   }
 
-  private recordCanonicalInputs(entries: readonly { readonly id: AgentInputQueueId }[]): void {
-    this.markInputsCanonical(entries.map((entry) => entry.id));
+  /** A host does not store input that no model has read, so what came before it is stored first. */
+  private async persistBeforeQueuedInputs(): Promise<void> {
+    if (this.steeringQueue.length === 0 && this.followUpQueue.length === 0) return;
+    await this.persistRecoveryCheckpoint();
   }
 
-  private markInputsCanonical(inputIds: readonly AgentInputQueueId[]): void {
+  private recordCanonicalInputs(entries: readonly { readonly id: AgentInputQueueId }[]): void {
+    this.markInputsCanonical(
+      entries.map((entry) => entry.id),
+      false,
+    );
+  }
+
+  private markInputsCanonical(inputIds: readonly AgentInputQueueId[], read: boolean): void {
     if (inputIds.length === 0) return;
     this.canonicalInputIdsSinceCheckpoint.push(...inputIds);
-    this.emit({ type: "inputs_applied", inputIds: [...inputIds] });
+    this.emit({ type: "inputs_applied", inputIds: [...inputIds], read });
   }
 
   setPrepareFullModelView(prepareFullModelView: PrepareFullModelView | undefined) {
@@ -906,6 +915,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       });
       this.resetMessagesAfterAbort("interrupt");
       this.beginFreshPostInterruptPhase();
+      await this.persistBeforeQueuedInputs();
       this.deliverAwaitedSteeringInterrupt(awaitedInterrupt);
       if (this.cancelResetPending) {
         this.finishCancellation();
@@ -1162,6 +1172,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     if (recoverFromLength) {
       this.appendMessage(input.continuationMessage!);
     }
+    await this.persistBeforeQueuedInputs();
 
     if (this.cancelResetPending) {
       return signalAgentStateHost(new TurnAbortedError({ reason: "cancel", phase: "tools" }));
@@ -2102,6 +2113,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     }
   }
   private async prepareReplacementInputs(): Promise<void> {
+    await this.persistBeforeQueuedInputs();
     if (this.deliverQueuedSteering(this.steeringMode)) {
       await this.persistRecoveryCheckpoint();
       return;
@@ -2410,7 +2422,7 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       case "history-commit":
         for (const message of event.messages) this.appendMessage(message);
         this.recoveryCheckpoint = null;
-        this.markInputsCanonical(event.inputIds);
+        this.markInputsCanonical(event.inputIds, true);
         this.steeringQueue = this.steeringQueue.filter(
           (entry) => !event.inputIds.includes(entry.id),
         );

@@ -2123,6 +2123,7 @@ export async function startBusAgentRunner(params: {
               code: string,
               checkpoint:
                 | { readonly kind: "canonical" }
+                | { readonly kind: "prompted" }
                 | {
                     readonly kind: "queued";
                     readonly inputId: AgentInputQueueId;
@@ -2133,6 +2134,9 @@ export async function startBusAgentRunner(params: {
               if (checkpoint.kind === "queued") {
                 state.activeRun?.queuedControlEntries.set(checkpoint.inputId, appliedEntry);
               }
+              if (checkpoint.kind === "prompted" && state.activeRun) {
+                state.activeRun.unreadControls = [...state.activeRun.unreadControls, appliedEntry];
+              }
               if (!entry.requestDeliveryId || !params.requestDelivery || !state.activeRun) return;
               if (!state.activeRun.retainedRequestDeliveries.has(entry.requestDeliveryId)) {
                 state.activeRun.retainedRequestDeliveries.set(entry.requestDeliveryId, {
@@ -2142,6 +2146,15 @@ export async function startBusAgentRunner(params: {
               }
               if (checkpoint.kind === "canonical") {
                 state.activeRun.checkpointedRetainedRequestDeliveryIds.add(entry.requestDeliveryId);
+                return;
+              }
+              if (checkpoint.kind === "prompted") {
+                const inputId = `prompt-${entry.requestDeliveryId}`;
+                state.activeRun.retainedRequestDeliveryByInputId.set(
+                  inputId,
+                  entry.requestDeliveryId,
+                );
+                state.activeRun.checkpointWriter.deferredInputIds.add(inputId);
                 return;
               }
               if (checkpoint.kind === "queued") {
@@ -3000,15 +3013,8 @@ export async function startBusAgentRunner(params: {
   function takeUnconsumedControls(state: SessionQueue): Enqueued[] {
     const run = state.activeRun;
     if (!run) return [];
-    const unconsumedInputIds = new Set<AgentInputQueueId>([
-      ...(state.agent?.getQueuedSteeringIds() ?? []),
-      ...(state.agent?.getQueuedFollowUpIds() ?? []),
-    ]);
     // The map keeps arrival order across steers and follow-ups.
-    const queued = [...run.queuedControlEntries].flatMap(([inputId, entry]) =>
-      unconsumedInputIds.has(inputId) ? [entry] : [],
-    );
-    return [...run.unreadRecoveredControls, ...queued].map((entry) => {
+    return [...run.unreadControls, ...run.queuedControlEntries.values()].map((entry) => {
       const owner = requestMessageCache.acquireOwner(entry.requestId).match({
         ok: (identityOwner) => identityOwner,
         err: () => null,
@@ -3161,6 +3167,30 @@ export async function startBusAgentRunner(params: {
       );
       releaseControlOwners([entry]);
     }
+  }
+
+  function cancelUnconsumedControls(state: SessionQueue, controls: readonly Enqueued[]): void {
+    for (const { requestDeliveryId } of controls) {
+      if (!requestDeliveryId) continue;
+      state.activeRun?.retainedRequestDeliveries.set(requestDeliveryId, {
+        kind: "cancelled",
+        code: "cancelled-while-queued",
+      });
+    }
+    releaseControlOwners(controls);
+  }
+
+  function failUnreadJoinedDeliveries(
+    state: SessionQueue,
+    kind: RequestDeliveryTerminalOutcome["kind"],
+  ): void {
+    const run = state.activeRun;
+    if (!run || kind === "completed") return;
+    for (const requestDeliveryId of run.unreadJoinedDeliveryIds)
+      run.retainedRequestDeliveries.set(requestDeliveryId, {
+        kind,
+        code: "coalesced-into-active-run",
+      });
   }
 
   function releaseControlOwners(controls: Iterable<Enqueued>): void {
@@ -3370,7 +3400,7 @@ export async function startBusAgentRunner(params: {
     }
     const mcpImages = new McpImageCheckpointRegistry();
     let recoveredQueuedControlStoredMessages: StoredMessageV1[] = [];
-    let unreadRecoveredControls: readonly Enqueued[] = [];
+    let unreadControls: readonly Enqueued[] = [];
     const admittedDiscordMessageIds = new Set<string>();
 
     if (next.recovery && next.storedRecoveryCheckpoint) {
@@ -3481,7 +3511,7 @@ export async function startBusAgentRunner(params: {
         outcome,
       }));
       releaseControlOwners(mergedControls.discarded);
-      unreadRecoveredControls = mergedControls.reapplied.map(
+      unreadControls = mergedControls.reapplied.map(
         ({ identityOwner: _released, ...entry }) => entry,
       );
     }
@@ -4024,7 +4054,8 @@ export async function startBusAgentRunner(params: {
         ...next.storedMessages,
       ]),
       queuedControlEntries: new Map(),
-      unreadRecoveredControls,
+      unreadControls,
+      unreadJoinedDeliveryIds: new Set(),
       journalHandle: null,
       nativeOutput,
       mcpImages,
@@ -4036,6 +4067,7 @@ export async function startBusAgentRunner(params: {
         abandoned: false,
         retryInputIds: new Set(),
         inFlightInputIds: null,
+        deferredInputIds: new Set(),
         lastCommittedAnthropicThinkingRepaired: next.recovery?.anthropicThinkingRepaired === true,
         lastCommittedProviderMessages: next.recovery?.checkpointMessages ?? [],
         lastCommittedStoredMessages: next.storedRecoveryCheckpoint ?? [],
@@ -6338,9 +6370,13 @@ export async function startBusAgentRunner(params: {
             }
 
             if (event.type === "inputs_applied" && state.activeRun?.requestId === next.requestId) {
+              const run = state.activeRun;
               for (const inputId of event.inputIds) {
-                const entry = state.activeRun.queuedControlEntries.get(inputId);
-                if (entry) nativeOutput?.input(userInputText(entry.messages));
+                const entry = run.queuedControlEntries.get(inputId);
+                if (!entry) continue;
+                nativeOutput?.input(userInputText(entry.messages));
+                run.queuedControlEntries.delete(inputId);
+                if (!event.read) run.unreadControls = [...run.unreadControls, entry];
               }
             }
 
@@ -6360,8 +6396,10 @@ export async function startBusAgentRunner(params: {
 
             if (event.type === "model_request_sent") {
               runSpeed.requestSent();
-              if (state.activeRun?.requestId === next.requestId)
-                state.activeRun.unreadRecoveredControls = [];
+              if (state.activeRun?.requestId === next.requestId) {
+                state.activeRun.unreadControls = [];
+                state.activeRun.unreadJoinedDeliveryIds = new Set();
+              }
             }
             if (
               event.type === "message_update" ||
@@ -6930,6 +6968,10 @@ export async function startBusAgentRunner(params: {
               next.currentTurnUserId,
               next.currentTurnMessageRef,
             );
+            if (state.activeRun)
+              state.activeRun.unreadJoinedDeliveryIds = new Set(
+                coalesced.discarded.flatMap(({ requestDeliveryId }) => requestDeliveryId ?? []),
+              );
             for (const discarded of coalesced.discarded) {
               if (discarded.requestDeliveryId && state.activeRun) {
                 state.activeRun.retainedRequestDeliveries.set(discarded.requestDeliveryId, {
@@ -7982,10 +8024,7 @@ export async function startBusAgentRunner(params: {
       const cleanupCoreNamedRuntime = getCoreNamedClaudeRuntime();
       const cleanupCorePrimaryRuntime = getCorePrimaryClaudeRuntime();
       const cleanupClaudeCodeRun = getClaudeCodeRun();
-      const unconsumedControls =
-        terminalPanic || cancelledByRequestId.has(headers.request_id)
-          ? []
-          : takeUnconsumedControls(state);
+      const unconsumedControls = terminalPanic ? [] : takeUnconsumedControls(state);
       if (next.identityOwner) requestMessageCache.releaseOwner(next.identityOwner);
       if (terminalPanic) {
         rejectPreAgentCancellation = null;
@@ -8171,10 +8210,15 @@ export async function startBusAgentRunner(params: {
         case "abandon":
           await abandonUnconsumedControls(state, unconsumedControls);
           break;
+        case "cancel":
+          cancelUnconsumedControls(state, unconsumedControls);
+          break;
         case "release":
           releaseControlOwners(unconsumedControls);
           break;
       }
+      if (!terminalPanic && shouldTerminalizeRequest)
+        failUnreadJoinedDeliveries(state, requestTerminalKind);
       const terminalSurfaceWriteSatisfied =
         !terminalSurfaceWriteAttempted || terminalSurfaceWriteInitiated;
       if (terminalSurfaceWriteSatisfied) markActiveRunTerminal();

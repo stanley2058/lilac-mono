@@ -261,15 +261,16 @@ export function createRunCheckpointWriter(context: {
     ) {
       return;
     }
-    // Until the model reads them, a checkpoint would record these controls as applied.
-    if (run.unreadRecoveredControls.length > 0 || run.nativeOutput?.hasPendingText()) {
-      for (const inputId of canonicalInputIds) run.checkpointWriter.retryInputIds.add(inputId);
-      return;
-    }
+    const { deferredInputIds } = run.checkpointWriter;
+    for (const inputId of canonicalInputIds) deferredInputIds.add(inputId);
+    // Until the model reads it, a checkpoint would record this input as applied.
+    const hasUnreadInput = run.unreadControls.length > 0 || run.unreadJoinedDeliveryIds.size > 0;
+    if (hasUnreadInput || run.nativeOutput?.hasPendingText()) return;
     const nativeCheckpoint = run.nativeOutput?.captureCheckpoint();
     const nativeOutputBarrier = nativeCheckpoint?.barrier;
     const pendingInputIds = new Set(run.checkpointWriter.pending?.canonicalInputIds ?? []);
-    for (const inputId of canonicalInputIds) pendingInputIds.add(inputId);
+    for (const inputId of deferredInputIds) pendingInputIds.add(inputId);
+    deferredInputIds.clear();
     run.checkpointWriter.pending = {
       messages,
       canonicalInputIds: pendingInputIds,

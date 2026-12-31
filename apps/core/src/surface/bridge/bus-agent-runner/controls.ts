@@ -19,6 +19,7 @@ export type RunningAgentControlTarget = {
 type RetainControl = (
   checkpoint:
     | { readonly kind: "canonical" }
+    | { readonly kind: "prompted" }
     | { readonly kind: "queued"; readonly inputId: AgentInputQueueId }
     | { readonly kind: "pending" },
 ) => void;
@@ -124,8 +125,13 @@ async function applyInTurn(
     });
   };
 
+  const interruptForSteer = async () => {
+    await agent.interruptQueuedSteeringAsync();
+    notifyWaiters?.();
+  };
+
   const promptWhileIdle = () => {
-    retainAppliedControl({ kind: "canonical" });
+    retainAppliedControl({ kind: "prompted" });
     activeRun?.nativeOutput?.input(userInputText(entry.messages));
     void observePrompt();
     notifyWaiters?.();
@@ -180,7 +186,12 @@ async function applyInTurn(
         settle(async () => {
           // Earlier controls in this session may have held the queue until the run ended.
           if (!target.isCurrent() || !target.acceptsInput()) return target.dropEnded();
-          retainAppliedControl({ kind: "canonical" });
+          // An earlier control in the queue may have started it.
+          if (agent.state.isStreaming) {
+            retainAppliedControl({ kind: "queued", inputId: agent.steer(merged) });
+            return interruptForSteer();
+          }
+          retainAppliedControl({ kind: "prompted" });
           activeRun?.nativeOutput?.input(userInputText(entry.messages));
           await agent.interrupt(merged);
           notifyWaiters?.();
@@ -214,10 +225,7 @@ async function applyInTurn(
       }
       const steeringId = agent.steer(merged);
       retainAppliedControl({ kind: "queued", inputId: steeringId });
-      settle(async () => {
-        await agent.interruptQueuedSteeringAsync();
-        notifyWaiters?.();
-      });
+      settle(interruptForSteer);
       return "applied";
     }
     case "prompt": {

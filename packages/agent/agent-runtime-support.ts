@@ -145,7 +145,12 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
       messages: ModelMessage[];
       previousMessageCount: number;
     }
-  | { type: "inputs_applied"; inputIds: AgentInputQueueId[] }
+  | {
+      type: "inputs_applied";
+      inputIds: AgentInputQueueId[];
+      /** Whether the model has them already. Otherwise it gets them with the next request. */
+      read: boolean;
+    }
   /** A message was appended to the transcript (or assistant streaming started). */
   | { type: "message_start"; message: ModelMessage }
   | {

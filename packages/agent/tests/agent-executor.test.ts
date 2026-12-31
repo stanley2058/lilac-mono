@@ -1104,6 +1104,10 @@ describe("provider-neutral agent executor", () => {
         retained.push(...inputIds);
       },
     });
+    const applied: unknown[] = [];
+    agent.subscribe((event) => {
+      if (event.type === "inputs_applied") applied.push(event);
+    });
     const run = agent.prompt("question");
     const execution = await adapter.created.promise;
     await execution.started.promise;
@@ -1133,6 +1137,7 @@ describe("provider-neutral agent executor", () => {
     expect(agent.getQueuedSteeringIds()).toEqual([]);
     expect(execution.submitted).toHaveLength(1);
     expect(retained).toEqual([id]);
+    expect(applied).toEqual([{ type: "inputs_applied", inputIds: [id], read: true }]);
   });
 
   test("one native submission commits every input absorbed into its canonical message", async () => {

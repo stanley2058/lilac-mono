@@ -143,4 +143,55 @@ describe("applyToRunningAgent", () => {
     expect(dropped).toBe(1);
     expect(applied).toBe("applied");
   });
+
+  it.each(["steer", "followUp", "interrupt"] as const)(
+    "does not count a %s as read when it starts an idle agent",
+    async (queue) => {
+      const { agent, calls } = countingAgent();
+      const retained: string[] = [];
+      let callsAtRetention = -1;
+      await applyToRunningAgent(
+        agent,
+        controlEntry(queue, "news"),
+        new Set(),
+        fakeActiveRun(null),
+        (checkpoint) => {
+          retained.push(checkpoint.kind);
+          callsAtRetention = calls.count;
+        },
+        (operation) => void operation(),
+        { isCurrent: () => true, acceptsInput: () => true, dropEnded: async () => undefined },
+      );
+      await agent.waitForIdle();
+      expect(calls.count).toBe(1);
+      expect(callsAtRetention).toBe(0);
+      expect(retained).toEqual(["prompted"]);
+    },
+  );
+
+  it("steers with an idle interrupt when another input started the agent first", async () => {
+    const { agent, calls } = countingAgent();
+    const retained: string[] = [];
+    const pending: { operation?: () => Promise<void> } = {};
+    const apply = (queue: Enqueued["queue"]) =>
+      applyToRunningAgent(
+        agent,
+        controlEntry(queue, queue),
+        new Set(),
+        fakeActiveRun(null),
+        (checkpoint) => retained.push(checkpoint.kind),
+        (operation) => {
+          pending.operation = operation;
+        },
+        { isCurrent: () => true, acceptsInput: () => true, dropEnded: async () => undefined },
+      );
+    await apply("interrupt");
+    await apply("steer");
+    await pending.operation?.();
+    await agent.waitForIdle();
+
+    expect(retained).toEqual(["prompted", "queued"]);
+    expect(calls.count).toBeGreaterThan(0);
+    expect(agent.state.messages.filter(({ role }) => role === "user")).toHaveLength(2);
+  });
 });

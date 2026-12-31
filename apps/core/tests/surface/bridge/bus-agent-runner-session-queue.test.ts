@@ -2845,6 +2845,192 @@ describe("controls that a restart recovers", () => {
   });
 });
 
+describe("input that a run takes before its next model request", () => {
+  const sessionId = "taken-input";
+  const requestId = "discord:taken-input:request";
+  const deliveryIds = { prompt: crypto.randomUUID(), steer: crypto.randomUUID() };
+  const nameOf = (id: string) =>
+    Object.entries(deliveryIds).find(([, deliveryId]) => deliveryId === id)?.[0] ?? "cancel";
+
+  /** The steer comes during the first model call, and `beforeRequest` runs before each request goes out. */
+  async function steerRun(hooks: {
+    readonly beforeRequest?: (step: number, cancel: () => Promise<unknown>) => Promise<void>;
+    readonly secondCall?: () => Promise<Awaited<ReturnType<typeof level1TextStep>>>;
+    readonly joined?: boolean;
+  }) {
+    const terminalized: TerminalizedDelivery[] = [];
+    const resubmitted: string[] = [];
+    const prompts: string[] = [];
+    const checkpoints: { readonly retained: readonly string[]; readonly messages: string }[] = [];
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const accepted = new Map(
+      (["prompt", "steer"] as const).map((queue) => {
+        const delivery = acceptedRunnerDelivery({
+          requestDeliveryId: deliveryIds[queue],
+          requestId,
+          sessionId,
+          requestClient: "discord",
+          queue,
+          messages: [{ role: "user", content: `the ${queue}` }],
+          raw: fromDiscordMessage(queue, sessionId),
+        });
+        return [delivery.requestDeliveryId, delivery] as const;
+      }),
+    );
+    const advance = (handle: AgentRunRecoveryHead["handle"]) =>
+      Result.ok({ ...handle, sequence: handle.sequence + 1 });
+    await using harness = await startScriptedRunner({
+      startPaused: hooks.joined === true,
+      requestDelivery: recordingDelivery(terminalized, accepted),
+      resubmitMissedInput: async ({ requestDeliveryId }) => {
+        resubmitted.push(nameOf(requestDeliveryId));
+        return "settled";
+      },
+      agentRunJournal: {
+        openRun: (owner) => Result.ok({ ...owner, runId: owner.requestDeliveryId, sequence: 1 }),
+        writeCheckpoint: (handle, checkpoint) => {
+          checkpoints.push({
+            retained: checkpoint.retainedRequestDeliveries.map(({ requestDeliveryId }) =>
+              nameOf(requestDeliveryId),
+            ),
+            messages: JSON.stringify(checkpoint.messages),
+          });
+          return advance(handle);
+        },
+        markTerminal: advance,
+        resetRun: () => Result.ok(undefined),
+        removeReconciled: () => Result.ok(undefined),
+      },
+      createAgent: (options) =>
+        scriptedAgent("taken-input", async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt.filter(({ role }) => role !== "system")));
+          if (prompts.length > 1) return hooks.secondCall?.() ?? level1TextStep("second answer");
+          firstStarted.resolve();
+          await releaseFirst.promise;
+          return level1TextStep("first answer");
+        })({
+          ...options,
+          recoveryCheckpointHandler: async (...checkpoint) => {
+            await options.recoveryCheckpointHandler?.(...checkpoint);
+            // Lets the background write finish before the agent goes on.
+            for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+          },
+          beforeStep: async (context) => {
+            await options.beforeStep?.(context);
+            await hooks.beforeRequest?.(context.step, () =>
+              harness.publish({
+                requestId,
+                sessionId,
+                requestClient: "discord",
+                queue: "interrupt",
+                text: "",
+                raw: { cancel: true },
+              }),
+            );
+          },
+        }),
+    });
+    const publish = (name: "prompt" | "steer") =>
+      harness.publish({
+        requestDeliveryId: deliveryIds[name],
+        requestId,
+        sessionId,
+        requestClient: "discord",
+        queue: name,
+        text: `the ${name}`,
+        raw: fromDiscordMessage(name, sessionId),
+      });
+    if (hooks.joined) {
+      for (const delivery of accepted.values())
+        (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+      harness.runner.activate();
+    } else {
+      await publish("prompt");
+      await firstStarted.promise;
+      await publish("steer");
+    }
+    releaseFirst.resolve();
+    await harness.runner.waitForIdle();
+    return {
+      prompts,
+      checkpoints,
+      resubmitted,
+      outcomes: Object.fromEntries(
+        terminalized.map(({ requestDeliveryId, kind, code }) => [
+          nameOf(requestDeliveryId),
+          code ? `${kind} ${code}` : kind,
+        ]),
+      ),
+    };
+  }
+
+  it("hands over a steer when the run fails before the request", async () => {
+    const run = await steerRun({
+      beforeRequest: async (step) => {
+        if (step === 2) throw new Error("compaction failed");
+      },
+    });
+    expect(run.prompts).toHaveLength(1);
+    expect(run.resubmitted).toEqual(["steer"]);
+    expect(run.outcomes).toEqual({ prompt: "failed", steer: "abandoned target-ended" });
+  });
+
+  it("checkpoints what came before the steer, and the steer only once a model has it", async () => {
+    const run = await steerRun({});
+    expect(run.outcomes).toEqual({
+      prompt: "completed",
+      steer: "completed active-input-applied",
+    });
+    const unread = run.checkpoints.filter(({ messages }) => !messages.includes("the steer"));
+    expect(unread.at(-1)?.messages).toContain("first answer");
+    expect(unread.flatMap(({ retained }) => retained)).toEqual([]);
+    const read = run.checkpoints.slice(unread.length);
+    expect(read.length).toBeGreaterThan(0);
+    for (const checkpoint of read) {
+      expect(checkpoint.messages).toContain("second answer");
+      expect(checkpoint.retained).toEqual(["steer"]);
+    }
+  });
+
+  it("cancels a steer when the run is cancelled before the request", async () => {
+    const run = await steerRun({
+      beforeRequest: async (step, cancel) => {
+        if (step === 2) await cancel();
+      },
+    });
+    expect(run.prompts).toHaveLength(1);
+    expect(run.resubmitted).toEqual([]);
+    expect(run.outcomes).toMatchObject({
+      prompt: "cancelled",
+      steer: "cancelled cancelled-while-queued",
+    });
+  });
+
+  it("applies a steer whose model call fails", async () => {
+    const run = await steerRun({
+      secondCall: async () => {
+        throw new Error("provider rejected the request");
+      },
+    });
+    expect(run.prompts.at(-1)).toContain("the steer");
+    expect(run.resubmitted).toEqual([]);
+    expect(run.outcomes).toEqual({ prompt: "failed", steer: "completed active-input-applied" });
+  });
+
+  it("fails an input that joined the request with it, and does not checkpoint it unread", async () => {
+    const run = await steerRun({
+      joined: true,
+      beforeRequest: async () => {
+        throw new Error("compaction failed");
+      },
+    });
+    expect(run.prompts).toEqual([]);
+    expect(run.checkpoints).toEqual([]);
+    expect(run.outcomes).toEqual({ prompt: "failed", steer: "failed coalesced-into-active-run" });
+  });
+});
+
 describe("takeRecoveredCancel", () => {
   const entry = (queueEntryId: string, raw?: AgentRunnerRaw): Enqueued => ({
     requestDeliveryId: queueEntryId,
@@ -2927,14 +3113,26 @@ describe("unconsumedControlDisposition", () => {
     expect(unconsumedControlDisposition({ ...ended, workflowRequest: true })).toBe("abandon");
   });
 
-  it("releases controls after a panic, a cancel, or a run left for recovery", () => {
+  it("cancels the controls of a cancelled run", () => {
+    for (const workflowRequest of [false, true])
+      expect(unconsumedControlDisposition({ ...ended, cancelled: true, workflowRequest })).toBe(
+        "cancel",
+      );
+  });
+
+  it("releases controls after a panic, or when a run is left for recovery", () => {
     for (const workflowRequest of [false, true]) {
       expect(unconsumedControlDisposition({ ...ended, terminalPanic: true, workflowRequest })).toBe(
         "release",
       );
-      expect(unconsumedControlDisposition({ ...ended, cancelled: true, workflowRequest })).toBe(
-        "release",
-      );
+      expect(
+        unconsumedControlDisposition({
+          ...ended,
+          terminalized: false,
+          cancelled: true,
+          workflowRequest,
+        }),
+      ).toBe("release");
       expect(unconsumedControlDisposition({ ...ended, terminalized: false, workflowRequest })).toBe(
         "release",
       );
