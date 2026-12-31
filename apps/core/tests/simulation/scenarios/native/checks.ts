@@ -1,7 +1,6 @@
 import { FORCED_EXIT, undisturbedLogChecks } from "../core/log-checks";
 import { HangChecks } from "../core/hang-checks";
 import { HistoryChecks } from "../core/history-checks";
-import { isSteeredFromSilence } from "../core/model-faults";
 import { stopChecks } from "../core/life-checks";
 import { RetryChecks } from "../core/retry-checks";
 import { settlingChecks } from "../core/settling";
@@ -59,7 +58,6 @@ export function nativeChecks(
     mayFail: (request) =>
       hangs.mayFail(request) ||
       retries.mayFail(request) ||
-      isSteeredFromSilence(answers.callsOf(request.requestId)) ||
       hasRepeatedTool(state, answers.callsOf(request.requestId)) ||
       failsWithoutText(answers.callsOf(request.requestId).filter(({ complete }) => complete)),
   });

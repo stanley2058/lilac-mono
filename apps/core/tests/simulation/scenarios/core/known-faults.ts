@@ -318,11 +318,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // file, for up to 15 s without a byte. A cancel that comes meanwhile waits too, also that of a run in another channel,
   // which works on and can even complete.
   "slow-file-holds-up-cancels",
-  // The model says that it needs no answer, and a new message for the run comes in. The runner takes the silent turn out
-  // of the history and puts the message in, but the agent does not count that as read. So the run fails with
-  // "uncommitted inputs" after the model has answered, and nobody gets the answer. The same happens whenever the history
-  // before such a message changes, and the error can also be that a commit "skips an earlier input".
-  "steer-after-a-silent-turn-fails-its-run",
 ]);
 /** Core shows the end of a long answer after this, until the messages with all of it are there. */
 export const CUT = /^\.\.\./u;

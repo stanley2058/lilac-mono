@@ -1314,6 +1314,42 @@ describe("provider-neutral agent executor", () => {
     await run;
     expect(agent.getQueuedSteeringIds()).toEqual([]);
   });
+  test("a message that joins when the history before it changes counts as read", async () => {
+    const adapter = new ControlledAdapter({
+      steering: "boundary",
+      followUp: "boundary",
+      interruption: "restart",
+    });
+    const agent = new AgentExecutor({ system: "test", adapter });
+    agent.setTurnBoundaryHandler(async () => {
+      if (agent.getQueuedSteeringIds().length > 0)
+        agent.replaceMessages([{ role: "user", content: "summary" }]);
+      return {};
+    });
+    const run = agent.prompt("question");
+    const execution = await adapter.created.promise;
+    await execution.started.promise;
+    const finishTurn = async () => {
+      const boundary = await execution.host.boundary({
+        attemptId: execution.attemptId,
+        finishReason: "stop",
+        modelInputMessages: execution.initialMessages,
+        executedToolCallCount: 0,
+        naturallyRequiresContinuation: false,
+        signal: execution.abort.signal,
+      });
+      if (boundary.isErr()) throw boundary.error;
+      return boundary.value.action;
+    };
+    agent.steer("first");
+    agent.steer("second");
+    expect(await finishTurn()).toBe("continue");
+    expect(await finishTurn()).toBe("continue");
+    expect(await finishTurn()).toBe("complete");
+    execution.emit({ type: "terminal", outcome: { status: "completed" } });
+    await run;
+    expect(agent.state.messages.at(-1)).toEqual({ role: "user", content: "second" });
+  });
   test("absorbed follow-up and steering retain both checkpoint IDs for their merged message", async () => {
     const adapter = new ControlledAdapter({
       steering: "boundary",

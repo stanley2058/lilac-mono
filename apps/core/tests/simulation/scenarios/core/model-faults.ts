@@ -1,16 +1,10 @@
 import type { Generation } from "../../engine/simulation";
 import type { ModelCall } from "../../models/language-model";
 import type { Exchange } from "../../models/model-stream";
-import { CONTINUE, NO_REPLY } from "../../models/model-speech";
+import { CONTINUE } from "../../models/model-speech";
 import { isInFull, textTokens } from "../../models/model-summaries";
 import { KNOWN_FAULTS } from "./known-faults";
 import type { CoreState, Message, RunState } from "./state";
-
-/** What the agent says of a message that has joined its run, and that it does not count as read. */
-const UNCOUNTED = [
-  "Completed execution has uncommitted inputs",
-  "Canonical commit skips an earlier input with the same intent",
-];
 
 /** How the request of a message ends that a run has taken in, the second one after a crash. */
 const JOINED: ReadonlySet<string> = new Set([
@@ -58,26 +52,6 @@ export function hasRetriedText(state: CoreState, requestId: string, text: string
   return ["", ...ends]
     .filter((end) => text.endsWith(end))
     .some((end) => isOfTheTries(squeeze(text.slice(0, text.length - end.length))));
-}
-
-/** Whether the run has failed because the agent does not count a message as read that has joined it. */
-export function failsWithWhatJoined(calls: readonly ModelCall[], error: string): boolean {
-  if (!KNOWN_FAULTS.has("steer-after-a-silent-turn-fails-its-run")) return false;
-  const hasJoined = calls.some(({ inputs }, index) =>
-    calls[index + 1]?.inputs.some((name) => !inputs.includes(name)),
-  );
-  return hasJoined && UNCOUNTED.some((reason) => error.endsWith(reason));
-}
-
-/** Whether a message has joined this run after a turn in which the model had nothing to say. */
-export function isSteeredFromSilence(calls: readonly ModelCall[]): boolean {
-  if (!KNOWN_FAULTS.has("steer-after-a-silent-turn-fails-its-run")) return false;
-  return calls.some(
-    ({ answer, complete, inputs }, index) =>
-      complete &&
-      answer === NO_REPLY &&
-      (calls[index + 1]?.inputs.some((name) => !inputs.includes(name)) ?? false),
-  );
 }
 
 /** Whether a run, or the one of this request, waits for a tool that Core has told to stop, and that has not heard it. */

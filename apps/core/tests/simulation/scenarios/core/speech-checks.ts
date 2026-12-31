@@ -1,7 +1,7 @@
 import type { ModelCall } from "../../models/language-model";
 import { NO_REPLY } from "../../models/model-speech";
 import { losesItsQuestion } from "./known-faults";
-import { failsWithWhatJoined, staysAfterARetry } from "./model-faults";
+import { staysAfterARetry } from "./model-faults";
 import type { RetryChecks } from "./retry-checks";
 import type { Check, CoreState, Request } from "./state";
 
@@ -118,11 +118,7 @@ export class SpeechChecks implements Check {
   }
 
   mayFail(request: Request): boolean {
-    const calls = this.#callsOf(request);
-    if (failsWithoutText(calls)) return true;
-    return this.state
-      .outputsOf(request.requestId)
-      .some(({ text }) => failsWithWhatJoined(calls, text));
+    return failsWithoutText(this.#callsOf(request));
   }
 }
 

@@ -92,11 +92,22 @@ describe("agent adapter ownership", () => {
     ] satisfies AgentInput["messages"];
     expect(attempt.accept(event(0, { type: "history-checkpoint", messages })).isOk()).toBe(true);
     expect(attempt.messages).toEqual([]);
-    expect(attempt.rebase([{ role: "user", content: "compacted" }]).isOk()).toBe(true);
+    expect(attempt.rebase([{ role: "user", content: "compacted" }], []).isOk()).toBe(true);
     expect(attempt.messages).toEqual([{ role: "user", content: "compacted" }]);
     expect(attempt.pendingInputs).toEqual([input("a")]);
     attempt.retire();
-    expect(attempt.rebase([]).isErr()).toBe(true);
+    expect(attempt.rebase([], []).isErr()).toBe(true);
+  });
+
+  test("a rebase commits the input that the new history accounts for", () => {
+    const attempt = new AgentAttempt("first");
+    for (const id of ["a", "b"]) attempt.register(input(id));
+    attempt.reserve(["a", "b"]);
+    const history = [{ role: "user", content: "compacted" }] satisfies AgentInput["messages"];
+    expect(attempt.rebase(history, ["b", "a"]).isErr()).toBe(true);
+    expect(attempt.messages).toEqual([]);
+    expect(attempt.rebase(history, ["a"]).isOk()).toBe(true);
+    expect(attempt.pendingInputs).toEqual([input("b")]);
   });
 
   test("reserves in queue order and prevents boundary redelivery until definite return", () => {

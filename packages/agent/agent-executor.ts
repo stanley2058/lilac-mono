@@ -1573,17 +1573,17 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
       (message, index) =>
         message === canonical[index] || isDeepStrictEqual(message, canonical[index]),
     );
+    const inputIds = this.canonicalInputIdsSinceCheckpoint.filter((id) => {
+      const state = attempt.inputState(id);
+      return state === "reserved" || state === "provider-owned";
+    });
     if (!prefixMatches) {
-      const rebased = attempt.rebase(canonical);
+      const rebased = attempt.rebase(canonical, inputIds);
       if (rebased.isErr()) this.failAdapter(rebased.error);
       return;
     }
     const added = canonical.slice(previous.length);
     if (added.length === 0) return;
-    const inputIds = this.canonicalInputIdsSinceCheckpoint.filter((id) => {
-      const state = attempt.inputState(id);
-      return state === "reserved" || state === "provider-owned";
-    });
     this.acceptAttemptEvent({
       attemptId: attempt.attemptId,
       sequence: 0,

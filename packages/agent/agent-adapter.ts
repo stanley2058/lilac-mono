@@ -365,22 +365,27 @@ export class AgentAttempt {
     this.unresolveOutstanding();
   }
 
-  rebase(messages: readonly ModelMessage[]): ResultType<void, AgentAdapterFailure> {
+  /** Replaces the history. The new one already accounts for `inputIds`, also where a summary stands for them. */
+  rebase(
+    messages: readonly ModelMessage[],
+    inputIds: readonly string[],
+  ): ResultType<void, AgentAdapterFailure> {
     if (this.retired || this.terminal) return invalidState("Attempt is no longer active");
     const invalid = validateToolExchange(messages);
     if (invalid) return invalidState(invalid);
-    return Result.all(messages.map(cloneAgentMessage))
-      .mapError(
+    return Result.gen(function* (this: AgentAttempt) {
+      const cloned = yield* Result.all(messages.map(cloneAgentMessage)).mapError(
         (error) =>
           new AgentAdapterFailure({
             reason: "invalid-state",
             message: error.message,
             replaySafety: "safe",
           }),
-      )
-      .map((cloned) => {
-        this.history = cloned;
-      });
+      );
+      yield* this.transition(inputIds, ["reserved", "provider-owned"], "committed");
+      this.history = cloned;
+      return Result.ok(undefined);
+    }, this);
   }
 
   accept(event: AgentExecutionEvent): ResultType<void, AgentAdapterFailure> {
