@@ -6,7 +6,8 @@ const CLOCK_DIFFERENCE_MS = 60_000;
 
 /** An ID that is older than every message that Core has posted since then. */
 export function idBefore(postedAt: number): string {
-  return SnowflakeUtil.generate({ timestamp: postedAt - CLOCK_DIFFERENCE_MS }).toString();
+  const timestamp = postedAt - CLOCK_DIFFERENCE_MS - 1;
+  return SnowflakeUtil.generate({ timestamp }).toString();
 }
 
 type ReadPage = (options: {

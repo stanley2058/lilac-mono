@@ -1115,57 +1115,70 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     expect(unnamed).not.toHaveProperty("nonce");
   });
 
-  it("finds a card that it has posted by its buttons, among later messages", async () => {
+  describe("a card that it has posted", () => {
     const postedAfter = Date.UTC(2026, 0, 1);
-    const card = (name: string, afterMs: number, authorId = "bot") => ({
+    const card = (name: string, afterMs: number, { authorId = "bot", hasButtons = true } = {}) => ({
       id: SnowflakeUtil.generate({ timestamp: postedAfter + afterMs, increment: 0n }).toString(),
       author: { id: authorId },
       embeds: [{ description: name }],
-      components: [
-        { type: ComponentType.ActionRow, components: [{ customId: `lilac_action:v1:${name}` }] },
-      ],
+      components: hasButtons
+        ? [{ type: ComponentType.ActionRow, components: [{ customId: `lilac_action:v1:${name}` }] }]
+        : [],
     });
-    const messages = [
-      card("old", -120_000),
-      card("of-a-user", 1_000, "user"),
-      card("wanted", 2_000),
-      ...Array.from({ length: 120 }, (_, index) => card("later", 10_000 + index * 1_000)),
-    ];
-    const adapter = createTestDiscordAdapter();
-    (adapter as unknown as { client: unknown }).client = {
-      user: { id: "bot" },
-      channels: {
-        fetch: async () => ({
-          messages: {
-            fetch: async ({ after, limit }: { after?: string; limit: number }) => {
-              const page = after
-                ? messages.filter(({ id }) => BigInt(id) > BigInt(after)).slice(0, limit)
-                : messages.slice(-limit);
-              return new Collection(page.map((message) => [message.id, message]));
+    /** The ID of the message that is found among these, which are in the order of their dates. */
+    const find = async (name: string, messages: readonly ReturnType<typeof card>[]) => {
+      const adapter = createTestDiscordAdapter();
+      (adapter as unknown as { client: unknown }).client = {
+        user: { id: "bot" },
+        channels: {
+          fetch: async () => ({
+            messages: {
+              fetch: async ({ after, limit }: { after?: string; limit: number }) => {
+                const page = after
+                  ? messages.filter(({ id }) => BigInt(id) > BigInt(after)).slice(0, limit)
+                  : messages.slice(-limit);
+                return new Collection(page.map((message) => [message.id, message]));
+              },
             },
-          },
-        }),
-      },
+          }),
+        },
+      };
+      const found = await adapter.findCard(
+        { platform: "discord", channelId: "c1" },
+        {
+          postedAfter,
+          isCard: ({ text, actionIds }) => text === name && actionIds.every((id) => id === name),
+        },
+      );
+      return found.unwrap()?.messageId;
     };
-    const find = async (name: string) =>
-      (
-        await adapter.findCard(
-          { platform: "discord", channelId: "c1" },
-          {
-            postedAfter,
-            isCard: ({ text, actionIds }) => text === name && actionIds.includes(name),
-          },
-        )
-      ).unwrap();
 
-    expect(await find("wanted")).toEqual({
-      platform: "discord",
-      channelId: "c1",
-      messageId: messages[2]!.id,
+    it("is found by its buttons, among later messages", async () => {
+      const wanted = card("wanted", 2_000);
+      const messages = [
+        card("old", -120_000),
+        card("of-a-user", 1_000, { authorId: "user" }),
+        wanted,
+        ...Array.from({ length: 120 }, (_, index) => card("later", 10_000 + index * 1_000)),
+      ];
+
+      expect(await find("wanted", messages)).toBe(wanted.id);
+      expect(await find("later", messages)).toBeDefined();
+      expect(await find("old", messages)).toBeUndefined();
+      expect(await find("of-a-user", messages)).toBeUndefined();
     });
-    expect(await find("later")).not.toBeNull();
-    expect(await find("old")).toBeNull();
-    expect(await find("of-a-user")).toBeNull();
+
+    it("is found by its buttons also when the clock of Core was far ahead", async () => {
+      const wanted = card("wanted", -60 * 60_000);
+      expect(await find("wanted", [wanted])).toBe(wanted.id);
+    });
+
+    it("needs a date near that of its record when it has no buttons", async () => {
+      const early = card("wanted", -60_000, { hasButtons: false });
+      const old = card("wanted", -120_000, { hasButtons: false });
+      expect(await find("wanted", [old, early])).toBe(early.id);
+      expect(await find("wanted", [old])).toBeUndefined();
+    });
   });
 
   it("notifies action-card replies only when explicitly requested", async () => {

@@ -1884,14 +1884,20 @@ export class DiscordAdapter
         channel.messages.fetch({ ...options, cache: false }),
       );
       return await messages.find(
-        (message) =>
-          message.author.id === client.user?.id &&
-          BigInt(message.id) > BigInt(after) &&
-          isCard({
-            messageId: message.id,
-            text: message.embeds[0]?.description ?? "",
-            actionIds: discordActionIdsOf(message),
-          }),
+        (message) => {
+          const actionIds = discordActionIdsOf(message);
+          // The clock of Core can have been wrong when it posted the card. The buttons tell which one it is at any age.
+          const canBeCard = actionIds.length > 0 || BigInt(message.id) > BigInt(after);
+          return (
+            canBeCard &&
+            message.author.id === client.user?.id &&
+            isCard({
+              messageId: message.id,
+              text: message.embeds[0]?.description ?? "",
+              actionIds,
+            })
+          );
+        },
         [after],
       );
     });
