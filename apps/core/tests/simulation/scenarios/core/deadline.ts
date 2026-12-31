@@ -46,9 +46,10 @@ export class Deadlines {
     const { now, disturbedUntil } = this.simulation;
     const since = this.#since.get(key) ?? now;
     this.#since.set(key, since);
+    const from = Math.max(since, notBefore);
     const isLate = life
-      ? mustHaveStopped(this.simulation, life, since, SHOWS_WITHIN_MS)
-      : now > Math.max(since, disturbedUntil, notBefore) + SHOWS_WITHIN_MS;
+      ? mustHaveStopped(this.simulation, life, from, SHOWS_WITHIN_MS)
+      : now > Math.max(from, disturbedUntil) + SHOWS_WITHIN_MS;
     if (isLate) complain();
   }
 }

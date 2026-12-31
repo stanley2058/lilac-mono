@@ -155,7 +155,7 @@ export function subagentChecks(
   };
 
   /** Nobody is left who wants to know what the subagent finds. */
-  const requireEnd = (row: SubagentRow): void =>
+  const requireEnd = (row: SubagentRow, life: Generation): void =>
     deadlines.require(
       row.id,
       isOver(row) || !hasEnded(row.parent),
@@ -166,6 +166,7 @@ export function subagentChecks(
           `${row.name} is ${row.state}, although ${row.parent} has ended`,
         ),
       stopFrom(row.parent),
+      life,
     );
 
   const requireTruth = (report: Report): void => {
@@ -333,7 +334,7 @@ export function subagentChecks(
       for (const request of requests.values()) requireReports(request);
       if (!state.live.generation.alive) return;
       for (const row of rows.all()) {
-        requireEnd(row);
+        requireEnd(row, state.live.generation);
         requireReason(row);
       }
       for (const note of accepted.values()) requireNote(note);
