@@ -446,6 +446,8 @@ describe("request pipeline", () => {
     expect(labels).toEqual([
       "scheduleService.stop",
       "native.ingress.stop",
+      "graceful.ingress.router.stop",
+      "graceful.ingress.router.done",
       ...EXECUTION,
       "toolServer.stop",
       "conversationThreadMaterializer.stop",
@@ -542,6 +544,29 @@ describe("a stop of the request pipeline", () => {
     expect(calls).not.toContain("toolServer.start");
     expect(pipeline.router).toBeNull();
     expect(labels.filter((label) => label === "router.stop")).toHaveLength(1);
+  });
+
+  it("gives the router of an interrupted start the time that other pipelines drain in", async () => {
+    const pipeline = createRequestPipeline();
+    const hardDeadlineAtMs = Date.now() + STOP_DEADLINE_MS;
+    let allowedUntil = 0;
+    let routerLeavesMs = 0;
+    pipeline.router = part([], "router", {
+      stop: async () => void (routerLeavesMs = hardDeadlineAtMs - allowedUntil),
+    });
+
+    await stopRequestPipeline({
+      pipeline,
+      pass: "full",
+      wasFullyStarted: false,
+      hardDeadlineAtMs,
+      cleanup: { ...recordingCleanup([]), allowUntil: (at) => void (allowedUntil = at) },
+      endPublicationRetries: () => undefined,
+      releases: { "bus.close": async () => undefined },
+      reportFatalError: failOnFatal,
+    });
+
+    expect(routerLeavesMs).toBe(STOP_LEAVES_MS.drain);
   });
 });
 

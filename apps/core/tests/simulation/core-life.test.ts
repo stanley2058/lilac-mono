@@ -49,6 +49,7 @@ test("a stop while a tool runs lets the run go on in the next life", async () =>
   ]);
 });
 
+const STARTS_ENGINE = "send:core#1>redis/20.xgroup-create(evt.workflow)";
 /** A message waits for the gate when Redis goes away and Core stops. */
 const HELD = {
   others: { redis: "outages", stops: "anytime", mode: "active", users: "anytime", gate: "on" },
@@ -61,17 +62,26 @@ const HELD = {
   },
 };
 
-test("a stop without Redis leaves the messages that the router holds to the next life", async () => {
-  const history = await play(LIFE, HELD);
-  expect(history.slice(0, 5)).toEqual([
-    "core#1 ready",
-    "core#1 receives SIGTERM",
-    "core#1 exits: with 0",
-    "core#2 ready",
-    `core#2 ${READS} 0 tool results`,
-  ]);
-  expect(history).toContain(`${MESSAGE} ended: completed`);
-});
+test.each([
+  ["", {}, ["core#1 ready"]],
+  [" that interrupts the start", { [STARTS_ENGINE]: 61_000 }, []],
+])(
+  "a stop without Redis%s leaves the messages that the router holds to the next life",
+  async (_, decisions, begun) => {
+    const history = await play(LIFE, {
+      ...HELD,
+      decisions: { ...HELD.decisions, ...decisions },
+    });
+    expect(history.slice(0, begun.length + 4)).toEqual([
+      ...begun,
+      "core#1 receives SIGTERM",
+      "core#1 exits: with 0",
+      "core#2 ready",
+      `core#2 ${READS} 0 tool results`,
+    ]);
+    expect(history).toContain(`${MESSAGE} ended: completed`);
+  },
+);
 
 test("a signal before Core is ready ends its start in order", async () => {
   const history = await play(LIFE, {

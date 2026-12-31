@@ -80,7 +80,7 @@ export type RequestPipelineReleases = {
 type StopInput = {
   readonly pipeline: RequestPipeline;
   readonly pass: Exclude<CoreRuntimeStopPass, "none">;
-  /** Only a pipeline that started completely has work to drain. */
+  /** Only a pipeline that started completely has runs and output to drain. */
   readonly wasFullyStarted: boolean;
   readonly hardDeadlineAtMs: number;
   readonly cleanup: CoreRuntimeCleanupSupervisor;
@@ -230,6 +230,13 @@ async function drain(input: StopInput): Promise<void> {
     agentRunner,
     relays: pipeline.relays,
   });
+}
+
+/** Such a pipeline drains nothing, so its router gets that time too. Messages that it holds have no other copy. */
+async function stopRouterOfInterruptedStart(input: StopInput): Promise<void> {
+  if (input.pass !== "full" || input.wasFullyStarted) return;
+  input.cleanup.allowUntil(deadlineOf(input, "drain"));
+  await stopRouterIngress(input);
 }
 
 /** Stops in the reverse order of the start. */
@@ -403,6 +410,7 @@ async function stopParts(input: StopInput): Promise<void> {
   await cleanup.run("scheduleService.stop", () => pipeline.schedules?.stop() ?? Promise.resolve());
   await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
   const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
+  await stopRouterOfInterruptedStart(input);
   await drain(input);
   publicationRetries.endNow();
   const registry = pipeline.surfaces;
