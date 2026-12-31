@@ -67,15 +67,6 @@ function isLostByRedis({ redis }: CoreState, entry: string): boolean {
   return !redis.streams.get(TOPIC)?.some(({ id }) => String(id) === entry);
 }
 
-/** Whether the router has set the event of a message aside for an operator. */
-function isParked({ redis }: CoreState, entry: string): boolean {
-  const group = redis.groups(TOPIC).find((name) => ROUTER.test(name));
-  if (group === undefined) return false;
-  return redis
-    .pending(TOPIC, group)
-    .some(({ id, state }) => id === entry && state === "parked-manual");
-}
-
 /** Whether a known fault, a crash or an absence that the owner accepts has lost a message that no request has. */
 export function isDropped(state: CoreState, message: Message): boolean {
   const { id, reception } = message;
@@ -97,7 +88,6 @@ export function isDropped(state: CoreState, message: Message): boolean {
   if (chat.givenUp.has(entry)) return KNOWN_FAULTS.has("message-is-given-up-in-an-outage");
   // Redis delivers it to the next router.
   if (!handledBy && isLostByRedis(state, entry)) return true;
-  if (!handledBy && isParked(state, entry)) return KNOWN_FAULTS.has("failed-message-is-parked");
   if (!handledBy) return false;
   if (!handledBy.alive && !stopped.has(handledBy)) return true;
   return (

@@ -457,7 +457,11 @@ class FakeAdapter extends SurfaceAdapterStub {
   readonly #noticeSent = Promise.withResolvers<void>();
   readonly noticeSent = this.#noticeSent.promise;
 
-  override async sendMsg(_sessionRef: SessionRef, content: ContentOpts, opts?: SendOpts) {
+  override async sendMsg(
+    _sessionRef: SessionRef,
+    content: ContentOpts,
+    opts?: SendOpts,
+  ): Promise<SurfaceOperationResult<MsgRef>> {
     this.sent.push({ text: content.text, replyTo: opts?.replyTo?.messageId });
     this.#noticeSent.resolve();
     return Result.ok({ platform: "discord", channelId: "unused", messageId: "unused" } as const);
@@ -578,7 +582,7 @@ function routingConfig(
   };
 }
 
-function discordUnavailable(operation: "read-message" | "list-messages") {
+function discordUnavailable(operation: "read-message" | "list-messages" | "send-message") {
   return new SurfaceUnavailable({ platform: "discord", operation, message: "unavailable" });
 }
 
@@ -791,7 +795,7 @@ describe("Discord context text command", () => {
 
     expect(received).toHaveLength(0);
     expect(reportCount).toBe(0);
-    expect(adapterDispositions()).toEqual(["park-pending"]);
+    expect(adapterDispositions()).toEqual(["retry"]);
 
     await publishMessage("context", { botUserId: "bot" });
 
@@ -800,7 +804,7 @@ describe("Discord context text command", () => {
     expect(received[0].headers?.request_id).toBe("discord:channel:active");
     expect(received[0].data.queue).toBe("followUp");
     expect(collectUserText(received[0].data.messages)).toContain("!context");
-    expect(adapterDispositions()).toEqual(["park-pending", "commit"]);
+    expect(adapterDispositions()).toEqual(["retry", "commit"]);
 
     await stop();
   });
@@ -1646,7 +1650,7 @@ describe("startBusRequestRouter", () => {
     await router.stop();
   });
 
-  it("commits ignored, suppressed, and successful adapter routes and parks publication failure", async () => {
+  it("commits ignored, suppressed, and successful adapter routes and retries a publication failure", async () => {
     const sessionId = "adapter-delivery";
     const { raw, bus, publishMessage, stop } = await startRouting({
       messages: ["suppressed", "success", "failure"].map((messageId) =>
@@ -1674,7 +1678,7 @@ describe("startBusRequestRouter", () => {
       raw.deliveryActions
         .filter(({ topic }) => topic === "evt.adapter")
         .map(({ action }) => action.disposition),
-    ).toEqual(["commit", "commit", "commit", "park-pending"]);
+    ).toEqual(["commit", "commit", "commit", "retry"]);
     await stop();
   });
 
@@ -1754,10 +1758,11 @@ describe("startBusRequestRouter", () => {
     spyOn(customCommands, "peekTextName").mockReturnValue("deploy");
     const { raw, publishMessage, stop } = await startRouting({ messages, adapter, customCommands });
     raw.failPublicationsTo("cmd.request", new Error("request publication failed"));
+    raw.deliverAsAttempt(5);
 
     await publishMessage("m1");
 
-    expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("park-pending");
+    expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("retry");
     expect(adapter.sent).toHaveLength(1);
     await stop();
   });
@@ -2263,6 +2268,62 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  it("asks again whether a workflow takes a message when that fails once", async () => {
+    const messages = [discordMessage("chan", "m1", { text: "<@bot> hello" })];
+    const looks: string[] = [];
+    const { raw, received, publishMessage, stop } = await startRouting({
+      messages,
+      shouldSuppressAdapterEvent: async ({ evt }) => {
+        looks.push(evt.messageId);
+        if (looks.length === 1) throw new Error("disk I/O error");
+        return { suppress: true };
+      },
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+    await publishMessage("m1", { mentionsBot: true });
+
+    const dispositions = raw.deliveryActions
+      .filter(({ topic }) => topic === "evt.adapter")
+      .map(({ action }) => action.disposition);
+    expect(dispositions).toEqual(["retry", "commit"]);
+    expect(received).toEqual([]);
+    await stop();
+  });
+
+  it("delivers a message again when a refusal could not be reported", async () => {
+    const messages = [
+      discordMessage("chan", "m1", {
+        text: "<@bot> hello",
+        raw: { reference: { messageId: "m0", channelId: "chan" } },
+      }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    spyOn(adapter, "readMsg").mockResolvedValue(
+      Result.err(
+        new SurfacePermissionDenied({
+          platform: "discord",
+          operation: "read-message",
+          message: "forbidden",
+        }),
+      ),
+    );
+    const refused: ReturnType<FakeAdapter["sendMsg"]> = Promise.resolve(
+      Result.err(discordUnavailable("send-message")),
+    );
+    spyOn(adapter, "sendMsg").mockReturnValue(refused);
+    const { raw, publishMessage, stop } = await startRouting({
+      messages,
+      adapter,
+      config: routingConfig({ defaultMode: "mention" }),
+    });
+
+    await publishMessage("m1", { mentionsBot: true });
+
+    expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("retry");
+    await stop();
+  });
+
   it("logs suppression TaggedErrors through the redacted bridge projection", async () => {
     const bus = createLilacBus(createInMemoryRawBus());
     const logger = new Logger({ module: "bus-request-router-test" });
@@ -2299,7 +2360,7 @@ describe("startBusRequestRouter", () => {
       });
 
       const call = logged.mock.calls.find(
-        ([message]) => message === "router suppression hook failed; proceeding",
+        ([message]) => message === "router suppression hook failed",
       );
       expect(call).toBeDefined();
       expect(call?.[1]).toMatchObject({
@@ -3585,13 +3646,13 @@ describe("startBusRequestRouter", () => {
 
     const firstFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneA] };
     expect(publications()).toEqual([firstFollowUp]);
-    expect(adapterDispositions().at(-1)).toBe("park-pending");
+    expect(adapterDispositions().at(-1)).toBe("retry");
 
     await publishReply("reply-two", "output-two");
 
     const secondFollowUp = { requestId: requestOne, queue: "followUp", replies: [replyOneB] };
     expect(publications()).toEqual([firstFollowUp, secondFollowUp]);
-    expect(adapterDispositions().slice(-2)).toEqual(["park-pending", "commit"]);
+    expect(adapterDispositions().slice(-2)).toEqual(["retry", "commit"]);
 
     await publishLifecycle(bus, "resolved", requestOne, sessionId);
     expect(publications()).toEqual([firstFollowUp, secondFollowUp]);

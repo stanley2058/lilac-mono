@@ -3,17 +3,11 @@ import { leftovers } from "../../models/redis-leftovers";
 import type { SubagentPrompt } from "../../models/subagents";
 import type { Cancel, CoreState, JobState, Message, Request } from "./state";
 
-/** Core writes it before it reads the journal. When that fails, it throws the journal away and logs nothing. */
-const LOOK_FAILED = "router suppression hook failed; proceeding";
-
 /**
  * Faults of the product that are not fixed. They end so many cases that they would hide others, so a case
  * excuses them. Remove one here with its fix.
  */
 export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // The router asks the workflows whether a message answers one of them. When their database fails once, it goes on as if
-  // none had taken the message, so the message can answer a workflow and get an answer of the agent as well.
-  "failed-look-answers-twice",
   // A message can join a request that has just ended, or that ended before Core started and whose old events the
   // router still reads. The runner runs the request again and answers, but cannot store it a second time. The
   // first answer can stay unfinished in the chat.
@@ -27,9 +21,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The router tries five times within half a minute to make a request of a message. Discord does not answer for longer
   // than that, so Core gives up on the message, and tells nobody.
   "message-is-given-up-in-an-outage",
-  // The router reads its database before it makes a request of a message. When that fails once, it sets the event of the
-  // message aside for an operator, and tells nobody. No later Core looks at it.
-  "failed-message-is-parked",
   // The router collects what users write in a row before it makes a request. When the database fails once at that moment,
   // only a log line tells of it. Redis has the events as done, so no later Core reads those messages.
   "failed-batch-is-dropped",
@@ -161,12 +152,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
 export const CUT = /^\.\.\./u;
 /** How many messages Core gives to a prompt for an active channel. */
 const PROMPT_MESSAGES = 8;
-
-/** Whether the router could not learn that a workflow has taken a message. */
-export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean {
-  if (!KNOWN_FAULTS.has("failed-look-answers-twice")) return false;
-  return logs.some(({ message, at }) => message === LOOK_FAILED && at >= writtenAt);
-}
 
 /** The events that change what is shown of an answer while it is written. */
 const TEXT_EVENTS: ReadonlySet<string> = new Set([

@@ -177,9 +177,11 @@ export function discordRequestCompositionFailurePolicy(
   if (
     error._tag === "DiscordRequestCompositionAndCleanupFailed" ||
     error._tag === "OperationAndCleanupFailed" ||
-    error._tag === "DiscordStoredBlobPreparationFailed" ||
-    error._tag === "StoredMessageValidationError"
+    error._tag === "DiscordStoredBlobPreparationFailed"
   ) {
+    return { disposition: "drop-integrity-failure", level: "error", retryable: true };
+  }
+  if (error._tag === "StoredMessageValidationError") {
     return { disposition: "drop-integrity-failure", level: "error", retryable: false };
   }
   return discordSurfaceCompositionFailurePolicy(error);
@@ -260,14 +262,14 @@ function requestPublishRoutingError(
 ): BusRequestRouterRoutingError {
   return new BusRequestRouterRoutingError({
     cause: error,
-    unansweredRequest: { retryable: discordRequestPublishFailureIsTemporary(error) },
+    retryable: discordRequestPublishFailureIsTemporary(error),
     message: "Bus request router failed while handling evt.adapter",
   });
 }
 
 function discordRequestPublishFailureIsTemporary(error: DiscordRequestPublishError): boolean {
-  if (error instanceof DiscordRequestDeliveryFailed) return false;
-  if (error instanceof DiscordRequestPublishAndCleanupFailed) return false;
+  if (error instanceof DiscordRequestDeliveryFailed) return true;
+  if (error instanceof DiscordRequestPublishAndCleanupFailed) return true;
   return discordRequestCompositionFailurePolicy(error).retryable;
 }
 
@@ -295,8 +297,8 @@ export class BusRequestRouterMissingHeadersError extends TaggedError(
 
 export class BusRequestRouterRoutingError extends TaggedError("BusRequestRouterRoutingError")<{
   readonly cause: unknown;
-  /** Set when a user waits for the request that could not be published. */
-  readonly unansweredRequest?: { readonly retryable: boolean };
+  /** False only when another attempt cannot change the outcome. */
+  readonly retryable: boolean;
   readonly message: string;
 }> {}
 
@@ -481,7 +483,7 @@ function lifecycleDeliveryPolicy(
 }
 
 function routingDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDisposition {
-  return error.unansweredRequest?.retryable ? "retry" : "park-pending";
+  return error.retryable ? "retry" : "park-pending";
 }
 
 const UNANSWERED_NOTICE =
@@ -525,6 +527,7 @@ async function captureRouterRouting(
     return Result.err(
       new BusRequestRouterRoutingError({
         cause,
+        retryable: true,
         message: `Bus request router failed while handling ${topic}`,
       }),
     );
@@ -1171,9 +1174,11 @@ export async function startDiscordRequestRouter(
 
   async function evaluateAdapterSuppression(
     evt: EvtAdapterMessageCreatedData,
-  ): Promise<{ suppress: boolean; reason?: string }> {
+  ): Promise<
+    ResultType<{ suppress: boolean; reason?: string }, BusRequestRouterSuppressionFailed>
+  > {
     const shouldSuppressAdapterEvent = params.shouldSuppressAdapterEvent;
-    if (!shouldSuppressAdapterEvent) return { suppress: false };
+    if (!shouldSuppressAdapterEvent) return Result.ok({ suppress: false });
     const captured = await Result.tryPromise({
       try: () => shouldSuppressAdapterEvent({ evt }),
       catch: (cause) => ({ restoreCause: () => cause }),
@@ -1185,13 +1190,10 @@ export async function startDiscordRequestRouter(
         cause,
         message: "Router suppression hook failed",
       });
-      logger.error(
-        "router suppression hook failed; proceeding",
-        formatBridgeTaggedErrorForLog(error),
-      );
-      return { suppress: false };
+      logger.error("router suppression hook failed", formatBridgeTaggedErrorForLog(error));
+      return Result.err(error);
     }
-    return captured.value;
+    return Result.ok(captured.value);
   }
 
   async function evaluateDirectReplyRouterGate(input: {
@@ -1442,7 +1444,17 @@ export async function startDiscordRequestRouter(
 
           if (batchedMessageIds.has(msg.data.messageId)) return;
 
-          const suppression = await evaluateAdapterSuppression(msg.data);
+          const evaluated = await evaluateAdapterSuppression(msg.data);
+          if (evaluated.isErr()) {
+            return Result.err(
+              new BusRequestRouterRoutingError({
+                cause: evaluated.error,
+                retryable: true,
+                message: evaluated.error.message,
+              }),
+            );
+          }
+          const suppression = evaluated.value;
           if (suppression.suppress) {
             logger.info("router suppressed adapter message", {
               sessionId: msg.data.channelId,
@@ -1781,10 +1793,18 @@ export async function startDiscordRequestRouter(
           });
         });
         if (routed.isErr()) {
-          await reportUnansweredMessage(
+          const isReported = await reportUnansweredMessage(
             routed.error,
             parseDiscordMsgRefFromAdapterEvent(msg.data),
             ctx,
+          );
+          if (isReported || routed.error.retryable) return routed;
+          return Result.err(
+            new BusRequestRouterRoutingError({
+              cause: routed.error,
+              retryable: true,
+              message: routed.error.message,
+            }),
           );
         }
         return routed;
@@ -1803,15 +1823,14 @@ export async function startDiscordRequestRouter(
     msgRef: MsgRef | undefined,
     delivery?: EventDeliveryContext,
   ): Promise<boolean> {
-    if (!msgRef || !error.unansweredRequest) return false;
+    if (!msgRef) return false;
     const comesAgain =
-      error.unansweredRequest.retryable &&
+      error.retryable &&
       delivery !== undefined &&
       delivery.mode !== "tail" &&
       delivery.attempt < EVENT_DEAD_LETTER_MAX_ATTEMPTS;
     if (comesAgain) return false;
-    await sendUnansweredNotice(msgRef);
-    return true;
+    return sendUnansweredNotice(msgRef);
   }
 
   async function sendUnansweredNotice(msgRef: MsgRef): Promise<boolean> {
@@ -1934,7 +1953,7 @@ export async function startDiscordRequestRouter(
     const published = await retryTemporary(
       batchRetries.fork(),
       () => publishMissedInput(input),
-      (error) => (error.unansweredRequest?.retryable && input.isWaiting() ? 0 : null),
+      (error) => (error.retryable && input.isWaiting() ? 0 : null),
     );
     const isPublished = published.match({ ok: () => true, err: () => false });
     if (isPublished || !input.isWaiting()) return "settled";
@@ -2294,6 +2313,7 @@ export async function startDiscordRequestRouter(
       return Result.err(
         new BusRequestRouterRoutingError({
           cause: null,
+          retryable: false,
           message: "Deferred Discord request composition returned no result",
         }),
       );
@@ -2978,7 +2998,7 @@ export async function startDiscordRequestRouter(
     // The event of each message is acknowledged, so the bus does not deliver the batch again.
     const published = await publishAndClaimSession(sessionId, requestId, () =>
       retryTemporary(batchRetries.fork(), publishBatch, (error) =>
-        error.unansweredRequest?.retryable && !superseded() ? 0 : null,
+        error.retryable && !superseded() ? 0 : null,
       ),
     );
     if (superseded()) return;
@@ -3007,7 +3027,7 @@ export async function startDiscordRequestRouter(
             modelOverride: message.sessionModelOverride,
             transformUserText: stripRoutingDirectives(message.text, botNames),
           }),
-        (error) => (error.unansweredRequest?.retryable ? 0 : null),
+        (error) => (error.retryable ? 0 : null),
       );
       if (published.isErr()) await reportUnansweredMessage(published.error, message.msgRef);
       b.messages.splice(b.messages.indexOf(message), 1);
