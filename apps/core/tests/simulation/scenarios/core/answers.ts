@@ -89,7 +89,7 @@ function untoldFailureOf(state: CoreState, { id, requestId, inputs, outcome }: R
 }
 
 /** What a request that has ended still owes to its user. */
-function missingOf(state: CoreState, request: Request): string | undefined {
+export function missingOf(state: CoreState, request: Request): string | undefined {
   const { id, requestId, inputs, outcome } = request;
   const subject = inputs.join(" ");
   if (outcome!.kind === "failed" && outcome!.code) return untoldFailureOf(state, request);

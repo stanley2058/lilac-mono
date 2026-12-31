@@ -6,6 +6,7 @@ import { BOT, USER, type ChatMessage } from "../../models/chat";
 import { fileText, userFile } from "../../models/discord/cdn";
 import { MODELS } from "../../models/core-settings";
 import { fileFor, instruction, type Wish } from "../../models/language-model";
+import { missingOf } from "./answers";
 import { receptionOf } from "./reception";
 import type { CoreState } from "./state";
 import { GAPS, type Users } from "./users";
@@ -411,9 +412,18 @@ export class Talk {
     // The cancel can still wait when a request comes that has the message in its conversation.
     if (!routed.has(name)) this.state.cancelledEarly.add(`discord:${channel}:${id}`);
     const { requestId: shownFor } = chat.answers.find((answer) => answer.id === id) ?? {};
-    const open = [...requests.values()].filter(
-      (request) => request.channel === channel && !request.outcome,
+    const ofChannel = [...requests.values()].filter((request) => request.channel === channel);
+    // The run can have ended while the chat still waits for the rest. The answer then ends with what it shows.
+    const unshown = ofChannel.filter(
+      (request) =>
+        request.outcome &&
+        (request.inputs.includes(name) || request.requestId === shownFor) &&
+        missingOf(this.state, request) !== undefined,
     );
+    for (const { requestId } of unshown) {
+      if (!cancelled.has(requestId)) cancelled.set(requestId, { deliveryId: undefined, at, core });
+    }
+    const open = ofChannel.filter((request) => !request.outcome);
     for (const { requestId, names, inputs } of open) {
       const isAbout = inputs.includes(name) || requestId === shownFor;
       if (!isAbout && !names.has(name)) continue;
