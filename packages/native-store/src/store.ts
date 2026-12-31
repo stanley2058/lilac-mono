@@ -1403,6 +1403,21 @@ export class NativeStore {
     );
   }
 
+  /** Every conversation of this user, also the settled and archived ones that lists leave out. */
+  listReadableThreadIds(actorId: string): NativeStoreResult<string[]> {
+    return nativeStoreTransaction(this.db, () =>
+      this.getUser(actorId).map((user) =>
+        this.db
+          .query<{ id: string }, [string, string, string]>(
+            `SELECT r.id FROM native_records r WHERE r.kind='thread' AND json_extract(r.data_json,'$.value.deleted')=0 AND json_extract(r.data_json,'$.value.ephemeral') IS NULL
+            AND (json_extract(r.data_json,'$.value.starterId')=? OR (json_extract(r.data_json,'$.value.kind') IS NULL AND (?='owner' OR EXISTS(SELECT 1 FROM native_grants g WHERE g.thread_id=r.id AND g.user_id=?))))`,
+          )
+          .all(actorId, user.role, actorId)
+          .map(({ id }) => id),
+      ),
+    );
+  }
+
   getModelFavorites(actorId: string): NativeStoreResult<string[]> {
     return nativeStoreTransaction(this.db, () =>
       this.getUser(actorId).map(() =>

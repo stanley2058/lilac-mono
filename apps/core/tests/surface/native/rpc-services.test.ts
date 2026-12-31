@@ -687,6 +687,40 @@ describe("native RPC service projection", () => {
     await stream.return();
   });
 
+  test("the end of a conversation that no list shows reaches who could read it", async () => {
+    using state = fixture();
+    const { store, services } = state;
+    const [secret, settled, archived, unshared] = ["secret", "settled", "archived", "unshared"].map(
+      (title) => store.createThread("owner", { commandId: title, title }).unwrap(),
+    );
+    for (const { id } of [settled!, archived!, unshared!])
+      store.shareThread("owner", { threadId: id, userId: "reader", grant: "read" }).unwrap();
+    store
+      .updateThread("owner", { threadId: archived!.id, commandId: "archive", archived: true })
+      .unwrap();
+    for (const { id } of [settled!, unshared!])
+      store.moveSidebarThread("reader", { threadId: id, section: "settled" }).unwrap();
+    const { threads } = (await services.bootstrap.get(reader, {})).unwrap();
+    expect(threads.items.map(({ kind }) => kind)).toEqual(["dm"]);
+    const controller = new AbortController();
+    const stream = (
+      await services.bootstrap.watch(reader, { cursor: "old" }, controller.signal)
+    ).unwrap();
+    expect((await stream.next()).value).toMatchObject({ kind: "resync" });
+
+    const next = stream.next();
+    store.deleteThread("owner", { threadId: secret!.id, commandId: "delete-secret" }).unwrap();
+    store.deleteThread("owner", { threadId: settled!.id, commandId: "delete-settled" }).unwrap();
+    store.deleteThread("owner", { threadId: archived!.id, commandId: "delete-archived" }).unwrap();
+    store.shareThread("owner", { threadId: unshared!.id, userId: "reader", grant: null }).unwrap();
+    const events = [(await next).value, (await stream.next()).value, (await stream.next()).value];
+    expect(events).toMatchObject(
+      [settled!, archived!, unshared!].map(({ id }) => ({ kind: "removed", threadId: id })),
+    );
+    controller.abort();
+    await stream.return();
+  });
+
   test("access that comes back while a resync waits keeps the thread on the device", async () => {
     using state = fixture();
     const { store, services, thread } = state;
