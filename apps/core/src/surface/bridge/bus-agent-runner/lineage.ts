@@ -125,7 +125,11 @@ export function recoverCorePrimaryLineage(input: {
   lineage: RunCorePrimaryLineage | undefined;
   checkpoint: readonly StoredMessageV1[];
 }): RunCorePrimaryLineage {
-  const degraded = degradeCorePrimaryLineageForMutation("restart-recovery-checkpoint");
+  // A complete lineage counts from the input it began with, and its checkpoint may lack that.
+  const degraded = degradeCorePrimaryLineageForMutation(
+    "restart-recovery-checkpoint",
+    input.lineage?.state === "fresh-only" ? input.lineage.currentCanonicalStart : 0,
+  );
   const inputEnd = corePrimaryLineageInputEnd(input.lineage);
   if (inputEnd === undefined) return degraded;
   return decodeCorePrimaryLineageV2(input.lineage, input.checkpoint.slice(0, inputEnd)).unwrapOr(

@@ -4,7 +4,6 @@ import type { Generation } from "../../engine/simulation";
 import { Deadlines } from "./deadline";
 import type { JobUsers } from "./job-users";
 import { JobRows, type JobRow } from "./job-rows";
-import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, JobState, RunRequest } from "./state";
 
 /** Core gives a process 2 s to end by itself, 3 s for its output, and then looks after what it left. */
@@ -93,23 +92,6 @@ export function jobChecks(
     }
   };
 
-  /** Whether the history can have it from a request that was cancelled, or cut off while a model read it. */
-  const wasCutOff = ({ call, jobId }: JobNews): boolean => {
-    if (!KNOWN_FAULTS.has("unread-job-news-comes-again")) return false;
-    const channel = requests.get(call.deliveryId)?.channel;
-    const wasCancelled = [...requests.values()].some(
-      (request) =>
-        request.channel === channel &&
-        request.outcome?.kind === "cancelled" &&
-        request.endedAt! >= finished.get(jobId)!,
-    );
-    if (wasCancelled) return true;
-    return jobs.news.some(
-      (other) =>
-        other.jobId === jobId && other.call.deliveryId !== call.deliveryId && !other.call.complete,
-    );
-  };
-
   /** Whether Core ended while the run was under way. It then goes on from what it had stored, and asks again. */
   const wentOn = ({ call, jobId }: JobNews): boolean =>
     jobs.news.some(
@@ -132,10 +114,10 @@ export function jobChecks(
   const requireNoRepetition = (news: JobNews): void => {
     const { call, name, jobId, isFresh } = news;
     const same = jobs.news.filter((other) => other.call === call && other.jobId === jobId);
-    if (same.length > 1 && !wasCutOff(news))
+    if (same.length > 1)
       violation("job-news-comes-once", "prompt", `One prompt tells of ${name} twice`);
     if (!isFresh || !acknowledged.has(jobId) || wasMetWithSilence(news)) return;
-    if (!wentOn(news) && !wasCutOff(news))
+    if (!wentOn(news))
       violation(
         "job-news-comes-once",
         "after it was taken",

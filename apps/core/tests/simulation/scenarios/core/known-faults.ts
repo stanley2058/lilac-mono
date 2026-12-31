@@ -68,13 +68,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
   "steered-answer-ends-empty",
-  // A run starts with the ends of jobs that no run has marked as told. The history that it got can have one already,
-  // from a run that was cancelled or cut off while a model read it. The runner compares with an empty history.
-  "unread-job-news-comes-again",
-  // A run that a job has woken and that says nothing stores all of the history that it got as its own turn. A later
-  // message gets that turn in addition to the history of the chat, so its prompt has the earlier work twice. If Core
-  // then goes on with it after a restart, it refuses the repeated tool calls and the request fails.
-  "woken-run-repeats-the-history",
   // A resume tells the engine to send the prompt of the agent again when no runner holds the request at that moment.
   // After a restart the runner goes on with the request by itself. The engine then refuses its result, and the run
   // waits until its agent has been idle for ten minutes. A clock that jumps an hour ahead has the same effect, because
@@ -158,9 +151,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // The new text is put behind it. The last text of the run is shorter than both, so the relay takes it for the rest of
   // an answer that goes on after a restart, and leaves the doubled one in the chat.
   "retried-text-stays",
-  // A message joins a run that ends, mostly because it fails, before its model has read the message. The router makes a
-  // new request of it, but the history that Core stores of that run has it already, so the next prompt has it twice.
-  "failed-run-keeps-its-joined-message",
   // A run stores its messages, and with them the summary of a compaction and the newest message that it kept. When that has
   // a file, a later prompt does not recognize it as the one that the run began with, and has it twice.
   "compacted-file-is-repeated",
@@ -168,20 +158,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // request before, and adds what came after the answer to that, but not the answer itself. When that is long and a
   // message joins the run behind it, Core compacts too late, and the provider refuses the prompt.
   "last-answer-is-not-counted",
-  // The router sends a message to a request that has just ended, and then makes a new one of it. That begins with all
-  // that the ended one was about, also when a divider stands between the two.
-  "ended-request-crosses-the-divider",
-  // The new request also gets the stored turn of the ended one, unless the prompt shows that already. After a compaction
-  // that turn is the whole conversation until then, so the prompt has most of it twice.
-  "ended-request-brings-its-history",
-  // The answer of a request reaches the chat after that of a later one, whose run was compacted. The next prompt begins
-  // with that compacted conversation, and has the turn of the late answer behind it. A message that joined the run of
-  // the late answer is in both.
-  "late-answer-repeats-what-joined",
-  // An answer moves below what others have written since. When its run was compacted, the next prompt begins with that
-  // conversation and has only what the chat shows below the answer. The messages above it, which the run did not have,
-  // are in neither.
-  "compacted-answer-hides-older-messages",
   // An answer reaches the limit of the model, so Core adds its own "continue" message and compacts. When a cancel ends
   // the run then, that message stays in the stored history. The next run drops it, but still counts it, so it stores its
   // own work without the first message of that: the result of a tool without its call, or no answer. So does the same run
@@ -512,60 +488,6 @@ export function joinedAnEndedOne(state: CoreState, deliveryId: string): boolean 
       inputs.length > 0 &&
       endedAt !== undefined &&
       endedAt <= request.recordedAt,
-  );
-}
-
-/** Whether the message came too late to join the request of the other one, and Core has put that into its prompt. */
-export function beginsWithAnEndedOne(
-  { requests }: CoreState,
-  name: string,
-  other: string,
-): boolean {
-  if (!KNOWN_FAULTS.has("ended-request-crosses-the-divider")) return false;
-  const targets = [...requests.values()]
-    .filter(({ inputs, outcome }) => inputs.includes(name) && outcome?.code === "target-ended")
-    .map(({ requestId }) => requestId);
-  return [...requests.values()].some(
-    ({ requestId, inputs, names }) =>
-      targets.includes(requestId) && (inputs.includes(other) || names.has(other)),
-  );
-}
-
-/**
- * Whether the message of this prompt came too late to join a request that was compacted, whose conversation has the
- * message or the tool result.
- */
-export function comesWithAnEndedOne(
-  { requests, model }: CoreState,
-  item: string,
-  { deliveryId }: ModelCall,
-): boolean {
-  if (!KNOWN_FAULTS.has("ended-request-brings-its-history")) return false;
-  const own = requests.get(deliveryId);
-  const targets = [...requests.values()]
-    .filter(({ outcome }) => outcome?.code === "target-ended")
-    .filter(({ inputs }) => inputs.some((name) => own?.inputs.includes(name)))
-    .map(({ requestId }) => requestId);
-  return model.calls.some(
-    (call) =>
-      call.isCompacted &&
-      targets.includes(requests.get(call.deliveryId)?.requestId ?? "") &&
-      (call.inputs.includes(item) || call.results.includes(item)),
-  );
-}
-
-/** Whether a job has woken the session before, with a run that said nothing. */
-export function followsASilentWake(state: CoreState, deliveryId: string): boolean {
-  if (!KNOWN_FAULTS.has("woken-run-repeats-the-history")) return false;
-  const own = state.requests.get(deliveryId);
-  return [...state.requests.values()].some(
-    ({ id, requestId, channel, outcome }) =>
-      requestId.includes(":wake:") &&
-      channel === own?.channel &&
-      outcome?.kind === "completed" &&
-      !outcome.code &&
-      // An attempt that failed can have told of its error first.
-      (state.outputsOf(requestId).findLast((output) => output.id === id)?.text ?? "") === "",
   );
 }
 

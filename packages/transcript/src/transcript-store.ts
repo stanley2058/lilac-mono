@@ -892,6 +892,8 @@ export type TranscriptStore = {
     sessionId: string;
     /** A request that starts over leaves out what it stored itself. */
     excludeRequestId?: string;
+    /** Only looks at the rows that were stored before the one of this request. */
+    beforeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>;
 
   getRequestTranscript?(input: {
@@ -3415,21 +3417,30 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   getLatestTranscriptBySession(input: {
     sessionId: string;
     excludeRequestId?: string;
+    beforeRequestId?: string;
   }): ResultType<TranscriptSnapshot | null, TranscriptStoreReadError> {
     const read = this.readFromSqlite("get-latest-transcript-by-session", () =>
       this.db
-        .query<PersistedTranscriptRow, [string, string]>(
+        .query<PersistedTranscriptRow, [string, string, string | null, string | null]>(
           `
         SELECT request_id, session_id, request_client, created_ts, updated_ts, model_label, final_text,
                messages_json, context_meta_json, provider_state_json, stable_named_request_client,
                transcript_digest, loaded_catalog_ids_json
         FROM request_transcripts
         WHERE session_id = ? AND request_id != ?
+          AND (? IS NULL OR (updated_ts, created_ts, rowid) < (
+            SELECT updated_ts, created_ts, rowid FROM request_transcripts WHERE request_id = ?
+          ))
         ORDER BY updated_ts DESC, created_ts DESC, rowid DESC
         LIMIT 1
         `,
         )
-        .get(input.sessionId, input.excludeRequestId ?? ""),
+        .get(
+          input.sessionId,
+          input.excludeRequestId ?? "",
+          input.beforeRequestId ?? null,
+          input.beforeRequestId ?? null,
+        ),
     );
     return this.finalizeTranscriptRead(read);
   }

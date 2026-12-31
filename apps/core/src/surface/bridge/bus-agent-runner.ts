@@ -7144,7 +7144,11 @@ export async function startBusAgentRunner(params: {
                     return buildPersistedHeartbeatMessages(finalText);
                   }
 
-                  if (skippedDiscordWake) return [...finalMessagesForPersistence];
+                  // The next wake finds the history before this one in the earlier rows.
+                  if (skippedDiscordWake) {
+                    const lineage = state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage;
+                    return finalMessagesForPersistence.slice(lineage?.currentCanonicalStart ?? 0);
+                  }
                   return selectPersistedTranscriptMessages({
                     finalMessages: finalMessagesForPersistence,
                     responseStartIndex,

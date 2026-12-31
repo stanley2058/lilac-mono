@@ -3,13 +3,7 @@ import type { Exchange } from "../../models/model-stream";
 import { CONTINUE } from "../../models/model-speech";
 import { isInFull, textTokens } from "../../models/model-summaries";
 import { KNOWN_FAULTS } from "./known-faults";
-import type { CoreState, Message, RunState } from "./state";
-
-/** How the request of a message ends that a run has taken in, the second one after a crash. */
-const JOINED: ReadonlySet<string> = new Set([
-  "active-input-applied",
-  "active-control-projection-recovered",
-]);
+import type { CoreState, RunState } from "./state";
 
 /** `buildResumePrompt` in bus-agent-runner.ts */
 const RESTART_NOTICE = "System notice: the server restarted";
@@ -51,14 +45,6 @@ export function hasRetriedText(state: CoreState, requestId: string, text: string
   return ["", ...ends]
     .filter((end) => text.endsWith(end))
     .some((end) => isOfTheTries(squeeze(text.slice(0, text.length - end.length))));
-}
-
-/** Whether the message had joined a run that ended without it, before it got a request of its own. */
-export function isKeptByEarlierRun({ requests }: CoreState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("failed-run-keeps-its-joined-message")) return false;
-  return [...requests.values()].some(
-    ({ inputs, outcome }) => inputs.includes(name) && outcome?.code === "target-ended",
-  );
 }
 
 /** Whether the history of the session has had a message of Core that a later run drops, but counts. */
@@ -130,54 +116,4 @@ export function isTooLongByAnAnswer(
 ): boolean {
   if (!KNOWN_FAULTS.has("last-answer-is-not-counted") || !before?.complete) return false;
   return tokens - textTokens(before.answer ?? "") <= context;
-}
-
-/**
- * Whether the message joined a run whose answer came into the chat after that of a compacted run, which has the message
- * too.
- */
-export function comesWithALateAnswer(
-  { chat, model, requests }: CoreState,
-  name: string,
-  { isCompacted }: ModelCall,
-): boolean {
-  if (!KNOWN_FAULTS.has("late-answer-repeats-what-joined")) return false;
-  if (!isCompacted) return false;
-  const answerOf = (requestId: string | undefined): number =>
-    requestId === undefined
-      ? -1
-      : chat.answers.findIndex((answer) => answer.requestId === requestId);
-  const late = [...requests.values()]
-    .filter(({ inputs, outcome }) => inputs.includes(name) && JOINED.has(outcome?.code ?? ""))
-    .map(({ requestId }) => answerOf(requestId));
-  return model.calls.some((earlier) => {
-    if (!earlier.isCompacted || !earlier.inputs.includes(name)) return false;
-    const answered = answerOf(requests.get(earlier.deliveryId)?.requestId);
-    return answered >= 0 && late.some((position) => position > answered);
-  });
-}
-
-/** Whether an answer of a compacted run, which did not have the message, stands between it and the one of the prompt. */
-export function isHiddenByACompaction(
-  { chat, model, requests }: CoreState,
-  message: Message,
-  newest: Message,
-): boolean {
-  if (!KNOWN_FAULTS.has("compacted-answer-hides-older-messages")) return false;
-  const shown = chat.list(message.channel).map(({ id }) => id);
-  const between = shown.slice(shown.indexOf(message.id) + 1, shown.indexOf(newest.id));
-  const owners = new Set(
-    chat.answers.flatMap(({ id, requestId }) =>
-      requestId && between.includes(id) ? [requestId] : [],
-    ),
-  );
-  return [...owners].some((requestId) => {
-    const calls = model.calls.filter(
-      ({ deliveryId }) => requests.get(deliveryId)?.requestId === requestId,
-    );
-    return (
-      calls.some(({ isCompacted }) => isCompacted) &&
-      !calls.some(({ inputs }) => inputs.includes(message.name))
-    );
-  });
 }

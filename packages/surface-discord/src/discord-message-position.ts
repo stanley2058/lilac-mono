@@ -1,3 +1,4 @@
+import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
 import { SnowflakeUtil } from "discord.js";
 
 /** The time at which Discord got the message, which its ID holds. */
@@ -11,6 +12,14 @@ export function compareSnowflakes(a: string, b: string): number {
   const right = BigInt(b);
   if (left === right) return 0;
   return left < right ? -1 : 1;
+}
+
+/** The message with which the request began. A job wake counts with that of its job. */
+export function requestOriginId(requestId: string, channelId: string): string | undefined {
+  const parsed = parseRequestId(requestId);
+  if (parsed?.kind === "queued") return requestOriginId(parsed.requestId, channelId);
+  if (parsed?.kind !== "discord_message" || parsed.channelId !== channelId) return undefined;
+  return parsed.messageId;
 }
 
 export function compareMessagePosition(

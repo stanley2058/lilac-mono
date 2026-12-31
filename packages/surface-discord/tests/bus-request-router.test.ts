@@ -888,7 +888,7 @@ describe("Discord authenticated-origin publication", () => {
 
     async function startRouter(
       adapter: FakeAdapter,
-      transcript: unknown = { messages: history },
+      transcript: unknown = { requestId: "discord:channel:earlier", messages: history },
       withSkip = false,
       skippedTranscript: unknown = null,
       historyError: Error | null = null,
@@ -901,8 +901,10 @@ describe("Discord authenticated-origin publication", () => {
         subscriptionId: `job-wake-${crypto.randomUUID()}`,
         config: parseCoreConfigV1ToUniversal({}),
         transcriptStore: {
-          getLatestTranscriptBySession: () =>
-            historyError ? Result.err(historyError) : Result.ok(transcript),
+          getLatestTranscriptBySession: (query: { beforeRequestId?: string }) => {
+            if (historyError) return Result.err(historyError);
+            return Result.ok(typeof transcript === "function" ? transcript(query) : transcript);
+          },
           getRequestTranscript: () => Result.ok(skippedTranscript),
           getDiscordSkippedReply: () =>
             Result.ok(
@@ -928,7 +930,12 @@ describe("Discord authenticated-origin publication", () => {
     it.each([true, false])("wakes after a skip with prior history present=%s", async (hasPrior) => {
       const { router, published } = await startRouter(
         new FakeAdapter({ "channel:origin": origin }),
-        hasPrior ? { messages: [{ role: "assistant", content: "Earlier conversation." }] } : null,
+        hasPrior
+          ? {
+              requestId: "discord:channel:earlier",
+              messages: [{ role: "assistant", content: "Earlier conversation." }],
+            }
+          : null,
         true,
       );
       try {
@@ -1002,6 +1009,49 @@ describe("Discord authenticated-origin publication", () => {
       } finally {
         await router.stop();
       }
+    });
+
+    it("goes on from the wakes that said nothing and from the row before them", async () => {
+      const silentWake = (id: string, before: unknown[] = []) => ({
+        requestId:
+          id === "first" ? `discord:channel:wake:${id}` : `discord:channel:origin:wake:${id}`,
+        messages: [
+          ...before,
+          { role: "user", content: `Update of ${id}` },
+          ...toolTurn(id, "skip_reply", { reason: `Nothing in ${id}.` }, "Reply skipped."),
+        ],
+      });
+      const answered = { requestId: "discord:channel:origin", messages: history };
+      const textsAfter = async (rows: { requestId: string }[]) => {
+        const read = ({ beforeRequestId }: { beforeRequestId?: string }) =>
+          rows[rows.findIndex(({ requestId }) => requestId === beforeRequestId) + 1] ?? null;
+        const { router, published } = await startRouter(
+          new FakeAdapter({ "channel:origin": origin }),
+          read,
+        );
+        expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+        await router.stop();
+        const { messages, corePrimaryLineage } = published[0]!.data;
+        expect(corePrimaryLineage).toMatchObject({
+          currentCanonicalStart: (messages as unknown[]).length - 1,
+        });
+        const texts = JSON.stringify(messages).matchAll(
+          /start the build|Update of \w+|Background job update/gu,
+        );
+        return Array.from(texts, ([text]) => text);
+      };
+
+      const all = ["start the build", "Update of first", "Update of second"];
+      expect(await textsAfter([silentWake("second"), silentWake("first"), answered])).toEqual([
+        ...all,
+        "Background job update",
+      ]);
+      // An earlier version stored the history in the row of each wake.
+      const whole = silentWake("second", silentWake("first", history).messages);
+      expect(await textsAfter([whole, silentWake("first", history), answered])).toEqual([
+        ...all,
+        "Background job update",
+      ]);
     });
 
     it("keeps the origin's row when its request answered after the skip", async () => {

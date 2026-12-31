@@ -1,5 +1,5 @@
 import { TRANSCRIPT_DB } from "../../models/core";
-import { BOT } from "../../models/chat";
+
 import type { ModelCall } from "../../models/language-model";
 import { isLostWithCore } from "./answers";
 import { mentionsBesideAReply } from "./blocks";

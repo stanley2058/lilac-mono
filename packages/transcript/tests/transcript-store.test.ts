@@ -1180,6 +1180,21 @@ describe("SqliteTranscriptStore", () => {
     expect(store.getLatestTranscriptBySession({ sessionId: "chan" }).unwrap()).toBeNull();
   });
 
+  it("reads the row that was stored before the one of a request", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const before = (beforeRequestId?: string) =>
+      store.getLatestTranscriptBySession({ sessionId: "chan", beforeRequestId }).unwrap()
+        ?.requestId;
+    saveTranscript(store, "first", "chan", assistantReply("first"));
+    saveTranscript(store, "elsewhere", "other", assistantReply("elsewhere"));
+    saveTranscript(store, "second", "chan", assistantReply("second"));
+
+    expect(before()).toBe("second");
+    expect(before("second")).toBe("first");
+    expect(before("first")).toBeUndefined();
+  });
+
   it("does not delete ordinary transcripts when their final mapping is unlinked", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();

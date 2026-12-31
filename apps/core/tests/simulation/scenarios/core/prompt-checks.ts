@@ -1,8 +1,6 @@
 import { BOT } from "../../models/chat";
 import { namesIn } from "../../models/language-model";
 import { mentionsBesideAReply } from "./blocks";
-import { beginsWithAnEndedOne } from "./known-faults";
-import { isHiddenByACompaction } from "./model-faults";
 import type { Check, CoreState, Message, Request } from "./state";
 import type { Fate, Talk, Version } from "./talk";
 
@@ -167,18 +165,11 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
     );
   };
 
-  /** Whether the run of the message has gone on past the divider. Its answer below that brings the message along. */
-  const isAnsweredSince = (name: string, dividedAt: number): boolean => {
-    const own = [...requests.values()]
-      .filter(({ inputs }) => inputs.includes(name))
-      .map(({ requestId }) => requestId);
-    return chat.answers.some(
-      ({ id, requestId, text }) =>
-        requestId !== undefined &&
-        (own.includes(requestId) || namesIn(text).includes(name)) &&
-        chat.server.get(id)!.createdAt >= dividedAt,
+  /** Whether an answer below the divider names the message. That answer is in the prompt as the chat shows it. */
+  const isNamedSince = (name: string, dividedAt: number): boolean =>
+    chat.answers.some(
+      ({ id, text }) => namesIn(text).includes(name) && chat.server.get(id)!.createdAt >= dividedAt,
     );
-  };
 
   const requireChannel = (request: Request): void => {
     if (!isOfChannel(request)) return;
@@ -191,10 +182,9 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
     // A reply opens the conversation before a divider again, also for what comes next to it.
     const isReopened = context.some(({ replyTo }) => replyTo);
     const undivided = context.find(
-      ({ name, writtenAt }) => writtenAt < dividedAt && !isAnsweredSince(name, dividedAt),
+      ({ name, writtenAt }) => writtenAt < dividedAt && !isNamedSince(name, dividedAt),
     );
-    const isCarried = undivided && beginsWithAnEndedOne(state, newest.name, undivided.name);
-    if (undivided && isHeard(dividedAt) && !isReopened && !isCarried)
+    if (undivided && isHeard(dividedAt) && !isReopened)
       complain(
         "divider-ends-the-context",
         "prompt",
@@ -243,12 +233,7 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
     }
     const missing = expected
       .slice(from)
-      .find(
-        (message) =>
-          !request.names.has(message.name) &&
-          isHeard(message.writtenAt) &&
-          !isHiddenByACompaction(state, message, newest),
-      );
+      .find((message) => !request.names.has(message.name) && isHeard(message.writtenAt));
     if (!missing) return;
     complain(
       "context-is-complete",

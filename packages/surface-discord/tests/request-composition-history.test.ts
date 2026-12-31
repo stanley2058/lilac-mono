@@ -1,0 +1,284 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
+import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
+import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
+import { formatDiscordMessageRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import { formatSurfaceMetadataLine } from "@stanley2058/lilac-surface-contracts/surface-metadata";
+import type {
+  LimitOpts,
+  MsgRef,
+  SessionRef,
+  SurfaceMessage,
+} from "@stanley2058/lilac-surface-contracts/types";
+import { Result } from "better-result";
+import { SnowflakeUtil } from "discord.js";
+import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
+import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
+import { composeRecentChannelMessages, composeRequestMessages } from "../src/request-composition";
+
+const CHANNEL = "channel";
+const STARTED_AT = Date.UTC(2026, 0, 1);
+const DIVIDER = "[LILAC_SESSION_DIVIDER]";
+
+/** The ID of the message that was sent this many minutes after the first. */
+const idAt = (minute: number): string =>
+  SnowflakeUtil.generate({ timestamp: STARTED_AT + minute * 60_000, increment: 0n }).toString();
+const requestAt = (minute: number): string =>
+  formatDiscordMessageRequestId({ channelId: CHANNEL, messageId: idAt(minute) });
+
+function said(minute: number, text: string, author = "user", replyTo?: number): SurfaceMessage {
+  return {
+    ref: { platform: "discord", channelId: CHANNEL, messageId: idAt(minute) },
+    session: { platform: "discord", channelId: CHANNEL },
+    userId: author,
+    userName: author,
+    text,
+    ts: STARTED_AT + minute * 60_000,
+    raw: {
+      reference: replyTo === undefined ? {} : { messageId: idAt(replyTo), channelId: CHANNEL },
+    },
+  };
+}
+
+/** The message as a run got it. */
+const input = (minute: number, text: string): StoredMessageV1 => ({
+  role: "user",
+  content: `${formatSurfaceMetadataLine({
+    platform: "discord",
+    user_id: "user",
+    user_name: "user",
+    message_id: idAt(minute),
+    message_time: new Date(STARTED_AT + minute * 60_000).toISOString(),
+  } as Parameters<typeof formatSurfaceMetadataLine>[0])}\n${text}`,
+});
+const answer = (content: string): StoredMessageV1 => ({ role: "assistant", content });
+const summary: StoredMessageV1 = {
+  role: "user",
+  content: "<context-compaction>\nCondensed history.\n</context-compaction>",
+};
+
+class ChannelAdapter extends SurfaceAdapterStub {
+  constructor(readonly messages: readonly SurfaceMessage[]) {
+    super();
+  }
+
+  override async readMsg(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+    return Result.ok(
+      this.messages.find((message) => message.ref.messageId === ref.messageId) ?? null,
+    );
+  }
+
+  override async listMsg(
+    _session: SessionRef,
+    opts?: LimitOpts,
+  ): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+    const end = this.messages.findIndex(({ ref }) => ref.messageId === opts?.beforeMessageId);
+    const before = end < 0 ? this.messages : this.messages.slice(0, end);
+    return Result.ok(before.slice(-(opts?.limit ?? 50)));
+  }
+
+  override async getReplyContext(ref: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage[]>> {
+    return (await this.readMsg(ref)).map((message) => (message ? [message] : []));
+  }
+
+  override async listReactions(): Promise<SurfaceOperationResult<string[]>> {
+    return Result.ok([]);
+  }
+}
+
+describe("each message is in a prompt once", () => {
+  let transcripts: TemporaryTranscriptStore;
+  beforeEach(() => {
+    transcripts = new TemporaryTranscriptStore();
+  });
+  afterEach(() => transcripts[Symbol.dispose]());
+
+  function save(row: {
+    request: number;
+    answeredAt?: number;
+    messages: StoredMessageV1[];
+    isCompacted?: boolean;
+  }): void {
+    transcripts
+      .saveRequestTranscript({
+        requestClient: "discord",
+        sessionId: CHANNEL,
+        requestId: requestAt(row.request),
+        finalText: "",
+        messages: row.messages,
+        ...(row.isCompacted
+          ? { contextMeta: { type: "compaction" as const, formatVersion: 1 as const } }
+          : {}),
+      })
+      .unwrap();
+    if (row.answeredAt === undefined) return;
+    const last = {
+      platform: "discord",
+      channelId: CHANNEL,
+      messageId: idAt(row.answeredAt),
+    } as const;
+    transcripts.linkSurfaceMessagesToRequest({
+      requestId: requestAt(row.request),
+      created: [last],
+      last,
+    });
+  }
+
+  async function compose(
+    messages: SurfaceMessage[],
+    options: { ended?: number; asReply?: boolean } = {},
+  ): Promise<string[]> {
+    const newest = messages.at(-1)!;
+    const shared = {
+      platform: "discord",
+      botUserId: "bot",
+      botName: "lilac",
+      transcriptStore: transcripts,
+      currentMessageIds: [newest.ref.messageId],
+      ...(options.ended === undefined ? {} : { endedRequestId: requestAt(options.ended) }),
+    } as const;
+    const adapter = new ChannelAdapter(messages);
+    const composed = options.asReply
+      ? await composeRequestMessages(adapter, {
+          ...shared,
+          trigger: { type: "reply", msgRef: newest.ref },
+        })
+      : await composeRecentChannelMessages(adapter, {
+          ...shared,
+          sessionId: CHANNEL,
+          limit: 8,
+          triggerMsgRef: newest.ref,
+          triggerType: "mention",
+        });
+    const prompt = composed.unwrap().messages;
+    return prompt.flatMap(({ content }) => {
+      const texts =
+        typeof content === "string"
+          ? [content]
+          : content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+      return texts.join("\n").match(/(?:ask|say|news)-\w+|Condensed/gu) ?? [];
+    });
+  }
+
+  it("does not repeat a joined message that the summarized conversation has", async () => {
+    save({
+      request: 0,
+      answeredAt: 5,
+      messages: [input(1, "ask-joined"), answer("say-late")],
+    });
+    save({
+      request: 2,
+      answeredAt: 4,
+      isCompacted: true,
+      messages: [summary, input(1, "ask-joined"), input(2, "ask-second"), answer("say-second")],
+    });
+    expect(
+      await compose([
+        said(0, "ask-first"),
+        said(1, "ask-joined"),
+        said(2, "ask-second"),
+        said(3, "ask-between"),
+        said(4, "say-second", "bot"),
+        said(5, "say-late", "bot"),
+        said(6, "ask-newest"),
+      ]),
+    ).toEqual([
+      "Condensed",
+      "ask-joined",
+      "ask-second",
+      "say-second",
+      "ask-between",
+      "say-late",
+      "ask-newest",
+    ]);
+  });
+
+  it("takes the current message out of the turn that it missed", async () => {
+    save({ request: 0, messages: [answer("say-first"), input(1, "ask-newest")] });
+    expect(await compose([said(0, "ask-first"), said(1, "ask-newest")], { ended: 0 })).toEqual([
+      "ask-first",
+      "say-first",
+      "ask-newest",
+    ]);
+  });
+
+  it("puts the summarized conversation of an ended request in the place of what it covers", async () => {
+    save({ request: 0, answeredAt: 1, messages: [answer("say-first")] });
+    save({
+      request: 2,
+      isCompacted: true,
+      messages: [summary, input(2, "ask-second"), answer("say-second"), input(4, "ask-newest")],
+    });
+    expect(
+      await compose(
+        [
+          said(0, "ask-first"),
+          said(1, "say-first", "bot"),
+          said(2, "ask-second"),
+          said(4, "ask-newest"),
+        ],
+        { ended: 2 },
+      ),
+    ).toEqual(["Condensed", "ask-second", "say-second", "ask-newest"]);
+  });
+
+  it.each([true, false])(
+    "leaves out an ended request that began before the divider, as a reply: %s",
+    async (asReply) => {
+      save({ request: 0, messages: [answer("say-first")] });
+      const isReplyTo = asReply ? 3 : undefined;
+      expect(
+        await compose(
+          [
+            said(0, "ask-first"),
+            said(2, DIVIDER, "bot"),
+            said(3, "ask-other"),
+            said(4, "ask-newest", "user", isReplyTo),
+          ],
+          { ended: 0, asReply },
+        ),
+      ).toEqual(["ask-other", "ask-newest"]);
+    },
+  );
+
+  it("shows an answer below the divider without what its run had from above it", async () => {
+    save({
+      request: 0,
+      answeredAt: 3,
+      messages: [input(1, "ask-joined"), answer("say-work"), answer("say-first")],
+    });
+    const chat = [
+      said(0, "ask-first"),
+      said(1, "ask-joined"),
+      said(2, DIVIDER, "bot"),
+      said(3, "say-first", "bot"),
+    ];
+    expect(await compose([...chat, said(4, "ask-newest")])).toEqual(["say-first", "ask-newest"]);
+    // Whoever replies to the answer opens its conversation again.
+    expect(await compose([...chat, said(4, "ask-newest", "user", 3)], { asReply: true })).toEqual([
+      "ask-joined",
+      "say-work",
+      "say-first",
+      "ask-newest",
+    ]);
+  });
+
+  it("has the news of a job once when two turns stored it", async () => {
+    const news = buildGeneratedMessage({
+      kind: "job_event",
+      id: "job",
+      content: "news-job",
+    }) as StoredMessageV1;
+    save({ request: 0, answeredAt: 1, messages: [news, answer("say-first")] });
+    save({ request: 2, answeredAt: 3, messages: [news, answer("say-second")] });
+    expect(
+      await compose([
+        said(0, "ask-first"),
+        said(1, "say-first", "bot"),
+        said(2, "ask-second"),
+        said(3, "say-second", "bot"),
+        said(4, "ask-newest"),
+      ]),
+    ).toEqual(["ask-first", "news-job", "say-first", "ask-second", "say-second", "ask-newest"]);
+  });
+});

@@ -127,12 +127,31 @@ export function withoutDiscordInput(
     const key = sectionKey(section);
     return key !== undefined && held.has(key);
   };
+  return withoutSections(
+    messages,
+    (section) => isHeld(section) || isHeld(asRouted(section, botNames)),
+  );
+}
+
+/** Also removes a message that has another text or another form of its files here. */
+export function withoutDiscordMessages(
+  messages: readonly StoredMessageV1[],
+  messageIds: ReadonlySet<string>,
+): StoredMessageV1[] {
+  return withoutSections(
+    messages,
+    ({ messageId }) => messageId !== undefined && messageIds.has(messageId),
+  );
+}
+
+function withoutSections(
+  messages: readonly StoredMessageV1[],
+  isLeftOut: (section: InputSection) => boolean,
+): StoredMessageV1[] {
   return messages.flatMap((message) => {
     if (message.role !== "user" || isGeneratedMessage(message)) return [message];
     const sections = splitInput(message);
-    const kept = sections.filter(
-      (section) => !isHeld(section) && !isHeld(asRouted(section, botNames)),
-    );
+    const kept = sections.filter((section) => !isLeftOut(section));
     if (kept.length === sections.length) return [message];
     if (kept.length === 0) return [];
     const content = kept.flatMap((section, index): UserPart[] =>

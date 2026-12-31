@@ -1,4 +1,5 @@
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
+import { readWakeHistory } from "./wake-history";
 import { completedSkipReply, toolCallIds, discordSkippedReply } from "./skip-reply";
 import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
@@ -2132,11 +2133,9 @@ export async function startDiscordRequestRouter(
     const isDm = guildId === undefined;
     const takesHistory = !input.isScheduled || isDm || parentChannelId !== undefined;
     const transcriptStore = takesHistory ? params.transcriptStore : undefined;
-    const transcript = transcriptStore?.getLatestTranscriptBySession?.({
-      sessionId: input.sessionId,
-    });
-    if (transcript?.isErr() && !input.isScheduled) return Result.ok("unavailable");
-    const history = transcript?.unwrapOr(null);
+    const earlier = readWakeHistory(transcriptStore, input.sessionId).unwrapOr(null);
+    if (!earlier && !input.isScheduled) return Result.ok("unavailable");
+    const { history, silentTurns } = earlier ?? { history: null, silentTurns: [] };
     const skip =
       originMessageId === undefined
         ? undefined
@@ -2160,6 +2159,7 @@ export async function startDiscordRequestRouter(
         ...skip.messages,
       );
     }
+    wakeHistory.push(...silentTurns);
     const prepared = await prepareStoredMessagesForBus({
       blobStore: params.blobStore,
       messages: [...wakeHistory, { role: "user", content: input.promptText }],

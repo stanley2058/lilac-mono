@@ -5,7 +5,10 @@ import type {
   TranscriptSnapshot,
   TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
-import { selectNewestReachableCheckpoint } from "../src/request-composition/checkpoint-selection";
+import {
+  resolveSurfaceSnapshots,
+  selectNewestReachableCheckpoint,
+} from "../src/request-composition/checkpoint-selection";
 
 type ChainItem = { messageId: string; authorId: string };
 
@@ -34,15 +37,27 @@ function storeFor(snapshots: Record<string, TranscriptSnapshot | undefined>): Tr
   };
 }
 
-function select(chain: ChainItem[], snapshots: Record<string, TranscriptSnapshot | undefined>) {
+const meta = (messageId: string): string =>
+  `<LILAC_META:v1>{"platform":"discord","message_id":"${messageId}"}</LILAC_META:v1>\nsaid ${messageId}`;
+
+function select(
+  chain: ChainItem[],
+  snapshots: Record<string, TranscriptSnapshot | undefined>,
+  more: { currentMessageIds?: string[]; endedTurn?: TranscriptSnapshot } = {},
+) {
   return selectNewestReachableCheckpoint({
     chainOldestToNewest: chain,
-    botUserId: "bot",
-    platform: "discord",
-    channelId: "chan",
-    transcriptStore: storeFor(snapshots),
+    snapshots: resolveSurfaceSnapshots({
+      messageIds: chain.flatMap(({ authorId, messageId }) =>
+        authorId === "bot" ? [messageId] : [],
+      ),
+      platform: "discord",
+      channelId: "chan",
+      transcriptStore: storeFor(snapshots),
+    }),
     currentRequestId: "current",
-    getAuthorId: (item) => item.authorId,
+    currentMessageIds: new Set(more.currentMessageIds),
+    endedTurn: more.endedTurn,
     getMessageId: (item) => item.messageId,
   });
 }
@@ -65,7 +80,6 @@ describe("selectNewestReachableCheckpoint", () => {
     expect(result.checkpoint?.requestId).toBe("newer");
     expect(result.checkpointMessages).toEqual(newer.messages);
     expect(result.descendants).toEqual([{ messageId: "u3", authorId: "user" }]);
-    expect(result.discardedSurfaceCount).toBe(4);
   });
 
   it("treats every split output for one request as one inclusive frontier", () => {
@@ -80,7 +94,6 @@ describe("selectNewestReachableCheckpoint", () => {
     );
 
     expect(result.descendants).toEqual([{ messageId: "after", authorId: "user" }]);
-    expect(result.discardedSurfaceCount).toBe(2);
   });
 
   it("keeps raw history when no reachable mapped checkpoint exists", () => {
@@ -97,13 +110,69 @@ describe("selectNewestReachableCheckpoint", () => {
     expect(result.checkpoint).toBeNull();
     expect(result.descendants).toEqual(chain);
     expect(result.checkpointMessages).toEqual([]);
-    expect(result.resolvedSnapshotsBySurfaceMessageId.get("assistant")).toBe(ordinary);
   });
 
-  it("exposes cached null snapshot resolutions by surface message ID", () => {
-    const result = select([{ messageId: "unmapped", authorId: "bot" }], {});
+  it("keeps the messages above its answer that are newer than what the checkpoint has", () => {
+    const result = select(
+      [
+        { messageId: "10", authorId: "user" },
+        { messageId: "11", authorId: "bot" },
+        { messageId: "20", authorId: "user" },
+        { messageId: "21", authorId: "bot" },
+        { messageId: "30", authorId: "bot" },
+        { messageId: "40", authorId: "user" },
+      ],
+      { "30": checkpoint("compacted", meta("10")) },
+      { currentMessageIds: ["40"] },
+    );
 
-    expect(result.resolvedSnapshotsBySurfaceMessageId.has("unmapped")).toBe(true);
-    expect(result.resolvedSnapshotsBySurfaceMessageId.get("unmapped")).toBeNull();
+    expect(result.descendants.map(({ messageId }) => messageId)).toEqual(["11", "20", "21", "40"]);
+  });
+
+  it("leaves out a late answer to a message that the checkpoint has", () => {
+    const turn = (requestId: string, messages: TranscriptSnapshot["messages"] = []) => ({
+      ...checkpoint(requestId, ""),
+      messages,
+      contextMeta: undefined,
+    });
+    const result = select(
+      [
+        { messageId: "20", authorId: "user" },
+        { messageId: "21", authorId: "bot" },
+        { messageId: "22", authorId: "bot" },
+        { messageId: "23", authorId: "bot" },
+        { messageId: "30", authorId: "bot" },
+        { messageId: "40", authorId: "user" },
+      ],
+      {
+        "21": turn("discord:chan:10"),
+        "22": turn("discord:chan:10:wake:one", [{ role: "user", content: meta("21") }]),
+        "23": turn("discord:chan:wake:two"),
+        "30": checkpoint("compacted", meta("20")),
+      },
+      { currentMessageIds: ["40"] },
+    );
+
+    expect(result.descendants.map(({ messageId }) => messageId)).toEqual(["22", "40"]);
+  });
+
+  it("takes the turn of an ended request for the checkpoint when that goes further", () => {
+    const chain = [
+      { messageId: "10", authorId: "user" },
+      { messageId: "11", authorId: "bot" },
+      { messageId: "20", authorId: "user" },
+      { messageId: "30", authorId: "user" },
+      { messageId: "40", authorId: "user" },
+    ];
+    const answered = { "11": checkpoint("older", meta("10")) };
+    const endedTurn = checkpoint("ended", meta("20"));
+    const more = { currentMessageIds: ["40"], endedTurn };
+
+    const result = select(chain, answered, more);
+    expect(result.checkpoint?.requestId).toBe("ended");
+    expect(result.descendants.map(({ messageId }) => messageId)).toEqual(["30", "40"]);
+
+    const older = select(chain, { "11": checkpoint("newer", meta("30")) }, more);
+    expect(older.checkpoint?.requestId).toBe("newer");
   });
 });

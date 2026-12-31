@@ -1,11 +1,6 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { namesIn } from "../../models/language-model";
-import {
-  followsASilentWake,
-  isCancelledByMistake,
-  isRoutedAgain,
-  ranAgain,
-} from "./known-faults";
+import { isCancelledByMistake, isRoutedAgain, ranAgain } from "./known-faults";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -104,10 +99,7 @@ export function requestChecks(state: CoreState): Check {
     const subject = inputs.join(" ") || requestId;
     simulation.note(`${subject} ended: ${outcome.kind} ${outcome.code ?? ""}`);
     if (inputs.length === 0) return;
-    const isExcused = (): boolean =>
-      ranAgain(state, request) ||
-      followsASilentWake(state, request.id);
-    if (outcome.kind === "failed" && isExcused()) {
+    if (outcome.kind === "failed" && ranAgain(state, request)) {
       for (const name of inputs) failedAgain.add(name);
       return;
     }
