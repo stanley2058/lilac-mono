@@ -1076,7 +1076,7 @@ function buildCompactionSummaryMessage(summary: string): ModelMessage {
   };
 }
 
-function isCompactionSummaryMessage(message: ModelMessage): boolean {
+export function isCompactionSummaryMessage(message: ModelMessage): boolean {
   return (
     message.role === "user" &&
     typeof message.content === "string" &&

@@ -124,7 +124,7 @@ export function createClaudeContinuationRuntime<
     readonly binding: TBinding | null;
     readonly reason: string;
   };
-  readonly replaysHistory: () => boolean;
+  readonly replaysHistory: (canonicalMessages: readonly ModelMessage[]) => boolean;
   /** Returns the publication of a terminal that the store may bind, or null for any other. */
   readonly verifyTerminal: (
     terminal: TTerminal,
@@ -235,7 +235,7 @@ export function createClaudeContinuationRuntime<
       const { binding, reason } = input.select(prepareContext.canonicalMessages);
       if (!binding) {
         diagnostic("selection", {
-          mode: input.replaysHistory() ? "text-replay" : "fresh",
+          mode: input.replaysHistory(prepareContext.canonicalMessages) ? "text-replay" : "fresh",
           reason,
         });
         return await materializeAttempt(persistedAttemptIndex, null);

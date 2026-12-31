@@ -8,7 +8,6 @@ import {
   isCancelledEarly,
   isDatedTooEarly,
   isOutdated,
-  isTakenButCutOff,
   isUnread,
   losesItsLastEdit,
   losesItsStart,
@@ -129,11 +128,7 @@ function missingOf(state: CoreState, request: Request): string | undefined {
     const isDeleted = (name: string): boolean =>
       state.chat.server.get(name.slice(name.indexOf("/") + 1))?.deleted === true;
     const unanswered = inputs.find(
-      (name) =>
-        !isAnswered(state, name) &&
-        !isOver(name) &&
-        !isDeleted(name) &&
-        !isTakenButCutOff(state, name),
+      (name) => !isAnswered(state, name) && !isOver(name) && !isDeleted(name),
     );
     if (unanswered === undefined || state.mayFail(request)) return undefined;
     return `${unanswered} has no complete answer`;

@@ -4,7 +4,6 @@ import { filesIn } from "./discord/cdn";
 export type CallOptions = Parameters<MockLanguageModelV4["doStream"]>[0];
 export type Prompt = CallOptions["prompt"];
 
-export const HANDOFF = "[Conversation handoff]";
 /** What a scenario calls a message: one of a channel, or one of the web client. */
 const NAME = String.raw`channel-\d+\/message-\d+(?!\d)|ask-\w+`;
 /** What else a user can ask for, right behind the rest of the instruction. */
@@ -24,8 +23,6 @@ export const RESULT = new RegExp(
   String.raw`\b((?:(?:${NAME})\/tool|(?:child|note|agent)-\d+\/step)-\d+\/\d+) is done`,
   "gu",
 );
-/** The line of a handoff for an earlier summary. It repeats the beginning of what that one had. */
-export const QUOTED_SUMMARY = /^- user: <context-compaction>.*$/gmu;
 /** All of what a user asks for with one message. */
 export const REQUEST = new RegExp(
   String.raw`\b(?:${NAME})(?![\w/])(?: uses the tool \d+ times)?(?:, (?:at length|with a file))*`,
@@ -90,9 +87,7 @@ export function toolResults(prompt: Prompt): readonly string[] {
   const resultsIn = (text: string): readonly string[] =>
     [...text.matchAll(RESULT)].map((match) => match[1]!);
   const all = [...texts(prompt), ...outputs];
-  const results = all.flatMap((text) => resultsIn(text.replace(QUOTED_SUMMARY, "")));
-  const quoted = all.flatMap((text) => text.match(QUOTED_SUMMARY) ?? []).flatMap(resultsIn);
-  return [...results, ...quoted.filter((result) => !results.includes(result))];
+  return all.flatMap(resultsIn);
 }
 
 export function files(prompt: Prompt): readonly string[] {

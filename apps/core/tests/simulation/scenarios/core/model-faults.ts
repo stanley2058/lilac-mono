@@ -120,11 +120,6 @@ export function isBehindANotice({ texts }: ModelCall): boolean {
   return texts.some((text) => text.startsWith(RESTART_NOTICE));
 }
 
-/** Whether the model has only the first words of the summary that stands for its history. */
-export function hasCutHistory({ isCut }: ModelCall): boolean {
-  return KNOWN_FAULTS.has("handoff-cuts-the-summary") && isCut;
-}
-
 /** Whether a compaction has kept the message with its file. */
 export function isKeptWithFile({ chat, model }: CoreState, name: string): boolean {
   if (!KNOWN_FAULTS.has("compacted-file-is-repeated")) return false;
@@ -150,10 +145,10 @@ export function isTooLongByAnAnswer(
 export function comesWithALateAnswer(
   { chat, model, requests }: CoreState,
   name: string,
-  { isCompacted, isShortened }: ModelCall,
+  { isCompacted }: ModelCall,
 ): boolean {
   if (!KNOWN_FAULTS.has("late-answer-repeats-what-joined")) return false;
-  if (!isCompacted && !isShortened) return false;
+  if (!isCompacted) return false;
   const answerOf = (requestId: string | undefined): number =>
     requestId === undefined
       ? -1
@@ -162,7 +157,7 @@ export function comesWithALateAnswer(
     .filter(({ inputs, outcome }) => inputs.includes(name) && JOINED.has(outcome?.code ?? ""))
     .map(({ requestId }) => answerOf(requestId));
   return model.calls.some((earlier) => {
-    if (!(earlier.isCompacted || earlier.isCut) || !earlier.inputs.includes(name)) return false;
+    if (!earlier.isCompacted || !earlier.inputs.includes(name)) return false;
     const answered = answerOf(requests.get(earlier.deliveryId)?.requestId);
     return answered >= 0 && late.some((position) => position > answered);
   });
@@ -187,7 +182,7 @@ export function isHiddenByACompaction(
       ({ deliveryId }) => requests.get(deliveryId)?.requestId === requestId,
     );
     return (
-      calls.some(({ isCompacted, isCut }) => isCompacted || isCut) &&
+      calls.some(({ isCompacted }) => isCompacted) &&
       !calls.some(({ inputs }) => inputs.includes(message.name))
     );
   });

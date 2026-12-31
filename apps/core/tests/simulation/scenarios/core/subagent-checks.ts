@@ -186,7 +186,7 @@ export function subagentChecks(
       if (note?.runId && output && ACCEPTED.test(output)) accepted.set(note.name, note);
     }
     // A subagent has the prompt of its own orders only.
-    if (prompt.orders.length > 0 && call.inputs.length > 0 && !call.isShortened)
+    if (prompt.orders.length > 0 && call.inputs.length > 0)
       violation(
         "sessions-are-separate",
         "subagent",

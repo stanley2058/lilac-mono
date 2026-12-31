@@ -2,7 +2,6 @@ import { isToldToContinue } from "../../models/model-speech";
 import type { ModelCall } from "../../models/language-model";
 import { namesIn } from "../../models/language-model";
 import type { StoredInput } from "../../models/native-history";
-import { hasCutHistory } from "../core/model-faults";
 import type { Check } from "../core/state";
 import { hasLostOutput, isForgottenSteer, withoutUnshownText } from "./known-faults";
 import type { AgentAnswers } from "./answers";
@@ -106,13 +105,12 @@ export class PromptChecks implements Check {
   }
 
   #requireConversation(call: ModelCall, request: Request): void {
-    if (hasCutHistory(call)) return;
     const said = call.answers.join("");
     for (const { name, answer, requestId } of this.#earlier.get(request.id) ?? []) {
       if (isForgottenSteer(this.state, name)) continue;
       if (!call.inputs.includes(name))
         this.#violation("prompt-has-the-conversation", call, `lacks ${name}`);
-      if (call.isCompacted || call.isShortened || hasLostOutput(this.state, requestId)) continue;
+      if (call.isCompacted || hasLostOutput(this.state, requestId)) continue;
       if (this.answers.saidIn(requestId, answer).some((text) => said.includes(text))) continue;
       this.#violation("prompt-has-the-conversation", call, `lacks the answer to ${name}`);
     }

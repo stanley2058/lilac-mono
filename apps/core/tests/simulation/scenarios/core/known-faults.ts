@@ -64,10 +64,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A cancel of a message ends the active run when the conversation before its prompt has that message, although the
   // message has a request of its own. That one goes on, and the user of the other one gets no answer.
   "cancel-hits-another-request",
-  // When Core shortens the conversation before a prompt, it joins what a user wrote in a row and keeps only the beginning
-  // of that. A message in the rest that joins the run later counts as read, because the full conversation has it. No
-  // model ever sees it.
-  "joined-message-is-cut-off",
   // A steer ends an answer with what is there and begins another message for the rest. When the model says nothing more,
   // the user gets a second message that says "<empty_string>", or none, and the first one never becomes a finished
   // answer. In a silent preview, nobody is notified of it.
@@ -168,9 +164,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A compaction keeps the newest message as it is. After a restart Core takes its own notice of that for it, so what
   // the user has written is only in the summary.
   "restart-notice-hides-newest-message",
-  // When Core cannot replay the history of a session to its provider, it hands on the beginning of each message. After a
-  // compaction the summary is one of them, so the model gets 240 characters of it and nothing else of the past.
-  "handoff-cuts-the-summary",
   // A run stores its messages, and with them the summary of a compaction and the newest message that it kept. When that has
   // a file, a later prompt does not recognize it as the one that the run began with, and has it twice.
   "compacted-file-is-repeated",
@@ -382,24 +375,6 @@ export function endsEmpty(state: CoreState, requestId: string): boolean {
   return output.text.split("\n\n").every((part) => own.some(({ text }) => text.includes(part)));
 }
 
-/** Whether a run has the message only in a conversation that Core has shortened. */
-export function isCutOffMessage(state: CoreState, requestId: string): boolean {
-  if (!KNOWN_FAULTS.has("joined-message-is-cut-off")) return false;
-  return state.model.calls.some(
-    ({ deliveryId, isShortened }) =>
-      isShortened && state.requests.get(deliveryId)?.requestId === requestId,
-  );
-}
-
-/** Whether a request has taken over the message, but only in a conversation that Core has shortened. */
-export function isTakenButCutOff(state: CoreState, name: string): boolean {
-  if (state.readBy(name).length > 0) return false;
-  return [...state.requests.values()].some(
-    ({ requestId, inputs, names }) =>
-      names.has(name) && !inputs.includes(name) && isCutOffMessage(state, requestId),
-  );
-}
-
 /** Whether a piece of the answer came into the output of the request after the text that replaces it. */
 export function hasLateText(state: CoreState, requestId: string): boolean {
   if (!KNOWN_FAULTS.has("late-text-is-appended")) return false;
@@ -580,7 +555,7 @@ export function comesWithAnEndedOne(
     .map(({ requestId }) => requestId);
   return model.calls.some(
     (call) =>
-      (call.isCompacted || call.isCut) &&
+      call.isCompacted &&
       targets.includes(requests.get(call.deliveryId)?.requestId ?? "") &&
       (call.inputs.includes(item) || call.results.includes(item)),
   );

@@ -3,7 +3,6 @@ import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, type SummaryCall } from "../../models/model-summaries";
 import {
-  hasCutHistory,
   hasMiscountedHistory,
   isCutAtALoneResult,
   isBehindANotice,
@@ -51,7 +50,7 @@ export class HistoryChecks implements Check {
     const request = this.state.requests.get(call.deliveryId);
     if (request?.queue !== "prompt") return;
     const missing = request.inputs.find((name) => !call.inputs.includes(name));
-    if (missing === undefined || hasCutHistory(call)) return;
+    if (missing === undefined) return;
     if (isCutAtALoneResult(this.state, call) || hasMiscountedHistory(this.state, call)) return;
     this.#complain(
       "prompt-has-its-request",
@@ -72,7 +71,7 @@ export class HistoryChecks implements Check {
   #requireProgress(call: ModelCall, key: string): void {
     const missing = this.#last.get(key)?.results.find((result) => !call.results.includes(result));
     this.#last.set(key, call);
-    if (missing === undefined || hasCutHistory(call)) return;
+    if (missing === undefined) return;
     this.#complain(
       "prompt-keeps-its-results",
       call.isCompacted ? "compacted" : "whole",

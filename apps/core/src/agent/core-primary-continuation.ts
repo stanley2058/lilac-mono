@@ -133,46 +133,72 @@ export function selectCorePrimaryClaudePrefix(input: {
   return { mode: "fork", canonicalEnd: segment.canonicalEnd };
 }
 
+type HistoryFamily = "claude-code" | "ai-sdk";
+
+/** Only Claude Code executes its tools itself, and neither family accepts the tool calls of the other. */
+function hasForeignToolCalls(
+  messages: readonly {
+    readonly role: string;
+    readonly content:
+      | string
+      | readonly { readonly type: string; readonly providerExecuted?: boolean }[];
+  }[],
+  targetFamily: HistoryFamily,
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "assistant" &&
+      typeof message.content !== "string" &&
+      message.content.some(
+        (part) =>
+          part.type === "tool-call" &&
+          Boolean(part.providerExecuted) !== (targetFamily === "claude-code"),
+      ),
+  );
+}
+
+/** Whether the history comes from the other family. A lineage that Core could not verify does not say so. */
 export function shouldReplayCorePrimaryHistory(input: {
   readonly lineage: RunCorePrimaryLineage | undefined;
+  readonly canonicalMessages: readonly ModelMessage[];
+  readonly canonicalStartIndex?: number;
   readonly historicalEnd: number;
   readonly store: Pick<TranscriptStore, "getRequestTranscript">;
-  readonly targetFamily: "claude-code" | "ai-sdk";
+  readonly targetFamily: HistoryFamily;
 }): boolean {
+  const { lineage, targetFamily } = input;
   if (input.historicalEnd <= 0) return false;
-  if (!input.lineage) return true;
-  if (input.lineage.state === "fresh-only") {
-    return !input.lineage.verifiedHistory?.compatibleFamilies.includes(input.targetFamily);
+  if (!lineage) return true;
+  if (lineage.state === "fresh-only") {
+    if (lineage.verifiedHistory)
+      return !lineage.verifiedHistory.compatibleFamilies.includes(targetFamily);
+    return hasForeignToolCalls(
+      input.canonicalMessages.slice(
+        0,
+        Math.max(0, input.historicalEnd - (input.canonicalStartIndex ?? 0)),
+      ),
+      targetFamily,
+    );
   }
-  for (const segment of input.lineage.segments) {
-    if (segment.canonicalStart >= input.historicalEnd) break;
-    const atom = segment.atoms[0];
-    if (atom?.kind === "request") {
-      if (atom.providerFamily !== input.targetFamily || atom.containsCrossFamilyTurns) return true;
-      continue;
-    }
-    if (atom?.kind === "checkpoint") {
-      const transcript = input.store.getRequestTranscript?.({
-        requestId: atom.requestId,
-      });
-      const state = transcript?.match({
-        ok: (value) => value?.providerState,
-        err: () => undefined,
-      });
-      if (!state || state.lastFamily !== input.targetFamily || state.containsCrossFamilyTurns) {
-        return true;
-      }
-      continue;
-    }
-    if (
-      segment.canonicalMessages.some(
-        (message) => message.role === "assistant" || message.role === "tool",
-      )
-    ) {
-      return true;
-    }
-  }
-  return false;
+  const storedFamilyOf = (atom: (typeof lineage.segments)[number]["atoms"][number] | undefined) => {
+    if (atom?.kind === "request") return atom.providerFamily;
+    if (atom?.kind !== "checkpoint") return undefined;
+    const { requestId } = atom;
+    return input.store.getRequestTranscript?.({ requestId }).unwrapOr(null)?.providerState
+      ?.lastFamily;
+  };
+  return lineage.segments
+    .filter((segment) => segment.canonicalStart < input.historicalEnd)
+    .some((segment) => {
+      const storedFamily = storedFamilyOf(segment.atoms[0]);
+      if (storedFamily !== undefined && storedFamily !== targetFamily) return true;
+      return hasForeignToolCalls(segment.canonicalMessages, targetFamily);
+    });
+}
+
+/** The end of what the model has answered. A handoff shortens nothing behind it. */
+function answeredEnd(messages: readonly ModelMessage[], end: number): number {
+  return messages.slice(0, end).findLastIndex((message) => message.role !== "user") + 1;
 }
 
 export function prepareCorePrimaryHistoryView(input: {
@@ -180,7 +206,7 @@ export function prepareCorePrimaryHistoryView(input: {
   readonly lineage: CorePrimaryLineageV2 | undefined;
   readonly replayHistoricalPrefix: boolean;
   readonly sourceProviderState?: HistoryProviderState;
-  readonly targetFamily: "claude-code" | "ai-sdk";
+  readonly targetFamily: HistoryFamily;
   readonly canonicalStartIndex?: number;
 }): ModelMessage[] {
   if (!input.lineage) {
@@ -190,30 +216,19 @@ export function prepareCorePrimaryHistoryView(input: {
         (message) => message.role === "user" && !isGeneratedMessage(message),
       ),
     );
-    const history = input.canonicalMessages.slice(0, currentStart);
-    const foreignTools = history.some(
-      (message) =>
-        message.role === "assistant" &&
-        Array.isArray(message.content) &&
-        message.content.some(
-          (part) =>
-            part.type === "tool-call" &&
-            Boolean(part.providerExecuted) !== (input.targetFamily === "claude-code"),
-        ),
-    );
+    const historyEnd = answeredEnd(input.canonicalMessages, currentStart);
+    const history = input.canonicalMessages.slice(0, historyEnd);
+    const foreignTools = hasForeignToolCalls(history, input.targetFamily);
     const crossed =
       input.sourceProviderState !== undefined &&
       input.sourceProviderState.lastFamily !== input.targetFamily;
     if (!foreignTools && !crossed) return [...input.canonicalMessages];
-    return [...prepareContextHandoff(history), ...input.canonicalMessages.slice(currentStart)];
+    return [...prepareContextHandoff(history), ...input.canonicalMessages.slice(historyEnd)];
   }
   if (!input.replayHistoricalPrefix) return [...input.canonicalMessages];
-  const requestedHistoricalEnd = Math.max(
-    0,
-    Math.min(
-      input.canonicalMessages.length,
-      (input.lineage?.currentCanonicalStart ?? 0) - (input.canonicalStartIndex ?? 0),
-    ),
+  const requestedHistoricalEnd = answeredEnd(
+    input.canonicalMessages,
+    Math.max(0, input.lineage.currentCanonicalStart - (input.canonicalStartIndex ?? 0)),
   );
   const structuralToolExchangeStart =
     requestedHistoricalEnd === input.canonicalMessages.length ||
@@ -300,10 +315,15 @@ export function createCorePrimaryClaudeRuntime(
   const sourceBinding = sourceBindingResult.value;
   const projectCanonicalStoredMessages =
     input.projectCanonicalStoredMessages ?? projectStoredMessagesV1;
-  const replaysHistory = (): boolean => {
+  const replaysHistory = (
+    canonicalMessages: readonly ModelMessage[],
+    canonicalStartIndex = 0,
+  ): boolean => {
     const lineage = input.getLineage();
     return shouldReplayCorePrimaryHistory({
       lineage,
+      canonicalMessages,
+      canonicalStartIndex,
       historicalEnd: lineage?.currentCanonicalStart ?? 0,
       store,
       targetFamily: "claude-code",
@@ -395,7 +415,7 @@ export function createCorePrimaryClaudeRuntime(
       prepareCorePrimaryHistoryView({
         canonicalMessages,
         lineage: input.getLineage(),
-        replayHistoricalPrefix: replaysHistory(),
+        replayHistoricalPrefix: replaysHistory(canonicalMessages, canonicalStartIndex),
         targetFamily: "claude-code",
         canonicalStartIndex,
       }),
@@ -404,7 +424,8 @@ export function createCorePrimaryClaudeRuntime(
       return prepareCorePrimaryHistoryView({
         canonicalMessages,
         lineage: input.getLineage(),
-        replayHistoricalPrefix: selected?.mode === "full" && selected.fresh && replaysHistory(),
+        replayHistoricalPrefix:
+          selected?.mode === "full" && selected.fresh && replaysHistory(canonicalMessages),
         targetFamily: "claude-code",
       });
     },

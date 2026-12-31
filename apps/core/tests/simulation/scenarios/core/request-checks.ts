@@ -3,7 +3,6 @@ import { namesIn } from "../../models/language-model";
 import {
   followsASilentWake,
   isCancelledByMistake,
-  isCutOffMessage,
   isRoutedAgain,
   ranAgain,
   repeatsAWait,
@@ -148,7 +147,7 @@ export function requestChecks(state: CoreState): Check {
     );
     if (failedTogether) return;
     const unread = inputs.find((name) => state.readBy(name).length === 0);
-    if (unread === undefined || isCutOffMessage(state, requestId)) return;
+    if (unread === undefined) return;
     simulation.violation({
       invariant: "completed-input-was-read",
       operation: `${queue} ${outcome.code}`,

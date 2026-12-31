@@ -14,8 +14,6 @@ import type { Check, CoreState, Request } from "./state";
 import type { Talk } from "./talk";
 
 const [, OTHER_MODEL] = MODELS;
-/** Core replaces an old conversation with a summary, which has no files. */
-const HANDOFF = "[Conversation handoff]";
 
 /** What people asked for, besides an answer: another model, a file of theirs that is read, and an end. */
 export function talkChecks(state: CoreState, talk: Talk): Check {
@@ -55,7 +53,6 @@ export function talkChecks(state: CoreState, talk: Talk): Check {
 
   /** A prompt has the content of a file, or says why it does not. */
   const requireFiles = (call: ModelCall): void => {
-    if (call.texts.some((text) => text.includes(HANDOFF))) return;
     for (const name of call.inputs) {
       const file = talk.files.get(name);
       if (file === undefined || call.files.includes(file)) continue;

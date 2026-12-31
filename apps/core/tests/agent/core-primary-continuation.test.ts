@@ -405,6 +405,7 @@ describe("Core primary Claude continuation", () => {
     expect(
       shouldReplayCorePrimaryHistory({
         lineage,
+        canonicalMessages: historical,
         historicalEnd: historical.length,
         store,
         targetFamily: "claude-code",
@@ -432,6 +433,7 @@ describe("Core primary Claude continuation", () => {
     expect(
       shouldReplayCorePrimaryHistory({
         lineage: returningToAi,
+        canonicalMessages: historical,
         historicalEnd: historical.length,
         store,
         targetFamily: "ai-sdk",
@@ -1042,5 +1044,113 @@ describe("primary handoffs without Discord lineage", () => {
         targetFamily: "ai-sdk",
       }),
     ).toEqual(messages);
+  });
+});
+
+describe("history that Core has built itself", () => {
+  const toolTurn = (providerExecuted: boolean): ModelMessage[] => [
+    { role: "user", content: "Read the file" },
+    {
+      role: "assistant",
+      content: [
+        { type: "tool-call", toolCallId: "read", toolName: "read", input: {}, providerExecuted },
+      ],
+    },
+    {
+      role: "tool",
+      content: [
+        {
+          type: "tool-result",
+          toolCallId: "read",
+          toolName: "read",
+          output: { type: "text", value: "result" },
+        },
+      ],
+    },
+    { role: "assistant", content: "Done" },
+  ];
+  const replays = (
+    input: Pick<
+      Parameters<typeof shouldReplayCorePrimaryHistory>[0],
+      "lineage" | "canonicalMessages" | "targetFamily"
+    >,
+  ) => shouldReplayCorePrimaryHistory({ ...input, historicalEnd: 4, store: {} });
+
+  it.each(["ai-sdk", "claude-code"] as const)(
+    "hands an unverified history to %s only when the other family ran its tools",
+    (targetFamily) => {
+      const lineage = createCorePrimaryLineageFreshOnlyV2(
+        "compaction-checkpoint-transform",
+        4,
+      ).unwrap();
+      const isClaude = targetFamily === "claude-code";
+      const current: ModelMessage = { role: "user", content: "And now?" };
+      const own = [...toolTurn(isClaude), current];
+      const foreign = [...toolTurn(!isClaude), current];
+      expect(replays({ lineage, canonicalMessages: own, targetFamily })).toBe(false);
+      expect(replays({ lineage, canonicalMessages: foreign, targetFamily })).toBe(true);
+    },
+  );
+
+  it("does not take a stored turn for foreign because an unverified history came before it", () => {
+    const canonicalMessages = toolTurn(false);
+    const lineage = buildCoreLineageManifestV2([
+      {
+        atoms: [
+          {
+            kind: "request",
+            requestId: "after-a-compaction",
+            transcriptDigest: "11".repeat(32),
+            providerFamily: "ai-sdk",
+            containsCrossFamilyTurns: true,
+          },
+        ],
+        requestSource: {
+          aliases: [
+            {
+              requestClient: "discord",
+              surfaceId: "discord:channel",
+              sessionId: "channel",
+              messageId: "output",
+            },
+          ],
+        },
+        canonicalMessages: projectStoredMessagesV1(canonicalMessages).unwrap(),
+      },
+    ]).unwrap();
+    expect(replays({ lineage, canonicalMessages, targetFamily: "ai-sdk" })).toBe(false);
+    expect(replays({ lineage, canonicalMessages, targetFamily: "claude-code" })).toBe(true);
+  });
+
+  it("keeps a summary and unanswered input whole in a real change of family", () => {
+    const summary: ModelMessage = {
+      role: "user",
+      content: `<context-compaction>\n${"The user wants this. ".repeat(100)}\n</context-compaction>`,
+    };
+    const joined: ModelMessage = { role: "user", content: "Also do this. ".repeat(100) };
+    const current: ModelMessage = { role: "user", content: "And now?" };
+    const canonicalMessages = [summary, ...toolTurn(true), joined, current];
+    const expected: ModelMessage[] = [
+      summary,
+      { role: "user", content: expect.stringContaining("[Conversation handoff]") },
+      joined,
+      current,
+    ];
+    expect(
+      prepareCorePrimaryHistoryView({
+        canonicalMessages,
+        lineage: createCorePrimaryLineageFreshOnlyV2("job-wake", 6).unwrap(),
+        replayHistoricalPrefix: true,
+        targetFamily: "ai-sdk",
+      }),
+    ).toEqual(expected);
+    expect(
+      prepareCorePrimaryHistoryView({
+        canonicalMessages,
+        lineage: undefined,
+        replayHistoricalPrefix: false,
+        targetFamily: "ai-sdk",
+      }),
+    ).toEqual(expected);
   });
 });

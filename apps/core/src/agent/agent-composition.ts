@@ -256,6 +256,8 @@ export function createCoreAgentComposition(input: {
         sourceProviderState: input.sourceProviderState,
         replayHistoricalPrefix: shouldReplayCorePrimaryHistory({
           lineage,
+          canonicalMessages: messages,
+          canonicalStartIndex: context.canonicalStartIndex,
           historicalEnd: lineage?.currentCanonicalStart ?? 0,
           store: input.transcriptStore ?? {},
           targetFamily,

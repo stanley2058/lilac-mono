@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { isRecord } from "@stanley2058/lilac-utils/runtime-utils";
 
+import { isCompactionSummaryMessage } from "./auto-compaction";
 import {
   captureAgentOperation,
   rethrowAgentPanic,
@@ -545,9 +546,14 @@ export function hashExecutionScopeV1(input: ExecutionScopeHashInputV1): Executio
   };
 }
 
-/** Portable handoffs are model input only; retained history remains unchanged. */
-export function prepareContextHandoff(messages: readonly ModelMessage[]): ModelMessage[] {
-  if (messages.length === 0) return [];
+/**
+ * Portable handoffs are model input only; retained history remains unchanged. A compaction summary is all
+ * that is left of what it covers, so it stays whole.
+ */
+export function prepareContextHandoff(history: readonly ModelMessage[]): ModelMessage[] {
+  const summaries = history.filter(isCompactionSummaryMessage);
+  const messages = history.filter((message) => !isCompactionSummaryMessage(message));
+  if (messages.length === 0) return summaries;
   const compact = (text: string) => {
     const normalized = text.replace(/\s+/gu, " ").trim();
     return normalized.length <= 240 ? normalized : `${normalized.slice(0, 237)}...`;
@@ -589,6 +595,7 @@ export function prepareContextHandoff(messages: readonly ModelMessage[]): ModelM
     size += fact.length + 1;
   }
   return [
+    ...summaries,
     {
       role: "user",
       content: [

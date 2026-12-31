@@ -11,7 +11,6 @@ import {
   EARLIER_ANSWER,
   fileFor,
   files,
-  HANDOFF,
   INPUT,
   interruptedCalls,
   namesIn,
@@ -25,10 +24,8 @@ import { isToldToContinue, plainText, speak, type Act, type Call } from "./model
 import { ModelStreams, type Exchange } from "./model-stream";
 import { deliveryOf, modelTools, SEND_FILE, TOOL, type ToolRun } from "./model-tools";
 import {
-  hasCutSummary,
   isSummary,
   isSummaryRequest,
-  namesOfThePast,
   summarize,
   tokensOf,
   withoutRepetition,
@@ -52,8 +49,6 @@ export type ModelCall = Exchange & {
   readonly inputs: readonly string[];
   /** The calls of the tool whose results are in the prompt. */
   readonly results: readonly string[];
-  /** Whether Core has replaced older messages with a text that has only their beginnings. */
-  readonly isShortened: boolean;
   /** The messages of users that an answer in the prompt names. */
   readonly answered: ReadonlySet<string>;
   /** The answers in the prompt. */
@@ -65,8 +60,6 @@ export type ModelCall = Exchange & {
   readonly files: readonly string[];
   /** Whether a summary stands for the older part of the conversation. */
   readonly isCompacted: boolean;
-  /** Whether the shortened text has cut off a summary. */
-  readonly isCut: boolean;
   /** The calls of tools that it has, with their results. */
   readonly prompted: readonly PromptedCall[];
   /** What is wrong with the order of its messages. */
@@ -230,7 +223,7 @@ export class SimulatedModel {
     const results = toolResults(prompt);
     const answers = answersIn(prompt);
     // A model does not work again for a message that an answer names.
-    const answered = new Set([...answers.flatMap(namesIn), ...namesOfThePast(all)]);
+    const answered = new Set(answers.flatMap(namesIn));
     const asked = written
       .flatMap((text) => [...text.matchAll(INPUT)])
       .filter((match) => !answered.has(match[1]!));
@@ -260,9 +253,7 @@ export class SimulatedModel {
       setup,
       inputs,
       results,
-      isShortened: all.some((text) => text.startsWith(HANDOFF)),
       isCompacted: all.some(isSummary),
-      isCut: hasCutSummary(all),
       prompted: paired.calls,
       defect: paired.defect,
       tokens,

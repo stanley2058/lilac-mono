@@ -4,7 +4,6 @@ import type { ModelCall } from "../../models/language-model";
 import { isLostWithCore } from "./answers";
 import { mentionsBesideAReply } from "./blocks";
 import { isEarlyWork, joinedAnEndedOne, KNOWN_FAULTS, ranAgain } from "./known-faults";
-import { hasCutHistory } from "./model-faults";
 import type { Check, CoreState, Request } from "./state";
 
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
@@ -61,7 +60,6 @@ export function contextChecks(state: CoreState): Check {
 
   /** An answer comes with the tool results that led to it. */
   const requireWork = (call: ModelCall): void => {
-    if (hasCutHistory(call)) return;
     for (const request of state.requests.values()) {
       // The history that a prompt has can begin in the middle of a request.
       if (!request.inputs.every((name) => call.inputs.includes(name))) continue;
@@ -90,7 +88,6 @@ export function contextChecks(state: CoreState): Check {
 
   /** A reply comes with the answer that it is about, and with what led to that. */
   const requireConversation = (call: ModelCall): void => {
-    if (hasCutHistory(call)) return;
     if (joinedAnEndedOne(state, call.deliveryId)) return;
     const newest = call.inputs.at(-1);
     const message = [...state.messages.values()].find(({ name }) => name === newest);
@@ -115,7 +112,6 @@ export function contextChecks(state: CoreState): Check {
    * request had ended by then. A reply has only what it is about.
    */
   const requireNoGap = (call: ModelCall): void => {
-    if (hasCutHistory(call)) return;
     const request = firstOf(call);
     if (state.parameters.mode === "mention" || !request?.inputs.length) return;
     // Among many messages, the part of the channel that a prompt has can begin in the middle of a request. prompt-checks.ts
@@ -146,16 +142,6 @@ export function contextChecks(state: CoreState): Check {
         const at = inputs.indexOf(name);
         return at >= 0 && at < inputs.indexOf(oldest);
       });
-    // Core joins what a user writes in a row, and a shortened prompt has only the beginning of that.
-    const isJoined = (name: string): boolean => {
-      if (!call.isShortened) return false;
-      const shown = chat.list(request.channel);
-      const at = shown.findIndex(({ id }) => name === `${request.channel}/${id}`);
-      const answer = shown.findLastIndex(({ author }, index) => index < at && author === BOT);
-      return shown
-        .slice(answer + 1, at)
-        .some(({ id }) => call.inputs.includes(`${request.channel}/${id}`));
-    };
     // A message that joined a running request comes with the answer to that, also when its time is long past.
     const beganItsRun = (name: string): boolean => {
       const own = [...state.requests.values()].find(({ inputs }) => inputs.includes(name));
@@ -168,8 +154,7 @@ export function contextChecks(state: CoreState): Check {
     const last = known.findLastIndex(({ name }) => request.inputs.includes(name));
     const between = known.slice(first, last);
     const gap = between.find(
-      ({ name }) =>
-        !call.inputs.includes(name) && isSettled(name) && !isCutOff(name) && !isJoined(name),
+      ({ name }) => !call.inputs.includes(name) && isSettled(name) && !isCutOff(name),
     );
     if (!gap) return;
     simulation.violation({

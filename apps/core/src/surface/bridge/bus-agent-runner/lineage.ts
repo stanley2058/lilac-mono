@@ -99,6 +99,7 @@ function verifyCompleteHistory(lineage: CoreLineageManifestV2, transcriptStore: 
       (targetFamily) =>
         !shouldReplayCorePrimaryHistory({
           lineage,
+          canonicalMessages: [],
           historicalEnd,
           store: transcriptStore,
           targetFamily,

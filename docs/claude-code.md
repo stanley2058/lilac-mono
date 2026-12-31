@@ -88,9 +88,13 @@ new-turn boundary.
 
 Each crossing starts a fresh target session, including a return to a previously used provider.
 Cross-family history becomes a bounded conversation handoff containing short conversation excerpts and
-labeled historical tool facts. It does not preserve hidden reasoning, provider metadata, binary
-history, or historical executable tool protocol. The handoff does not change retained history. Later turns within Claude may
-resume the new session when they meet the exact continuation requirements above.
+labeled historical tool facts. A compaction summary and messages that no model has answered stay whole.
+The handoff does not preserve hidden reasoning, provider metadata, binary history, or historical executable
+tool protocol, and it does not change retained history. Later turns within Claude may resume the new session
+when they meet the exact continuation requirements above.
+
+After a compaction, for example, Core does not know which family wrote a history. It then hands the history
+off only when it has tool calls of the other family.
 
 Automatic fallback never performs this conversion. Core automatic fallback stays within the AI SDK
 provider family: it skips `claude-code` fallback candidates, and a run whose head model is
