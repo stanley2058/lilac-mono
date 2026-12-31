@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import {
@@ -297,6 +297,43 @@ describe("native Clerk authentication with real SDK and signed fixtures", () => 
         err: (error) => error.code,
       }),
     ).toBe("unauthorized");
+  });
+
+  test("a session that Clerk could not end stays refused, and ends once Clerk answers", async () => {
+    const { auth, sign } = await setup();
+    let reachable = false;
+    const tries: string[] = [];
+    const fetcher = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async (input: string | URL | Request) => {
+          tries.push(new URL(input instanceof Request ? input.url : input).pathname);
+          const headers = { "content-type": "application/json" };
+          if (!reachable) return Response.json({ errors: [] }, { status: 400, headers });
+          return Response.json({ object: "session", id: "sess_fixture" }, { headers });
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    );
+    const start = Date.now();
+    const useAfter = async (seconds: number) => {
+      setSystemTime(start + seconds * 1000);
+      return (await auth.authenticate(request(await sign()))).isOk();
+    };
+    try {
+      expect((await auth.endSession("sess_fixture")).isErr()).toBe(true);
+      expect(await useAfter(1)).toBe(false);
+      expect(tries).toHaveLength(1);
+      expect(await useAfter(3600)).toBe(false);
+      expect(await useAfter(3601)).toBe(false);
+      expect(tries).toHaveLength(2);
+      reachable = true;
+      expect(await useAfter(7200)).toBe(false);
+      expect(await useAfter(7260)).toBe(false);
+      expect(tries).toHaveLength(3);
+    } finally {
+      setSystemTime();
+      fetcher.mockRestore();
+    }
   });
 
   test("ending a user's sessions reads every page and keeps the excluded ones", async () => {

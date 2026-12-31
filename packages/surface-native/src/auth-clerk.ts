@@ -92,6 +92,7 @@ const PROVIDER_CHECK_TIMEOUT_MS = 5_000;
 const SESSION_PAGE = 500;
 // Clerk session tokens live for a minute, so a revoked session's last token is dead by then.
 const REVOKED_TOKEN_SECONDS = 120;
+const REVOCATION_RETRY_SECONDS = 30;
 
 function providerReadFailure(error: unknown): NativeAuthError {
   return error instanceof Error && "status" in error && error.status === 404
@@ -144,7 +145,9 @@ export async function createNativeClerkAuthenticator(
         }),
       catch: () => authFailure("unavailable", "Authentication provider is not configured"),
     });
+    /** Until when a session is refused. One that Clerk could not end stays refused until it has. */
     const revoked = new Map<string, number>();
+    const revocationRetryAt = new Map<string, number>();
 
     async function lookupUser(
       providerUserId: string,
@@ -210,12 +213,22 @@ export async function createNativeClerkAuthenticator(
     }
 
     async function endSession(sessionId: string): Promise<Result<void, NativeAuthError>> {
-      revoked.set(sessionId, Math.floor(Date.now() / 1000) + REVOKED_TOKEN_SECONDS);
+      revoked.set(sessionId, Number.POSITIVE_INFINITY);
+      revocationRetryAt.set(sessionId, Date.now() / 1000 + REVOCATION_RETRY_SECONDS);
       const ended = await Result.tryPromise({
         try: () => client.sessions.revokeSession(sessionId),
         catch: () => authFailure("unavailable", "Provider session revocation is unavailable"),
       });
-      return ended.map(() => undefined);
+      return ended.map(() => {
+        revoked.set(sessionId, Math.floor(Date.now() / 1000) + REVOKED_TOKEN_SECONDS);
+        revocationRetryAt.delete(sessionId);
+      });
+    }
+
+    /** Its device still uses a session that Clerk could not end. */
+    function retryRevocation(sessionId: string): void {
+      const retryAt = revocationRetryAt.get(sessionId);
+      if (retryAt !== undefined && Date.now() / 1000 >= retryAt) void endSession(sessionId);
     }
 
     async function activeSessionIds(
@@ -334,8 +347,10 @@ export async function createNativeClerkAuthenticator(
           );
         }
         for (const [id, expiry] of revoked) if (expiry <= now) revoked.delete(id);
-        if (revoked.has(sessionId))
+        if (revoked.has(sessionId)) {
+          retryRevocation(sessionId);
           return Result.err(authFailure("unauthorized", "Session has been logged out"));
+        }
         const user = yield* Result.await(config.resolveUser(identity.userId));
         return Result.ok({
           userId: user.userId,

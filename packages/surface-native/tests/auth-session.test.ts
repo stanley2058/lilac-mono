@@ -424,6 +424,19 @@ describe("Lilac web sessions", () => {
     expect(code(await renewing)).toBe("unauthorized");
   });
 
+  test("an exchange after sign-out reports a provider session that did not end", async () => {
+    const { auth, database, request, signIn, state } = setup();
+    const { cookie } = await signIn();
+    state.onSessionCheck = async () => {
+      database.run("DELETE FROM native_web_sessions");
+    };
+    state.onEndSession = async () => {
+      state.reachable = false;
+    };
+    const linking = { cookie, authorization: "Bearer user_alice/sess_user_alice_2" };
+    expect(code(await auth.establish(request(linking)))).toBe("unavailable");
+  });
+
   test("a renewal keeps a newer provider link and never returns a replaced cookie", async () => {
     const { auth, request, signIn, state, advance } = setup();
     const { cookie } = await signIn();

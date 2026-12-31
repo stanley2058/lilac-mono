@@ -318,8 +318,8 @@ export function createNativeSessionAuthenticator(
       err: (error) => error.code === "unauthorized",
     });
     // The device was signed out during the exchange, and this provider session would undo that.
-    if (signedOut) await provider.endSession(providerSessionId);
-    return extended;
+    if (!signedOut) return extended;
+    return (await provider.endSession(providerSessionId)).andThen(() => extended);
   }
 
   async function authenticateProvider(
