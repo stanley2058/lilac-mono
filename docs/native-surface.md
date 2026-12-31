@@ -229,8 +229,9 @@ external tool effects.
 
 Attachments upload over HTTP. Sending accepts the message while upload continues; execution waits
 for all file resources. The page that sent the message retries a failed upload. After 10 minutes without
-progress, Core fails the message: its text stays in the history, and its author can send it again. That
-asks for the file again if the browser no longer has it. Resource access follows the file's original thread, including when another
+progress, Core fails the message, but only after the messages before it have their place in the history.
+Its text stays in the history, and its author can send it again. That asks for the file again if the
+browser no longer has it. Resource access follows the file's original thread, including when another
 thread references it. Text previews return at most 64 KiB, with a truncation indicator for larger
 files and an error for binary data. Local and SSH filepath previews read only that prefix of the
 latest file and show an error when it is gone.

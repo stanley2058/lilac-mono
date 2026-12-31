@@ -2659,7 +2659,8 @@ export class NativeStore {
 
   /**
    * Ends an input that no run will read. Its turn shows the message as failed, because the queue
-   * that showed it until now lists only what still waits.
+   * that showed it until now lists only what still waits. The turn has to come after those of
+   * earlier inputs, so while one of them has no turn yet, the input stays for a later pass.
    */
   private failUnsentInput(inputId: string): NativeStoreResult<void> {
     return Result.gen(function* () {
@@ -2671,12 +2672,22 @@ export class NativeStore {
         !thread.mutationPending &&
         input.historyGeneration === thread.historyGeneration;
       if (!input.turnId && isCurrent) {
+        if (this.hasEarlierWithoutTurn(input)) return Result.ok(undefined);
         const opened = yield* this.openInputTurn(thread, input, yield* this.inputUploads(input));
         this.writeRecord(input.id, { kind: "input", value: opened }, thread.id, input.position);
       }
       yield* this.settleInput(input.id, "failed");
       return Result.ok(undefined);
     }, this);
+  }
+
+  private hasEarlierWithoutTurn(input: NativeInputRecord): boolean {
+    const earlier = this.db
+      .query<{ id: string }, [string, number]>(
+        "SELECT id FROM native_records INDEXED BY native_pending_inputs WHERE kind='input' AND thread_id=? AND position<? AND json_extract(data_json,'$.value.state') IN ('uploading','queued','admitted') AND json_extract(data_json,'$.value.completedAt') IS NULL AND json_extract(data_json,'$.value.turnId') IS NULL LIMIT 1",
+      )
+      .get(input.threadId, input.position);
+    return earlier !== null;
   }
 
   /** The files of an input that still exist. */
@@ -2693,7 +2704,8 @@ export class NativeStore {
         const input = yield* this.getInput(inputId);
         if (input.state !== "uploading") return Result.ok(undefined);
         yield* this.failUnsentInput(input.id);
-        yield* this.releaseInputFiles(yield* this.getInput(input.id));
+        const ended = yield* this.getInput(input.id);
+        if (ended.state === "failed") yield* this.releaseInputFiles(ended);
         return Result.ok(undefined);
       }, this),
     );

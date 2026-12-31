@@ -120,6 +120,34 @@ test("a queued message fails visibly when the thread of its file is deleted", as
   f.close();
 });
 
+test("a message whose file never arrives fails after the messages before it", async () => {
+  const f = fixture();
+  f.submit("first");
+  await pass(f);
+  const [large, lost] = [reserve(f), reserve(f)];
+  const earlier = f.submit("a large file", "followup", [large]);
+  const stalled = f.submit("a lost file", "followup", [lost]);
+  await f.finish();
+  await pass(f);
+  f.uploaded.set(large, 10);
+
+  await pass(f, 10);
+
+  expect(stateOf(f, stalled.inputId)).toBe("uploading");
+  expect(f.store.getUpload(lost).unwrap().state).toBe("pending");
+
+  settle(f, large, "ready");
+  await pass(f);
+
+  expect(stateOf(f, earlier.inputId)).toBe("admitted");
+  expect(stateOf(f, stalled.inputId)).toBe("failed");
+  expect(turnOf(f, stalled.inputId)?.position).toBeGreaterThan(
+    turnOf(f, earlier.inputId)?.position ?? Number.POSITIVE_INFINITY,
+  );
+  expect(f.store.claimUpload("owner", lost).isErr()).toBe(true);
+  f.close();
+});
+
 for (const action of ["remove", "stop"] as const)
   test(`${action} ends the uploads of its message, and no other`, async () => {
     const f = fixture();
