@@ -212,13 +212,6 @@ async function drain(input: StopInput): Promise<void> {
   if (input.pass !== "full" || !input.wasFullyStarted || !agentRunner || !registry) return;
   await stopIngressAndDrainSurfaces({
     registry,
-    stopAdapterIngress: () =>
-      stopSurfaceAdapterIngress({
-        registry,
-        handles: pipeline.adapterIngress,
-        runCleanup: cleanup.run,
-        graceful: true,
-      }),
     stopRouterIngress: () => stopRouterIngress(input),
     stopWorkflowRequestProducers: () => stopWorkflowRequestProducers(input),
     stopRequestIngress: () =>
@@ -341,17 +334,15 @@ async function stopIngressAndRelease(
   await safe("workflowActions.stop", () => pipeline.workflowActions?.stop() ?? Promise.resolve());
   pipeline.workflowActions = null;
   if (registry) {
-    await stopSurfaceAdapterIngress({
-      registry,
-      handles: pipeline.adapterIngress,
-      runCleanup: safe,
-      graceful: false,
-    });
-
     await disconnectSurfaceAdapters({
       registry,
       runCleanup: safe,
       connected: pipeline.connectedAdapters,
+    });
+    await stopSurfaceAdapterIngress({
+      registry,
+      handles: pipeline.adapterIngress,
+      runCleanup: safe,
     });
     pipeline.surfaces = null;
   }
@@ -387,9 +378,10 @@ async function stopIngressAndRelease(
 
 /**
  * Stops the request pipeline in the order that loses no accepted work: first what makes requests, then the runs
- * and their output until a deadline, then the consumers, the surfaces, the bus and the stores. A step that fails, or
- * that takes longer than `STOP_LEAVES_MS` allows, is recorded in `cleanup`, and the next one still runs. A caller that
- * asks while a stop is under way waits for that one.
+ * and their output until a deadline, then the consumers, the surfaces, the bus and the stores. The adapters publish
+ * what users write until they disconnect, and the next start reads it. A step that fails, or that takes longer than
+ * `STOP_LEAVES_MS` allows, is recorded in `cleanup`, and the next one still runs. A caller that asks while a stop is
+ * under way waits for that one.
  */
 export async function stopRequestPipeline(input: StopInput): Promise<void> {
   const { pipeline } = input;

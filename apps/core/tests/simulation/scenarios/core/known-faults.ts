@@ -21,9 +21,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // After a lost reply of Redis, the router hears of the start of a request after its end, and takes the request for
   // running from then on. A reply to its answer waits for that end, and is in no request.
   "late-start-holds-replies",
-  // A stopping Core takes no event of its adapter any more, but stays connected to Discord until its runs have ended.
-  // What users write or cancel in that time is gone.
-  "stopping-core-hears-nothing",
   // When the session with the gateway of Discord ends, Core begins a new one, and asks for nothing that was written in
   // between, or that the old one had not delivered yet.
   "message-in-lost-session-is-dropped",
@@ -209,11 +206,6 @@ export function leftInRedis(state: CoreState): readonly string[] {
   const core = state.core;
   if (!core || !isHeldUpByCancel(state, core)) return left;
   return left.filter((text) => !/ is pending in \S+:relay:cmd_request$/u.test(text));
-}
-
-/** Whether this life of Core no longer takes what Discord tells it. */
-export function isHeardByNobody(state: CoreState, core: Generation): boolean {
-  return KNOWN_FAULTS.has("stopping-core-hears-nothing") && state.stopping.has(core);
 }
 
 /** Whether the relay of this life of Core can wait for ever for the output of a request that somebody cancelled. */

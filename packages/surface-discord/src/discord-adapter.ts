@@ -128,6 +128,7 @@ import type {
   SurfaceQuestionInteractionUpdate,
 } from "@stanley2058/lilac-surface-contracts/question";
 
+const INGRESS_SETTLE_LIMIT_MS = 300;
 const discordNotFoundErrorSchema = z
   .object({ code: z.union([z.literal(10_003), z.literal(10_008)]) })
   .loose();
@@ -738,6 +739,7 @@ export class DiscordAdapter
     readonly activity: SurfaceQuestionActivityHandler<"discord">;
   }>();
   private sessionModelOverrides = new Map<string, string>();
+  private readonly ingress = new Set<Promise<unknown>>();
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -1025,11 +1027,11 @@ export class DiscordAdapter
 
     client.on("messageCreate", (msg) => {
       const receivedAt = Date.now();
-      this.superviseDiscordCallback("messageCreate", () => this.onMessageCreate(msg, receivedAt));
+      this.superviseIngress("messageCreate", () => this.onMessageCreate(msg, receivedAt));
     });
 
     client.on("messageUpdate", (_old, next) => {
-      this.superviseDiscordCallback("messageUpdate", async () => {
+      this.superviseIngress("messageUpdate", async () => {
         const msg = next.partial ? await callOr(() => next.fetch(), null) : next;
         if (!msg) return;
         await this.onMessageUpdate(msg);
@@ -1037,7 +1039,7 @@ export class DiscordAdapter
     });
 
     client.on("messageDelete", (deleted) => {
-      this.superviseDiscordCallback("messageDelete", async () => {
+      this.superviseIngress("messageDelete", async () => {
         const msg = deleted.partial ? await callOr(() => deleted.fetch(), null) : deleted;
         await this.onMessageDelete(msg, deleted.id, deleted.channelId);
       });
@@ -1070,9 +1072,7 @@ export class DiscordAdapter
     });
 
     client.on("interactionCreate", (interaction) => {
-      this.superviseDiscordCallback("interactionCreate", () =>
-        this.onInteractionCreate(interaction),
-      );
+      this.superviseIngress("interactionCreate", () => this.onInteractionCreate(interaction));
     });
 
     return client;
@@ -1088,15 +1088,15 @@ export class DiscordAdapter
       this.presenceTimer = null;
     }
     const c = this.client;
-    this.client = null;
-    const store = this.store;
-    this.store = null;
-    this.entityMapper = null;
-
     const [destroyed, rendererClosed] = await Promise.allSettled([
       Promise.resolve().then(() => c?.destroy()),
       this.tableImageRenderer.close(),
     ]);
+    await this.settleIngress();
+    this.client = null;
+    const store = this.store;
+    this.store = null;
+    this.entityMapper = null;
     const [closed] = await Promise.allSettled([Promise.resolve().then(() => store?.close())]);
     this.healthState = {
       ...this.healthState,
@@ -2632,9 +2632,40 @@ export class DiscordAdapter
     });
   }
 
+  private trackIngress(work: Promise<unknown>): void {
+    this.ingress.add(work);
+    void work.then(() => this.ingress.delete(work));
+  }
+
+  /** Discord tells no later session of an event that this one has received. */
+  private async settleIngress(): Promise<void> {
+    const limit = Promise.withResolvers<void>();
+    const timer = setTimeout(limit.resolve, INGRESS_SETTLE_LIMIT_MS);
+    const settle = async () => {
+      while (this.ingress.size > 0) await Promise.all(this.ingress);
+    };
+    await Promise.race([settle(), limit.promise]);
+    clearTimeout(timer);
+    if (this.ingress.size === 0) return;
+    this.logger.warn("disconnecting before every Discord event was published", {
+      openCount: this.ingress.size,
+    });
+  }
+
+  private superviseIngress(operation: string, callback: () => void | Promise<void>): void {
+    this.trackIngress(this.settleDiscordCallback(operation, callback));
+  }
+
   private superviseDiscordCallback(operation: string, callback: () => void | Promise<void>): void {
+    void this.settleDiscordCallback(operation, callback);
+  }
+
+  private settleDiscordCallback(
+    operation: string,
+    callback: () => void | Promise<void>,
+  ): Promise<void> {
     const settlement = Promise.allSettled([Promise.resolve().then(callback)]);
-    void settlement.then(([result]) => {
+    return settlement.then(([result]) => {
       if (!result || result.status === "fulfilled") return;
       if (Panic.is(result.reason)) {
         this.reportDetachedPanic(result.reason);
@@ -2658,7 +2689,7 @@ export class DiscordAdapter
             ? { kind: "panic", panic: cause }
             : { kind: "ordinary", error: captureError(cause).cause },
       });
-      void handled.then((result) =>
+      const settled = handled.then((result) =>
         result.match({
           ok: () => undefined,
           err: (captured) => {
@@ -2671,6 +2702,7 @@ export class DiscordAdapter
           },
         }),
       );
+      this.trackIngress(settled);
     }
   }
 

@@ -270,7 +270,6 @@ function stop(
 }
 
 const GRACEFUL = [
-  "graceful.surface.discord.adapter-ingress.stop",
   "graceful.ingress.router.stop",
   "graceful.ingress.router.done",
   "graceful.ingress.workflowWaitResolver.stop",
@@ -389,6 +388,7 @@ describe("request pipeline", () => {
       "router.done",
       "workflowActions.stop",
       "surface.discord.adapter.disconnect",
+      "surface.discord.adapter-ingress.stop",
       ...RELEASES,
     ]);
     expect(pipeline.fullCleanupPending).toBe(false);
@@ -452,8 +452,8 @@ describe("request pipeline", () => {
       "router.stop",
       "router.done",
       "workflowActions.stop",
-      "surface.discord.adapter-ingress.stop",
       "surface.discord.adapter.disconnect",
+      "surface.discord.adapter-ingress.stop",
       ...RELEASES,
     ]);
   });

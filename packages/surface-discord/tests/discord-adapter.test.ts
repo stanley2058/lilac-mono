@@ -2010,6 +2010,50 @@ describe("DiscordAdapter table image lifecycle", () => {
 });
 
 describe("DiscordAdapter.disconnect", () => {
+  it("publishes a message that it has received before it closes its store", async () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const adapter = createTestDiscordAdapter();
+    const reloading = Promise.withResolvers<void>();
+    const publishing = Promise.withResolvers<void>();
+    const { superviseIngress, onMessageCreate } = adapter as unknown as {
+      superviseIngress(operation: string, callback: () => Promise<void>): void;
+      onMessageCreate(message: Message): Promise<void>;
+    };
+    const steps: string[] = [];
+    Object.assign(adapter, {
+      cfg: testConfigWithStatusMessage(),
+      store,
+      client: { user: { id: "bot" }, destroy: async () => steps.push("destroyed") },
+      reloadCoreConfigIfNeeded: () => reloading.promise,
+    });
+    await adapter.subscribe(async () => {
+      await publishing.promise;
+      steps.push("published");
+    });
+    superviseIngress.call(adapter, "messageCreate", () =>
+      onMessageCreate.call(adapter, {
+        id: "late",
+        channelId: "c1",
+        guildId: "g1",
+        channel: { name: "general", isThread: () => false, isDMBased: () => false },
+        author: { id: "user", bot: false, username: "user" },
+        system: false,
+        type: MessageType.Default,
+        content: "Before the stop",
+        embeds: [],
+        attachments: new Collection(),
+        mentions: { users: new Collection(), roles: new Collection(), channels: new Collection() },
+        reference: null,
+        createdTimestamp: 1,
+      } as unknown as Message),
+    );
+    const disconnected = adapter.disconnect().then(() => steps.push("disconnected"));
+    reloading.resolve();
+    publishing.resolve();
+    await disconnected;
+    expect(steps).toEqual(["destroyed", "published", "disconnected"]);
+  });
+
   it("runs store cleanup before rethrowing the original client Panic", async () => {
     const adapter = createTestDiscordAdapter();
     const panic = new Panic({ message: "discord destroy invariant failed" });

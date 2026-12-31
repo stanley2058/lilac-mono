@@ -100,7 +100,6 @@ export async function stopSurfaceAdapterIngress(input: {
   readonly registry: SurfaceRuntimeRegistry;
   readonly handles: SurfaceAdapterIngressHandles;
   readonly runCleanup: CleanupRunner;
-  readonly graceful: boolean;
 }): Promise<void> {
   for (const descriptor of reverseEntries(input.registry)) {
     const handle = input.handles.get(descriptor.platform);
@@ -110,7 +109,6 @@ export async function stopSurfaceAdapterIngress(input: {
         platform: descriptor.platform,
         resource: "adapter-ingress",
         operation: "stop",
-        graceful: input.graceful,
       }),
       () => handle.stop(),
     );
@@ -140,8 +138,8 @@ export async function stopSurfaceRequestIngress(input: {
   }
 }
 
+/** Leaves the adapter ingress open, because what users write during the drain waits on the bus for the next start. */
 export async function stopIngressAndDrainSurfaces(input: {
-  readonly stopAdapterIngress: () => Promise<void>;
   readonly stopRouterIngress: () => Promise<void>;
   readonly stopWorkflowRequestProducers: () => Promise<void>;
   readonly stopRequestIngress: () => Promise<void>;
@@ -156,7 +154,6 @@ export async function stopIngressAndDrainSurfaces(input: {
   const now = input.now ?? Date.now;
   const drainDeadlineAtMs = now() + input.deadlineMs;
   const remainingDrainMs = (): number => Math.max(0, drainDeadlineAtMs - now());
-  await input.stopAdapterIngress();
   await input.stopRouterIngress();
   await input.stopWorkflowRequestProducers();
   await input.stopRequestIngress();
