@@ -8,6 +8,7 @@ export const running = new AsyncLocalStorage<Generation>();
 
 const host = {
   Date: globalThis.Date,
+  dateNow: Date.now,
   setTimeout: globalThis.setTimeout,
   clearTimeout: globalThis.clearTimeout,
   setInterval: globalThis.setInterval,
@@ -46,9 +47,11 @@ export function hostSleep(ms: number): Promise<void> {
 }
 
 let currentSleep: (ms: number | Date) => Promise<void> = host.sleep;
+let currentDateNow: () => number = host.dateNow;
 
-/** Production modules keep the `Bun.sleep` that they find when they load, so it stays the same function. */
+/** Production modules keep what they find of these when they load, so both stay the same functions. */
 Bun.sleep = (ms) => currentSleep(ms);
+Date.now = () => currentDateNow();
 
 export type SimulatedProgram = (command: readonly string[]) => unknown;
 const programs = new WeakMap<Generation, SimulatedProgram>();
@@ -194,19 +197,18 @@ function cancelTimer(cancel: typeof clearTimeout) {
   };
 }
 
+function wallNow(source: string): number {
+  return readClock(source, "wallNow") ?? host.dateNow();
+}
+
 function virtualDate(): DateConstructor {
-  const now = (source: string) => readClock(source, "wallNow") ?? host.Date.now();
   return new Proxy(host.Date, {
     construct(target, args: unknown[], newTarget) {
-      const values = args.length === 0 ? [now("new Date()")] : args;
+      const values = args.length === 0 ? [wallNow("new Date()")] : args;
       return Reflect.construct(target, values, newTarget) as Date;
     },
     apply() {
-      return new host.Date(now("Date()")).toString();
-    },
-    get(target, key, receiver) {
-      if (key === "now") return () => now("Date.now");
-      return Reflect.get(target, key, receiver);
+      return new host.Date(wallNow("Date()")).toString();
     },
   });
 }
@@ -284,6 +286,7 @@ export function installVirtualGlobals(onForeignCall: (source: string) => void): 
   });
   const timerModules = installTimerModules(owner);
   currentSleep = virtualSleep;
+  currentDateNow = () => wallNow("Date.now");
   Bun.sleepSync = refuseBlocking("Bun.sleepSync", host.sleepSync);
   Atomics.wait = refuseBlocking("Atomics.wait", host.atomicsWait);
   process.hrtime = virtualHrtime();
@@ -340,6 +343,7 @@ export function installVirtualGlobals(onForeignCall: (source: string) => void): 
       });
       timerModules[Symbol.dispose]();
       currentSleep = host.sleep;
+      currentDateNow = host.dateNow;
       Bun.sleepSync = host.sleepSync;
       Atomics.wait = host.atomicsWait;
       process.hrtime = host.hrtime;

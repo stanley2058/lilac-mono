@@ -14,6 +14,8 @@ import { loadProduction } from "./production";
 import { publication } from "./scenarios/publication";
 
 const production = await loadProduction();
+/** As a module of production keeps it that has loaded before a case begins. */
+const keptNow = Date.now;
 const PASSED = { kind: "passed" } as const;
 const HOUR_MS = 60 * 60_000;
 
@@ -241,6 +243,13 @@ describe("clocks", () => {
     }
   };
   const FIRST_WAIT = "core#1/timeout(1000)";
+
+  test("a module that has kept Date.now sees the simulated time", async () => {
+    const { notes } = await record(async (_, seen) => {
+      seen.push(keptNow() - Date.now());
+    }, {});
+    expect(notes).toEqual([0]);
+  });
 
   test.each([
     { name: "clock", by: -HOUR_MS },
