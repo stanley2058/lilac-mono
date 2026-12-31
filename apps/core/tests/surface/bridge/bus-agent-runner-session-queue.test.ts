@@ -1977,7 +1977,7 @@ describe("controls that a restart recovers", () => {
   const sessionId = "recovered-controls";
   const requestId = "discord:recovered-controls:request";
 
-  /** Recovers the inputs in order; the first one is the run that the restart interrupted. */
+  /** Recovers the inputs in order; the first one is the run that the restart interrupted, unless it comes last. */
   async function recover(input: {
     readonly checkpointed: boolean;
     readonly controls: readonly {
@@ -1989,6 +1989,7 @@ describe("controls that a restart recovers", () => {
     readonly firstRaw?: unknown;
     readonly firstText?: string;
     readonly failFirstRun?: boolean;
+    readonly runComesLast?: boolean;
   }) {
     const terminalized: TerminalizedDelivery[] = [];
     const resubmitted: string[] = [];
@@ -2040,8 +2041,8 @@ describe("controls that a restart recovers", () => {
       raw: input.firstRaw,
     });
     const lifecycle = await harness.observe(requestId);
-    (
-      await harness.runner.resumeAcceptedDelivery(
+    const resumeRun = () =>
+      harness.runner.resumeAcceptedDelivery(
         first,
         input.checkpointed
           ? {
@@ -2056,8 +2057,8 @@ describe("controls that a restart recovers", () => {
               },
             }
           : undefined,
-      )
-    ).unwrap();
+      );
+    if (!input.runComesLast) (await resumeRun()).unwrap();
     for (const [index, control] of input.controls.entries()) {
       (
         await harness.runner.resumeAcceptedDelivery(
@@ -2073,6 +2074,7 @@ describe("controls that a restart recovers", () => {
         )
       ).unwrap();
     }
+    if (input.runComesLast) (await resumeRun()).unwrap();
     harness.runner.activate();
     await harness.runner.waitForIdle();
     return {
@@ -2194,6 +2196,20 @@ describe("controls that a restart recovers", () => {
       "control-0": "abandoned target-ended",
       "control-1": "abandoned target-ended",
       "control-2": "completed",
+    });
+  });
+
+  it("goes on with an interrupted run that the store lists after its steer", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      runComesLast: true,
+      controls: [{ queue: "steer", text: "recovered steer" }],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toMatch(/first request.*recovered steer/u);
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "completed active-control-projection-recovered",
     });
   });
 

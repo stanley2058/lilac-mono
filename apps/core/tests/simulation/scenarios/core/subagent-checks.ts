@@ -3,12 +3,7 @@ import type { Order, SubagentModel, SubagentPrompt } from "../../models/subagent
 import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
-import {
-  hasForgottenReport,
-  hasLostItsStorage,
-  hasTwoPrompts,
-  lostItsJournal,
-} from "./known-faults";
+import { hasLostItsStorage, hasTwoPrompts } from "./known-faults";
 import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
 import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 
@@ -162,11 +157,10 @@ export function subagentChecks(
     );
   };
 
-  /** A run that has its prompt twice, or lost its progress, leaves that work twice in the history of its session. */
+  /** A run that has its prompt twice leaves that work twice in the history of its session. */
   const hasRepeatedWork = (session: string | undefined): boolean =>
     [...requests.values()].some(
-      ({ id, requestId, channel }) =>
-        channel === session && (hasTwoPrompts(state, requestId) || lostItsJournal(state, id)),
+      ({ requestId, channel }) => channel === session && hasTwoPrompts(state, requestId),
     );
 
   const requirePrompt = (prompt: SubagentPrompt): void => {
@@ -266,7 +260,7 @@ export function subagentChecks(
     const untold = rows
       .all()
       .filter(({ parent }) => parent === requestId)
-      .find((row) => !isTold(row, last) && !hasForgottenReport(state, row));
+      .find((row) => !isTold(row, last));
     if (!untold) return;
     violation(
       "report-reaches-its-parent",

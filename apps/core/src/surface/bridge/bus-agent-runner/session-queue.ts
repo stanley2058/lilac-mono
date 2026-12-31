@@ -209,6 +209,16 @@ export function removeQueuedEntriesByReference(
   return before - queue.length;
 }
 
+/** A run that had begun comes before the input that waited for it, whatever order the store lists them in. */
+export function enqueueResumed(queue: Enqueued[], entry: Enqueued): void {
+  if (!entry.journalHandle) {
+    queue.push(entry);
+    return;
+  }
+  const lastBegun = queue.findLastIndex(({ journalHandle }) => journalHandle !== undefined);
+  queue.splice(lastBegun + 1, 0, entry);
+}
+
 /** Missed input comes first, because a new request can take it over until its delivery ends. */
 export function groupQueueCancellationEntries(
   entries: readonly Enqueued[],
@@ -439,7 +449,7 @@ export function mergeQueuedControlsForRecovery(
     const control = parseRequestControlFromRaw(entry.raw);
     const targetsRecoveredRun = entry.requestId === first.requestId || control.requiresActive;
     const isActiveControl = entry.queue !== "prompt" && !control.cancel && targetsRecoveredRun;
-    if (!isActiveControl || reservedQueueEntries.has(entry)) {
+    if (!isActiveControl || entry.journalHandle || reservedQueueEntries.has(entry)) {
       index += 1;
       continue;
     }
@@ -480,7 +490,8 @@ export function mergeQueuedForSameRequest(
 
   for (let i = 0; i < queue.length;) {
     const next = queue[i]!;
-    if (next.requestId !== first.requestId || reservedQueueEntries.has(next)) {
+    const isInputOfRequest = next.requestId === first.requestId && !next.journalHandle;
+    if (!isInputOfRequest || reservedQueueEntries.has(next)) {
       i += 1;
       continue;
     }

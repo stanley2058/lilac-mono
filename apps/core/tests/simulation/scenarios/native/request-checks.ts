@@ -1,6 +1,5 @@
 import type { HistoryTurn, StoredInput } from "../../models/native-history";
 import type { Check } from "../core/state";
-import { isLostSteer } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 /** What a turn is after its request has ended in this way. */
@@ -61,7 +60,7 @@ export class RequestChecks implements Check {
     const unread = request.inputs.find(
       (name) => !model.calls.some(({ inputs, complete }) => complete && inputs.includes(name)),
     );
-    if (unread === undefined || isLostSteer(this.state, unread)) return;
+    if (unread === undefined) return;
     simulation.violation({
       invariant: "completed-input-was-read",
       operation: `${request.queue} ${request.outcome!.code}`,

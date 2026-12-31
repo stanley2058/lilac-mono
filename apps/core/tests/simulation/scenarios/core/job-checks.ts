@@ -4,7 +4,7 @@ import type { Generation } from "../../engine/simulation";
 import { Deadlines } from "./deadline";
 import type { JobUsers } from "./job-users";
 import { JobRows, type JobRow } from "./job-rows";
-import { KNOWN_FAULTS, lostItsJournal } from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Check, JobState, RunRequest } from "./state";
 
 /** Core gives a process 2 s to end by itself, 3 s for its output, and then looks after what it left. */
@@ -180,7 +180,6 @@ export function jobChecks(
     if (jobs.stopped.has(row.id) || row.status === "failed") return;
     const job = jobs.jobs.get(row.label)!;
     if (modelHeard(job, request)) return;
-    if (lostItsJournal(state, request.id)) return;
     violation(
       "awaited-job-is-heard",
       row.status,

@@ -70,9 +70,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   "late-event-doubles-answer",
   // An event that the adapter cannot publish, because Redis is gone for longer than its client waits, is only logged.
   "unpublished-event-is-dropped",
-  // A starting Core throws away the stored progress of a run that has taken in a second prompt, or whose session
-  // has another run that began. The run begins again and repeats its tools.
-  "progress-is-discarded-at-startup",
   // A run that goes on after a crash stores only what it did since then, unless Core still knows where the input of
   // the run ended. Later prompts then have its answer without the tools that ran before the crash. Core does not know it
   // after a compaction either, so they lack the summary too.
@@ -285,10 +282,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
 export const CUT = /^\.\.\./u;
 /** How many messages Core gives to a prompt for an active channel. */
 const PROMPT_MESSAGES = 8;
-const DISCARDS: ReadonlySet<string> = new Set([
-  "invalid-retained-delivery",
-  "duplicate-active-session",
-]);
 
 /** Whether the router could not learn that a workflow has taken a message. */
 export function isTakenUnheard({ logs }: CoreState, writtenAt: number): boolean {
@@ -815,31 +808,6 @@ export function isLaterRun(state: CoreState, deliveryId: string, earlier: string
   return (
     first?.endedAt !== undefined && first.requestId === state.requests.get(deliveryId)?.requestId
   );
-}
-
-/** Whether a starting Core has thrown away the stored progress of the run. */
-export function lostItsJournal(state: RunState, deliveryId: string): boolean {
-  if (!KNOWN_FAULTS.has("progress-is-discarded-at-startup")) return false;
-  return state.logs.some(
-    ({ message, context }) =>
-      message === "Agent run journal startup progress discarded" &&
-      context.requestDeliveryId === deliveryId &&
-      DISCARDS.has(String(context.reason)),
-  );
-}
-
-function hasLostItsJournal(state: CoreState, parent: string): boolean {
-  return [...state.requests.values()].some(
-    ({ id, requestId }) => requestId === parent && lostItsJournal(state, id),
-  );
-}
-
-/** Whether the parent has heard of the subagent in a run whose stored progress a starting Core has thrown away. */
-export function hasForgottenReport(
-  state: CoreState,
-  { parent, delivery }: { readonly parent: string; readonly delivery: string | null },
-): boolean {
-  return delivery === "delivered" && hasLostItsJournal(state, parent);
 }
 
 /** Whether a run has failed because somebody has changed the model of its agents. */

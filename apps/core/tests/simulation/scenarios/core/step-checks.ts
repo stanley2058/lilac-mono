@@ -1,5 +1,4 @@
 import type { Generation } from "../../engine/simulation";
-import { lostItsJournal } from "./known-faults";
 import { isCutAtALoneResult } from "./model-faults";
 import type { Check, RunState } from "./state";
 
@@ -28,8 +27,6 @@ export function stepChecks(state: RunState): Check {
     const generation = state.core;
     if (!generation || generation.alive || inspected.has(generation)) return;
     inspected.add(generation);
-    // A Core that cannot write to its journal while it starts throws all of it away.
-    if (generation.failedStatements.length > 0) settled.clear();
     const events = state.records.read<{ id: string; payload: string }>(
       `SELECT event.request_delivery_id AS id, event.payload_json AS payload
        FROM agent_run_wal_events AS event JOIN agent_run_wal_heads AS head USING (request_delivery_id)
@@ -50,7 +47,6 @@ export function stepChecks(state: RunState): Check {
         if (!generation.alive) continue;
         const isStored = settled.has(storedKey(deliveryId, step));
         if (!isStored && !settled.has(shownKey(generation, deliveryId, step))) continue;
-        if (isStored && lostItsJournal(state, deliveryId)) continue;
         if (isStored && isCutAtALoneResult(state, tool)) continue;
         simulation.violation({
           invariant: "stored-step-runs-once",

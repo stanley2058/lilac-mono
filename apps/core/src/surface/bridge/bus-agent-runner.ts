@@ -373,6 +373,7 @@ import {
   type QueueLifecycleAttempt,
   type SessionQueue,
   collectBufferedPromptEntriesForActiveRequest,
+  enqueueResumed,
   groupQueueCancellationEntries,
   isCancelControlEntry,
   mergeQueuedControlsForRecovery,
@@ -8867,7 +8868,7 @@ export async function startBusAgentRunner(params: {
       });
     }
     const state = bySession.get(work.sessionId) ?? createSessionQueue(work.sessionId);
-    state.queue.push(entry);
+    enqueueResumed(state.queue, entry);
     bySession.set(work.sessionId, state);
     if (runnerActivated && !state.running) {
       startSessionQueueDrain(work.sessionId, state, work.requestId);

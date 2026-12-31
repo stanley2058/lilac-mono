@@ -34,10 +34,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // Redis refuses the text of an error once. Core publishes the end of a finished answer again, but not that of a run that
   // has failed. The turn shows the error, but its request stays open until the next start, and later messages wait.
   "refused-error-waits-for-a-start",
-  // Core ends while a run works on what a second steer has told it. Another steer waits, and the next Core takes that
-  // before the message of the run. The run begins again with these two. What the agent had read before counts as
-  // answered with the run, but no prompt has it any more, and nobody tells its user.
-  "steer-is-lost-when-its-run-begins-again",
   // A starting Core cannot read the message of a run, and leaves it to a later start. A steer of that run begins one
   // under the same ID meanwhile, and is answered. The later start then runs the message, and what that stores under
   // the ID replaces the steer and its answer.
@@ -81,18 +77,6 @@ export function isLeftByItsRun(state: NativeState, request: Request): boolean {
     owner?.outcome?.code === "native-admission-rejected" &&
     state.inputOf(request)?.state === "canceled" &&
     state.model.calls.some(({ inputs }) => request.inputs.every((name) => inputs.includes(name)))
-  );
-}
-
-/** Whether the run that a message has joined began again with a later one, and without it. */
-export function isLostSteer(state: NativeState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("steer-is-lost-when-its-run-begins-again")) return false;
-  return [...state.requests.values()].some(
-    ({ inputs, requestId, outcome }) =>
-      inputs.includes(name) &&
-      outcome?.code === "active-input-applied" &&
-      state.ownerOf(requestId)?.outcome?.code === JOINED &&
-      !state.model.calls.some(({ inputs: read, complete }) => complete && read.includes(name)),
   );
 }
 
