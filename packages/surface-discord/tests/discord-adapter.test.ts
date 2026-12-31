@@ -2215,6 +2215,38 @@ describe("DiscordAdapter failure reasons", () => {
     });
   });
 
+  it("stays disconnected when Discord says too late that it is ready", async () => {
+    await withLoginConfig(async (config) => {
+      const clients: Client[] = [];
+      const login = spyOn(Client.prototype, "login").mockImplementation(async function (
+        this: Client,
+      ) {
+        clients.push(this);
+        return "token";
+      });
+      const adapter = createTestDiscordAdapter({ config });
+      try {
+        await adapter.connect();
+        const client = clients[0]! as Client<true>;
+        let statuses = 0;
+        const setPresence = () => {
+          statuses += 1;
+        };
+        Object.assign(client, { user: { id: "bot", setPresence } });
+        const callbacksEnd = () => new Promise((resolve) => setImmediate(resolve));
+        client.emit("clientReady", client);
+        await callbacksEnd();
+        expect(statuses).toBe(1);
+        await adapter.disconnect();
+        client.emit("clientReady", client);
+        await callbacksEnd();
+        expect(statuses).toBe(1);
+      } finally {
+        login.mockRestore();
+      }
+    });
+  });
+
   it("reports a lost gateway as not ready until discord.js reconnects", async () => {
     await withLoginConfig(async (config) => {
       const clients: Client[] = [];

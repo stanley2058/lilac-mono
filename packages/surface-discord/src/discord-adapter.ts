@@ -882,7 +882,7 @@ export class DiscordAdapter
     client.on("clientReady", () => {
       this.superviseDiscordCallback("clientReady", async () => {
         const user = client.user;
-        if (!user) return;
+        if (!user || signal.aborted) return;
 
         const botName = cfg.surface.discord.botName;
 
