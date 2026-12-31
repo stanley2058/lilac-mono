@@ -3,15 +3,15 @@ cases: 300
 The preview stays in the channel beside the final answer. The invariant ended-output-is-tidy must notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index dc7b2195b..2d6a02bbc 100644
+index 6d750787b..9aab2522e 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -2323,8 +2323,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+@@ -2370,8 +2370,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
        }
        const reply = await this.completeFinalReply(finalReplySettled.value);
        await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
 -      this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
--      await this.removeDiscarded();
+-      await this.removeDiscarded(true);
        return reply;
      }
  

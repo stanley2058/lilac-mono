@@ -4,12 +4,13 @@ An answer fails to end when its preview is already gone, as after the reply to i
 invariant steady-write must notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index 54933999c..aea7eb4a3 100644
+index 6d750787b..6d9fcd2ec 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -1030,11 +1030,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+@@ -1091,13 +1091,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
      const ref = message.ref ?? (await this.findUnheardMessage(message));
      const posted = ref && (await this.retryFinal(() => this.fetchPosted(ref)));
+     if (posted && !isReplaced && isDone(posted)) return;
 +    if (ref && !posted) throw new Error("The preview is gone");
      if (posted) {
        const deleted = await captureDiscordCall(() => posted.delete());
@@ -21,3 +22,4 @@ index 54933999c..aea7eb4a3 100644
 +        return adaptToolResultToHost(Result.err(error));
        }
      }
+     this.messages.removed(message.key);

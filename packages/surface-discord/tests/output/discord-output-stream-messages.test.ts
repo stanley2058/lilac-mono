@@ -377,6 +377,73 @@ describe.concurrent("the messages of a Discord answer", () => {
     });
   });
 
+  describe("the only message that has the whole answer", () => {
+    const refused = Object.assign(new Error("refused"), { status: 403, code: 50_013 });
+
+    it.each(["failed", "timeout", "relay_start_failed"])(
+      "stays when the output of a repeated run ends with %s",
+      async (reason) => {
+        const started = answer("preview");
+        const first = started.output();
+        await show(first, text("Done."));
+        const posted = (await first.finish()).unwrap().last;
+
+        started.restartWithoutRecords();
+        const broken = started.output(0, undefined, posted);
+        await show(broken, text("Do"));
+        (await broken.abort(reason)).unwrap();
+        expect(started.shown()[0]).toBe("Done.");
+        expect(started.recheckDelayMs()).not.toBeNull();
+
+        started.restart();
+        const last = started.output();
+        await show(last, text("Done again."));
+        (await last.finish()).unwrap();
+        expect(started.shown()).toEqual(["Done again."]);
+        expect(started.recheckDelayMs()).toBeNull();
+      },
+    );
+
+    it.each([true, false])("stays when a user cancels, recorded: %p", async (isRecorded) => {
+      const started = answer("preview");
+      const first = started.output();
+      await show(first, text("Done and dusted."));
+      const posted = (await first.finish()).unwrap().last;
+
+      if (isRecorded) started.restart();
+      else started.restartWithoutRecords();
+      const again = started.output(0, undefined, isRecorded ? undefined : posted);
+      await show(again, text("Done and"));
+      (await again.abort("cancel")).unwrap();
+
+      expect(started.shown()).toEqual(["Done and dusted."]);
+      expect(started.recheckDelayMs()).toBeNull();
+    });
+
+    it("stays until an inline output shows the same", async () => {
+      const failures: NonNullable<Failures> = {};
+      const started = answer("inline", failures);
+      const first = started.output();
+      await show(first, text("Done."));
+      (await first.finish()).unwrap();
+
+      started.restartWithoutRecords();
+      failures.sendFailure = refused;
+      const broken = started.output();
+      await broken.push(text("Done."));
+      expect((await broken.finish()).isErr()).toBe(true);
+      await broken.abort("failed");
+      expect(started.shown()).toEqual(["Done."]);
+
+      failures.sendFailure = undefined;
+      const last = started.output();
+      await show(last, text("Done."));
+      (await last.finish()).unwrap();
+      expect(started.shown()).toEqual(["Done."]);
+      expect(started.recheckDelayMs()).toBeNull();
+    });
+  });
+
   it("removes the final reply of an ended start when the answer ends as a cancel", async () => {
     const { output, restart, shown, failures, recheckDelayMs } = answer("preview");
     failures.failReplyAt = 1;

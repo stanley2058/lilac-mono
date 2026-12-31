@@ -795,16 +795,22 @@ function mayReplyTo({ reference }: Message, messageId: string | undefined): bool
 }
 
 /** Discord replaces some characters of a file name. */
-function comparableName(name: string | null | undefined): string {
-  return (name ?? "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+/** Discord and Markdown change other characters. */
+function lettersOf(text: string | null | undefined): string {
+  return (text ?? "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 }
 
 function hasFilesOf(message: Message, { files = [] }: DiscordPartContent): boolean {
-  const names = [...message.attachments.values()].map(({ name }) => comparableName(name));
+  const names = [...message.attachments.values()].map(({ name }) => lettersOf(name));
   return files.every((file, index) => {
     if (typeof file !== "object" || !("name" in file)) return true;
-    return names[index] === comparableName(file.name);
+    return names[index] === lettersOf(file.name);
   });
+}
+
+/** Whether a user can take the message for an answer that is done, and not for a preview. */
+function isDone(message: Message): boolean {
+  return message.components.length === 0 && !message.flags.has(MessageFlags.SuppressNotifications);
 }
 
 function offersToCancel(message: Message, cancelCustomId: string): boolean {
@@ -889,6 +895,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private earlier = new EarlierMessages((options) => this.readChannel(options));
   /** Set when one creation can have given two messages. */
   private hasDoubled = false;
+  /** Set while an earlier message with the same text is still there, so that only one of the two is done. */
+  private keepsCancelButton = false;
 
   constructor(
     private readonly deps: {
@@ -1064,12 +1072,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /**
    * Deletes what no user should see at the end. What Discord does not delete stays recorded, so that the
-   * relay comes back to it.
+   * relay comes back to it. So does a message that is done, unless `isReplaced`: it can be the only one that has the
+   * answer.
    */
-  private async removeDiscarded(): Promise<void> {
+  private async removeDiscarded(isReplaced: boolean): Promise<void> {
     this.messages.discard(({ ref }) => !ref);
     for (const message of this.messages.list().toReversed()) {
-      if (message.part === null) await this.displayBestEffort(() => this.removeMessage(message));
+      if (message.part !== null) continue;
+      await this.displayBestEffort(() => this.removeMessage(message, isReplaced));
     }
     for (const { ref } of this.messages.list()) {
       const until = ref && this.uncertainEdits.get(ref.messageId);
@@ -1077,9 +1087,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
   }
 
-  private async removeMessage(message: AnswerMessage): Promise<void> {
+  private async removeMessage(message: AnswerMessage, isReplaced: boolean): Promise<void> {
     const ref = message.ref ?? (await this.findUnheardMessage(message));
     const posted = ref && (await this.retryFinal(() => this.fetchPosted(ref)));
+    if (posted && !isReplaced && isDone(posted)) return;
     if (posted) {
       const deleted = await captureDiscordCall(() => posted.delete());
       if (deleted.isErr()) {
@@ -1221,10 +1232,10 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   }
 
   /**
-   * Deletes an inline answer that no record has, before this output shows the same. The rest of a long one replies to
-   * its first message.
+   * Discards an inline answer that no record has, and that this output is about to show too. The rest of a long one
+   * replies to its first message.
    */
-  private async removeUnrecordedText(): Promise<void> {
+  private async discardUnrecordedText(): Promise<void> {
     const text = this.getRenderedText("terminal").trim();
     if (!this.deps.opts?.mayBePosted || !text) return;
     const recorded = new Set(this.messages.list().map(({ ref }) => ref?.messageId));
@@ -1246,9 +1257,45 @@ export class DiscordOutputStream implements SurfaceOutputStream {
           text.includes(shownText(message)),
       );
     }
-    for (const message of this.messages.list().toReversed()) {
-      if (message.part === null) await this.displayBestEffort(() => this.removeMessage(message));
-    }
+  }
+
+  /**
+   * Whether the messages of an earlier start that are done have all that the cancelled answer has. Then they stay, and
+   * no cancel takes their place. Null when Discord does not say.
+   */
+  private async keepEarlierAnswer(): Promise<boolean | null> {
+    const kept = await captureDiscordCall(async () => {
+      const done: { readonly key: string; readonly message: Message }[] = [];
+      for (const { key, part, ref } of this.messages.list()) {
+        if (!ref || (part !== null && !part.startsWith("final:"))) continue;
+        const message = await this.retryFinal(() => this.fetchPosted(ref));
+        if (message && isDone(message)) done.push({ key, message });
+      }
+      const text = done.map(({ message }) => shownText(message)).join("");
+      const files = done.reduce((count, { message }) => count + message.attachments.size, 0);
+      const hasAll =
+        lettersOf(text).includes(lettersOf(this.textAcc)) &&
+        files >= this.pendingAttachments.length;
+      return hasAll ? done : [];
+    });
+    return kept.match({
+      ok: (done) => {
+        for (const { message } of done) {
+          const ref = asDiscordMsgRef(this.deps.sessionRef.channelId, message.id);
+          this.messages.take(`kept:${message.id}`, ref);
+        }
+        return done.length > 0;
+      },
+      err: () => null,
+    });
+  }
+
+  private async endBehindEarlierAnswer(): Promise<void> {
+    this.done.resolve();
+    await this.displayBestEffort(async () => await (this.running ?? undefined));
+    if (this.displayFailed) await this.embedPusher?.freeze();
+    this.messages.discard(({ part }) => !part!.startsWith("kept:"));
+    await this.removeDiscarded(true);
   }
 
   private buildCancelCustomId(): string | null {
@@ -1504,9 +1551,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** The transcript has the messages of an answer, but not which of them were previews. */
   private isFinalReply(message: Message): boolean {
-    if (!this.isPreviewMode()) return false;
-    const isPreview = message.flags.has(MessageFlags.SuppressNotifications);
-    return !isPreview && message.components.length === 0;
+    return this.isPreviewMode() && isDone(message);
   }
 
   private async editShown(
@@ -1744,7 +1789,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         return retryAfterMs !== null && (await this.finalRetries.wait(retryAfterMs));
       },
       getFirstMessageEditExtras: (isStreaming) => ({
-        components: isStreaming ? buildCancelComponents(true) : [],
+        components: isStreaming || this.keepsCancelButton ? buildCancelComponents(true) : [],
       }),
     });
     const pusher = this.embedPusher;
@@ -2300,9 +2345,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const hasOnlyFiles =
       !this.running && !this.hasDisplayContent() && this.pendingAttachments.length > 0;
     if (!this.isPreviewMode() && !hasOnlyFiles) {
-      await this.displayBestEffort(() => this.removeUnrecordedText());
+      await this.displayBestEffort(() => this.discardUnrecordedText());
+      this.keepsCancelButton = this.messages.list().some(({ part }) => part === null);
       await this.retryFinal(() => this.startOnce());
       await this.showFinalText();
+      await this.removeDiscarded(true);
     }
     if (this.deps.markdownTableRender?.style === "image") {
       outputLogger.debug("table_image.output.preview.settled", {
@@ -2324,7 +2371,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const reply = await this.completeFinalReply(finalReplySettled.value);
       await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
       this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
-      await this.removeDiscarded();
+      await this.removeDiscarded(true);
       return reply;
     }
 
@@ -2343,7 +2390,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
     this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
-    await this.removeDiscarded();
+    await this.removeDiscarded(true);
 
     const last = this.created.at(-1);
     if (!last) {
@@ -2401,15 +2448,17 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     // The next output shows all of it again, and deletes this preview when it is done.
     const isMovedPreview = isReanchor && this.isPreviewMode();
     if (isMovedPreview && !this.running) return;
+    if (isCancel && !this.isPreviewMode()) {
+      await this.displayBestEffort(() => this.discardUnrecordedText());
+    }
+    const keepsEarlier = isCancel ? await this.keepEarlierAnswer() : false;
+    if (keepsEarlier) return await this.endBehindEarlierAnswer();
     const isUnseenCancel = isCancel && this.isPreviewWithheld();
 
     if (isUnseenCancel) this.setUnseenCancelText();
     if (isCancel && this.textAcc.trim().length === 0) this.textAcc = "Cancelled.";
     // The preview is all that stays, also of a text that only the final reply would have.
     if (isCancel && !this.finishing) this.previewTextAcc = this.textAcc;
-    if (isCancel && !this.isPreviewMode()) {
-      await this.displayBestEffort(() => this.removeUnrecordedText());
-    }
 
     const isStartOverdue = this.isRecoveryOverdue && !this.finishing;
     const cancelNeedsMessage =
@@ -2481,7 +2530,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.messages.discard(({ part }) => part!.startsWith(ofLane) && !this.isPartOfAnswer(part!));
     }
     // An earlier start of Core can have posted the final reply before it learned of the cancel.
-    if (isCancel && this.firstMsg && this.isPreviewMode()) {
+    const isCancelShown = isCancel && this.firstMsg !== null && isShown && keepsEarlier !== null;
+    if (isCancelShown && this.isPreviewMode()) {
       this.messages.discard(
         ({ part }) => part!.startsWith("final:") && !this.isPartOfAnswer(part!),
       );
@@ -2492,7 +2542,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       this.messages.discard(({ part }) => part!.startsWith("preview:") && part !== live);
     }
     if (!isReanchor) await this.displayBestEffort(() => this.discardUnrecordedLiveMessages());
-    await this.removeDiscarded();
+    if (keepsEarlier === null) this.messages.recheckIn(0);
+    await this.removeDiscarded(isCancelShown || reason === "skip" || reason === "superseded");
   }
 }
 

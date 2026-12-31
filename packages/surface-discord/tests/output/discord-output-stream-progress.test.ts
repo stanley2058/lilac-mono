@@ -467,9 +467,8 @@ describe.concurrent("Discord initial output", () => {
           outputMode: input.outputMode,
           retryClock: instantClock(),
         });
-      const original = stream();
+      const original = stream({ requestId: "discord:chan:request" });
       await original.push({ type: "text.delta", delta: "before crash" });
-      await original.abort("failed");
       for (let index = 0; index < input.failedFetches; index += 1) {
         messageFetchFailures.push(Object.assign(new Error("Unavailable"), { status: 503 }));
       }

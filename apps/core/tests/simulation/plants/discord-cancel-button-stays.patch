@@ -4,19 +4,23 @@ An answer that is shown inline keeps its Cancel button when it is done. The inva
 notice.
 
 diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
-index 54933999c..cf3976df1 100644
+index 6d750787b..d3d008e3b 100644
 --- a/packages/surface-discord/src/output/discord-output-stream.ts
 +++ b/packages/surface-discord/src/output/discord-output-stream.ts
-@@ -1494,5 +1494,5 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+@@ -1789,7 +1789,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+         return retryAfterMs !== null && (await this.finalRetries.wait(retryAfterMs));
        },
        getFirstMessageEditExtras: (isStreaming) => ({
--        components: isStreaming ? buildCancelComponents(true) : [],
+-        components: isStreaming || this.keepsCancelButton ? buildCancelComponents(true) : [],
 +        components: buildCancelComponents(true),
        }),
      });
-@@ -2068,5 +2068,4 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+     const pusher = this.embedPusher;
+@@ -2375,7 +2375,6 @@ export class DiscordOutputStream implements SurfaceOutputStream {
+       return reply;
      }
  
 -    await this.removeCancelButton();
  
      const { sessionRef } = this.deps;
+     if (isDiscordSessionRef(sessionRef) && this.pendingAttachments.length > 0) {
