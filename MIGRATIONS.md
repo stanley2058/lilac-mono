@@ -110,6 +110,19 @@ and closes an unfinished tool call before delivering a late completion as a gene
 
 Core no longer deletes the message cache tables it used in `discord-surface.db` until February 2026.
 
+### Redis syncs each write
+
+Core now relies on Redis to sync each write to the disk before it answers. The Compose files in this repository
+and those of the installer run Redis with `--appendfsync always`, but an upgrade does not change the Redis service
+of an existing installation. There, a power cut still loses the messages and answers of about the last second, and
+nobody hears of it. Change the command of the `redis` service, then run `docker compose up -d redis`:
+
+```yaml
+command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+```
+
+Core works without this change, and a rollback can keep it. The volume and its data stay as they are.
+
 ### Cards of workflow runs and questions
 
 Workflow database version 30 adds a trigger that marks the card of a run as due whenever the run changes. The
@@ -189,6 +202,25 @@ active runs finish.
 The delivery ID of a Discord message now comes from the message, and was random before. An event that Core
 handled but did not acknowledge before an upgrade or a rollback can start a second request for its message.
 
+### Background jobs and their wakes
+
+The request that tells a Discord session about a finished job now has the ID `discord:<channel>:wake:<wake>`, and its
+cancel button is `lilac_cancel:v2:<channel>:w:<wake>`. After a rollback, an older Core cannot read this ID, so the
+button of such an answer does nothing. The formats of all other requests and buttons are unchanged.
+
+The schema of `background-jobs.db` does not change, but three values have a wider meaning. `delivery` can be
+`suppressed` while a job still runs, because its session was stopped or deleted. `wake_id` names the last wake that
+told of the job. `consecutive_wakes` can be 11, which means that Stop holds the job news until the next message.
+
+A message that a subagent accepted but ended without reading gets a run of its own, with the receipt key
+`subagent-message:<delivery>` in the workflow database. If no such run can start, Core stores a failed one, so that the
+sender hears of it. Before a rollback, let active jobs and subagents finish.
+
+### Results of questions in the history
+
+The stored message with the result of a question now has the marker kind `question_result`. After a rollback, an older
+Core reads it as a message of a user, and shows the model the same text.
+
 ### Messages of a Discord request
 
 `request-delivery.db` has a new table, `request_delivery_input_messages`. It records which Discord messages each
@@ -243,7 +275,7 @@ message with the marker kind `restart_notice`. After a rollback, an older Core r
 ### Replies that a workflow waits for
 
 The workflow database now records for each incoming message whether a workflow wait took it or the router got
-it, and keeps that record for 7 days in `workflow_adapter_event_suppressions`. The schema version stays 29.
+it, and keeps that record for 7 days in `workflow_adapter_event_suppressions`. This needs no new schema version.
 Empty run and operation IDs mean that the router got the message. An older Core reads each record as "a
 workflow took it", so after a rollback it ignores such a message if the bus delivers it again. To avoid that,
 restore the databases from before the upgrade.
@@ -403,6 +435,12 @@ you have since removed from it answer "Not allowed in this channel."
 Stored native turns can record an optional `segments` list on their private output provenance. Existing
 turns decode unchanged. Older strict decoders reject the field, so restore a pre-upgrade native database
 to roll back.
+
+### Resent native messages
+
+The fingerprint that tells a resent message from a changed one no longer has the mode, model, reasoning level and
+device. Core still accepts the fingerprints of rows from before the upgrade. After a rollback, an older Core reports a
+conflict when a page sends a message again that the newer Core had stored. The message itself is not lost.
 
 ### Run numbers in native output
 
