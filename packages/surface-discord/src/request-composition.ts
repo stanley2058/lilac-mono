@@ -70,6 +70,7 @@ import {
 } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   holdsEarlierConversation,
+  newestCoveredMessageId,
   resolveSurfaceSnapshots,
   selectNewestReachableCheckpoint,
   type SurfaceSnapshots,
@@ -676,6 +677,7 @@ async function composeSelectedDiscordChain(input: {
   blobStore?: BlobStore;
   resourceRegistry?: ResourceRegistry;
   resolvedProjections?: ReadonlyMap<string, CoreSurfaceProjection | null>;
+  resolvedSnapshots?: SurfaceSnapshots;
   leftOutMessageIds?: readonly string[];
   endedRequestId?: string;
 }): Promise<
@@ -701,6 +703,7 @@ async function composeSelectedDiscordChain(input: {
     platform: "discord",
     channelId: input.sessionId,
     transcriptStore: input.transcriptStore,
+    known: input.resolvedSnapshots,
   });
   const divided = await findDividedRequests({
     turns: input.crossesDividers
@@ -1542,6 +1545,35 @@ function selectActiveBurstMessages(input: {
   };
 }
 
+/**
+ * A compacted conversation comes into the prompt whole, but can end before the first selected message. What was written
+ * between the two belongs to the prompt too.
+ */
+function reachBackTo(input: {
+  selection: ActiveBurstSelection;
+  contextList: readonly SurfaceMessage[];
+  activeAnchor: SurfaceMessage;
+  botUserId: string;
+  coveredMessageId: string | undefined;
+}): SurfaceMessage[] {
+  const { coveredMessageId } = input;
+  const { selected } = input.selection;
+  const [oldest] = selected;
+  if (!oldest || coveredMessageId === undefined) return selected;
+  const between = applyDiscordSessionDividerCutoff({
+    listOldestToNewest: filterMessagesUpToAnchor({
+      list: input.contextList,
+      anchor: input.activeAnchor,
+    }),
+    botUserId: input.botUserId,
+  }).filter(
+    ({ ref }) =>
+      compareSnowflakes(ref.messageId, coveredMessageId) > 0 &&
+      compareSnowflakes(ref.messageId, oldest.ref.messageId) < 0,
+  );
+  return [...between, ...selected];
+}
+
 function shouldContinueLoadingActiveBurstHistory(input: {
   selection: ActiveBurstSelection;
   exhausted: boolean;
@@ -2002,6 +2034,28 @@ export async function composeRecentChannelMessages(
   // has been idle.
   const shouldApplyActiveBurstRules = Boolean(opts.triggerMsgRef && opts.triggerType !== "reply");
 
+  let resolvedSnapshots: SurfaceSnapshots = new Map();
+  const findCoveredMessageId = (selected: readonly SurfaceMessage[]): string | undefined => {
+    const messageIds = selected.flatMap(({ ref, userId }) =>
+      userId === opts.botUserId ? [ref.messageId] : [],
+    );
+    const endedTurn = opts.endedRequestId
+      ? opts.transcriptStore?.getRequestTranscript?.({ requestId: opts.endedRequestId })
+      : undefined;
+    resolvedSnapshots = resolveSurfaceSnapshots({
+      messageIds,
+      platform: "discord",
+      channelId: opts.sessionId,
+      transcriptStore: opts.transcriptStore,
+      known: resolvedSnapshots,
+    });
+    return newestCoveredMessageId({
+      messageIds,
+      snapshots: resolvedSnapshots,
+      endedTurn: endedTurn?.unwrapOr(null) ?? null,
+    });
+  };
+
   let orderedList: SurfaceMessage[];
 
   if (shouldApplyActiveBurstRules && opts.triggerMsgRef) {
@@ -2031,17 +2085,21 @@ export async function composeRecentChannelMessages(
 
           if (!activeAnchor) return !exhausted;
 
-          return shouldContinueLoadingActiveBurstHistory({
-            selection: selectActiveBurstMessages({
-              contextList: activeContextList,
-              activeAnchor,
-              limit: opts.limit,
-              botUserId: opts.botUserId,
-              botMentionNames: continueDirectiveBotNames,
-            }),
-            exhausted,
+          const selection = selectActiveBurstMessages({
+            contextList: activeContextList,
+            activeAnchor,
             limit: opts.limit,
+            botUserId: opts.botUserId,
+            botMentionNames: continueDirectiveBotNames,
           });
+          if (shouldContinueLoadingActiveBurstHistory({ selection, exhausted, limit: opts.limit }))
+            return true;
+          if (exhausted || selection.dividerBoundaryReached) return false;
+          const coveredMessageId = findCoveredMessageId(selection.selected);
+          return (
+            coveredMessageId !== undefined &&
+            compareSnowflakes(activeContextList[0]!.ref.messageId, coveredMessageId) > 0
+          );
         },
       });
       if (recent.isErr()) return Result.err(recent.error);
@@ -2103,13 +2161,20 @@ export async function composeRecentChannelMessages(
   let selected: SurfaceMessage[];
 
   if (shouldApplyActiveBurstRules && activeAnchor) {
-    selected = selectActiveBurstMessages({
+    const selection = selectActiveBurstMessages({
       contextList,
       activeAnchor,
       limit: opts.limit,
       botUserId: opts.botUserId,
       botMentionNames: continueDirectiveBotNames,
-    }).selected;
+    });
+    selected = reachBackTo({
+      selection,
+      contextList,
+      activeAnchor,
+      botUserId: opts.botUserId,
+      coveredMessageId: findCoveredMessageId(selection.selected),
+    });
   } else {
     selected = dividerCutContextList.slice(Math.max(0, dividerCutContextList.length - opts.limit));
   }
@@ -2165,6 +2230,7 @@ export async function composeRecentChannelMessages(
     blobStore: opts.blobStore,
     resourceRegistry: opts.resourceRegistry,
     resolvedProjections: layered.projections,
+    resolvedSnapshots,
     leftOutMessageIds: findLeftOutMessageIds(opts.currentMessageIds, chain),
     endedRequestId: opts.endedRequestId,
   });

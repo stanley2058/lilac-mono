@@ -31,10 +31,17 @@ export function resolveSurfaceSnapshots(input: {
   platform: "discord";
   channelId: string;
   transcriptStore?: TranscriptStore;
+  /** What an earlier look found. It is not read again. */
+  known?: SurfaceSnapshots;
 }): Map<string, TranscriptSnapshot | null> {
   const snapshots = new Map<string, TranscriptSnapshot | null>();
   if (!input.transcriptStore) return snapshots;
   for (const messageId of input.messageIds) {
+    const known = input.known?.get(messageId);
+    if (known !== undefined) {
+      snapshots.set(messageId, known);
+      continue;
+    }
     const resolved = input.transcriptStore.getTranscriptBySurfaceMessage({
       platform: input.platform,
       channelId: input.channelId,
@@ -76,6 +83,30 @@ function newestTurnInputId(turn: TranscriptSnapshot): string | undefined {
     .at(-1);
 }
 
+function findNewestCheckpoint(
+  messageIds: readonly string[],
+  snapshots: SurfaceSnapshots,
+): { checkpoint: TranscriptSnapshot | null; index: number } {
+  const index = messageIds.findLastIndex((messageId) => {
+    const snapshot = snapshots.get(messageId);
+    return snapshot ? holdsEarlierConversation(snapshot) : false;
+  });
+  return { checkpoint: snapshots.get(messageIds[index] ?? "") ?? null, index };
+}
+
+/** The newest message that the compacted conversation behind these messages or the ended turn has. */
+export function newestCoveredMessageId(input: {
+  messageIds: readonly string[];
+  snapshots: SurfaceSnapshots;
+  endedTurn: TranscriptSnapshot | null;
+}): string | undefined {
+  const { endedTurn } = input;
+  const { checkpoint } = findNewestCheckpoint(input.messageIds, input.snapshots);
+  if (endedTurn && holdsEarlierConversation(endedTurn) && goesFurther(endedTurn, checkpoint))
+    return newestInputId(endedTurn);
+  return checkpoint ? newestInputId(checkpoint) : undefined;
+}
+
 export function selectNewestReachableCheckpoint<T>(input: {
   chainOldestToNewest: readonly T[];
   snapshots: SurfaceSnapshots;
@@ -91,15 +122,9 @@ export function selectNewestReachableCheckpoint<T>(input: {
     input.snapshots.get(input.getMessageId(original[index]!)) ?? null;
   const isCurrent = (item: T): boolean => currentMessageIds?.has(input.getMessageId(item)) ?? false;
 
-  let checkpoint: TranscriptSnapshot | null = null;
-  let frontierIndex = -1;
-  for (let index = original.length - 1; index >= 0; index -= 1) {
-    const snapshot = snapshotAt(index);
-    if (!snapshot || !holdsEarlierConversation(snapshot)) continue;
-    checkpoint = snapshot;
-    frontierIndex = index;
-    break;
-  }
+  const newest = findNewestCheckpoint(original.map(input.getMessageId), input.snapshots);
+  let checkpoint = newest.checkpoint;
+  let frontierIndex = newest.index;
   if (endedTurn && holdsEarlierConversation(endedTurn) && goesFurther(endedTurn, checkpoint)) {
     const firstCurrent = original.findIndex(isCurrent);
     checkpoint = endedTurn;
@@ -116,9 +141,9 @@ export function selectNewestReachableCheckpoint<T>(input: {
     const turn = snapshotAt(index);
     if (turn?.requestId === checkpoint.requestId) return false;
     if (index > frontierIndex) return true;
-    const newest = turn ? newestTurnInputId(turn) : input.getMessageId(item);
-    if (newestCovered === undefined || newest === undefined) return false;
-    return compareSnowflakes(newest, newestCovered) > 0;
+    const newestInput = turn ? newestTurnInputId(turn) : input.getMessageId(item);
+    if (newestCovered === undefined || newestInput === undefined) return false;
+    return compareSnowflakes(newestInput, newestCovered) > 0;
   });
   logger.info(
     "compaction checkpoint applied",

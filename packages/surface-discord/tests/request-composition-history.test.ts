@@ -196,6 +196,55 @@ describe("each message is in a prompt once", () => {
     ]);
   });
 
+  it.each([1, 20])(
+    "has the %i messages between a summarized conversation and the newest eight",
+    async (count) => {
+      const between = Array.from({ length: count }, (_, index) => index + 1);
+      save({
+        request: 0,
+        answeredAt: 40,
+        isCompacted: true,
+        messages: [summary, input(0, "ask-first"), answer("say-first")],
+      });
+      const chat = [
+        said(-1, "ask-old"),
+        said(0, "ask-first"),
+        ...between.map((minute) => said(minute, `ask-between${minute}`)),
+        said(40, "say-first", "bot"),
+        ...[41, 42, 43, 44, 45, 46].map((minute) => said(minute, `ask-later${minute}`)),
+        said(47, "ask-newest"),
+      ];
+      expect(await compose(chat)).toEqual([
+        "Condensed",
+        "ask-first",
+        "say-first",
+        ...between.map((minute) => `ask-between${minute}`),
+        ...[41, 42, 43, 44, 45, 46].map((minute) => `ask-later${minute}`),
+        "ask-newest",
+      ]);
+    },
+  );
+
+  it("does not reach back over a divider for what a summarized conversation lacks", async () => {
+    save({
+      request: 0,
+      answeredAt: 10,
+      isCompacted: true,
+      messages: [summary, input(0, "ask-first"), answer("say-first")],
+    });
+    const later = [11, 12, 13, 14, 15, 16];
+    expect(
+      await compose([
+        said(0, "ask-first"),
+        said(1, "ask-above"),
+        said(2, DIVIDER, "bot"),
+        said(10, "say-first", "bot"),
+        ...later.map((minute) => said(minute, `ask-later${minute}`)),
+        said(17, "ask-newest"),
+      ]),
+    ).toEqual(["say-first", ...later.map((minute) => `ask-later${minute}`), "ask-newest"]);
+  });
+
   it("takes the current message out of the turn that it missed", async () => {
     save({ request: 0, messages: [answer("say-first"), input(1, "ask-newest")] });
     expect(await compose([said(0, "ask-first"), said(1, "ask-newest")], { ended: 0 })).toEqual([
