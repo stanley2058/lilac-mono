@@ -468,7 +468,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   const TERMINAL_LIFECYCLE_TTL_MS = 5 * 60 * 1000;
   // A request has one relay, also when its reply event is repeated or a later run goes on with its answer.
   const relayedByRequestId = new Map<string, { at: number; run: number | undefined }>();
-  const startingRelays = new Set<string>();
+  const startingRelays = new Map<string, Promise<void>>();
   const continuationTimers = new Map<string, () => void>();
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
@@ -785,13 +785,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         return Result.ok(undefined);
       }
 
+      // A delivery that lost its lease can still start the relay while the event comes again.
+      while (startingRelays.has(requestId)) await startingRelays.get(requestId);
+
       const { run, firstRun } = msg.data;
       const relayed = relayedByRequestId.get(requestId);
       const isRepeated = relayed && (run === undefined || run <= (relayed.run ?? 0));
       const answer = answerValueOr(params.answers?.get(requestId), null, logger);
       const isSettled = run !== undefined && run <= (answer?.settledRun ?? 0);
-      const isContinued = answer?.ended === true && startingRelays.has(requestId);
-      if (isSettled || isContinued || (relayed && (isRepeated || activeRelay))) {
+      if (isSettled || (relayed && (isRepeated || activeRelays.has(requestId)))) {
         if (relayed && !isRepeated) relayed.run = run;
         logger.debug("relay.event.ignored", {
           requestId,
@@ -2353,10 +2355,16 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     }
   }
 
-  /** Until it is disposed, a continuation and a reply event of an ended answer start no other relay. */
+  /** Until it is disposed, a continuation starts no other relay, and a reply event waits. */
   function markStarting(requestId: string): Disposable {
-    startingRelays.add(requestId);
-    return { [Symbol.dispose]: () => startingRelays.delete(requestId) };
+    const { promise, resolve } = Promise.withResolvers<void>();
+    startingRelays.set(requestId, promise);
+    return {
+      [Symbol.dispose]: () => {
+        startingRelays.delete(requestId);
+        resolve();
+      },
+    };
   }
 
   /** Its output can already be complete, so the relay may end while it starts. */

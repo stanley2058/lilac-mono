@@ -1161,6 +1161,38 @@ describe("bridgeBusToAdapter", () => {
       expect(answer.settledRun()).toBe(1);
     });
 
+    it.each([
+      { first: "starts it late", fails: false },
+      { first: "fails", fails: true },
+    ])(
+      "starts one relay for a reply event that comes twice when the first $first",
+      async (input) => {
+        const answer = await startStoredAnswer(`discord:chan:twice_${input.fails}`);
+        await answer.bridge.stop();
+        const restarted = new FakeAdapter();
+        const restartedBridge = await answer.startBridge(restarted);
+        const release = Promise.withResolvers<void>();
+        const fetchTopic = answer.bus.fetchTopic.bind(answer.bus);
+        const fetched = spyOn(answer.bus, "fetchTopic").mockImplementationOnce(
+          async (topic, options) => {
+            await release.promise;
+            if (input.fails) throw new Error("The connection is closed.");
+            return fetchTopic(topic, options);
+          },
+        );
+
+        const first = answer.redeliverRequestEvent(0).catch(() => undefined);
+        expect(fetched).toHaveBeenCalledTimes(1);
+        const second = answer.redeliverRequestEvent(0);
+        release.resolve();
+        await Promise.all([first, second]);
+
+        expect(restarted.starts).toHaveLength(1);
+        await restartedBridge.stop();
+        fetched.mockRestore();
+      },
+    );
+
     it("posts the end once when a continuation comes while its reply event is handled", async () => {
       const answer = await startStoredAnswer("discord:chan:handled_first");
       await answer.bridge.stop();
