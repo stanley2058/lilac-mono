@@ -113,6 +113,7 @@ export class WebSessionController {
   private disposed = false;
   private readonly pendingSignouts = new Set<string>();
   private readonly signoutLimits = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly givenUpSignouts = new Set<string>();
   private logoutFailed = false;
   private logoutTask: Promise<void> | undefined;
   private active: NativeClient | undefined;
@@ -156,6 +157,8 @@ export class WebSessionController {
       );
     }
     if (notice.kind === "ended") {
+      // Its user has signed out here since, and can have signed in again.
+      if (notice.id && this.givenUpSignouts.delete(notice.id) && !this.logoutFailed) return;
       if (notice.id) this.settleSignout(notice.id);
       this.logoutFailed = notice.failed ?? false;
     }
@@ -169,6 +172,7 @@ export class WebSessionController {
   /** The user can then sign out here. The notice has removed everything, and a new page may have begun since. */
   private giveUpSignout(id: string): void {
     this.settleSignout(id);
+    this.givenUpSignouts.add(id);
     this.logoutFailed = true;
     this.set({
       kind: "login",

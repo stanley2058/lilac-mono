@@ -292,6 +292,66 @@ describe("WebSessionController", () => {
     expect(controller.getSnapshot()).toMatchObject({ signingOut: false, logoutFailed: false });
   });
 
+  test("a sign-out that ends after it was given up spares the next session", async () => {
+    const name = `lilac-test-${crypto.randomUUID()}`;
+    const other = new BroadcastChannel(name);
+    cleanup.push(() => other.close());
+    const { controller, cache } = setup({ channel: new BroadcastChannel(name) });
+    await controller.start();
+    const begun = Promise.withResolvers<void>();
+    const stop = controller.subscribe(() => begun.resolve());
+    jest.useFakeTimers();
+    cleanup.push(() => void jest.useRealTimers());
+    other.postMessage({ kind: "ending", id: "slow" });
+    await begun.promise;
+    stop();
+    jest.advanceTimersByTime(30_000);
+    jest.useRealTimers();
+    await controller.logout();
+    await controller.start();
+    await cache.saveDraft(scope, "selected", { text: "new draft", skillIds: [] });
+
+    // This one listens after the page does, so the page has read the notice, too.
+    const heard = Promise.withResolvers<void>();
+    const listener = new BroadcastChannel(name);
+    cleanup.push(() => listener.close());
+    listener.addEventListener("message", () => heard.resolve());
+    other.postMessage({ kind: "ended", id: "slow", failed: false });
+    await heard.promise;
+
+    expect(controller.getSnapshot().kind).toBe("ready");
+    expect((await cache.readDraft(scope, "selected")).text).toBe("new draft");
+  });
+
+  test("a sign-out that ends after it was given up lets its user sign in", async () => {
+    const name = `lilac-test-${crypto.randomUUID()}`;
+    const other = new BroadcastChannel(name);
+    cleanup.push(() => other.close());
+    const { controller } = setup({ channel: new BroadcastChannel(name) });
+    await controller.start();
+    const next = () => {
+      const changed = Promise.withResolvers<void>();
+      const stop = controller.subscribe(() => {
+        stop();
+        changed.resolve();
+      });
+      return changed.promise;
+    };
+    jest.useFakeTimers();
+    cleanup.push(() => void jest.useRealTimers());
+    const begun = next();
+    other.postMessage({ kind: "ending", id: "slow" });
+    await begun;
+    jest.advanceTimersByTime(30_000);
+    expect(controller.getSnapshot()).toMatchObject({ logoutFailed: true });
+
+    const ended = next();
+    other.postMessage({ kind: "ended", id: "slow", failed: false });
+    await ended;
+
+    expect(controller.getSnapshot()).toMatchObject({ kind: "login", logoutFailed: false });
+  });
+
   test("a sign-out that ends in time is not given up later", async () => {
     const name = `lilac-test-${crypto.randomUUID()}`;
     const other = new BroadcastChannel(name);
