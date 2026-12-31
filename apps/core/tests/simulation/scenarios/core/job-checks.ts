@@ -20,6 +20,24 @@ export type JobCheck = Check & { unfinished(): readonly string[]; close(): void 
 
 const ENDED_EARLY = "[Output capture ended early";
 
+/**
+ * Whether the prompt has the news only where a run had it whose answer the history does not keep. It then can be the
+ * last thing in the prompt again, although Core has not told of it again.
+ */
+export function isLeftUnanswered<News extends Pick<JobNews, "jobId" | "follows" | "call">>(
+  news: News,
+  all: readonly News[],
+  isWithoutAnswer: (call: News["call"]) => boolean,
+): boolean {
+  return all.some(
+    (other) =>
+      other.call !== news.call &&
+      other.jobId === news.jobId &&
+      other.follows === news.follows &&
+      isWithoutAnswer(other.call),
+  );
+}
+
 /** A background job runs once, ends when it should, and its end reaches the model. */
 export function jobChecks(
   state: JobState,
@@ -111,12 +129,18 @@ export function jobChecks(
         (other.call.answer === NO_REPLY || other.call.answer === ""),
     );
 
+  /** The history keeps no answer of a run that a user cancelled, and no `skip_reply` of a wake. */
+  const isWithoutAnswer = (call: JobNews["call"]): boolean =>
+    (call.complete && jobs.skips.has(call)) ||
+    requests.get(call.deliveryId)?.outcome?.kind === "cancelled";
+
   const requireNoRepetition = (news: JobNews): void => {
     const { call, name, jobId, isFresh } = news;
     const same = jobs.news.filter((other) => other.call === call && other.jobId === jobId);
     if (same.length > 1)
       violation("job-news-comes-once", "prompt", `One prompt tells of ${name} twice`);
     if (!isFresh || !acknowledged.has(jobId) || wasMetWithSilence(news)) return;
+    if (isLeftUnanswered(news, jobs.news, isWithoutAnswer)) return;
     if (!wentOn(news))
       violation(
         "job-news-comes-once",

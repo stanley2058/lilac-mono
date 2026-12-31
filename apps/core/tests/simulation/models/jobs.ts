@@ -67,9 +67,13 @@ export type JobNews = {
   readonly outputTail: string;
   /** The model has not answered since it is there. */
   readonly isFresh: boolean;
+  /** The message before it, which tells an old place in the history from a new one. */
+  readonly follows: string;
 };
 
-type StoredEvent = Omit<JobNews, "call" | "name" | "isFresh"> & { readonly label: string };
+type StoredEvent = Omit<JobNews, "call" | "name" | "isFresh" | "follows"> & {
+  readonly label: string;
+};
 
 export async function loadJobs(production: Production): Promise<JobProduction> {
   const core = path.join(production.root, "apps/core");
@@ -101,6 +105,8 @@ export class SimulatedJobs implements ModelExtension, Disposable {
   /** By name. */
   readonly jobs = new Map<string, SimulatedJob>();
   readonly news: JobNews[] = [];
+  /** The calls that have ended their run with `skip_reply`. */
+  readonly skips = new Set<ModelCall>();
   /** The jobs that the model has ended itself, by ID. The result of its tool says so. */
   readonly stopped = new Set<string>();
   readonly processes: SimulatedProcesses;
@@ -163,11 +169,12 @@ export class SimulatedJobs implements ModelExtension, Disposable {
     for (const [index, message] of prompt.entries()) {
       if (message.role !== "user") continue;
       const isFresh = index > answeredAt;
+      const follows = JSON.stringify(prompt[index - 1]);
       for (const part of message.content) {
         if (part.type !== "text") continue;
         if (isFresh) wake ??= WAKE.exec(part.text)?.[0];
         for (const event of eventsIn(part.text)) {
-          this.news.push({ call, name: event.label, isFresh, ...event });
+          this.news.push({ call, name: event.label, isFresh, follows, ...event });
           if (isFresh) fresh.add(event.label);
         }
       }
@@ -175,16 +182,17 @@ export class SimulatedJobs implements ModelExtension, Disposable {
     if (fresh.size > 0) call.generation.note(`tells the model of ${[...fresh].join(" ")}`);
     if (!("answer" in usual)) return this.#use(call, usual);
     const isAsked = call.inputs.some((name) => !call.answered.has(name));
-    if (wake !== undefined && !isAsked) return this.#hear(wake);
+    if (wake !== undefined && !isAsked) return this.#hear(call, wake);
     return fresh.size > 0 ? { answer: `${usual.answer} after ${[...fresh].join(" ")}` } : usual;
   }
 
   /** Nobody but Core has written. The model can tell its user, or keep silent. */
-  #hear(wake: string): Act {
+  #hear(call: ModelCall, wake: string): Act {
     const number = this.model.calls.length;
     const names = [...wake.matchAll(JOB_NAME)].map(([name]) => name).join(" ");
     if (this.simulation.choose(`uses:wake/${number}`, ["answer", SKIP]) === "answer")
       return { answer: `heard of ${names}` };
+    this.skips.add(call);
     return { toolCallId: `skip/${number}`, toolName: SKIP, input: { reason: `knows ${names}` } };
   }
 

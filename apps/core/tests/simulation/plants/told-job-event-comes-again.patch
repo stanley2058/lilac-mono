@@ -1,0 +1,14 @@
+scenario: core
+cases: 60
+Core still hands out the end of a job after a model has read it. The invariant job-news-comes-once must notice.
+
+diff --git a/packages/execution/src/jobs/job-store.ts b/packages/execution/src/jobs/job-store.ts
+--- a/packages/execution/src/jobs/job-store.ts
++++ b/packages/execution/src/jobs/job-store.ts
+@@ -383,5 +383,5 @@ export class SqliteJobStore {
+   listPending(sessionId: string): ResultType<JobRecord[], JobStoreError> {
+     return this.list(
+       "listPending",
+-      "SELECT * FROM background_jobs WHERE session_id = ? AND delivery = 'pending' ORDER BY ended_at, job_id",
++      "SELECT * FROM background_jobs WHERE session_id = ? AND delivery <> 'suppressed' ORDER BY ended_at, job_id",
+       [sessionId],
