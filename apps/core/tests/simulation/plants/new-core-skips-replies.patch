@@ -1,5 +1,5 @@
 scenario: workflow
-cases: 250
+cases: 600
 A new Core does not read the messages that arrived while no Core ran. `reply-counts` must notice an answer that was lost.
 
 diff --git a/packages/workflow/src/workflow-wait-resolver.ts b/packages/workflow/src/workflow-wait-resolver.ts

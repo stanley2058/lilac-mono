@@ -1,0 +1,15 @@
+scenario: workflow
+cases: 600
+A run stops for a person when the end of an agent comes after its receipt, although that receipt says how it ended.
+`paused-run-can-resume` must notice it.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1977,5 +1977,5 @@
+         const isAmbiguous =
+           result.source === "terminal_without_receipt" ||
+-          (result.source === "terminal_receipt" && result.state === "cancelled");
++          result.source === "terminal_receipt";
+         if (isAmbiguous && run.completionTarget.kind === "live_parent") {
+           // Nobody sees the card of a subagent. Its parent hears that the step failed, and decides.
