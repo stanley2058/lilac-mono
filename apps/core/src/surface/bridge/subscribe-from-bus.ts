@@ -1120,14 +1120,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
     // Only the first run takes its messages over. A late reply event of it must not edit a later answer.
     const isUnstored = input.run === undefined;
-    const run =
-      input.run ??
+    /** The run that output without a number belongs to, or the one that repeats it once that has begun. */
+    const findUnnumberedRun = () =>
       answerValueOr(
         params.answers?.beginUnstoredRun({ requestId, platform, sessionId, now: relayStartedAt }),
         undefined,
         logger,
         requestId,
-      )?.run;
+      );
+    const run = input.run ?? findUnnumberedRun()?.run;
     const store = run === undefined ? undefined : params.answers;
     const read = store?.get(requestId);
     const isUnread = read?.match({ ok: () => false, err: () => true }) ?? false;
@@ -1190,12 +1191,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let relayStream = createRelayStreamState();
     /** The newest run whose output has come. A file of a tool has no number and belongs to that run. */
     let outputRun: number | undefined;
-    const isLaterRunKnown = (run: number | undefined, at: number): boolean => {
-      const current = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
-      // A run that repeats one without a number counts it, so it is not the first run of the answer.
+    const isLaterRunKnown = (run: number | undefined): boolean => {
+      // A run that repeats one without a number counts it, and its own output begins with its number.
       if (run === undefined) {
-        return current !== null && current.run > current.firstRun && current.startedAt >= at;
+        const unnumbered = findUnnumberedRun();
+        return unnumbered !== undefined && unnumbered.run > unnumbered.firstRun;
       }
+      const current = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
       const relayedRun = relayedByRequestId.get(requestId)?.run ?? 0;
       return run < Math.max(current?.run ?? 0, relayedRun, input.run ?? 0);
     };
@@ -1955,8 +1957,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (!isLate) outputRun = eventRun ?? outputRun;
         // The run ended before its end was stored, so a later one repeats or goes on with the answer.
         const isRepeatedLater =
-          outMsg.type === lilacEventTypes.EvtAgentOutputResponseText &&
-          isLaterRunKnown(outputRun, outMsg.ts);
+          outMsg.type === lilacEventTypes.EvtAgentOutputResponseText && isLaterRunKnown(outputRun);
         if (isLate || isRepeatedLater) {
           await enqueue(() => finishOutputEvent(cursor));
           return Result.ok(undefined);

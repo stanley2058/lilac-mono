@@ -1221,8 +1221,9 @@ describe("bridgeBusToAdapter", () => {
             headers: discordHeaders(requestId),
           });
         await publishUnread({ finalText: "Error: The disk is full" });
+        // The clock can be set back while Core is down, so the run seems older than that output.
         const begin = () =>
-          beginRun({ requestId, sessionId, delivery: "one", resumes: true, now: Date.now() });
+          beginRun({ requestId, sessionId, delivery: "one", resumes: true, now: 1 });
         return { ...relay, answers, publishUnread, setDelivery, begin };
       }
 
@@ -1258,6 +1259,26 @@ describe("bridgeBusToAdapter", () => {
         expect(finishedAnswers(restarted)).toEqual(["Done."]);
         expect(answers.listUnsettled("discord").unwrap()).toEqual([]);
       });
+    });
+
+    it("keeps the end of an unnumbered run for a later delivery of the request", async () => {
+      const requestId = "discord:chan:unnumbered_delivery";
+      const { answers, beginRun, setDelivery } = createTestAnswers();
+      beginRun({ requestId, sessionId, delivery: "one" });
+      const { run } = beginRun({ requestId, sessionId, delivery: "one" });
+      answers.settle({ requestId, run }).unwrap();
+      setDelivery(requestId, "accepted", undefined, "two");
+      const { adapter, bridge, bus, publishReply } = await startRelay(requestId, { answers });
+      await publishReply({});
+      await bus.publish(
+        EvtAgentOutputResponseText,
+        { finalText: "Error: The disk is full" },
+        { headers: discordHeaders(requestId) },
+      );
+      await adapter.untilFinished();
+      await bridge.stop();
+
+      expect(finishedAnswers(adapter)).toEqual(["Error: The disk is full"]);
     });
 
     it("keeps the end of an unnumbered run when late output of an older run follows", async () => {

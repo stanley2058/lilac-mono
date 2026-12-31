@@ -47,8 +47,6 @@ export type StoredAnswer = AnswerRun & {
   readonly sessionId: string;
   /** The last run whose answer the surface shows as it ended. */
   readonly settledRun: number;
-  /** When the last stored run began. */
-  readonly startedAt: number;
   readonly moves: readonly AnswerMove[];
   readonly messages: readonly StoredAnswerMessage[];
   /** Whether no run is going to write more of it. */
@@ -63,7 +61,6 @@ type AnswerRow = {
   request_delivery_id: string | null;
   run: number;
   first_run: number;
-  started_at: number;
   settled_run: number;
   cancelled: number;
 };
@@ -342,7 +339,6 @@ export class SqliteAnswerStore {
       run: row.run,
       firstRun: row.first_run,
       settledRun: row.settled_run,
-      startedAt: row.started_at,
       moves: this.#database
         .query<AnswerMove, [string]>(
           `SELECT reply_to AS replyTo, after_cursor AS afterCursor FROM answer_moves
