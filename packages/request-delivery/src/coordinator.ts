@@ -863,6 +863,8 @@ export class RequestDeliveryCoordinator<
   async maintain(input?: {
     readonly now?: number;
     readonly limit?: number;
+    /** Keeps records and receipts that have expired, while events from before a pause can still come. */
+    readonly keepExpired?: boolean;
   }): Promise<ResultType<RequestDeliveryMaintenanceSummary, RequestDeliveryStoreError>> {
     const now = input?.now ?? this.#now();
     const limit = input?.limit;
@@ -899,6 +901,15 @@ export class RequestDeliveryCoordinator<
       outputObjectsDeleted += 1;
     }
 
+    if (input?.keepExpired) {
+      return Result.ok({
+        inputObjectsDeleted,
+        outputObjectsDeleted,
+        tombstonesDeleted: 0,
+        receiptsDeleted: 0,
+        failures,
+      });
+    }
     const deletedTombstones =
       this.#runningPublications === 0
         ? this.#store.deleteEligibleTombstones({

@@ -1442,6 +1442,12 @@ describe("durable request delivery", () => {
     expect(retained).toMatchObject({ tombstonesDeleted: 0, receiptsDeleted: 0 });
     expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
     expect(reopened.state(requestDeliveryId).unwrap().state).toBe("terminal");
+    const kept = await restarted.maintain({
+      now: 4 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS,
+      keepExpired: true,
+    });
+    expect(kept.unwrap()).toMatchObject({ tombstonesDeleted: 0, receiptsDeleted: 0 });
+    expect(reopened.hasReceipt(requestDeliveryId).unwrap()).toBe(true);
     const expired = (
       await restarted.maintain({ now: 4 + REQUEST_DELIVERY_RECEIPT_RETENTION_MS })
     ).unwrap();

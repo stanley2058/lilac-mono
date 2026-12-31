@@ -8,6 +8,11 @@ import { maintainWorkflowArtifactPublications } from "@stanley2058/lilac-workflo
 import type { RequestPipeline } from "./request-pipeline";
 
 const CORE_REQUEST_DELIVERY_MAINTENANCE_INTERVAL_MS = 60_000;
+/**
+ * Redis delivers what waited through a pause of Core within this time. Only its record or receipt tells that an event
+ * was handled before the pause, however long that was.
+ */
+const REDELIVERY_AFTER_PAUSE_MS = 5 * 60_000;
 
 export type RequestDeliveryMaintenance = {
   /** Starts no further pass, and waits for the current one. */
@@ -38,7 +43,11 @@ type MaintenanceInput = {
   readonly reportFatalError: (error: Error) => void;
 };
 
-async function maintainOnce(input: MaintenanceInput): Promise<void> {
+async function maintainOnce(
+  input: MaintenanceInput,
+  now: number,
+  keepExpired: boolean,
+): Promise<void> {
   const { logger, pipeline, stores } = input;
   const activeBlobStore = stores.blobStore();
   await input.recoverUnheldRuns();
@@ -72,7 +81,7 @@ async function maintainOnce(input: MaintenanceInput): Promise<void> {
     maintainedTranscriptBlobs,
     maintainedWorkflowArtifacts,
   ] = await Promise.all([
-    input.requestDelivery.maintain(),
+    input.requestDelivery.maintain({ now, keepExpired }),
     activeBlobStore ? activeBlobStore.maintain() : Promise.resolve(null),
     pipeline.resources?.maintain({ limit: 64 }) ?? Promise.resolve(null),
     activeBlobStore && transcriptStore
@@ -160,10 +169,16 @@ export function startRequestDeliveryMaintenance(
 ): RequestDeliveryMaintenance {
   const { logger, reportFatalError } = input;
   let operation: Promise<void> | null = null;
+  let tickedAt = Date.now();
+  let resumedAt = tickedAt;
 
   function runDetached(): void {
+    const now = Date.now();
+    if (now - tickedAt > 2 * CORE_REQUEST_DELIVERY_MAINTENANCE_INTERVAL_MS) resumedAt = now;
+    tickedAt = now;
     if (operation) return;
-    const cycle = Promise.resolve().then(() => maintainOnce(input));
+    const keepExpired = now - resumedAt < REDELIVERY_AFTER_PAUSE_MS;
+    const cycle = Promise.resolve().then(() => maintainOnce(input, now, keepExpired));
     const supervision = Promise.allSettled([cycle]).then(([settled]) => {
       if (settled.status !== "rejected") return;
       const failure = projectRuntimeError(

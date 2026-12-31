@@ -394,7 +394,7 @@ function startThreadWorker(
 }
 
 async function maintainRequestDelivery(parts: RequestPipelineParts): Promise<StepResult> {
-  const maintained = await parts.requestDelivery.coordinator.maintain();
+  const maintained = await parts.requestDelivery.coordinator.maintain({ keepExpired: true });
   return maintained.match<StepResult>({
     err: (cause) =>
       Result.err(

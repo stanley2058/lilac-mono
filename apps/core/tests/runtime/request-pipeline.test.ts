@@ -546,6 +546,50 @@ describe("a stop of the request pipeline", () => {
 });
 
 describe("request delivery maintenance", () => {
+  it("keeps expired records for some minutes after a start and after a pause", async () => {
+    jest.useFakeTimers();
+    try {
+      const kept: Array<boolean | undefined> = [];
+      const maintenance = startRequestDeliveryMaintenance({
+        pipeline: { native: null, resources: null, liveParents: null },
+        stores: { blobStore: () => null, transcriptStore: () => null, workflowStore: () => null },
+        requestDelivery: {
+          async maintain(options) {
+            kept.push(options?.keepExpired);
+            return Result.ok({
+              inputObjectsDeleted: 0,
+              outputObjectsDeleted: 0,
+              tombstonesDeleted: 0,
+              receiptsDeleted: 0,
+              failures: [],
+            });
+          },
+        },
+        logger: quiet,
+        reportFatalError: (error) => {
+          throw error;
+        },
+      });
+      const pass = async () => {
+        const passes = kept.length;
+        jest.advanceTimersByTime(60_000);
+        while (kept.length === passes) await Promise.resolve();
+        // The next pass is due only once this one has ended.
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      };
+      for (let minute = 0; minute < 6; minute += 1) await pass();
+      expect(kept).toEqual([true, true, true, true, false, false]);
+
+      kept.length = 0;
+      jest.setSystemTime(Date.now() + 8 * 24 * 60 * 60_000);
+      for (let minute = 0; minute < 6; minute += 1) await pass();
+      expect(kept).toEqual([true, true, true, true, true, false]);
+      await maintenance.stop();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("skips a pass while the last one runs, and waits for it when it stops", async () => {
     let tick!: () => void;
     const interval = spyOn(globalThis, "setInterval").mockImplementation(((due: () => void) => {
