@@ -1,4 +1,5 @@
 import type { Generation } from "../../engine/simulation";
+import type { LogEntry } from "../../models/logs";
 import type { Check, CoreState, Message } from "./state";
 import { TopicLog } from "./topic-log";
 
@@ -15,11 +16,27 @@ export type Reception =
   | "open";
 
 export type Arrival = {
-  /** The ID of its entry in Redis. */
+  /** The ID of its newest entry in Redis. A router that stops publishes a message that it holds again. */
   entry?: string;
-  /** The life of Core whose router took the entry for handled. */
+  /** The life of Core whose router took this entry for handled. */
   handledBy?: Generation;
+  /** The life of Core that says in its log that it leaves the message without a request. */
+  givenUpBy?: Generation;
 };
+
+/** What Core logs when it stops and nothing keeps a message for the next life. */
+const LOGS_OF_LOSS: ReadonlySet<string> = new Set([
+  "disconnecting before every Discord event was published",
+  "Discord event was dropped",
+  "Discord callback failed",
+  "router stopped without a request for waiting messages",
+]);
+
+/** What Core logs when Discord does not let it read a channel for as long as it asks. */
+const LOGS_OF_UNREAD_CHANNEL: ReadonlySet<string> = new Set([
+  "could not read what no gateway session told of",
+  "could not read a direct channel",
+]);
 
 /** Call it once the message is written, as that can be the moment at which Discord forgets the session. */
 export function receptionOf({ chat, core }: CoreState): Reception {
@@ -31,9 +48,22 @@ export function receptionOf({ chat, core }: CoreState): Reception {
 
 /** Follows each message through Redis to the router, so that a lost one is excused only by what has lost it. */
 export function receptionChecks(state: CoreState): Check {
-  const { redis, chat, arrivals } = state;
+  const { redis, chat, arrivals, logs } = state;
   const names = new Map<string, string>();
+  const handlers = new Map<string, Generation>();
   const log = new TopicLog(redis, TOPIC, ROUTER);
+  let readLogs = 0;
+
+  const noteGivenUp = ({ generation, message, context }: LogEntry): void => {
+    if (!LOGS_OF_LOSS.has(message) || !state.stopping.has(generation)) return;
+    const ids = Array.isArray(context.messageIds) ? context.messageIds : [context.messageId];
+    for (const name of ids.map((id) => chat.named(String(id)))) {
+      const written = [...state.messages.values()].find(({ id }) => id === name);
+      // Without a fault, a stop has the time that it needs.
+      if (!written || state.troubledUntil < written.writtenAt) continue;
+      arrivals.set(name, { ...arrivals.get(name), givenUpBy: generation });
+    }
+  };
 
   return {
     check() {
@@ -43,13 +73,16 @@ export function receptionChecks(state: CoreState): Check {
         const name = chat.named(data.json.messageId);
         names.set(id, name);
         // The log begins again when Redis has lost its newest entry.
-        if (arrivals.get(name)?.entry === id) continue;
-        arrivals.set(name, { ...arrivals.get(name), entry: id });
+        arrivals.set(name, { ...arrivals.get(name), entry: id, handledBy: handlers.get(id) });
       }
       for (const id of log.handled()) {
+        if (!state.core || handlers.has(id)) continue;
+        handlers.set(id, state.core);
         const arrival = arrivals.get(names.get(id) ?? "");
-        if (state.core && arrival?.entry === id) arrival.handledBy ??= state.core;
+        if (arrival?.entry === id) arrival.handledBy = state.core;
       }
+      for (const entry of logs.slice(readLogs)) noteGivenUp(entry);
+      readLogs = logs.length;
     },
   };
 }
@@ -60,28 +93,35 @@ function isLostByRedis({ redis }: CoreState, entry: string): boolean {
   return !redis.streams.get(TOPIC)?.some(({ id }) => String(id) === entry);
 }
 
-/** Whether a crash, a loss of Redis or an absence that the owner accepts has lost a message that no request has. */
+/** Whether no life of Core could read a message that no session told of. */
+function isOutOfReach({ chat, logs }: CoreState, message: Message): boolean {
+  const { id, core, channel, writtenAt } = message;
+  // A new life does not ask for what is older than itself.
+  if (!core?.alive || writtenAt < (chat.connectedAt.get(core) ?? Number.POSITIVE_INFINITY))
+    return true;
+  if (chat.server.get(id)?.deleted) return true;
+  return logs.some(
+    (entry) =>
+      entry.generation === core &&
+      entry.at >= writtenAt &&
+      LOGS_OF_UNREAD_CHANNEL.has(entry.message) &&
+      chat.named(String(entry.context.channelId)) === channel,
+  );
+}
+
+/**
+ * Whether the owner accepts that a message has no request and that its user hears nothing. These are all the ways:
+ * no life of Core could read it, Redis has lost its event, or the life that had it in memory crashed, or stopped
+ * under a fault and named it in its log.
+ */
 export function isDropped(state: CoreState, message: Message): boolean {
-  const { id, reception } = message;
-  const { chat, stopping, stopped } = state;
-  const { entry, handledBy } = state.arrivals.get(id) ?? {};
-  const told = chat.gateway.toldOf(id);
-  if (reception === "away" && !told) return true;
-  // It was on its way when Core ended, or Core had not asked for it yet.
-  if (!told && entry === undefined && !message.core?.alive) return true;
-  // Its event was on a connection that ended, and nobody can read it any more.
-  if (!told && entry === undefined && chat.server.get(id)?.deleted) return true;
-  // Core asks for what a session that is over has not told it.
-  const core = told ?? message.core;
-  if (!core) return false;
-  // A Core that stops while Redis is gone says in its log what it could not publish.
-  if (chat.unheard.has(id) && stopping.has(core)) return true;
-  if (entry === undefined) {
-    // Only the memory of Core had it.
-    return !core.alive && !stopped.has(core);
-  }
+  const { chat, stopped } = state;
+  const { entry, handledBy, givenUpBy } = state.arrivals.get(message.id) ?? {};
+  const told = chat.gateway.toldOf(message.id);
+  if (!told && entry === undefined && isOutOfReach(state, message)) return true;
   // Redis delivers it to the next router.
-  if (!handledBy && isLostByRedis(state, entry)) return true;
-  if (!handledBy) return false;
-  return !handledBy.alive && !stopped.has(handledBy);
+  if (entry !== undefined && !handledBy) return isLostByRedis(state, entry);
+  const holder = handledBy ?? told ?? message.core;
+  if (!holder || holder.alive) return false;
+  return givenUpBy === holder || !stopped.has(holder);
 }

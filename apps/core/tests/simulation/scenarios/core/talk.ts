@@ -154,7 +154,6 @@ export class Talk {
         sentAt: simulation.wallNow - ageMs,
         replyTo: undefined,
         user,
-        reception: "away",
         core: undefined,
       });
       this.fates.set(id, {

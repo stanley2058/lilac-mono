@@ -13,7 +13,7 @@ import {
   workflowLimitsOf,
   type Conduct,
 } from "../models/model-conduct";
-import { createLogs } from "../models/logs";
+import { createLogs, keepLogs } from "../models/logs";
 import { SimulatedRedis } from "../models/redis";
 import { redisOutages } from "../models/redis-client";
 import { RedisFaults, type RedisFaultOptions } from "../models/redis-faults";
@@ -385,6 +385,7 @@ export const core: Scenario = {
           workflowSource: planSource(plan, workflowLimitsOf(conduct)),
           fatal: (error) => life.fatal(generation, error),
           logs: createLogs(simulation, state.logs),
+          keepLog: keepLogs(simulation, state.logs),
           interrupted: state.interrupted,
           onDeaf(topic, mode) {
             // The relay ends the reader of an output that it gives up.

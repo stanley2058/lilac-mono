@@ -10,6 +10,8 @@ export function logChecks(state: CoreState): Check {
     ({ message }) =>
       parameters.model === "outages" ||
       chat.server.unsteadyAt >= 0 ||
+      // A user can write while Core connects.
+      message === "receives messages that no gateway session told of" ||
       (parameters.gate === "on" && /router gate failed/iu.test(message)),
   );
 }

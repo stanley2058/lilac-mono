@@ -2455,6 +2455,8 @@ describe("DiscordAdapter failure reasons", () => {
 
   describe("messages of the gateway", () => {
     type Harness = {
+      readonly adapter: DiscordAdapter;
+      readonly config: CoreConfig;
       readonly client: Client;
       readonly heard: string[];
       readonly fetched: string[];
@@ -2516,9 +2518,13 @@ describe("DiscordAdapter failure reasons", () => {
             open(id);
             return client.channels.cache.get(id) ?? null;
           });
-          const { ingress } = adapter as unknown as { ingress: ReadonlySet<Promise<unknown>> };
-          const settle = async () => void (await Promise.all(ingress));
+          const { ingress } = adapter as unknown as {
+            ingress: ReadonlyMap<Promise<unknown>, unknown>;
+          };
+          const settle = async () => void (await Promise.all(ingress.keys()));
           await run({
+            adapter,
+            config,
             client,
             heard,
             fetched,
@@ -2764,6 +2770,25 @@ describe("DiscordAdapter failure reasons", () => {
         await begin();
         expect(heard).toHaveLength(100);
         expect(heard[0]).toBe("missed 20");
+      });
+    });
+
+    it("names those that it could not publish before it disconnects", async () => {
+      await withGateway(async ({ adapter, client, write }) => {
+        const { logger } = adapter as unknown as { logger: Logger };
+        const logged = spyOn(logger, "warn").mockImplementation(() => undefined);
+        const released = Promise.withResolvers<void>();
+        await adapter.subscribe(() => released.promise);
+        const message = write("told");
+        client.emit("messageCreate", message as OmitPartialGroupDMChannel<Message>);
+
+        await adapter.disconnect();
+        released.resolve();
+
+        expect(logged).toHaveBeenCalledWith(
+          "disconnecting before every Discord event was published",
+          { openCount: 1, messageIds: [message.id] },
+        );
       });
     });
 

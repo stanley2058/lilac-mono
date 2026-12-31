@@ -4552,6 +4552,30 @@ describe("messages that wait for their debounce", () => {
     ]);
   });
 
+  it("names the ones that nothing keeps when the router stops", async () => {
+    const logger = new Logger({ module: "bus-request-router-lost-test" });
+    const logged = spyOn(logger, "error").mockImplementation(() => undefined);
+    const { raw, router, publishMessage } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there", ts: now })],
+      logger,
+      requestDelivery: {
+        prepareAndPublish: async () => {
+          throw new Error("disk I/O error");
+        },
+      },
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    await publishMessage("m1");
+    raw.failPublicationsTo("evt.adapter", new Error("Redis is down"));
+
+    await router.stop();
+
+    expect(logged).toHaveBeenLastCalledWith(
+      "router stopped without a request for waiting messages",
+      { messageIds: ["m1"] },
+    );
+  });
+
   it("does not wait for its subscriptions when the router stops", async () => {
     const released = Promise.withResolvers<void>();
     const { router, received, waitForRequest, publishMessage } = await startRouting({

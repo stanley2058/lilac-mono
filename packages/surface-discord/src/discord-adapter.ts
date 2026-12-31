@@ -772,6 +772,9 @@ function resolveDiscordSessionKind(
   return parentChannelId ? "thread" : "channel";
 }
 
+/** What the log of a failed callback names. */
+type DiscordCallbackSubject = { readonly channelId?: string; readonly messageId?: string };
+
 export class DiscordAdapter
   implements SurfaceAdapter, DiscordRelayPort, DiscordRelayOutputRecorder
 {
@@ -790,7 +793,8 @@ export class DiscordAdapter
     readonly activity: SurfaceQuestionActivityHandler<"discord">;
   }>();
   private sessionModelOverrides = new Map<string, string>();
-  private readonly ingress = new Set<Promise<unknown>>();
+  /** The work that has not ended, and the message of which it is to tell the handlers. */
+  private readonly ingress = new Map<Promise<unknown>, string | undefined>();
   private readonly receivedMessageIds = new Set<string>();
   private connectStartedAt = 0;
   /** When the newest message was written that the gateway told of. It can arrive much later. */
@@ -1027,7 +1031,7 @@ export class DiscordAdapter
       this.refreshGatewayPing(client);
       const heardUntil = this.heardBeforeSession;
       for (const guildId of unavailableGuilds ?? []) this.noteOutage(guildId, heardUntil);
-      this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil));
+      void this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil));
     });
 
     client.on("guildUnavailable", ({ id }) => this.noteOutage(id, this.heardUntil));
@@ -1035,7 +1039,9 @@ export class DiscordAdapter
       const heardUntil = this.heardBeforeOutage.get(guild.id);
       if (heardUntil === undefined) return;
       this.heardBeforeOutage.delete(guild.id);
-      this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil, guild));
+      void this.superviseIngress("missed messages", () =>
+        this.receiveMissed(client, heardUntil, guild),
+      );
     });
 
     client.on("shardResume", () => {
@@ -1104,11 +1110,13 @@ export class DiscordAdapter
     client.on("messageCreate", (msg) => {
       const receivedAt = Date.now();
       this.heardUntil = Math.max(this.heardUntil, msg.createdTimestamp);
-      this.superviseIngress("messageCreate", () => this.receiveMessage(msg, receivedAt));
+      void this.superviseIngress("messageCreate", () => this.receiveMessage(msg, receivedAt), {
+        messageId: msg.id,
+      });
     });
 
     client.on("messageUpdate", (_old, next) => {
-      this.superviseIngress("messageUpdate", async () => {
+      void this.superviseIngress("messageUpdate", async () => {
         const msg = next.partial ? await callOr(() => next.fetch(), null) : next;
         if (!msg) return;
         await this.onMessageUpdate(msg);
@@ -1116,7 +1124,7 @@ export class DiscordAdapter
     });
 
     client.on("messageDelete", (deleted) => {
-      this.superviseIngress("messageDelete", async () => {
+      void this.superviseIngress("messageDelete", async () => {
         const msg = deleted.partial ? await callOr(() => deleted.fetch(), null) : deleted;
         await this.onMessageDelete(msg, deleted.id, deleted.channelId);
       });
@@ -1149,7 +1157,7 @@ export class DiscordAdapter
     });
 
     client.on("interactionCreate", (interaction) => {
-      this.superviseIngress("interactionCreate", () => this.onInteractionCreate(interaction));
+      void this.superviseIngress("interactionCreate", () => this.onInteractionCreate(interaction));
     });
 
     return client;
@@ -2709,8 +2717,8 @@ export class DiscordAdapter
     });
   }
 
-  private trackIngress(work: Promise<unknown>): void {
-    this.ingress.add(work);
+  private trackIngress(work: Promise<unknown>, messageId?: string): void {
+    this.ingress.set(work, messageId);
     void work.then(() => this.ingress.delete(work));
   }
 
@@ -2719,18 +2727,25 @@ export class DiscordAdapter
     const limit = Promise.withResolvers<void>();
     const timer = setTimeout(limit.resolve, INGRESS_SETTLE_LIMIT_MS);
     const settle = async () => {
-      while (this.ingress.size > 0) await Promise.all(this.ingress);
+      while (this.ingress.size > 0) await Promise.all(this.ingress.keys());
     };
     await Promise.race([settle(), limit.promise]);
     clearTimeout(timer);
     if (this.ingress.size === 0) return;
     this.logger.warn("disconnecting before every Discord event was published", {
       openCount: this.ingress.size,
+      messageIds: [...new Set(this.ingress.values())].filter((id) => id !== undefined),
     });
   }
 
-  private superviseIngress(operation: string, callback: () => void | Promise<void>): void {
-    this.trackIngress(this.settleDiscordCallback(operation, callback));
+  private superviseIngress(
+    operation: string,
+    callback: () => void | Promise<void>,
+    subject: DiscordCallbackSubject = {},
+  ): Promise<void> {
+    const work = this.settleDiscordCallback(operation, callback, subject);
+    this.trackIngress(work, subject.messageId);
+    return work;
   }
 
   private superviseDiscordCallback(operation: string, callback: () => void | Promise<void>): void {
@@ -2740,6 +2755,7 @@ export class DiscordAdapter
   private settleDiscordCallback(
     operation: string,
     callback: () => void | Promise<void>,
+    subject: DiscordCallbackSubject = {},
   ): Promise<void> {
     const settlement = Promise.allSettled([Promise.resolve().then(callback)]);
     return settlement.then(([result]) => {
@@ -2751,6 +2767,7 @@ export class DiscordAdapter
       const error = captureError(result.reason).cause;
       this.logger.error("Discord callback failed", {
         operation,
+        ...subject,
         errorName: error.name,
         errorMessage: redactErrorTextForLog(error.message),
       });
@@ -2758,6 +2775,8 @@ export class DiscordAdapter
   }
 
   private emit(evt: AdapterEvent) {
+    const messageId =
+      evt.type === "adapter.message.created" ? evt.message.ref.messageId : undefined;
     for (const h of this.handlers) {
       const handled = Result.tryPromise({
         try: async () => await Promise.resolve().then(() => h(evt)),
@@ -2773,13 +2792,14 @@ export class DiscordAdapter
             if (captured.kind === "panic") return this.reportDetachedPanic(captured.panic);
             this.logger.error("Discord event was dropped", {
               eventType: evt.type,
+              ...(messageId === undefined ? {} : { messageId }),
               errorName: captured.error.name,
               errorMessage: redactErrorTextForLog(captured.error.message),
             });
           },
         }),
       );
-      this.trackIngress(settled);
+      this.trackIngress(settled, messageId);
     }
   }
 

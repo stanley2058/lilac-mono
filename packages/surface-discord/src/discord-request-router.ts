@@ -3028,10 +3028,18 @@ export async function startDiscordRequestRouter(
       messageIds: [...left].map(({ msgRef }) => msgRef.messageId),
     });
     // The store keeps a request that Redis does not take, and the next Core publishes it.
-    const storeRequest = async ({ event }: BufferedMessage): Promise<void> => {
-      if (event) await captureMessageRouting(event, () => publishFromEvent(event));
+    const storeRequest = async (message: BufferedMessage): Promise<void> => {
+      const { event } = message;
+      if (!event) return;
+      const stored = await captureMessageRouting(event, () => publishFromEvent(event));
+      stored.match({ ok: () => void left.delete(message), err: () => undefined });
     };
     await settlesWithin(STOP_STORE_LIMIT_MS, [...left].map(storeRequest));
+    const lost = [...left].filter(({ msgRef }) => !hasRequest(msgRef));
+    if (lost.length === 0) return;
+    logger.error("router stopped without a request for waiting messages", {
+      messageIds: lost.map(({ msgRef }) => msgRef.messageId),
+    });
   }
 
   async function settlesWithin(

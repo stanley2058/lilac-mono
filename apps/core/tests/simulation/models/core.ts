@@ -15,6 +15,7 @@ import {
   type SimulatedCore,
 } from "./core-base";
 import { createChatAdapter, type SimulatedChat } from "./chat";
+import type { keepLogs } from "./logs";
 import type { ExtendCore } from "./core-extension";
 import { CoreSettings } from "./core-settings";
 import type { SimulatedModel } from "./language-model";
@@ -58,6 +59,8 @@ export async function startSimulatedCore(input: {
   readonly fatal: (error: Error) => void;
   readonly logs: (generation: Generation) => Logger;
   readonly onDeaf: (topic: string, mode: string) => void;
+  /** Keeps the warnings and errors of the chat adapter, which has a logger of its own. */
+  readonly keepLog?: ReturnType<typeof keepLogs>;
   /** Core exists and is about to start. From now on it can be stopped. */
   readonly onCreated?: (core: SimulatedCore) => void;
   /** The entries that Redis no longer delivers, because each attempt outlived its lease or its Core. */
@@ -108,6 +111,7 @@ export async function startSimulatedCore(input: {
     getConfig,
     directory,
     fatal,
+    keepLog: input.keepLog,
     cancelMessage: (message) => pipeline.router?.cancelMessage(message),
   });
   const eventSource = core.guard.createDescriptorBoundSurfaceEventSource("discord", adapter);

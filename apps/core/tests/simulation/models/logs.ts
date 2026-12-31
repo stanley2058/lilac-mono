@@ -21,8 +21,16 @@ function causeOf(context: unknown): string {
   return "";
 }
 
-/** Writes what production logs to the trace, and keeps the warnings and errors for the checks of a scenario. */
+/** Keeps warnings and errors for the checks of a scenario. */
+export function keepLogs(simulation: Simulation, entries: LogEntry[]) {
+  return (entry: Omit<LogEntry, "at">): void => {
+    entries.push({ ...entry, at: simulation.now });
+  };
+}
+
+/** Writes what production logs to the trace too. */
 export function createLogs(simulation: Simulation, entries: LogEntry[]) {
+  const keep = keepLogs(simulation, entries);
   return (generation: Generation): Logger => {
     const info = (message: string): void => generation.note(`logs ${message}`);
     const problem =
@@ -30,8 +38,7 @@ export function createLogs(simulation: Simulation, entries: LogEntry[]) {
       (message: string, ...context: readonly unknown[]): void => {
         const cause = context.map(causeOf).filter(Boolean).join(", ").split("\n", 1)[0]!;
         generation.note(`logs ${message}${cause ? `: ${cause.slice(0, 200)}` : ""}`);
-        const fields: Record<string, unknown> = Object.assign({}, ...context);
-        entries.push({ generation, level, message, context: fields, at: simulation.now });
+        keep({ generation, level, message, context: Object.assign({}, ...context) });
       };
     const logger = { info, debug: info, warn: problem("warn"), error: problem("error") };
     return logger as unknown as Logger;

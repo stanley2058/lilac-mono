@@ -13,7 +13,7 @@ import type { CommandHost } from "../../models/runner/process";
 import type { RedisKeyspace } from "../../models/redis-commands";
 import { compareStreamIds, parseStreamId, type StreamEntry } from "../../models/redis-streams";
 import { StoredRows } from "../../models/sqlite-rows";
-import type { Arrival, Reception } from "./reception";
+import type { Arrival } from "./reception";
 
 export type Outcome = { readonly kind: string; readonly code?: string };
 
@@ -54,8 +54,7 @@ export type Message = {
   /** The message that it replies to, mostly an answer. */
   readonly replyTo: string | undefined;
   readonly user: string;
-  /** What stood between it and Core, and the life of Core at that time. */
-  readonly reception: Reception;
+  /** The life of Core at that time. */
   readonly core: Generation | undefined;
 };
 

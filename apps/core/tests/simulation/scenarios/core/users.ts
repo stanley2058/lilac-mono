@@ -200,7 +200,6 @@ export class Users {
       sentAt: simulation.wallNow,
       replyTo,
       user,
-      reception: receptionOf(this.state),
       core: this.state.core,
     };
     messages.set(index, message);

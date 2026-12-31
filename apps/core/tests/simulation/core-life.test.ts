@@ -83,21 +83,37 @@ test.each([
   },
 );
 
-test("a message is lost that Redis does not hear of until a stop has ended", async () => {
-  const history = await play(/^core#1 (?:receives|exits|logs disconnecting)|ended: /u, {
-    others: { stops: "anytime", messages: 2 },
-    decisions: {
+const ARRIVES = "core#1<gateway/1.create(message-2) arrives";
+
+test.each([
+  [
+    "Redis does not hear of",
+    {},
+    {
       "gap:message-2": 40_000,
       "send:core#1>redis.xadd(evt.adapter)": 30_001,
       "unsent:core#1>redis.xadd(evt.adapter)": "unsent",
       "stop:core@core#1<gateway/1.create(message-1) arrives": 1_000,
     },
+  ],
+  [
+    "Redis refuses",
+    { redis: "outages" },
+    {
+      "gap:message-2": 40_000,
+      [`outage:core@${ARRIVES}`]: 40_000,
+      [`stop:core@${ARRIVES}`]: 1_000,
+    },
+  ],
+])("a message is lost that %s until a stop has ended", async (_, others, decisions) => {
+  const history = await play(/^core#1 (?:receives|exits|logs disconnecting)/u, {
+    others: { stops: "anytime", messages: 2, ...others },
+    decisions,
   });
-  expect(history.slice(0, 4)).toEqual([
+  expect(history).toEqual([
     "core#1 receives SIGTERM",
     "core#1 logs disconnecting before every Discord event was published",
     "core#1 exits: with 0",
-    "channel-1/message-2 ended: completed",
   ]);
 });
 

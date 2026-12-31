@@ -3,13 +3,13 @@ import type {
   DiscordAdapter,
   DiscordAdapterOptions,
 } from "@stanley2058/lilac-surface-discord/discord-adapter";
-import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import type { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import path from "node:path";
-import { SimulationStopped, type Generation, type Simulation } from "../engine/simulation";
+import type { Generation, Simulation } from "../engine/simulation";
 import type { CoreProduction } from "../production";
 import { DiscordGateway } from "./discord/gateway";
 import { simulateNetwork } from "./discord/host-modules";
+import type { LogEntry, keepLogs } from "./logs";
 import { DiscordCdn } from "./discord/cdn";
 import { react } from "./discord/reactions";
 import { DiscordRest } from "./discord/rest";
@@ -67,8 +67,8 @@ export class SimulatedChat {
   readonly output: ChatOutput;
   /** The requests with an answer that Discord refused to take, in part or as a whole. */
   readonly harmed = new Set<string>();
-  /** The messages whose event Core dropped. */
-  readonly unheard = new Set<string>();
+  /** When each life of Core began to connect. It reads nothing that is older. */
+  readonly connectedAt = new Map<Generation, number>();
   /** By the message, the request that Core wrote it for. */
   readonly #requests = new Map<string, string>();
   /** The messages that Core sent beside its answers. */
@@ -343,35 +343,6 @@ function recordOutputs(adapter: DiscordAdapter, chat: SimulatedChat): void {
   };
 }
 
-/** As in discord-adapter.ts, an event is gone that a handler fails to take, or that waits for Redis until Core ends. */
-function recordLosses(generation: Generation, adapter: DiscordAdapter, chat: SimulatedChat): void {
-  /** One entry for each handler that has not taken its event yet. */
-  const waiting = new Set<{ readonly name: string }>();
-  generation.onEnd(() => {
-    const redisHearsAt = generation.channels.get("redis>")?.at ?? 0;
-    if (redisHearsAt <= generation.simulation.now) return;
-    for (const { name } of waiting) chat.unheard.add(name);
-  });
-  const subscribe = adapter.subscribe.bind(adapter);
-  adapter.subscribe = (handler) =>
-    subscribe(async (event: AdapterEvent) => {
-      if (event.type !== "adapter.message.created") return handler(event);
-      const name = chat.named(event.message.ref.messageId);
-      const entry = { name };
-      waiting.add(entry);
-      try {
-        await handler(event);
-      } catch (error) {
-        if (!(error instanceof SimulationStopped)) {
-          generation.note(`drops ${name}`);
-          chat.unheard.add(name);
-        }
-        throw error;
-      }
-      waiting.delete(entry);
-    });
-}
-
 /**
  * Discord for one instance of Core: production's own adapter, with the client of discord.js and the databases that
  * it uses, over a simulated network.
@@ -385,6 +356,8 @@ export function createChatAdapter(input: {
   readonly getConfig?: () => Promise<CoreConfig>;
   readonly directory: string;
   readonly fatal: (error: Error) => void;
+  /** Keeps the warnings and errors of the adapter. */
+  readonly keepLog?: ReturnType<typeof keepLogs>;
   readonly cancelMessage?: DiscordAdapterOptions["cancelMessage"];
 }): ConnectedChat {
   const { generation, chat, core, config } = input;
@@ -398,12 +371,21 @@ export function createChatAdapter(input: {
     cancelMessage: input.cancelMessage,
     reportFatalPanic: input.fatal,
   });
-  const log = (message: string): void => generation.note(`logs ${chat.named(message)}`);
-  Reflect.set(adapter, "logger", { debug() {}, info() {}, warn: log, error: log });
+  const log =
+    (level: LogEntry["level"]) =>
+    (message: string, context: LogEntry["context"] = {}): void => {
+      generation.note(`logs ${chat.named(message)}`);
+      input.keepLog?.({ generation, level, message, context });
+    };
+  Reflect.set(adapter, "logger", { debug() {}, info() {}, warn: log("warn"), error: log("error") });
+  const connect = adapter.connect.bind(adapter);
+  adapter.connect = () => {
+    chat.connectedAt.set(generation, generation.simulation.now);
+    return connect();
+  };
   // `disconnect` closes it in an orderly stop.
   generation.onEnd(() => (Reflect.get(adapter, "store") as { close(): void } | null)?.close());
   recordOutputs(adapter, chat);
-  recordLosses(generation, adapter, chat);
   const searchStore = new core.searchStore.DiscordSearchStore(
     path.join(input.directory, "discord-search.db"),
   );
