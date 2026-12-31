@@ -11,5 +11,5 @@ index 2e7ff5b..7903985 100644
        if (maxAge !== null) {
 -        const expired = yield* store.listExpiredThreadIds(Date.now() - maxAge, 10);
 +        const expired = yield* store.listExpiredThreadIds(Date.now() - maxAge / 2, 10);
-         for (const threadId of expired)
-           yield* Result.await(
+         for (const threadId of expired) {
+           const deleted = await execution.deleteThread(config.surface.native.auth.ownerId, {

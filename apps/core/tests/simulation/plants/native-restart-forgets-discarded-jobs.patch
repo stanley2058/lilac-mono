@@ -4,13 +4,13 @@ A Core that starts in the middle of a rewind finishes it, but leaves the jobs of
 `a-rewind-takes-its-jobs` must notice.
 
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
-index a4d92b4c3..6dd743cc2 100644
+index f7de14592..30e83387e 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -1098,5 +1098,5 @@ export function createNativeExecution(options: {
-         const stopped = await (thread.deleted
-           ? stopJobsOfDeleted(thread.id)
--          : stopDiscardedJobs(thread.id));
-+          : Promise.resolve<ResultType<void, Error>>(Result.ok(undefined)));
-         const finished = stopped
-           .andThen(() => reconcileCanonical(thread.id))
+@@ -1091,5 +1091,5 @@ export function createNativeExecution(options: {
+     return Result.gen(async function* () {
+       yield* Result.await(runner.cancelNativeSession(nativeSessionId(id)));
+-      yield* Result.await(deleted ? stopJobsOfDeleted(id) : stopDiscardedJobs(id));
++      if (deleted) yield* Result.await(stopJobsOfDeleted(id));
+       yield* reconcileCanonical(id);
+       yield* store.finishMutation(id, historyGeneration);
