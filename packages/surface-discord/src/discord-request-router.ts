@@ -2072,6 +2072,20 @@ export async function startDiscordRequestRouter(
       .map((isOpen) => (isOpen ? { kind: "request", requestId } : { kind: "none" }));
   }
 
+  /** A publication that fails can still have stored its request, and its messages wait again. */
+  function dropMessagesWithRequest(
+    batch: DebounceBuffer,
+  ): ResultType<void, BusRequestRouterRoutingError> {
+    const unanswered: BufferedMessage[] = [];
+    for (const message of batch.messages) {
+      const known = params.requestDelivery.findMessage(message.msgRef);
+      if (known.isErr()) return Result.err(messageLookupRoutingError(known.error));
+      if (!known.value) unanswered.push(message);
+    }
+    batch.messages = unanswered;
+    return Result.ok(undefined);
+  }
+
   /** The messages that the prompt does not contain keep waiting. */
   async function publishInsteadOfWaiting(
     sessionId: string,
@@ -2083,6 +2097,10 @@ export async function startDiscordRequestRouter(
     const waiting = [...flushingBatches, ...buffers.values()].filter(
       (batch) => batch.sessionId === sessionId,
     );
+    for (const batch of waiting) {
+      const checked = dropMessagesWithRequest(batch);
+      if (checked.isErr()) return Result.err(checked.error);
+    }
     for (const batch of waiting) {
       flushingBatches.delete(batch);
       joiningBatches.add(batch);
@@ -2820,6 +2838,14 @@ export async function startDiscordRequestRouter(
     const { sessionId } = b;
     const superseded = () => !flushingBatches.has(b);
 
+    const checked = await retryTemporary(
+      batchRetries.fork(),
+      async () => dropMessagesWithRequest(b),
+      () => (superseded() ? null : 0),
+    );
+    if (superseded() || b.messages.length === 0) return;
+    if (checked.isErr()) return giveUpWaiting(b.messages, checked.error);
+
     const gateEnabled = resolveSessionGateEnabled(cfg, b.sessionId, b.parentChannelId, b.guildId);
     const decided: ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed> =
       gateEnabled
@@ -2885,7 +2911,11 @@ export async function startDiscordRequestRouter(
     if (active) return publishBatchBehindActiveRequest(active.requestId, b);
 
     const requestId = randomRequestId();
-    const publishBatch = () => captureRouterRouting(() => publishBatchPrompt(requestId, b));
+    const newest = b.messages.toSorted(compareBufferedMessages).at(-1)!;
+    // An attempt that failed can have stored the request, and a user can delete a message before the next.
+    const requestDeliveryId = messageDeliveryId(sessionId, newest.msgRef.messageId);
+    const publishBatch = () =>
+      captureRouterRouting(() => publishBatchPrompt(requestId, requestDeliveryId, b));
     // The event of each message is acknowledged, so the bus does not deliver the batch again.
     const published = await publishAndClaimSession(sessionId, requestId, () =>
       retryTemporary(batchRetries.fork(), publishBatch, (error) =>
@@ -2904,7 +2934,7 @@ export async function startDiscordRequestRouter(
     });
   }
 
-  function publishBatchPrompt(requestId: string, b: DebounceBuffer) {
+  function publishBatchPrompt(requestId: string, requestDeliveryId: string, b: DebounceBuffer) {
     const overrideCarrier = (() => {
       for (let i = b.messages.length - 1; i >= 0; i--) {
         const requestOverride = b.messages[i]?.requestModelOverride;
@@ -2932,6 +2962,7 @@ export async function startDiscordRequestRouter(
     return publishActiveChannelPrompt({
       cfg,
       requestId,
+      requestDeliveryId,
       sessionId: b.sessionId,
       sessionConfigId: b.sessionConfigId,
       parentChannelId: b.parentChannelId,

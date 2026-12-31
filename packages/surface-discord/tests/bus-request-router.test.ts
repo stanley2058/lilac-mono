@@ -1,6 +1,9 @@
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
-import { parseRequestId } from "@stanley2058/lilac-surface-contracts/request-ids";
+import {
+  formatDiscordMessageRequestId,
+  parseRequestId,
+} from "@stanley2058/lilac-surface-contracts/request-ids";
 import { afterEach, describe, expect, it, jest, spyOn } from "bun:test";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -4742,6 +4745,120 @@ function rememberingDelivery(repeat: "record" | "conflict" = "record") {
   };
   return { requests, port };
 }
+
+/** Stores the first request and then fails, as when Core cannot record that Redis has it. */
+function deliveryThatFailsAfterStoring(
+  fail: () => ResultType<never, DiscordRequestDeliveryFailed>,
+) {
+  const { requests, port: store } = rememberingDelivery();
+  let hasFailed = false;
+  const port: TestRequestDelivery = {
+    findMessage: (message) => {
+      const answer = requests.find(({ inputMessageKeys }) =>
+        inputMessageKeys?.includes(formatDiscordMessageRequestId(message)),
+      );
+      if (!answer) return Result.ok(null);
+      const { requestDeliveryId, requestId } = answer;
+      return Result.ok({ kind: "request", requestDeliveryId, requestId, hasEnded: false });
+    },
+    prepareAndPublish: async (input) => {
+      const outcome = await store.prepareAndPublish(input);
+      if (hasFailed) return outcome;
+      hasFailed = true;
+      return fail();
+    },
+  };
+  return { port, answered: () => requests.map(({ inputMessageKeys }) => inputMessageKeys) };
+}
+
+describe("messages whose request was stored by a publication that failed", () => {
+  const now = Date.now();
+  const messages = [
+    discordMessage("chan", "m1", { text: "hello there", ts: now }),
+    discordMessage("chan", "m2", { text: "<@bot> start", ts: now + 1 }),
+    discordMessage("chan", "m3", { text: "<@bot> next", ts: now + 2 }),
+  ];
+  const refuse = () => Result.err(new DiscordRequestDeliveryFailed({ message: "disk I/O error" }));
+  const crash = () => {
+    throw new Panic({ message: "atomicity is unknown" });
+  };
+  const settled = (operation: Promise<unknown>) => Promise.allSettled([operation]);
+
+  it.each([
+    ["is refused", refuse],
+    ["ends Core", crash],
+  ])("get no request of their own when that of a mention %s", async (_, fail) => {
+    const delivery = deliveryThatFailsAfterStoring(fail);
+    const { router, publishMessage } = await startRouting({
+      messages,
+      requestDelivery: delivery.port,
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    await publishMessage("m1");
+    await settled(publishMessage("m2", { mentionsBot: true }));
+
+    await router.stop();
+
+    expect(delivery.answered()).toEqual([["discord:chan:m2", "discord:chan:m1"]]);
+  });
+
+  it("are not taken by the next mention", async () => {
+    const delivery = deliveryThatFailsAfterStoring(refuse);
+    const { router, publishMessage } = await startRouting({
+      messages,
+      requestDelivery: delivery.port,
+      config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+    });
+    await publishMessage("m1");
+    await settled(publishMessage("m2", { mentionsBot: true }));
+
+    await publishMessage("m3", { mentionsBot: true });
+    await router.stop();
+
+    expect(delivery.answered()).toEqual([
+      ["discord:chan:m2", "discord:chan:m1"],
+      ["discord:chan:m3"],
+    ]);
+  });
+
+  it("stay in the request of their batch when its newest message is deleted before the next attempt", async () => {
+    const delivery = deliveryThatFailsAfterStoring(refuse);
+    const clock = instantClock();
+    const retried = Promise.withResolvers<void>();
+    const { bus, publishMessage, stop } = await startRouting({
+      messages,
+      requestDelivery: {
+        ...delivery.port,
+        prepareAndPublish: async (input) => {
+          const outcome = await delivery.port.prepareAndPublish(input);
+          if (outcome.isOk()) retried.resolve();
+          return outcome;
+        },
+      },
+      retryClock: {
+        now: clock.now,
+        sleep: async (durationMs) => {
+          await bus.publish(lilacEventTypes.EvtAdapterMessageDeleted, {
+            platform: "discord",
+            channelId: "chan",
+            messageId: "m3",
+            ts: now + 3,
+          });
+          await clock.sleep(durationMs);
+        },
+      },
+      config: routingConfig({ gate: false }),
+    });
+
+    await triggerRouterDebounce(async () => {
+      await publishMessage("m1");
+      await publishMessage("m3");
+    }, retried.promise);
+    await stop();
+
+    expect(delivery.answered()).toEqual([["discord:chan:m1", "discord:chan:m3"]]);
+  });
+});
 
 describe("a message whose event is handled twice", () => {
   const messages = [
