@@ -215,6 +215,7 @@ export async function shouldForwardByGate(params: {
     return {
       forward: failOpen,
       reason: failOpen ? "error-fail-open" : "error",
+      failed: true,
     };
   }
   return executed.value;

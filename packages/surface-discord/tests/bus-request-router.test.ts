@@ -4183,6 +4183,41 @@ describe("startBusRequestRouter", () => {
     await stop();
   });
 
+  it("asks the gate again when its model has failed once", async () => {
+    const parsed = parseTestRouterConfig({
+      ...routingConfig({ gate: true }),
+      models: { def: {}, fast: { model: "openrouter/openai/gpt-4o-mini" } },
+    });
+    if (parsed.status !== "ok") throw parsed.error;
+    process.env.OPENROUTER_API_KEY = "test";
+    const gateLogger = new Logger({ module: "router-gate-test" });
+    spyOn(gateLogger, "error").mockImplementation(() => undefined);
+    const fetchModel = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => new Response("{}", { status: 400 }), {
+        preconnect: globalThis.fetch.preconnect,
+      }),
+    );
+    let asked = 0;
+    const { received, waitForRequest, publishMessage, stop } = await startRouting({
+      messages: [discordMessage("chan", "m1", { text: "hello there" })],
+      routerGate: async (input) => {
+        asked += 1;
+        if (asked > 1) return { forward: true, reason: null };
+        return shouldForwardByGate({ cfg: parsed.value, logger: gateLogger, input });
+      },
+      retryClock: instantClock(),
+      config: routingConfig({ gate: true }),
+    });
+    try {
+      await triggerRouterDebounce(() => publishMessage("m1"), waitForRequest());
+      expect(asked).toBe(2);
+      expect(received).toHaveLength(1);
+    } finally {
+      fetchModel.mockRestore();
+      await stop();
+    }
+  });
+
   it("reports Panic from a detached debounce publication through router.done", async () => {
     const sessionId = "chan-debounce-panic";
     const msgId = "m1";
