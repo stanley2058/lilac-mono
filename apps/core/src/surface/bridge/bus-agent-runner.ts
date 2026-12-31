@@ -1536,6 +1536,11 @@ export async function startBusAgentRunner(params: {
     clock: params.retryClock,
   });
 
+  function rejectedNativeInput(requestDeliveryId: string): NonNullable<RequestEnd["settleNative"]> {
+    return async () =>
+      (await params.nativeExecution?.rejected?.(requestDeliveryId)) ?? Result.ok(undefined);
+  }
+
   function nativeEndOf(
     entry: Enqueued,
     outcome: RequestDeliveryTerminalOutcome,
@@ -1544,9 +1549,7 @@ export async function startBusAgentRunner(params: {
     const { requestDeliveryId, requestId, sessionId, raw } = entry;
     if (entry.requestClient !== "native" || !requestDeliveryId || !nativeExecution)
       return undefined;
-    if (outcome.kind !== "failed")
-      return async () =>
-        (await nativeExecution.rejected?.(requestDeliveryId)) ?? Result.ok(undefined);
+    if (outcome.kind !== "failed") return rejectedNativeInput(requestDeliveryId);
     return () =>
       nativeExecution.settled({ requestId, requestDeliveryId, sessionId, raw }, "failed");
   }
@@ -8520,31 +8523,18 @@ export async function startBusAgentRunner(params: {
       if (!options?.lastDelivery || draining) return Result.err(error);
     }
 
-    const stored = await requestEnds.store({
+    // An abandoned native steer continues as a follow-up when its run ends.
+    const settleNative =
+      native && kind === "request"
+        ? async () =>
+            (await params.nativeExecution?.settled(nativeRequest, "failed")) ?? Result.ok(undefined)
+        : undefined;
+    const isStored = await requestEnds.end({
       ...context,
       outcome: { kind: kind === "request" ? "failed" : "abandoned", code: "intake-failed" },
+      settleNative,
     });
-    const terminalError = stored.match({ ok: () => null, err: (failure) => failure });
-    if (terminalError) {
-      logger.error(
-        "request delivery terminalization failed",
-        formatBridgeTaggedErrorForLog(terminalError, context),
-      );
-    }
-    // An abandoned native steer continues as a follow-up when its run ends.
-    if (native && (kind === "request" || terminalError)) {
-      const settled = await params.nativeExecution?.settled(nativeRequest, "failed");
-      const settlementError = settled?.match({ ok: () => null, err: (failure) => failure });
-      if (settlementError) {
-        logger.error(
-          "native request settlement failed",
-          formatBridgeTaggedErrorForLog(settlementError, context),
-        );
-      }
-    }
-    if (terminalError) return Result.err(error);
-    params.onRequestSettled?.(requestDeliveryId);
-    return Result.ok(undefined);
+    return isStored ? Result.ok(undefined) : Result.err(error);
   }
 
   /** Ends a request that the bus gave up on while Core could not end it, for example after repeated crashes. */
@@ -8937,6 +8927,7 @@ export async function startBusAgentRunner(params: {
         sessionId,
         requestDeliveryId,
         outcome: NATIVE_REJECTION,
+        settleNative: rejectedNativeInput(requestDeliveryId),
       });
     }
   }
@@ -9178,9 +9169,7 @@ export async function startBusAgentRunner(params: {
           requestDeliveryId: work.requestDeliveryId,
           outcome: NATIVE_REJECTION,
           retained: recoveryHead?.checkpoint?.retainedRequestDeliveries,
-          settleNative: async () =>
-            (await params.nativeExecution?.rejected?.(work.requestDeliveryId)) ??
-            Result.ok(undefined),
+          settleNative: rejectedNativeInput(work.requestDeliveryId),
         });
         return Result.ok(undefined);
       }

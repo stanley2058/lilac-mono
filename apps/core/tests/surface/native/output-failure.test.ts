@@ -151,6 +151,58 @@ test("late output of an older attempt changes nothing, and a new attempt resets 
   }
 });
 
+test("an answer that arrives after its request was cancelled does not complete the message", async () => {
+  const started = Promise.withResolvers<void>();
+  const fixture = await createNativeIntegrationFixture({
+    model: new MockLanguageModelV4({
+      doStream: async ({ abortSignal }) => {
+        started.resolve();
+        const aborted = Promise.withResolvers<never>();
+        abortSignal?.addEventListener("abort", () => aborted.reject(abortSignal.reason));
+        return aborted.promise;
+      },
+    }),
+  });
+  try {
+    const { client } = fixture.connect();
+    const thread = await client.threads.create({
+      commandId: crypto.randomUUID(),
+      title: "Late answer",
+    });
+    const input = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
+    await started.promise;
+    await client.runs.cancel({
+      threadId: thread.id,
+      commandId: crypto.randomUUID(),
+      historyGeneration: 0,
+    });
+    await fixture.runner.waitForIdle();
+    const { requestId, attemptId } = fixture.store.getInput(input.inputId).unwrap();
+
+    (
+      await fixture.bus.publish(lilacEventTypes.EvtNativeOutput, {
+        threadId: thread.id,
+        turnId: input.turnId!,
+        generation: 0,
+        requestId,
+        attemptId: attemptId!,
+        eventId: crypto.randomUUID(),
+        sequence: 1,
+        ordinal: 1,
+        occurredAt: Date.now(),
+        payload: { type: "terminal", state: "complete" },
+      })
+    ).unwrap();
+
+    const reply = fixture.store.sync("owner", thread.id).unwrap();
+    if (reply.kind !== "window") throw new Error("Expected the window");
+    expect(reply.slots.at(-1)).toMatchObject({ kind: "ready", state: "canceled" });
+    expect(fixture.fatalErrors).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 test("output that can never be applied is not tried again and does not stop the output after it", async () => {
   const fixture = await createNativeIntegrationFixture({
     model: new MockLanguageModelV4({

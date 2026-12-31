@@ -306,3 +306,45 @@ test("a stop after the end of a request does not change how its message ended", 
   expect(f.stoppedRequests).toEqual([]);
   f.close();
 });
+
+for (const [outcome, shown, end] of [
+  ["cancelled", "complete", "canceled"],
+  ["completed", "canceled", "complete"],
+  ["failed", "canceled", "failed"],
+] as const)
+  test(`a stopped message that shows ${shown} ends as its request, which is ${outcome}`, async () => {
+    const f = deliveries();
+    const first = f.submit("first");
+    await f.kick();
+    const run = f.request();
+    (await f.execution.cancel("owner", f.thread.id)).unwrap();
+    f.store
+      .projectTurn(f.thread.id, 0, "terminal", first.turnId!, (slot) =>
+        Result.ok({ slot: { ...slot, state: shown }, changes: [] }),
+      )
+      .unwrap();
+
+    (await f.execution.runnerLifecycle.settled(run, outcome)).unwrap();
+
+    const reply = f.store.sync("owner", f.thread.id).unwrap();
+    if (reply.kind !== "window") throw new Error("Expected the window");
+    expect(reply.slots.at(-1)).toMatchObject({ kind: "ready", state: end });
+    f.close();
+  });
+
+test("a message takes the end that its request has already, and gets no other one", async () => {
+  const f = deliveries();
+  const first = f.submit("first");
+  await f.kick();
+  const run = f.request();
+  f.set(first.inputId, "failed");
+  const { rejected } = f.execution.runnerLifecycle;
+
+  (await rejected(run.requestDeliveryId!)).unwrap();
+  expect(f.store.getInput(first.inputId).unwrap().state).toBe("failed");
+
+  f.set(first.inputId, "cancelled");
+  (await rejected(run.requestDeliveryId!)).unwrap();
+  expect(f.store.getInput(first.inputId).unwrap().state).toBe("failed");
+  f.close();
+});

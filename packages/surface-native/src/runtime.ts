@@ -10,6 +10,7 @@ import { NativePush } from "./push";
 import { NativeComputer } from "./computer";
 import { NativeReferences } from "./references";
 import {
+  TURN_ENDS,
   type NativeMessageLink,
   type NativeStoreError,
   type NativeStoreResult,
@@ -637,6 +638,18 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     );
   }
 
+  /** A crash can end a request in another way than the output says that is still on its way. */
+  function turnEndOf(requestId: string) {
+    return Result.gen(function* () {
+      const input = yield* store.getInputByRequestId(requestId);
+      if (!input) return Result.ok(undefined);
+      const end = yield* execution
+        .storedEnd(input.deliveryId)
+        .mapError(() => nativeFailure("sqlite", "The end of the request could not be read"));
+      return Result.ok(end ? TURN_ENDS[end] : undefined);
+    });
+  }
+
   async function startOutput(): Promise<
     ResultType<void, NativeStoreError | EventDeliveryStartFailed | EventDeliveryStopFailed>
   > {
@@ -660,6 +673,11 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               // No attempt follows for a stopped request, so nothing would end its turn again.
               const canceled = input?.state === "canceled";
               return Result.ok(projectNativeOutput(slot, event, projection, canceled));
+            }
+            if (event.payload.type === "terminal") {
+              const state = (yield* turnEndOf(event.requestId)) ?? event.payload.state;
+              const payload = { ...event.payload, state };
+              return Result.ok(projectNativeOutput(slot, { ...event, payload }, projection));
             }
             if (event.payload.type === "resource") {
               const thread = yield* store.getDisplayThread(event.threadId);

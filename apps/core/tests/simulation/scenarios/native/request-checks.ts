@@ -13,6 +13,9 @@ const TURN_STATES: Readonly<Record<string, readonly string[]>> = {
 export class RequestChecks implements Check {
   readonly #ended = new Set<string>();
   readonly #agreed = new WeakSet<HistoryTurn>();
+  #refusals = 0;
+  /** When a database has last refused a statement. */
+  #refusedAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly state: NativeState,
@@ -29,6 +32,9 @@ export class RequestChecks implements Check {
   ) {}
 
   check(): void {
+    const refusals = this.state.core?.failedStatements.length ?? 0;
+    if (refusals > 0 && refusals !== this.#refusals) this.#refusedAt = this.state.simulation.now;
+    this.#refusals = refusals;
     for (const request of this.state.requests.values()) {
       if (!request.outcome || this.#ended.has(request.id)) continue;
       this.#ended.add(request.id);
@@ -41,6 +47,8 @@ export class RequestChecks implements Check {
     const { state, input } = this;
     if (request.outcome!.kind !== "failed" || input.hasOutages) return;
     if (state.isGivenUp(request) || state.core!.failedStatements.length > 0) return;
+    // The next life of Core can be the one that ends a request that the database has refused.
+    if (this.#refusedAt >= request.recordedAt) return;
     if (input.mayFail(request)) return;
     state.simulation.violation({
       invariant: "request-does-not-fail",
@@ -109,7 +117,7 @@ export class RequestChecks implements Check {
   #expected({ mode }: StoredInput, { requestId, outcome }: Request): readonly string[] {
     const { kind } = mode === "steer" ? outcome! : (this.state.outcomeOf(requestId) ?? outcome!);
     const ends = TURN_STATES[kind] ?? [];
-    if (mode !== "steer") return this.input.isStoppedLate(requestId) ? [...ends, "canceled"] : ends;
+    if (mode !== "steer") return ends;
     // What has joined a run ends with it, also when that is cancelled later.
     if (kind === "failed") return ["admitted", "canceled", "failed"];
     const isStopped =

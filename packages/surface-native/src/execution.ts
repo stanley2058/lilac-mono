@@ -927,12 +927,24 @@ export function createNativeExecution(options: {
     });
   }
 
+  /** The end that the request store has for this delivery. */
+  function storedEnd(
+    deliveryId: string,
+  ): ResultType<"completed" | "failed" | "cancelled" | null, Error> {
+    const read = options.deliveryState?.(deliveryId) ?? Result.ok("missing" as const);
+    return read.map((state) =>
+      state === "completed" || state === "failed" || state === "cancelled" ? state : null,
+    );
+  }
+
+  /** The request store decides how an input ends. `fallback` is for a request that has no end there. */
   function completeInput(
     input: NativeInputRecord,
-    outcome: "completed" | "failed" | "cancelled",
+    fallback: "completed" | "failed" | "cancelled",
     deliveryId = input.deliveryId,
   ): ResultType<void, Error> {
     return Result.gen(function* () {
+      const outcome = (yield* storedEnd(deliveryId)) ?? fallback;
       const requestId = input.mode === "steer" ? input.runId : input.requestId;
       // A completed run counts without its transcript, which a short retention age can delete first.
       const transcript =
@@ -976,12 +988,10 @@ export function createNativeExecution(options: {
   /** Gives an input the end that its request has already, because a stop comes too late for it. */
   function settleEndedInputs(threadId: string): ResultType<void, Error> {
     return Result.gen(function* () {
-      if (!options.deliveryState) return Result.ok(undefined);
       for (const input of yield* store.listPendingInputs(threadId)) {
         if (input.state !== "admitted") continue;
-        const state = yield* options.deliveryState(input.deliveryId);
-        if (state === "completed" || state === "failed" || state === "cancelled")
-          yield* completeInput(input, state);
+        const end = yield* storedEnd(input.deliveryId);
+        if (end) yield* completeInput(input, end);
       }
       return Result.ok(undefined);
     });
@@ -1261,6 +1271,7 @@ export function createNativeExecution(options: {
     validateCommand,
     drainPublications,
     kick,
+    storedEnd,
     cancel,
     rewind,
     deleteThread,

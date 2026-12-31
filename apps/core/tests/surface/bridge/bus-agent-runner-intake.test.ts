@@ -33,6 +33,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
 import {
   RequestDeliveryCodecFailure,
+  RequestDeliverySqliteFailure,
   coreAcceptedRequestWorkSchema,
   type CoreAcceptedRequestWork,
 } from "@stanley2058/lilac-request-delivery";
@@ -2270,13 +2271,16 @@ describe("storage errors at intake", () => {
   /** Core cannot take in this message, and `validate` tells what its native store says. */
   async function unreadNative(validate: () => ReturnType<NativeRunnerLifecycle["validate"]>) {
     const settled: string[] = [];
+    const firstSettled = Promise.withResolvers<void>();
     const storage = failingDelivery(() => true);
     const harness = await startScriptedRunner({
       requestDelivery: storage.requestDelivery,
+      retryClock: { now: () => 0, sleep: async () => undefined },
       nativeExecution: {
         validate,
         settled: async (_, outcome) => {
           settled.push(outcome);
+          firstSettled.resolve();
           return Result.ok(undefined);
         },
         rejected: async () => {
@@ -2297,7 +2301,25 @@ describe("storage errors at intake", () => {
       raw: nativeRaw(requestId, requestDeliveryId, "stopped"),
       text: "question",
     };
-    return { harness, lifecycle, message, settled, storage };
+    const endDeadLetter = () => {
+      const record = deadLetteredRecord(requestId, message.sessionId);
+      const headers = { ...record.envelope.headers, request_client: "native" };
+      const data = { ...record.envelope.data, requestDeliveryId, raw: message.raw };
+      const envelope = { headers, data };
+      return harness.runner.endDeadLetteredRequest(
+        { ...record, requestDeliveryId, envelope },
+        "1-0",
+      );
+    };
+    return {
+      harness,
+      lifecycle,
+      message,
+      settled,
+      firstSettled: firstSettled.promise,
+      storage,
+      endDeadLetter,
+    };
   }
 
   it("cancels a native message that its user stops before intake gives up on its store", async () => {
@@ -2315,23 +2337,36 @@ describe("storage errors at intake", () => {
     expect(validations).toBe(5);
     expect(f.storage.outcomes).toEqual([{ kind: "cancelled", code: "native-admission-rejected" }]);
     expect(f.lifecycle.states).toEqual([]);
-    expect(f.settled).toEqual([]);
+    expect(f.settled).toEqual(["cancelled"]);
+  });
+
+  it("ends a native message only after the end of its request is stored", async () => {
+    const f = await unreadNative(() => Result.err(nativeFailure("sqlite", "database is locked")));
+    await using harness = f.harness;
+    const { terminalize } = f.storage.requestDelivery;
+    const settledAtEnd: number[] = [];
+    let refusals = 1;
+    f.storage.requestDelivery.terminalize = async (end) => {
+      settledAtEnd.push(f.settled.length);
+      if (refusals-- > 0)
+        return Result.err(
+          new RequestDeliverySqliteFailure({ code: "SQLITE_FULL", message: "database is full" }),
+        );
+      return terminalize(end);
+    };
+    (await f.endDeadLetter()).unwrap();
+    await f.firstSettled;
+
+    expect(settledAtEnd).toEqual([0, 0]);
+    expect(f.storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+    expect(f.settled).toEqual(["failed"]);
   });
 
   it("cancels a dead-lettered native message that its user has stopped", async () => {
     const f = await unreadNative(() => Result.err(nativeFailure("stale", "stopped")));
     await using harness = f.harness;
-    const { requestId, requestDeliveryId, sessionId, raw } = f.message;
-    const record = deadLetteredRecord(requestId, sessionId);
-    const headers = { ...record.envelope.headers, request_client: "native" };
-    const data = { ...record.envelope.data, requestDeliveryId, raw };
-    const envelope = { headers, data };
-    const ended = await harness.runner.endDeadLetteredRequest(
-      { ...record, requestDeliveryId, envelope },
-      "1-0",
-    );
+    (await f.endDeadLetter()).unwrap();
 
-    expect(ended.isOk()).toBe(true);
     expect(f.storage.outcomes).toEqual([{ kind: "cancelled", code: "native-admission-rejected" }]);
     expect(f.lifecycle.states).toEqual([]);
     expect(f.settled).toEqual(["cancelled"]);

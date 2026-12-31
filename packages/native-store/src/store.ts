@@ -268,6 +268,15 @@ const CANONICAL_INPUT_ATTRIBUTES =
   "json_extract(i.data_json,'$.value.completedAt') IS NOT NULL AND json_extract(i.data_json,'$.value.mode')!='steer' AND json_extract(i.data_json,'$.value.state') IN ('admitted','canceled')";
 const CANONICAL_INPUT_FILTER = `${CANONICAL_INPUT_ATTRIBUTES} AND EXISTS(SELECT 1 FROM native_records t WHERE t.kind='turn' AND t.id=json_extract(i.data_json,'$.value.turnId'))`;
 
+type RequestOutcome = "completed" | "failed" | "cancelled";
+
+/** What a turn is after its request has ended in this way. */
+export const TURN_ENDS = {
+  completed: "complete",
+  failed: "failed",
+  cancelled: "canceled",
+} as const satisfies Record<RequestOutcome, string>;
+
 function notificationBody(thread: NativeThread, preview: string) {
   if (thread.displayStatus === "error") return "Run failed";
   if (thread.displayStatus === "input" || thread.waitingOn === "input") return "Needs your input";
@@ -2885,7 +2894,7 @@ export class NativeStore {
   endInput(ended: {
     readonly inputId: string;
     readonly deliveryId: string;
-    readonly outcome: "completed" | "failed" | "cancelled";
+    readonly outcome: RequestOutcome;
     readonly hasTranscript: boolean;
   }): NativeStoreResult<void> {
     return nativeStoreTransaction(this.db, () =>
@@ -2898,16 +2907,28 @@ export class NativeStore {
           thread.mutationPending
         )
           return Result.ok(undefined);
-        if (ended.outcome === "cancelled") yield* this.settleInput(input.id, "canceled");
-        if (ended.hasTranscript || ended.outcome === "completed")
-          yield* this.markInputCompleted(input.id);
-        else if (ended.outcome === "failed") yield* this.settleInput(input.id, "failed");
+        if (input.completedAt === undefined && input.state !== "failed")
+          yield* this.writeInputEnd(input, ended.outcome, ended.hasTranscript);
         const current = yield* this.getThreadRecord(thread.id);
         if (input.mode !== "steer" && current.activeRunId === input.requestId)
           yield* this.setActiveRun(thread.id, input.historyGeneration, undefined);
         return Result.ok(undefined);
       }, this),
     );
+  }
+
+  private writeInputEnd(
+    input: NativeInputRecord,
+    outcome: RequestOutcome,
+    hasTranscript: boolean,
+  ): NativeStoreResult<void> {
+    return Result.gen(function* () {
+      if (outcome === "cancelled") yield* this.settleInput(input.id, "canceled");
+      if (hasTranscript || outcome === "completed") yield* this.markInputCompleted(input.id);
+      else if (outcome === "failed" && input.state !== "canceled")
+        yield* this.settleInput(input.id, "failed");
+      return this.correctTurnEnd(input, outcome);
+    }, this);
   }
 
   /** Older builds stored the end of an input and that of its run apart, so a crash left the run. */
@@ -5222,6 +5243,33 @@ export class NativeStore {
         );
       }, this),
     );
+  }
+
+  /** A stop and the output of the run can each have ended the turn in another way than its request. */
+  private correctTurnEnd(
+    input: NativeInputRecord,
+    outcome: RequestOutcome,
+  ): NativeStoreResult<void> {
+    return Result.gen(function* () {
+      if (input.mode === "steer" || !input.turnId) return Result.ok(undefined);
+      const record = yield* this.readRecord("turn", input.turnId);
+      if (record?.kind !== "turn") return Result.ok(undefined);
+      const { turnId, position, startedAt, settledAt, state: shown } = record.value;
+      const state = TURN_ENDS[outcome];
+      const hasEnded = shown === "complete" || shown === "failed" || shown === "canceled";
+      if (!hasEnded || shown === state) return Result.ok(undefined);
+      this.writeRecord(
+        turnId,
+        { ...record, value: { ...record.value, state } },
+        input.threadId,
+        position,
+      );
+      const thread = yield* this.getThreadRecord(input.threadId);
+      this.bump(thread, "turn", turnId, [
+        { kind: "turn-state", turnId, position, state, startedAt, settledAt },
+      ]);
+      return Result.ok(undefined);
+    }, this);
   }
 
   private terminalInputProjection(
