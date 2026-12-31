@@ -31,12 +31,6 @@ const PARTS = 4;
 const LATE_WRITES_MS = 75_000;
 const RECHECK_MS = 5_000;
 const ATTEMPTS = 10;
-/** See `KNOWN_FAULTS` in core.ts. */
-const KNOWN_FAULTS: ReadonlySet<string> = new Set([
-  // The first message of a channel that a Core hears lets the search index read the channel again, which empties the
-  // cache of discord.js. When Discord repeats the event of that message, Core takes it for a new one.
-  "repeated-first-event-is-heard-again",
-]);
 const SIMPLEST = { output: "default", messages: 1, chat: "steady" };
 
 type Answer = {
@@ -126,7 +120,6 @@ export const chatScenario: Scenario = {
     /** How often each life of Core has heard of a message, by the names of both. */
     const heard = new Map<string, number>();
     const writing = new Map<Generation, Promise<void>>();
-    const firstHeard = new Map<Generation, string>();
     const total = Number(parameters.messages);
     let sent = 0;
     let ready: Generation | undefined;
@@ -235,12 +228,7 @@ export const chatScenario: Scenario = {
       if (!answer) return;
       const times = 1 + (heard.get(`${generation.id} ${id}`) ?? 0);
       heard.set(`${generation.id} ${id}`, times);
-      firstHeard.set(generation, firstHeard.get(generation) ?? id);
-      const isRepeatedFirst =
-        KNOWN_FAULTS.has("repeated-first-event-is-heard-again") &&
-        firstHeard.get(generation) === id;
-      if (times > 1 && !isRepeatedFirst)
-        violation("message-is-heard-once", event.type, `${id} came ${times} times`);
+      if (times > 1) violation("message-is-heard-once", event.type, `${id} came ${times} times`);
       if (times === 1) begin(generation, connected, answer);
     };
     /** One after the other, as Core does in a channel. */

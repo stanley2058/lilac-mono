@@ -2614,6 +2614,18 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("receives a message once when Discord repeats its event", async () => {
+      await withGateway(async ({ client, heard, write, settle }) => {
+        const message = write("told") as OmitPartialGroupDMChannel<Message>;
+        client.emit("messageCreate", message);
+        await settle();
+        // The first message of a channel empties the cache in which discord.js would find it again.
+        client.emit("messageCreate", message);
+        await settle();
+        expect(heard).toEqual(["told"]);
+      });
+    });
+
     it("asks for nothing when the session goes on", async () => {
       await withGateway(async ({ client, fetched, write, settle }) => {
         write("told later");
