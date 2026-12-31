@@ -47,10 +47,12 @@ export async function sendPendingCancellations(
         },
       },
     );
-    published.match({
-      ok: () => store.completeCancellation(intent.deliveryId),
-      err: (error) => failures.push(error),
-    });
+    if (published.isErr()) {
+      failures.push(published.error);
+      continue;
+    }
+    // Outside of a handler of the result, where a refused write would be a panic.
+    store.completeCancellation(intent.deliveryId);
   }
   return failures;
 }

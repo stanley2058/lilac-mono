@@ -1351,6 +1351,42 @@ describe("WorkflowProgressProjector", () => {
       await resolver?.stop();
     }
   });
+  it.each(["markActionOutboxPublished", "recordActionOutboxFailure"] as const)(
+    "goes on when the database refuses %s once",
+    async (method) => {
+      await using fixture = createProjectorFixture({ now: () => 20 });
+      const { store, adapter, raw, bus, projector } = fixture;
+      createInvocation(store);
+      const messageRef = await projector.ensureInitialCard("run-1");
+      store.applySurfaceAction({
+        tokenSha256: sha256(actionToken(adapter, "Pause")),
+        platform: "discord",
+        userId: "user-1",
+        messageRef,
+        now: 21,
+      });
+      if (method === "recordActionOutboxFailure")
+        raw.outboxPublicationFailure = new Error("outbox transport unavailable");
+      const refused = spyOn(store, method).mockImplementationOnce(() => {
+        throw new DurableWorkflowSqliteDriverFailure({
+          code: "SQLITE_FULL",
+          message: "database or disk is full",
+        });
+      });
+      const resolver = await startWorkflowActionResolver({
+        bus,
+        store,
+        subscriptionId: `outbox-${method}`,
+        now: () => 30,
+      });
+      try {
+        expect(refused).toHaveBeenCalledTimes(1);
+        expect(store.listPendingActionOutboxEvents(10000).unwrap()).toHaveLength(2);
+      } finally {
+        await resolver.stop();
+      }
+    },
+  );
   it("applies a button press again after its store failed", async () => {
     await using fixture = createProjectorFixture({ now: () => 20 });
     const { store, adapter, bus, projector } = fixture;

@@ -290,6 +290,31 @@ describe("WorkflowEngine with a temporary failure", () => {
     expect(endOf(store)).toMatchObject({ state: "succeeded", result: ["done", "done", "done"] });
   });
 
+  it("goes on when the database refuses to note that a cancel was sent", async () => {
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store);
+    const first = harness.engine({
+      subscriptionId: "cancel-first",
+      dispatchAgentRequest: ({ signal }) => cancelledOnAbort(signal, "stopped"),
+    });
+    await first.start();
+    await waitFor(() => store.listDispatchedAgents("run-1").length === 1);
+    await first.stop();
+    store.cancelRunAndChildren({ runId: "run-1", now: Date.now(), detail: "cancelled" });
+    expect(store.pendingCancellations()).toHaveLength(1);
+    const refused = spyOn(store, "completeCancellation").mockImplementationOnce(databaseIsFull);
+    const fatal: Error[] = [];
+    const second = harness.engine({
+      subscriptionId: "cancel-second",
+      reportFatalError: (error) => fatal.push(error),
+    });
+    await second.start();
+    await waitFor(() => store.pendingCancellations().length === 0);
+    expect(refused.mock.calls.length).toBeGreaterThan(1);
+    expect(fatal).toEqual([]);
+  });
+
   it("starts a run again while its clock has gone back", async () => {
     await using harness = openWorkflowHarness();
     const { store } = harness;

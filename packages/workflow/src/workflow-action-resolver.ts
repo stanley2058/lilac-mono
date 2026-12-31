@@ -280,31 +280,31 @@ export async function startWorkflowActionResolver(input: {
           ok: (event) => captureWorkflowActionOutboxPublication(input.bus, entry.outboxId, event),
           err: (error) => Promise.resolve(Result.err(error)),
         });
-        const completed: ResultType<void, WorkflowActionOutboxFailure> = published.andThen(() =>
+        // The writes stay outside of handlers of the result, where a refused one would be a panic.
+        const publishFailure = published.match<WorkflowActionOutboxFailure | null>({
+          ok: () => null,
+          err: (error) => error,
+        });
+        const isCompleted =
+          !publishFailure &&
           input.store.markActionOutboxPublished({
             outboxId: entry.outboxId,
             now: input.now?.() ?? Date.now(),
-          })
-            ? Result.ok(undefined)
-            : Result.err(
-                new WorkflowActionOutboxCompletionConflict({
-                  message: "Workflow action outbox publication was already completed",
-                }),
-              ),
-        );
-        completed.match({
-          ok: () => undefined,
-          err: (error) => {
-            input.store.recordActionOutboxFailure({
-              outboxId: entry.outboxId,
-              error: error.message,
-              now: input.now?.() ?? Date.now(),
-            });
-            logger.warn("Workflow action outbox publication failed", {
-              outboxId: entry.outboxId,
-              ...formatTaggedErrorForLog(error),
-            });
-          },
+          });
+        if (isCompleted) continue;
+        const error =
+          publishFailure ??
+          new WorkflowActionOutboxCompletionConflict({
+            message: "Workflow action outbox publication was already completed",
+          });
+        input.store.recordActionOutboxFailure({
+          outboxId: entry.outboxId,
+          error: error.message,
+          now: input.now?.() ?? Date.now(),
+        });
+        logger.warn("Workflow action outbox publication failed", {
+          outboxId: entry.outboxId,
+          ...formatTaggedErrorForLog(error),
         });
       }
     };
