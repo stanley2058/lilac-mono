@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { SurfaceOutputPart } from "@stanley2058/lilac-surface-contracts/adapter";
 import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
+import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import { instantClock } from "../../../utils/tests/instant-clock";
 import type { DiscordOutputStream } from "../../src/output/discord-output-stream";
 import {
@@ -18,12 +19,12 @@ type Failures = Parameters<typeof createFakeDiscordClient>[0];
 function answer(outputMode: "inline" | "preview", failures: NonNullable<Failures> = {}) {
   const discord = createFakeDiscordClient(failures);
   let messages = new AnswerMessages();
-  const output = (lane = 0) =>
+  const output = (lane = 0, replyTo?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode,
       outputPreviewModeFinalStyle: "plain",
       retryClock: instantClock(),
-      opts: { messages, lane, requestId: "discord:chan:request" },
+      opts: { messages, lane, replyTo, requestId: "discord:chan:request" },
     });
   const shown = () =>
     discord.createdMessageIds
@@ -163,6 +164,17 @@ describe.concurrent("the messages of a Discord answer", () => {
       const out = output();
       await show(out, text("Half an"));
       expect(createdMessageIds).toHaveLength(1);
+      await show(out, text("Done."));
+      (await out.finish()).unwrap();
+
+      expect(shown()).toEqual(["Done."]);
+    });
+
+    it("finds it below the message it replies to when the clock of Core was ahead", async () => {
+      const { failures, output, shown } = await afterAnOutage("preview");
+      failures.isListedAfter = (messageId) => messageId === "m_question";
+
+      const out = output(0, { platform: "discord", channelId: "chan", messageId: "m_question" });
       await show(out, text("Done."));
       (await out.finish()).unwrap();
 

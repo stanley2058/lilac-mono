@@ -1090,22 +1090,32 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const { channelId } = this.deps.sessionRef;
     const channel = await this.fetchFinalChannel(channelId);
     if (!("messages" in channel)) return null;
-    const after = SnowflakeUtil.generate({ timestamp: createdAt - CLOCK_DIFFERENCE_MS }).toString();
-    const read = await captureDiscordCall(() =>
-      channel.messages.fetch({ after, limit: 100, cache: false }),
-    );
-    if (read.isErr()) {
-      if (!isUncertainFailure(read.error)) return null;
-      return adaptToolResultToHost(Result.err(read.error));
-    }
     const recorded = new Set(this.messages.list().map(({ ref }) => ref?.messageId));
-    const found = read.value.find(
-      (message) => !recorded.has(message.id) && offersToCancel(message, cancelCustomId),
-    );
-    if (!found) return null;
-    const ref = asDiscordMsgRef(channelId, found.id);
-    this.messages.created(key, ref);
-    return ref;
+    for (const after of this.startsOfSearch(createdAt)) {
+      const read = await captureDiscordCall(() =>
+        channel.messages.fetch({ after, limit: 100, cache: false }),
+      );
+      if (read.isErr()) {
+        if (!isUncertainFailure(read.error)) return null;
+        return adaptToolResultToHost(Result.err(read.error));
+      }
+      const found = read.value.find(
+        (message) => !recorded.has(message.id) && offersToCancel(message, cancelCustomId),
+      );
+      if (!found) continue;
+      const ref = asDiscordMsgRef(channelId, found.id);
+      this.messages.created(key, ref);
+      return ref;
+    }
+    return null;
+  }
+
+  /** The clock of Core can have been far ahead, but the message that the answer replies to has its ID from Discord. */
+  private startsOfSearch(createdAt: number): readonly string[] {
+    const timestamp = createdAt - CLOCK_DIFFERENCE_MS;
+    const recordedAt = SnowflakeUtil.generate({ timestamp }).toString();
+    const replyTo = this.deps.opts?.replyTo;
+    return replyTo ? [recordedAt, replyTo.messageId] : [recordedAt];
   }
 
   private buildCancelCustomId(): string | null {

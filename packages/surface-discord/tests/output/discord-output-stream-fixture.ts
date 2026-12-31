@@ -16,6 +16,8 @@ export function createFakeDiscordClient(opts?: {
   failResumeFetch?: boolean;
   /** The next message fetches fail with these errors, in order. */
   messageFetchFailures?: Error[];
+  /** Whether the messages of the channel come after this one. */
+  isListedAfter?: (messageId: string) => boolean;
   onEdit?: (options: unknown) => void;
   guildPremiumTier?: number;
 }): {
@@ -197,7 +199,10 @@ export function createFakeDiscordClient(opts?: {
         const failure = opts?.messageFetchFailures?.shift();
         if (failure) throw failure;
         if (opts?.failResumeFetch) throw new Error("resume fetch failed");
-        if (typeof messageId !== "string") return new Collection(messages);
+        if (typeof messageId !== "string") {
+          const isListed = opts?.isListedAfter?.(messageId.after) ?? true;
+          return new Collection(isListed ? messages : []);
+        }
         return messages.get(messageId) ?? null;
       },
     },
