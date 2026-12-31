@@ -7760,6 +7760,12 @@ export async function startBusAgentRunner(params: {
                 runStats.finalMessages ?? activeAgent?.getRecoverableMessages() ?? [];
               const safeFinalMessages = buildSafeRecoveryCheckpoint(finalMessagesForPersistence);
               const responseMessages = safeFinalMessages.slice(responseStartIndex);
+              // A process that ended before it closed the request may have stored its answer.
+              const stored = failureTranscriptStore.getRequestTranscript?.({
+                requestId: headers.request_id,
+              });
+              if (responseMessages.length === 0 && stored?.unwrapOr(null)?.messages.length)
+                return Result.ok(undefined);
               const persistenceCandidates = (() => {
                 if (isHeartbeatSessionId(headers.session_id)) {
                   return buildPersistedHeartbeatMessages(`Error: ${msg}`);

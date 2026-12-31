@@ -15,6 +15,8 @@ import {
   level1TestToolset,
   level1TextStep,
   level1ToolCallStep,
+  nativeRaw,
+  scriptedModelConfig,
   startScriptedRunner,
   temporaryTranscriptStore,
   useTestBlobStore,
@@ -280,3 +282,50 @@ describe("a job wake that says nothing", () => {
     expect(prompts[0]?.split("LILAC_GENERATED:v1>\\n")).toHaveLength(2);
   });
 });
+
+it.each(["discord", "github", "native"] as const)(
+  "keeps the stored answer of a %s request that fails before its agent exists after a restart",
+  async (requestClient) => {
+    await using transcripts = await temporaryTranscriptStore();
+    const { store } = transcripts;
+    const sessionId = `${requestClient}:answered`;
+    const requestId = `${requestClient}:${sessionId}:first`;
+    const requestDeliveryId = crypto.randomUUID();
+    const accepted = acceptedRunnerDelivery({
+      requestDeliveryId,
+      requestId,
+      sessionId,
+      requestClient,
+      queue: "prompt",
+      messages: [{ role: "user", content: "the question" }],
+      ...(requestClient === "native"
+        ? { raw: nativeRaw(requestId, requestDeliveryId, sessionId) }
+        : {}),
+    });
+    const live = async (config: ReturnType<typeof scriptedModelConfig>) => {
+      await using harness = await startScriptedRunner({
+        config,
+        transcriptStore: store,
+        nativeExecution: {
+          validate: () => Result.ok({ safetyMode: "restricted" }),
+          settled: async () => Result.ok(undefined),
+        },
+        doStream: async () => level1TextStep("the answer"),
+      });
+      const lifecycle = await harness.observe(requestId);
+      (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+      const ended = await lifecycle.terminal;
+      await harness.runner.waitForIdle();
+      return { ended, saved: store.getRequestTranscript({ requestId }).unwrap() };
+    };
+    const first = await live(scriptedModelConfig());
+    expect(first.ended).toBe("resolved");
+    expect(JSON.stringify(first.saved?.messages)).toContain("the answer");
+
+    const config = scriptedModelConfig();
+    config.models.main = { model: "removed/model" };
+    const second = await live(config);
+    expect(second.ended).toBe("failed");
+    expect(second.saved).toEqual(first.saved);
+  },
+);
