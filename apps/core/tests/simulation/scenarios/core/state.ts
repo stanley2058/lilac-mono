@@ -225,6 +225,13 @@ export class CoreState {
     return this.rows().some(({ state }) => state !== "terminal");
   }
 
+  /** Whether Core has an answer whose end it may still have to show. */
+  get hasUnsettledAnswer(): boolean {
+    if (!this.records.has("answer_runs")) return false;
+    const unsettled = "SELECT 1 FROM answer_runs WHERE settled_run < run LIMIT 1";
+    return this.records.read(unsettled).length > 0;
+  }
+
   /** Every request that Core has stored, as far as its records still exist. */
   rows(): readonly Row[] {
     const isWriting = this.records.has("agent_run_wal_heads")

@@ -13,6 +13,8 @@ const IDLE_DAYS: Domain = [0, 1, 8, 40];
 const MAINTAINED_AFTER_MS = 130_000;
 /** For work that takes longer, the next message follows without the days before it. */
 const PATIENCE_MS = 5 * MINUTE_MS;
+/** Longer than the relay needs to begin with an answer, or to go on to its next message. */
+const REWRITTEN_WITHIN_MS = 5_000;
 
 /**
  * The clocks of a case. The one of the host, which Core and Redis share, can jump. And between two messages days can
@@ -66,10 +68,20 @@ export class Calendar {
 
   /** Redis keeps the output of a run for a day, so the relay must have read it by then. */
   get #isRelaying(): boolean {
-    const { chat } = this.state;
-    return chat.answers.some(
-      ({ id }) => isUnfinished(chat.server.get(id)!) && chat.rest.writers.get(id)?.alive,
+    const { chat, simulation } = this.state;
+    const messages = chat.answers.map(({ id }) => chat.server.get(id)!);
+    if (
+      messages.some((message) => isUnfinished(message) && chat.rest.writers.get(message.id)?.alive)
+    )
+      return true;
+    if (!this.state.hasUnsettledAnswer) return false;
+    // A later start of Core writes such an answer again, one message after the other, also over finished ones.
+    const writtenAt = messages.map(({ payload }) =>
+      Date.parse(payload.edited_timestamp ?? payload.timestamp),
     );
+    const isRewritten = writtenAt.some((at) => simulation.wallNow - at < REWRITTEN_WITHIN_MS);
+    const startedAt = this.state.live?.generation.startedAt ?? simulation.now;
+    return isRewritten || simulation.now - startedAt < REWRITTEN_WITHIN_MS;
   }
 
   check(): void {
