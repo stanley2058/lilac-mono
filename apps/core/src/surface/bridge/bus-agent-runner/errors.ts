@@ -12,6 +12,7 @@ import {
   type DeliveryDisposition,
 } from "@stanley2058/lilac-event-bus";
 import { AgentIdleTimeoutError } from "@stanley2058/lilac-agent";
+import { isTemporaryMaterializationFailure } from "@stanley2058/lilac-transcript/stored-message-materialization";
 import {
   type RequestIdentityAliasTargetOccupied,
   type RequestIdentitySourceMissing,
@@ -69,6 +70,7 @@ export class BusAgentRunnerOperationFailed extends TaggedError("BusAgentRunnerOp
     | "pre-agent-cancelled"
     | "shutdown-draining"
     | "event-bus-unavailable"
+    | "storage-unavailable"
     | "other";
   readonly outputTransportFailed?: boolean;
   readonly displayMessage: string;
@@ -100,6 +102,8 @@ export async function captureBusAgentRunnerOperation<T>(
     if (cause instanceof AgentIdleTimeoutError) failureKind = "idle-timeout";
     if (cause instanceof PreAgentRunCancelledError) failureKind = "pre-agent-cancelled";
     if (cause instanceof ShutdownDrainingAbort) failureKind = "shutdown-draining";
+    if (cause instanceof Error && isTemporaryMaterializationFailure(cause))
+      failureKind = "storage-unavailable";
     if (cause instanceof AgentOutputPublishFailed && cause.unavailable)
       failureKind = "event-bus-unavailable";
     if (cause instanceof EventPublishTransportFailed && isEventBusUnavailable(cause))

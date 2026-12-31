@@ -7613,9 +7613,12 @@ export async function startBusAgentRunner(params: {
         // The bus repeats what Redis does not take until Core stops.
         const isUntoldByStop =
           failure.failureKind === "event-bus-unavailable" && !hasFinishedAnswer;
+        // A stop also ends the wait for a storage that does not answer.
+        const isUnreadByStop = draining && failure.failureKind === "storage-unavailable";
         const isBrokenOffByStop =
           failure.failureKind === "shutdown-draining" ||
           isUntoldByStop ||
+          isUnreadByStop ||
           (shutdownAbortRequestIds.has(headers.request_id) &&
             failure.failureKind !== "pre-agent-cancelled");
         const failedCoreNamedRuntime = getCoreNamedClaudeRuntime();

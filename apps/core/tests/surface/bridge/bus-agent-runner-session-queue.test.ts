@@ -1143,6 +1143,55 @@ describe("session queue admission", () => {
     },
   );
 
+  it("leaves a run to the next start when a stop ends its wait for the storage", async () => {
+    let isRunning = false;
+    const refused = Promise.withResolvers<void>();
+    const blobStore = new Proxy(TEST_BLOB_STORE, {
+      get(target, property, receiver) {
+        if (property === "open" && isRunning)
+          return async () => {
+            refused.resolve();
+            return Result.err(
+              new BlobAdapterFailure({
+                kind: "unavailable",
+                operation: "open",
+                message: "The storage does not answer",
+              }),
+            );
+          };
+        const value: unknown = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const terminalized: TerminalizedDelivery[] = [];
+    await using harness = await startScriptedRunner({
+      blobStore,
+      startPaused: true,
+      requestDelivery: recordingDelivery(terminalized),
+      doStream: async () => level1TextStep("must not run"),
+      issueControlCapability: () => {
+        isRunning = true;
+        return { capability: "test-capability", principal: null };
+      },
+    });
+    const delivery = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId: "github:stopped-read:request",
+      sessionId: "stopped-read",
+      queue: "prompt",
+      messages: [await uploadedBlobMessage("attached note")],
+    });
+    const lifecycle = await harness.observe(delivery.requestId);
+    (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+    harness.runner.activate();
+    await refused.promise;
+    await harness.runner.beginDrain({ deadlineMs: 1_000 });
+    await harness.runner.waitForIdle();
+
+    expect(lifecycle.states).toEqual(["running"]);
+    expect(terminalized).toEqual([]);
+  });
+
   it("holds the news of jobs after the stop of a user, not of a workflow", async () => {
     const calls: string[] = [];
     const jobs = idleJobs({
