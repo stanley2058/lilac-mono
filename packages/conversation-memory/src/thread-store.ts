@@ -980,16 +980,11 @@ export class ConversationThreadStore {
     ) {
       return null;
     }
-    const source = readNativeConversationTurnTimings(this.db, thread.id).andThen((turns) =>
-      readNativeConversationMessages(this.db, thread.id).map((messages) => ({ turns, messages })),
-    );
-    if (source.isErr()) {
-      // Closed windows keep their summaries: which windows changed is only known after decoding.
-      this.reportSkipped(thread.id, source.error);
-      return { changeKey, windows: this.readNativeDmWindowState(thread.id) };
-    }
-    const { turns, messages: sourceMessages } = source.value;
-    const windows = splitNativeDmWindows(sourceMessages, turns, gapMs).map((window) =>
+    const turns = readNativeConversationTurnTimings(this.db, thread.id);
+    if (turns.isErr()) return this.keepNativeDm(thread.id, changeKey, turns.error);
+    const source = readNativeConversationMessages(this.db, thread.id);
+    if (source.isErr()) return this.keepNativeDm(thread.id, changeKey, source.error);
+    const windows = splitNativeDmWindows(source.value, turns.value, gapMs).map((window) =>
       window.map((message) => nativeIndexedMessage(message, thread.updated_at)),
     );
     const windowIds = new Set<string>();
@@ -1017,6 +1012,12 @@ export class ConversationThreadStore {
       if (!windowIds.has(row.thread_id)) this.deleteThread(row.thread_id);
     }
     return { changeKey, windows: this.readNativeDmWindowState(thread.id) };
+  }
+
+  /** Closed windows keep their summaries: which windows changed is only known after decoding. */
+  private keepNativeDm(threadId: string, changeKey: string, error: PersistedDataError) {
+    this.reportSkipped(threadId, error);
+    return { changeKey, windows: this.readNativeDmWindowState(threadId) };
   }
 
   close(): void {
@@ -1877,13 +1878,15 @@ export class ConversationThreadStore {
   ): ResultType<ConversationThreadReadResult | null, PersistedDataError> {
     const thread = this.findThread(threadId);
     if (!thread) return Result.ok(null);
-    return this.listSummaryEntries(thread.thread_id).map((entries) => ({
+    const entries = this.listSummaryEntries(thread.thread_id);
+    if (entries.isErr()) return Result.err(entries.error);
+    return Result.ok({
       thread,
-      summary: entries[0] ?? null,
-      entries,
+      summary: entries.value[0] ?? null,
+      entries: entries.value,
       messages: this.listMessages(thread.thread_id, offset, limit),
       totalMessages: this.countThreadMessages(thread.thread_id),
-    }));
+    });
   }
 
   listThreadsForSummarizationClear(input?: {

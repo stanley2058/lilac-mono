@@ -133,20 +133,20 @@ export function decodeNativeAttachmentProjection(rows: unknown) {
 }
 /** Leaves out each thread whose stored record does not decode, and names it in `unreadable`. */
 export function readNativeConversationThreads(db: Database) {
+  const unreadable = new Map<string, PersistedDataError>();
+  const records = db
+    .query<NativePersistedRow & { id: string }, []>(
+      "SELECT id,format_version,data_json FROM native_conversation.native_records WHERE kind='thread'",
+    )
+    .all();
+  for (const record of records)
+    decodeNativeRecord(record).tapError((error) => unreadable.set(record.id, error));
+  const rows = db
+    .query<{ id: string }, []>(
+      "SELECT id,change_key,updated_at,dm FROM native_conversation_threads",
+    )
+    .all();
   return Result.gen(function* () {
-    const unreadable = new Map<string, PersistedDataError>();
-    const records = db
-      .query<NativePersistedRow & { id: string }, []>(
-        "SELECT id,format_version,data_json FROM native_conversation.native_records WHERE kind='thread'",
-      )
-      .all();
-    for (const record of records)
-      decodeNativeRecord(record).tapError((error) => unreadable.set(record.id, error));
-    const rows = db
-      .query<{ id: string }, []>(
-        "SELECT id,change_key,updated_at,dm FROM native_conversation_threads",
-      )
-      .all();
     const threads = yield* decodeNativeThreadProjection(
       rows.filter((row) => !unreadable.has(row.id)),
     );
@@ -188,33 +188,32 @@ export function readNativeDmContextGapMs(db: Database): Result<number, Persisted
   );
 }
 export function readNativeConversationMessages(db: Database, threadId: string) {
-  return Result.gen(function* () {
-    const rows = db
-      .query<NativePersistedRow, [string]>(
-        "SELECT format_version,data_json FROM native_conversation.native_records WHERE kind='turn' AND thread_id=?",
-      )
-      .all(threadId);
-    yield* Result.all(rows.map((row) => decodeNativeRecord(row)));
-    return decodeNativeMessageProjection(
-      db
-        .query("SELECT * FROM native_conversation_messages WHERE channel_id=? ORDER BY ordinal")
-        .all(threadId),
-    );
-  });
+  const rows = db
+    .query<NativePersistedRow, [string]>(
+      "SELECT format_version,data_json FROM native_conversation.native_records WHERE kind='turn' AND thread_id=?",
+    )
+    .all(threadId);
+  // The view parses each record in SQL, so a damaged one has to be found first.
+  const records = Result.all(rows.map((row) => decodeNativeRecord(row)));
+  if (records.isErr()) return Result.err(records.error);
+  return decodeNativeMessageProjection(
+    db
+      .query("SELECT * FROM native_conversation_messages WHERE channel_id=? ORDER BY ordinal")
+      .all(threadId),
+  );
 }
 export function readNativeConversationAttachments(
   db: Database,
   channelId: string,
   messageIds: readonly string[],
 ): Result<Map<string, z.infer<typeof nativeAttachmentProjectionSchema>>, PersistedDataError> {
-  return Result.gen(function* () {
-    const attachments = new Map<string, z.infer<typeof nativeAttachmentProjectionSchema>>();
-    if (messageIds.length === 0) return Result.ok(attachments);
-    const rows = db
-      .query<
-        { messageId: string; id: string; filename: string; mimeType: string; size: number },
-        (string | number)[]
-      >(`SELECT
+  const attachments = new Map<string, z.infer<typeof nativeAttachmentProjectionSchema>>();
+  if (messageIds.length === 0) return Result.ok(attachments);
+  const rows = db
+    .query<
+      { messageId: string; id: string; filename: string; mimeType: string; size: number },
+      (string | number)[]
+    >(`SELECT
       json_extract(m.value,'$.id') AS messageId,
       json_extract(p.value,'$.data.resourceId') AS id,
       json_extract(p.value,'$.data.name') AS filename,
@@ -225,7 +224,8 @@ export function readNativeConversationAttachments(
       WHERE r.kind='turn' AND r.thread_id=? AND json_extract(m.value,'$.id') IN (${messageIds.map(() => "?").join(",")})
         AND json_extract(p.value,'$.type')='data-resource' AND json_extract(p.value,'$.data.state')='ready'
       ORDER BY r.position, CAST(m.key AS INTEGER), CAST(p.key AS INTEGER)`)
-      .all(channelId, ...messageIds);
+    .all(channelId, ...messageIds);
+  return Result.gen(function* () {
     for (const messageId of messageIds) {
       const values = yield* decodeNativeAttachmentProjection(
         rows.filter((row) => row.messageId === messageId),

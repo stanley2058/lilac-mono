@@ -1,6 +1,6 @@
 import { ConversationThreadSearchPool } from "@stanley2058/lilac-conversation-memory/thread-search-pool";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1060,4 +1060,23 @@ test("an index reset keeps the Discord rebuild pending across restarts until it 
   older.run("ALTER TABLE conversation_index_v3 DROP COLUMN discord_rebuild_pending");
   older.close();
   expect(reopen()).toBe(true);
+});
+
+test("a failed read of the index or of the native store is no defect", async () => {
+  const { ref } = createNative();
+  index.refreshNativeThreads();
+  const { db: indexDb } = index as unknown as { db: Database };
+  const failureOf = (read: () => unknown) =>
+    Result.try({ try: read, catch: (cause) => cause }).match({
+      ok: () => undefined,
+      err: (cause) => cause,
+    });
+
+  createNative();
+  for (const view of ["native_conversation_messages", "native_conversation_threads"]) {
+    indexDb.run(`DROP VIEW ${view}`);
+    expect(failureOf(() => index.refreshNativeThreads())).toBeInstanceOf(SQLiteError);
+  }
+  indexDb.run("DROP TABLE conversation_thread_messages");
+  expect(failureOf(() => index.readThread(ref))).toBeInstanceOf(SQLiteError);
 });
