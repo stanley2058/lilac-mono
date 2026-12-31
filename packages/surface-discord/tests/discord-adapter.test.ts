@@ -2009,6 +2009,52 @@ describe("DiscordAdapter table image lifecycle", () => {
   });
 });
 
+describe("Discord message intake", () => {
+  it("tries again when its database fails once", async () => {
+    const sleep = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+    const store = new DiscordSurfaceStore(":memory:");
+    const read = spyOn(store, "getRelayMessageByMessageId").mockImplementationOnce(() => {
+      throw new Error("disk I/O error");
+    });
+    const adapter = createTestDiscordAdapter();
+    Object.assign(adapter, {
+      cfg: testConfigWithStatusMessage(),
+      store,
+      client: { user: { id: "bot" } },
+      reloadCoreConfigIfNeeded: async () => {},
+    });
+    const events: AdapterEvent[] = [];
+    await adapter.subscribe((event) => {
+      events.push(event);
+    });
+    const state = adapter as unknown as {
+      receiveMessage(message: Message, receivedAt: number): Promise<void>;
+    };
+    await state.receiveMessage(
+      {
+        id: "reply",
+        channelId: "c1",
+        guildId: "g1",
+        channel: { name: "general", isThread: () => false, isDMBased: () => false },
+        author: { id: "user", bot: false, username: "user" },
+        system: false,
+        type: MessageType.Reply,
+        content: "Hello",
+        embeds: [],
+        attachments: new Collection(),
+        mentions: { users: new Collection(), roles: new Collection(), channels: new Collection() },
+        reference: { channelId: "c1", messageId: "question", type: 0 },
+        createdTimestamp: 1,
+      } as unknown as Message,
+      1,
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(events.map((event) => event.type)).toEqual(["adapter.message.created"]);
+    store.close();
+    sleep.mockRestore();
+  });
+});
+
 describe("DiscordAdapter.disconnect", () => {
   it("publishes a message that it has received before it closes its store", async () => {
     const store = new DiscordSurfaceStore(":memory:");

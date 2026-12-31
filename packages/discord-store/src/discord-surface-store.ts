@@ -1,6 +1,10 @@
 import { Database } from "bun:sqlite";
 
+import { createLogger } from "@stanley2058/lilac-utils";
+import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
 import { configureSqliteConnection } from "@stanley2058/lilac-utils/sqlite";
+import { Result } from "better-result";
 
 export type DbDiscordSession = {
   channel_id: string;
@@ -69,6 +73,7 @@ export type DiscordSessionRaw = {
 
 export class DiscordSurfaceStore {
   private readonly db: Database;
+  private readonly logger = createLogger({ module: "surface:discord-store" });
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath);
@@ -78,6 +83,17 @@ export class DiscordSurfaceStore {
 
   close() {
     this.db.close();
+  }
+
+  /** Discord still has what this caches, so a failed write must not cost the message that it came with. */
+  private cache(operation: string, write: () => void): void {
+    Result.try({ try: write, catch: captureError }).match({
+      ok: () => undefined,
+      err: ({ cause }) => {
+        rethrowPanic(cause);
+        this.logger.warn("Discord cache write failed", { operation, errorMessage: cause.message });
+      },
+    });
   }
 
   private migrate() {
@@ -309,9 +325,10 @@ export class DiscordSurfaceStore {
     updatedTs: number;
     raw?: DiscordSessionRaw;
   }) {
-    const rawJson = input.raw ? JSON.stringify(input.raw) : null;
-    this.db.run(
-      `
+    this.cache("upsertSession", () => {
+      const rawJson = input.raw ? JSON.stringify(input.raw) : null;
+      this.db.run(
+        `
       INSERT INTO discord_sessions (
         channel_id, guild_id, parent_channel_id, name, type, updated_ts, raw_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -323,16 +340,17 @@ export class DiscordSurfaceStore {
         updated_ts=excluded.updated_ts,
         raw_json=excluded.raw_json;
       `,
-      [
-        input.channelId,
-        input.guildId ?? null,
-        input.parentChannelId ?? null,
-        input.name ?? null,
-        input.type,
-        input.updatedTs,
-        rawJson,
-      ],
-    );
+        [
+          input.channelId,
+          input.guildId ?? null,
+          input.parentChannelId ?? null,
+          input.name ?? null,
+          input.type,
+          input.updatedTs,
+          rawJson,
+        ],
+      );
+    });
   }
 
   getSession(channelId: string): DbDiscordSession | null {
@@ -358,8 +376,9 @@ export class DiscordSurfaceStore {
     displayName?: string;
     updatedTs: number;
   }) {
-    this.db.run(
-      `
+    this.cache("upsertUserName", () => {
+      this.db.run(
+        `
       INSERT INTO discord_user_names (
         user_id, username, global_name, display_name, updated_ts
       ) VALUES (?, ?, ?, ?, ?)
@@ -369,19 +388,19 @@ export class DiscordSurfaceStore {
         display_name=excluded.display_name,
         updated_ts=excluded.updated_ts;
       `,
-      [
-        input.userId,
-        input.username ?? null,
-        input.globalName ?? null,
-        input.displayName ?? null,
-        input.updatedTs,
-      ],
-    );
+        [
+          input.userId,
+          input.username ?? null,
+          input.globalName ?? null,
+          input.displayName ?? null,
+          input.updatedTs,
+        ],
+      );
 
-    if (input.username) {
-      const usernameLc = input.username.toLowerCase();
-      this.db.run(
-        `
+      if (input.username) {
+        const usernameLc = input.username.toLowerCase();
+        this.db.run(
+          `
         INSERT INTO discord_user_ids_by_username (
           username_lc, user_id, updated_ts
         ) VALUES (?, ?, ?)
@@ -389,9 +408,10 @@ export class DiscordSurfaceStore {
           user_id=excluded.user_id,
           updated_ts=excluded.updated_ts;
         `,
-        [usernameLc, input.userId, input.updatedTs],
-      );
-    }
+          [usernameLc, input.userId, input.updatedTs],
+        );
+      }
+    });
   }
 
   getUserIdByUsername(username: string): string | null {
@@ -410,16 +430,18 @@ export class DiscordSurfaceStore {
   }
 
   upsertChannelName(input: { channelId: string; name?: string; updatedTs: number }) {
-    this.db.run(
-      `
+    this.cache("upsertChannelName", () => {
+      this.db.run(
+        `
       INSERT INTO discord_channel_names (channel_id, name, updated_ts)
       VALUES (?, ?, ?)
       ON CONFLICT(channel_id) DO UPDATE SET
         name=excluded.name,
         updated_ts=excluded.updated_ts;
       `,
-      [input.channelId, input.name ?? null, input.updatedTs],
-    );
+        [input.channelId, input.name ?? null, input.updatedTs],
+      );
+    });
   }
 
   getChannelName(channelId: string): DbDiscordChannelName | null {
@@ -431,16 +453,18 @@ export class DiscordSurfaceStore {
   }
 
   upsertRoleName(input: { guildId: string; roleId: string; name?: string; updatedTs: number }) {
-    this.db.run(
-      `
+    this.cache("upsertRoleName", () => {
+      this.db.run(
+        `
       INSERT INTO discord_role_names (guild_id, role_id, name, updated_ts)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(guild_id, role_id) DO UPDATE SET
         name=excluded.name,
         updated_ts=excluded.updated_ts;
       `,
-      [input.guildId, input.roleId, input.name ?? null, input.updatedTs],
-    );
+        [input.guildId, input.roleId, input.name ?? null, input.updatedTs],
+      );
+    });
   }
 
   upsertMessageRelation(input: {
@@ -456,8 +480,9 @@ export class DiscordSurfaceStore {
     deleted?: boolean;
     updatedTs: number;
   }) {
-    this.db.run(
-      `
+    this.cache("upsertMessageRelation", () => {
+      this.db.run(
+        `
       INSERT INTO discord_message_relations (
         channel_id,
         message_id,
@@ -482,20 +507,21 @@ export class DiscordSurfaceStore {
         deleted=MAX(deleted, excluded.deleted),
         updated_ts=excluded.updated_ts;
       `,
-      [
-        input.channelId,
-        input.messageId,
-        input.guildId ?? null,
-        input.authorId,
-        input.authorName ?? null,
-        input.ts,
-        input.isChat ? 1 : 0,
-        input.replyToChannelId ?? null,
-        input.replyToMessageId ?? null,
-        input.deleted ? 1 : 0,
-        input.updatedTs,
-      ],
-    );
+        [
+          input.channelId,
+          input.messageId,
+          input.guildId ?? null,
+          input.authorId,
+          input.authorName ?? null,
+          input.ts,
+          input.isChat ? 1 : 0,
+          input.replyToChannelId ?? null,
+          input.replyToMessageId ?? null,
+          input.deleted ? 1 : 0,
+          input.updatedTs,
+        ],
+      );
+    });
   }
 
   getMessageRelation(channelId: string, messageId: string): DbDiscordMessageRelation | null {
@@ -539,15 +565,17 @@ export class DiscordSurfaceStore {
   }
 
   markMessageRelationDeleted(input: { channelId: string; messageId: string; updatedTs: number }) {
-    this.db.run(
-      `
+    this.cache("markMessageRelationDeleted", () => {
+      this.db.run(
+        `
       UPDATE discord_message_relations
       SET deleted = 1,
           updated_ts = ?
       WHERE channel_id = ?
         AND message_id = ?
       `,
-      [input.updatedTs, input.channelId, input.messageId],
-    );
+        [input.updatedTs, input.channelId, input.messageId],
+      );
+    });
   }
 }

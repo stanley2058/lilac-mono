@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 
 import { DiscordSurfaceStore } from "../src/discord-surface-store";
@@ -25,6 +26,15 @@ describe("discord surface store message relations", () => {
       ["newer", 200],
       ["older", 100],
     ]);
+    store.close();
+  });
+  it("goes on when a write fails", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const { db } = store as unknown as { db: Database };
+    db.run("DROP TABLE discord_user_names");
+    store.upsertUserName({ userId: "user", username: "user", updatedTs: 1 });
+    store.upsertChannelName({ channelId: "channel", name: "general", updatedTs: 1 });
+    expect(store.getChannelName("channel")?.name).toBe("general");
     store.close();
   });
   it("stores and reads relation metadata", () => {

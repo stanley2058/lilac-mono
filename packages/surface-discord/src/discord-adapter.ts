@@ -51,6 +51,7 @@ import {
   resolveDiscordTokenResult,
 } from "@stanley2058/lilac-utils";
 import { rethrowPanic } from "@stanley2058/lilac-utils/mcp-error-format";
+import { RetryBudget, retryTemporary } from "@stanley2058/lilac-utils/retry-temporary";
 import { isNetworkFailure } from "@stanley2058/lilac-utils/oauth-refresh";
 import type {
   ContentOpts,
@@ -129,6 +130,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/question";
 
 const INGRESS_SETTLE_LIMIT_MS = 300;
+const MESSAGE_RETRY_LIMIT_MS = 30_000;
 const discordNotFoundErrorSchema = z
   .object({ code: z.union([z.literal(10_003), z.literal(10_008)]) })
   .loose();
@@ -1027,7 +1029,7 @@ export class DiscordAdapter
 
     client.on("messageCreate", (msg) => {
       const receivedAt = Date.now();
-      this.superviseIngress("messageCreate", () => this.onMessageCreate(msg, receivedAt));
+      this.superviseIngress("messageCreate", () => this.receiveMessage(msg, receivedAt));
     });
 
     client.on("messageUpdate", (_old, next) => {
@@ -3918,11 +3920,23 @@ export class DiscordAdapter
     });
   }
 
+  /** Discord sends an event once. Its message reaches the handlers last, so another attempt repeats none. */
+  private async receiveMessage(msg: Message | PartialMessage, receivedAt: number): Promise<void> {
+    const received = await retryTemporary(
+      new RetryBudget(undefined, MESSAGE_RETRY_LIMIT_MS),
+      () =>
+        Result.tryPromise({
+          try: () => this.onMessageCreate(msg, receivedAt),
+          catch: captureError,
+        }),
+      ({ cause }) => (Panic.is(cause) ? null : 0),
+    );
+    adaptToolResultToHost(received.mapError(({ cause }) => cause));
+  }
+
   private async onMessageCreate(msg: Message | PartialMessage, receivedAt: number = Date.now()) {
     if (msg.partial) {
-      const full = await callOr(() => msg.fetch(), null);
-      if (!full) return;
-      await this.onMessageCreate(full, receivedAt);
+      await this.onMessageCreate(await msg.fetch(), receivedAt);
       return;
     }
 
