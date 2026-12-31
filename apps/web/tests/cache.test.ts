@@ -1334,6 +1334,25 @@ describe("failed draft storage", () => {
     expect(await reopened.read(scope, "thread")).toBeDefined();
   });
 
+  test("the last text is stored after the browser closed the connection", async () => {
+    const factory = new IDBFactory();
+    await withPage(async (page) => {
+      const first = cache(factory, { draftWriteDelayMs: 60_000 });
+      await first.readDraft(scope, "thread");
+      const db = Reflect.get(first, "database") as IDBDatabase;
+      db.close();
+      db.onclose?.(new Event("close"));
+      await Reflect.get(first, "connection");
+      void first.saveDraft(scope, "thread", { text: "Typed before leaving", skillIds: [] });
+      const commit = spyOn(IDBTransaction.prototype, "commit");
+      page.leave();
+      expect(commit).toHaveBeenCalledTimes(1);
+      commit.mockRestore();
+      first.close();
+    });
+    expect((await cache(factory).readDraft(scope, "thread")).text).toBe("Typed before leaving");
+  });
+
   test("a sign-out that cannot delete its rows deletes the database", async () => {
     const factory = new IDBFactory();
     const first = cache(factory);

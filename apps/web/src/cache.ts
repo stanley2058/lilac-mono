@@ -428,6 +428,13 @@ export class WebNativeCache implements NativeCache {
     if (!db) return undefined;
     this.database = db;
     this.hasOpened = true;
+    db.onclose = () => {
+      if (this.database !== db) return;
+      this.database = undefined;
+      this.connection = undefined;
+      // A page that leaves has no time to open one, and would lose the last text.
+      void this.open();
+    };
     db.onversionchange = () => {
       db.close();
       this.database = undefined;
