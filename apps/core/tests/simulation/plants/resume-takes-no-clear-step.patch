@@ -4,18 +4,18 @@ A resume refuses each run with an open step, also when its agent has answered or
 `paused-run-can-resume` must notice it.
 
 diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
-index 761d809..24e0d5f 100644
+index 2b51b1549..28e11775c 100644
 --- a/packages/workflow/src/durable-workflow-store.ts
 +++ b/packages/workflow/src/durable-workflow-store.ts
-@@ -1680,10 +1680,5 @@ export class DurableWorkflowStore {
-        claimed_by = NULL, claimed_at = NULL, updated_at = ?
-        WHERE run_id = ? AND request_id IS NOT NULL
--         AND state IN ('queued', 'dispatched', 'running', 'blocked')
--         AND EXISTS (
--           SELECT 1 FROM workflow_request_terminal_receipts receipt
--           WHERE receipt.request_id = workflow_operations.request_id
--             AND receipt.state = 'cancelled'
--         )`,
+@@ -1726,4 +1726,11 @@ export class DurableWorkflowStore {
+   private preparePausedOperationsForResume(runId: string, now: number): boolean {
+     if (this.getManualReconciliationDetail(runId)) return false;
++    const open = this.db
++      .query(
++        `SELECT 1 FROM workflow_operations WHERE run_id = ? AND request_id IS NOT NULL
 +         AND state IN ('queued', 'dispatched', 'running', 'blocked')`,
-       [WORKFLOW_MANUAL_RECONCILIATION_DETAIL, now, runId],
-     );
++      )
++      .get(runId);
++    if (open) return false;
+     this.cancelDispatchesForPause(runId);
+     this.requeueOperations(

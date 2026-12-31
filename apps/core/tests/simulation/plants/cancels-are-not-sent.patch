@@ -3,13 +3,12 @@ cases: 100
 No agent hears that its run was cancelled or paused. `ended-run-stops-its-agents` must notice the ones that work on.
 
 diff --git a/packages/workflow/src/workflow-run-cancel.ts b/packages/workflow/src/workflow-run-cancel.ts
-index 860f931..783f6ad 100644
+index 9d19f959d..d62fb4af2 100644
 --- a/packages/workflow/src/workflow-run-cancel.ts
 +++ b/packages/workflow/src/workflow-run-cancel.ts
-@@ -28,5 +28,5 @@ export async function sendPendingCancellations(
+@@ -28,4 +28,5 @@ export async function sendPendingCancellations(
+   const failures: (EventPublishContractInvalid | EventPublishTransportFailed)[] = [];
    for (const intent of store.pendingCancellations()) {
-     // The run can resume while an earlier cancel is being sent.
--    if (!store.hasPendingCancellation(intent.deliveryId)) continue;
 +    if (intent) continue;
      const published = await bus.publish(
        lilacEventTypes.CmdRequestMessage,

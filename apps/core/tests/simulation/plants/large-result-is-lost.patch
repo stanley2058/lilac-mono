@@ -3,13 +3,13 @@ cases: 100
 A result that is stored as a blob is not named in its run. `run-result` must notice it.
 
 diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
-index a25ce7e..bc5f8f6 100644
+index 5d315701b..3c93e4e26 100644
 --- a/packages/workflow/src/workflow-engine.ts
 +++ b/packages/workflow/src/workflow-engine.ts
-@@ -2787,5 +2787,5 @@ export class WorkflowEngine {
-         detail: finalDetail,
-         result: resultArtifact ? null : finalResult,
--        resultArtifact,
-+        resultArtifact: null,
-       });
-       if (!changed) {
+@@ -2945,5 +2945,5 @@ export class WorkflowEngine {
+           detail: finalDetail,
+           result: resultArtifact ? null : finalResult,
+-          resultArtifact,
++          resultArtifact: null,
+         }),
+       );

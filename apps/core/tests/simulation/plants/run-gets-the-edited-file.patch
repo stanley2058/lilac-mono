@@ -4,10 +4,10 @@ A run executes the newest source instead of the one it was started with. `run-re
 must notice it.
 
 diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts
-index 761d809..aa4dfae 100644
+index 2b51b1549..2dfa46055 100644
 --- a/packages/workflow/src/durable-workflow-store.ts
 +++ b/packages/workflow/src/durable-workflow-store.ts
-@@ -674,4 +674,11 @@ export class DurableWorkflowStore {
+@@ -770,4 +770,11 @@ export class DurableWorkflowStore {
    }
  
 +  newestSnapshot(): WorkflowArtifactReference | null {
@@ -20,20 +20,20 @@ index 761d809..aa4dfae 100644
    findRevisionByIdentity(
      identityInput: WorkflowRevisionIdentity,
 diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
-index a25ce7e..82f432a 100644
+index 5d315701b..ccc5061c2 100644
 --- a/packages/workflow/src/workflow-engine.ts
 +++ b/packages/workflow/src/workflow-engine.ts
-@@ -889,5 +889,5 @@ export class WorkflowEngine {
+@@ -1013,5 +1013,5 @@ export class WorkflowEngine {
        await readWorkflowSourceArtifact({
          blobStore: this.input.blobStore,
 -        reference: revision.snapshotArtifact,
 +        reference: this.input.store.newestSnapshot() ?? revision.snapshotArtifact,
          maxBytes: revision.limits.maxSourceBytes,
        })
-@@ -925,5 +925,5 @@ export class WorkflowEngine {
+@@ -1049,5 +1049,5 @@ export class WorkflowEngine {
            Promise.resolve(this.input.compileSource!(source, revision.sourceSha256)),
          )
 -      : compileWorkflowSourceResult(source, revision.sourceSha256).mapError((error) =>
 +      : compileWorkflowSourceResult(source, new Bun.SHA256().update(source).digest("hex")).mapError((error) =>
-           workflowExecutionFailure(error.message),
+           workflowExecutionFailure(error),
          );
