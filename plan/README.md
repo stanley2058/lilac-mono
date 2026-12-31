@@ -29,11 +29,15 @@ promises to implement:
 - A config patch that edits both ends of a file with more than about 2,000 lines loses the original spacing between
   the edits, because `commonConfigLines` leaves a region over `LCS_LIMIT` unpaired.
 
+From the simulator campaign of December 2026, seen only in the simulator:
+
+- A web cache that is ahead of the server keeps a client behind for good. Only a Core
+  database restored from an older backup leads to it.
+
 From the November 2026 audit:
 
-- `drainSessionQueue` in the bus agent runner and `start()` in `create-core-runtime.ts` still need
-  splitting into phases. So do `Chat`, `Workspace`, the Discord adapter and router, and the transcript
-  store.
+- `drainSessionQueue` in the bus agent runner still needs splitting into phases. So do `Chat`,
+  `Workspace`, the Discord adapter and router, and the transcript store.
 - Workflow artifacts are never deleted after they are published. Deleting them needs a stored
   deletion-intent marker, so that a crash cannot release ownership before the bytes are gone.
 - Native replay reads, subagent transcripts, and the initial discovery snapshot load full records

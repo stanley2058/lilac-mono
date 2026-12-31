@@ -39,13 +39,15 @@ import { parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { createCoreRuntimeCleanupSupervisor } from "../../src/runtime/core-runtime-cleanup";
 import {
   createCoreRuntimeFatalReporter,
-  openCoreDurableStoresInStartupOrder,
   resolveRequestCapabilityIdentity,
+} from "../../src/runtime/create-core-runtime";
+import { openCoreDurableStoresInStartupOrder } from "../../src/runtime/core-durable-stores";
+import {
   resolveCoreGracefulDrainDeadlineMs,
   scheduleCoreBlobStoreClose,
   selectCoreRuntimeStopPass,
   stopConversationThreadWorkers,
-} from "../../src/runtime/create-core-runtime";
+} from "../../src/runtime/request-pipeline-stop";
 import {
   joinAgentRunRecoveryHeads,
   recoverAgentRunCheckpointBlobReferences,

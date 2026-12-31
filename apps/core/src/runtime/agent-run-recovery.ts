@@ -80,7 +80,7 @@ type AgentRunRetainedRecoveryOwner = {
   readonly finalReplayDeadline?: number;
 };
 
-type AgentRunRecoveryJoin = {
+export type AgentRunRecoveryJoin = {
   readonly heads: Map<string, AgentRunRecoveryHead>;
   readonly retainedOwners: ReadonlyMap<string, AgentRunRetainedRecoveryOwner>;
   readonly recoverableRootParentRequestIds: readonly string[];

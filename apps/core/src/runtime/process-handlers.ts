@@ -30,7 +30,7 @@ export type ProcessHandlers = {
   handleUnhandledRejection(reason: Error, promise: Promise<unknown>): void;
 };
 
-const DEFAULT_EXIT_TIMEOUT_MS = 5_000;
+export const DEFAULT_EXIT_TIMEOUT_MS = 5_000;
 
 export function createProcessHandlers(params: ProcessHandlerParams): ProcessHandlers {
   const exit = params.exit ?? ((code: number) => process.exit(code));

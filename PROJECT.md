@@ -270,7 +270,7 @@ The idle-only heartbeat runs the editable workflow in `prompts/HEARTBEAT.md` and
 
 ## Runtime Lifecycle Invariants
 
-`apps/core/src/runtime/create-core-runtime.ts` is the composition root. Its exact startup ordering is an implementation detail; preserve these phases and invariants:
+`apps/core/src/runtime/create-core-runtime.ts` is the composition root, and `request-pipeline-start.ts` and `request-pipeline-stop.ts` next to it order its request pipeline. The exact ordering is an implementation detail; preserve these phases and invariants:
 
 - **Prepare:** establish `DATA_DIR`, configuration, stores, artifact/MCP services, and the built-in surface runtime registry before exposing dependent work.
 - **Admit safely:** install adapter-event and durable wait/action consumers before connecting producers that could emit matching events.
@@ -283,6 +283,9 @@ The idle-only heartbeat runs the editable workflow in `prompts/HEARTBEAT.md` and
 
 - Event names, payloads, routing, keys, or codecs: `packages/event-bus/lilac-spec.ts` and compatibility fixtures; delivery behavior belongs in `event-delivery.ts`, `lilac-bus.ts`, and the transport.
 - Core process composition or lifecycle: `apps/core/src/runtime/create-core-runtime.ts`, `compose-builtin-surface-runtimes.ts`, and `surface-runtime-lifecycle.ts`.
+- Order in which the request pipeline starts, stops and is maintained: `apps/core/src/runtime/request-pipeline-start.ts`, `request-pipeline-stop.ts`, and `request-delivery-maintenance.ts`, which production and the simulator share.
+- Recovery of accepted agent runs at startup: `apps/core/src/runtime/agent-run-startup.ts`, which production and the simulator share.
+- Simulated clock, faults, service models, scenarios, and campaigns: `apps/core/tests/simulation`. Production code never imports it, and it adds no switches to production.
 - Surface ref semantics versus executable participation: `packages/surface-contracts/src/builtin-surface-protocols.ts`, protocol modules, `runtime-descriptor.ts`, and the platform's runtime descriptor.
 - Discord request admission and queue selection: `packages/surface-discord/src/discord-request-router.ts`.
 - Core resource URI, origin, cache, classification, access, and materialization behavior:
