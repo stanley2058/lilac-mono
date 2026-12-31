@@ -1069,6 +1069,35 @@ describe("Discord authenticated-origin publication", () => {
       ]);
     });
 
+    it.each([true, false])(
+      "goes on from a silent wake that compacted, with a skipped origin: %s",
+      async (withSkip) => {
+        const compacted = {
+          requestId: "discord:channel:origin:wake:first",
+          messages: [
+            {
+              role: "user",
+              content: "<context-compaction>\nCondensed history.\n</context-compaction>",
+            },
+            { role: "user", content: "Update of first" },
+            ...toolTurn("first", "skip_reply", { reason: "Nothing yet." }, "Reply skipped."),
+          ],
+        };
+        const { router, published } = await startRouter(
+          new FakeAdapter({ "channel:origin": origin }),
+          compacted,
+          withSkip,
+          savedSkip,
+        );
+        expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+        await router.stop();
+        expect(published[0]?.data.messages).toEqual([
+          ...compacted.messages,
+          { role: "user", content: "Background job update" },
+        ]);
+      },
+    );
+
     it("keeps the origin's row when its request answered after the skip", async () => {
       const answered = {
         requestId: "discord:channel:origin",

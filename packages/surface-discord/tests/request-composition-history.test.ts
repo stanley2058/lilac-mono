@@ -245,6 +245,48 @@ describe("each message is in a prompt once", () => {
     ).toEqual(["say-first", ...later.map((minute) => `ask-later${minute}`), "ask-newest"]);
   });
 
+  it("has only its own turn of a silent wake that compacted, behind what the chat shows", async () => {
+    save({ request: 0, answeredAt: 1, messages: [answer("say-first")] });
+    save({
+      request: `${requestAt(0)}:wake:one`,
+      messages: [
+        summary,
+        input(0, "ask-first"),
+        answer("say-first"),
+        { role: "user", content: "news-job" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "skip-1",
+              toolName: "skip_reply",
+              input: { reason: "say-nothing" },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "skip-1",
+              toolName: "skip_reply",
+              output: { type: "text", value: "Reply skipped." },
+            },
+          ],
+        },
+      ],
+    });
+    const chat = [said(0, "ask-first"), said(1, "say-first", "bot"), said(2, "ask-newest")];
+    expect(await compose(chat, { ended: `${requestAt(0)}:wake:one` })).toEqual([
+      "ask-first",
+      "say-first",
+      "news-job",
+      "ask-newest",
+    ]);
+  });
+
   it("takes the current message out of the turn that it missed", async () => {
     save({ request: 0, messages: [answer("say-first"), input(1, "ask-newest")] });
     expect(await compose([said(0, "ask-first"), said(1, "ask-newest")], { ended: 0 })).toEqual([

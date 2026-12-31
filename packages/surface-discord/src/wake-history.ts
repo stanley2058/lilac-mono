@@ -16,6 +16,25 @@ function isWakeRequest(requestId: string): boolean {
   return parsed?.kind === "discord_wake";
 }
 
+function isPromptOfAWake(message: StoredMessageV1): boolean {
+  return (
+    message.role === "user" &&
+    !isGeneratedMessage(message) &&
+    !isCompactionSummaryMessage(message) &&
+    discordInputMessageIds([message]).size === 0
+  );
+}
+
+/** A silent wake that compacted has the history before it in its row too, and so has one of an earlier version. */
+export function ownTurnOfASilentWake({
+  requestId,
+  messages,
+}: TranscriptSnapshot): StoredMessageV1[] | null {
+  if (!isWakeRequest(requestId) || !completedSkipReply(messages)) return null;
+  const start = messages.findLastIndex(isPromptOfAWake);
+  return start < 0 ? null : messages.slice(start);
+}
+
 /** A row of an earlier version has the history before its wake too, so it begins with something else. */
 function holdsOnlyASilentWake({ requestId, messages }: TranscriptSnapshot): boolean {
   if (!isWakeRequest(requestId)) return false;

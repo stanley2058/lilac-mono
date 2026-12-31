@@ -7241,7 +7241,10 @@ export async function startBusAgentRunner(params: {
                     return buildPersistedHeartbeatMessages(finalText);
                   }
 
-                  // The next wake finds the history before this one in the earlier rows.
+                  // The next wake finds the history before this one in the earlier rows. A summary is in none of
+                  // them, so without it each wake would compact the same history again.
+                  if (skippedDiscordWake && completedCompactionCount > 0)
+                    return [...finalMessagesForPersistence];
                   if (skippedDiscordWake) {
                     const lineage = state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage;
                     return finalMessagesForPersistence.slice(lineage?.currentCanonicalStart ?? 0);

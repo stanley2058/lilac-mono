@@ -12,6 +12,7 @@ import {
 } from "./discord-message-position";
 import { mapWithConcurrency } from "./map-with-concurrency";
 import { discordSkippedReply, toolCallIds } from "./skip-reply";
+import { ownTurnOfASilentWake } from "./wake-history";
 import { generatedMessageMetadata } from "@stanley2058/lilac-agent";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { mergeProjectedSurfaceMessages } from "@stanley2058/lilac-transcript/surface-projection-messages";
@@ -629,6 +630,12 @@ async function findDividedRequests(input: {
   );
 }
 
+/** Only its own turn of a silent wake, because the chain shows the history that the wake had. */
+function readEndedTurn(store: TranscriptStore, requestId: string): TranscriptSnapshot | null {
+  const row = store.getRequestTranscript?.({ requestId }).unwrapOr(null) ?? null;
+  return row && { ...row, messages: ownTurnOfASilentWake(row) ?? row.messages };
+}
+
 /** The row of the request that the current input missed, unless the chain shows its turn itself. */
 async function resolveEndedTurn(input: {
   endedRequestId: string | undefined;
@@ -650,8 +657,7 @@ async function resolveEndedTurn(input: {
     );
   });
   if (isShown) return null;
-  const stored = transcriptStore.getRequestTranscript?.({ requestId: endedRequestId });
-  const endedTurn = stored?.unwrapOr(null) ?? null;
+  const endedTurn = readEndedTurn(transcriptStore, endedRequestId);
   if (!endedTurn?.messages.length) return null;
   const divided = await findDividedRequests({
     turns: [endedTurn],
@@ -2039,9 +2045,6 @@ export async function composeRecentChannelMessages(
     const messageIds = selected.flatMap(({ ref, userId }) =>
       userId === opts.botUserId ? [ref.messageId] : [],
     );
-    const endedTurn = opts.endedRequestId
-      ? opts.transcriptStore?.getRequestTranscript?.({ requestId: opts.endedRequestId })
-      : undefined;
     resolvedSnapshots = resolveSurfaceSnapshots({
       messageIds,
       platform: "discord",
@@ -2052,7 +2055,10 @@ export async function composeRecentChannelMessages(
     return newestCoveredMessageId({
       messageIds,
       snapshots: resolvedSnapshots,
-      endedTurn: endedTurn?.unwrapOr(null) ?? null,
+      endedTurn:
+        opts.endedRequestId && opts.transcriptStore
+          ? readEndedTurn(opts.transcriptStore, opts.endedRequestId)
+          : null,
     });
   };
 

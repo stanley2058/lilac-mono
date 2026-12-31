@@ -1,4 +1,5 @@
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
+import { holdsEarlierConversation } from "./request-composition/checkpoint-selection";
 import { readWakeHistory } from "./wake-history";
 import { completedSkipReply, toolCallIds, discordSkippedReply } from "./skip-reply";
 import type { JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
@@ -2325,10 +2326,12 @@ export async function startDiscordRequestRouter(
         ? undefined
         : discordSkippedReply(transcriptStore, input.sessionId, originMessageId);
     // A row ending in a skip holds a response nobody saw, possibly to another input. The origin's
-    // own input and saved turn replace it below.
-    const skippedRow = Boolean(skip && history && completedSkipReply(history.messages));
+    // own input and saved turn replace it below. A silent wake that compacted ran after them, and its summary has them.
+    const endsInSkip = Boolean(history && completedSkipReply(history.messages));
+    const isCompactedWake = Boolean(endsInSkip && history && holdsEarlierConversation(history));
+    const skippedRow = Boolean(skip && endsInSkip && !isCompactedWake);
     const wakeHistory = history && !skippedRow ? [...history.messages] : [];
-    if (skip && origin && !toolCallIds(wakeHistory).includes(skip.toolCallId)) {
+    if (skip && origin && !isCompactedWake && !toolCallIds(wakeHistory).includes(skip.toolCallId)) {
       const projection = params.transcriptStore
         ?.getCoreSurfaceProjection?.({
           requestClient: "discord",

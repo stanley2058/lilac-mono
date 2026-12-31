@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import { Result } from "better-result";
+import { isCompactionSummaryMessage } from "@stanley2058/lilac-agent";
 import { buildCoreLineageManifestV2, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import { buildJobEventMessage } from "@stanley2058/lilac-execution/jobs/job-events";
@@ -180,7 +181,7 @@ describe("a job wake that says nothing", () => {
   ];
   const wake: StoredMessageV1 = { role: "user", content: "Background job update" };
 
-  async function runWake(input: { isRestarted: boolean }) {
+  async function runWake(input: { isRestarted: boolean; history?: StoredMessageV1[] }) {
     await using transcripts = await temporaryTranscriptStore();
     const { store } = transcripts;
     const sessionId = "woken";
@@ -201,7 +202,9 @@ describe("a job wake that says nothing", () => {
         directToolNames: new Set(["skip_reply"]),
       }),
       doStream: async ({ prompt }) => {
-        prompts.push(JSON.stringify(prompt));
+        const text = JSON.stringify(prompt);
+        if (text.includes("anchored context summarization")) return level1TextStep("Condensed.");
+        prompts.push(text);
         return level1ToolCallStep([
           {
             toolCallId: "wait",
@@ -213,7 +216,7 @@ describe("a job wake that says nothing", () => {
     });
     const lifecycle = await harness.observe(requestId);
     const requestDeliveryId = crypto.randomUUID();
-    const messages = [...history, news, wake];
+    const messages = [...(input.history ?? history), news, wake];
     const corePrimaryLineage = createFreshOnlyLineage("job-wake", messages.length - 1);
     const accepted = acceptedRunnerDelivery({
       requestDeliveryId,
@@ -258,6 +261,19 @@ describe("a job wake that says nothing", () => {
       expect(JSON.stringify(saved)).not.toContain("start the build");
     },
   );
+
+  it("stores the summary too when it compacted, so that the next wake need not", async () => {
+    const long = Array.from({ length: 40 }, (_, index) => [
+      { role: "user" as const, content: `question ${index} ${"lorem ipsum ".repeat(1500)}` },
+      { role: "assistant" as const, content: `answer ${index} ${"dolor sit ".repeat(1500)}` },
+    ]).flat();
+    const { saved = [] } = await runWake({ isRestarted: false, history: [...history, ...long] });
+    expect(isCompactionSummaryMessage(saved[0]!)).toBe(true);
+    expect(JSON.stringify(saved[0])).toContain("Condensed.");
+    expect(saved).toContainEqual(wake);
+    expect(JSON.stringify(saved)).toContain("Nothing to say.");
+    expect(JSON.stringify(saved)).not.toContain("question 0");
+  });
 
   it("does not get news of a job that its history has", async () => {
     const { prompts } = await runWake({ isRestarted: false });
