@@ -271,11 +271,15 @@ const CANONICAL_INPUT_FILTER = `${CANONICAL_INPUT_ATTRIBUTES} AND EXISTS(SELECT 
 type RequestOutcome = "completed" | "failed" | "cancelled";
 
 /** What a turn is after its request has ended in this way. */
-export const TURN_ENDS = {
+export const TURN_ENDS: Record<RequestOutcome, "complete" | "failed" | "canceled"> = {
   completed: "complete",
   failed: "failed",
   cancelled: "canceled",
-} as const satisfies Record<RequestOutcome, string>;
+};
+
+function hasTurnEnded({ state }: ReadyTurnSlot): boolean {
+  return state === "complete" || state === "failed" || state === "canceled";
+}
 
 function notificationBody(thread: NativeThread, preview: string) {
   if (thread.displayStatus === "error") return "Run failed";
@@ -2927,6 +2931,8 @@ export class NativeStore {
       if (hasTranscript || outcome === "completed") yield* this.markInputCompleted(input.id);
       else if (outcome === "failed" && input.state !== "canceled")
         yield* this.settleInput(input.id, "failed");
+      // The answer can still be on its way, so its output is what completes the turn.
+      if (outcome === "completed") return Result.ok(undefined);
       return this.correctTurnEnd(input, outcome);
     }, this);
   }
@@ -5254,10 +5260,9 @@ export class NativeStore {
       if (input.mode === "steer" || !input.turnId) return Result.ok(undefined);
       const record = yield* this.readRecord("turn", input.turnId);
       if (record?.kind !== "turn") return Result.ok(undefined);
-      const { turnId, position, startedAt, settledAt, state: shown } = record.value;
+      const { turnId, position, startedAt, settledAt } = record.value;
       const state = TURN_ENDS[outcome];
-      const hasEnded = shown === "complete" || shown === "failed" || shown === "canceled";
-      if (!hasEnded || shown === state) return Result.ok(undefined);
+      if (!hasTurnEnded(record.value) || record.value.state === state) return Result.ok(undefined);
       this.writeRecord(
         turnId,
         { ...record, value: { ...record.value, state } },
@@ -5280,7 +5285,7 @@ export class NativeStore {
       if ((state !== "canceled" && state !== "failed") || input.mode === "steer" || !input.turnId)
         return Result.ok([]);
       const record = yield* this.readRecord("turn", input.turnId);
-      if (record?.kind !== "turn") return Result.ok([]);
+      if (record?.kind !== "turn" || hasTurnEnded(record.value)) return Result.ok([]);
       const settledAt = this.now();
       const changes: LiveUpdate["changes"] = [
         {

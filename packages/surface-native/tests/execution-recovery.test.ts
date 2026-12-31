@@ -309,7 +309,6 @@ test("a stop after the end of a request does not change how its message ended", 
 
 for (const [outcome, shown, end] of [
   ["cancelled", "complete", "canceled"],
-  ["completed", "canceled", "complete"],
   ["failed", "canceled", "failed"],
 ] as const)
   test(`a stopped message that shows ${shown} ends as its request, which is ${outcome}`, async () => {
@@ -377,4 +376,26 @@ test("a stop does not wait for a message whose publication hangs", async () => {
 
   expect(f.store.getInput(input.inputId).unwrap().state).toBe("canceled");
   f.close();
+});
+
+test("a stop leaves a finished answer finished, and a stopped message is not complete without its answer", async () => {
+  for (const isShown of [true, false]) {
+    const f = deliveries();
+    const first = f.submit("first");
+    await f.kick();
+    const run = f.request();
+    if (isShown)
+      f.store
+        .projectTurn(f.thread.id, 0, "terminal", first.turnId!, (slot) =>
+          Result.ok({ slot: { ...slot, state: "complete" }, changes: [] }),
+        )
+        .unwrap();
+    (await f.execution.cancel("owner", f.thread.id)).unwrap();
+    (await f.execution.runnerLifecycle.settled(run, "completed")).unwrap();
+
+    const reply = f.store.sync("owner", f.thread.id).unwrap();
+    if (reply.kind !== "window") throw new Error("Expected the window");
+    expect(reply.slots.at(-1)).toMatchObject({ state: isShown ? "complete" : "canceled" });
+    f.close();
+  }
 });

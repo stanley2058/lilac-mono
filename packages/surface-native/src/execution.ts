@@ -25,6 +25,7 @@ import {
   type TranscriptStore,
 } from "@stanley2058/lilac-transcript/transcript-store";
 import { parseNativeRequestEnvelope } from "@stanley2058/lilac-surface-contracts/authenticated-request";
+import { RequestDeliveryCodecFailure } from "@stanley2058/lilac-request-delivery/types";
 import { prepareStoredMessagesForBus } from "@stanley2058/lilac-request-delivery/prepare-bus-messages";
 import {
   escapeSurfaceMetadataTags,
@@ -932,9 +933,13 @@ export function createNativeExecution(options: {
     deliveryId: string,
   ): ResultType<"completed" | "failed" | "cancelled" | null, Error> {
     const read = options.deliveryState?.(deliveryId) ?? Result.ok("missing" as const);
-    return read.map((state) =>
-      state === "completed" || state === "failed" || state === "cancelled" ? state : null,
-    );
+    return read
+      .map((state) =>
+        state === "completed" || state === "failed" || state === "cancelled" ? state : null,
+      )
+      .tryRecover((error) =>
+        RequestDeliveryCodecFailure.is(error) ? Result.ok(null) : Result.err(error),
+      );
   }
 
   /** The request store decides how an input ends. `fallback` is for a request that has no end there. */

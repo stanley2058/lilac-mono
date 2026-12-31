@@ -619,7 +619,17 @@ function rollbackToFrontier(
     });
     messages.push({ ...provenance, parts });
   }
-  if (requestCanceled) return { ...output, projection: { version: 1, messages } };
+  if (requestCanceled) {
+    const { turnId, position, settledAt } = slot;
+    return {
+      slot: { ...output.slot, state: "canceled" },
+      changes: [
+        ...output.changes,
+        { kind: "turn-state", turnId, position, state: "canceled", settledAt },
+      ],
+      projection: { version: 1, messages },
+    };
+  }
   const { settledAt: _settledAt, ...runningSlot } = output.slot;
   return {
     slot: { ...runningSlot, state: "running" },

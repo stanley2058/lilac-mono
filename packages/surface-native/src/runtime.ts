@@ -43,6 +43,7 @@ import {
   type NativeOutputFrontier,
   type NativeOutputEvent,
 } from "@stanley2058/lilac-event-bus";
+import { isTemporarySqliteFailure } from "@stanley2058/lilac-utils/persistence";
 import { discoverSkills, type DiscoveredSkill } from "@stanley2058/lilac-utils/skills";
 import {
   modelCatalogCache,
@@ -62,7 +63,8 @@ import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
 import { createNativeExecution, type NativeRunnerControl } from "./execution";
-import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
+import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery/types";
 import { createNativeGateway } from "./gateway";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
@@ -643,9 +645,14 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     return Result.gen(function* () {
       const input = yield* store.getInputByRequestId(requestId);
       if (!input) return Result.ok(undefined);
-      const end = yield* execution
-        .storedEnd(input.deliveryId)
-        .mapError(() => nativeFailure("sqlite", "The end of the request could not be read"));
+      const end = yield* execution.storedEnd(input.deliveryId).mapError(
+        (error) =>
+          new NativeStoreFailure({
+            code: "sqlite",
+            message: "The end of the request could not be read",
+            temporary: RequestDeliverySqliteFailure.is(error) && isTemporarySqliteFailure(error),
+          }),
+      );
       return Result.ok(end ? TURN_ENDS[end] : undefined);
     });
   }

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import {
   EventPublishTransportFailed,
@@ -6,6 +6,10 @@ import {
   type NativeOutputEvent,
 } from "@stanley2058/lilac-event-bus";
 import { createNativeOutputPublisher } from "@stanley2058/lilac-surface-native/output";
+import {
+  RequestDeliverySqliteFailure,
+  SqliteRequestDeliveryStore,
+} from "@stanley2058/lilac-request-delivery";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   createNativeIntegrationFixture,
@@ -197,6 +201,56 @@ test("an answer that arrives after its request was cancelled does not complete t
     const reply = fixture.store.sync("owner", thread.id).unwrap();
     if (reply.kind !== "window") throw new Error("Expected the window");
     expect(reply.slots.at(-1)).toMatchObject({ kind: "ready", state: "canceled" });
+    expect(fixture.fatalErrors).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("the end of an answer waits while the end of its request cannot be read", async () => {
+  const fixture = await createNativeIntegrationFixture({
+    model: new MockLanguageModelV4({
+      doStream: async () => nativeFixtureTextResponse("Synthetic response"),
+    }),
+  });
+  try {
+    const { client } = fixture.connect();
+    const thread = await client.threads.create({
+      commandId: crypto.randomUUID(),
+      title: "Full disk",
+    });
+    const input = await client.inputs.submit(nativePrompt(thread.id, "Synthetic prompt"));
+    await turnSettled(fixture.store, thread.id, input.turnId);
+    await fixture.runner.waitForIdle();
+    const { requestId, attemptId } = fixture.store.getInput(input.inputId).unwrap();
+
+    let reads = 0;
+    const readState = SqliteRequestDeliveryStore.prototype.state;
+    using _sleep = spyOn(Bun, "sleep").mockImplementation(async () => undefined);
+    using _state = spyOn(SqliteRequestDeliveryStore.prototype, "state").mockImplementation(
+      function (this: SqliteRequestDeliveryStore<unknown, unknown, unknown>, id) {
+        reads += 1;
+        if (reads > 20) return readState.call(this, id);
+        return Result.err(
+          new RequestDeliverySqliteFailure({ code: "SQLITE_FULL", message: "database is full" }),
+        );
+      },
+    );
+    const published = await fixture.bus.publish(lilacEventTypes.EvtNativeOutput, {
+      threadId: thread.id,
+      turnId: input.turnId!,
+      generation: 0,
+      requestId,
+      attemptId: attemptId!,
+      eventId: crypto.randomUUID(),
+      sequence: 100,
+      ordinal: 100,
+      occurredAt: Date.now(),
+      payload: { type: "terminal", state: "complete" },
+    });
+
+    expect(published.isOk()).toBe(true);
+    expect(reads).toBe(21);
     expect(fixture.fatalErrors).toEqual([]);
   } finally {
     await fixture.close();
