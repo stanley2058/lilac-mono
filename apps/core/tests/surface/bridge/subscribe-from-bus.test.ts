@@ -1110,6 +1110,7 @@ describe("bridgeBusToAdapter", () => {
         begin,
         run,
         settledRun: () => answers.get(requestId).unwrap()?.settledRun,
+        setDelivery,
         endRequest: () => setDelivery(requestId, "terminal", "completed"),
         /** Starts the bridge of a Core that comes after the request has ended. */
         restartEnded: async (outcome = "completed") => {
@@ -1304,6 +1305,113 @@ describe("bridgeBusToAdapter", () => {
       await continued.promise;
       await answer.bridge.stop();
       expect(adapter.stream!.aborted).toBe("failed");
+    });
+
+    describe("after Redis has lost the end of an answer", () => {
+      const storedAnswer = (updatedTs: number) =>
+        recordingTranscriptStore({
+          getRequestTranscript: ({ requestId }) =>
+            Result.ok({
+              requestId,
+              sessionId,
+              requestClient: "discord",
+              createdTs: updatedTs,
+              updatedTs,
+              messages: [],
+              finalText: "Above. Below.",
+            }),
+        }).transcriptStore;
+      const lostEnds = [
+        { stored: "the answer", transcriptStore: storedAnswer(2), outcome: "completed" },
+        { stored: "an answer before it", transcriptStore: storedAnswer(0), outcome: "completed" },
+        { stored: "a run that failed", transcriptStore: storedAnswer(2), outcome: "failed" },
+        { stored: "nothing", transcriptStore: undefined, outcome: "completed" },
+      ];
+      const expectEnd = (adapter: FakeAdapter, stored: string) => {
+        const isWhole = stored === "the answer";
+        expect(finishedAnswers(adapter)).toEqual(isWhole ? ["Above. Below."] : []);
+        expect(adapter.stream!.aborted).toBe(isWhole ? undefined : "failed");
+        expect(adapter.sentTexts).toHaveLength(isWhole ? 0 : 1);
+      };
+      const passMinute = async () => {
+        jest.advanceTimersByTime(60_000);
+        for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+      };
+
+      it.each(lostEnds)("a waiting relay ends it with $stored in the store", async (row) => {
+        jest.useFakeTimers();
+        const requestId = "discord:chan:lost_end";
+        const answer = await startStoredAnswer(requestId, {
+          transcriptStore: row.transcriptStore,
+          scheduleIdleTimeout: () => () => {},
+        });
+        const { adapter, run } = answer;
+        await answer.publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+        for (let minute = 0; minute < 5; minute += 1) await passMinute();
+        expect(adapter.streams).toHaveLength(1);
+        expect(adapter.stream!.aborted).toBeUndefined();
+
+        answer.setDelivery(requestId, "terminal", row.outcome);
+        // The last look was a moment ago, so this comes shortly before the next one.
+        jest.advanceTimersByTime(50_000);
+        await answer.publishOutput(EvtAgentOutputDeltaText, { run, delta: " Bel" });
+        await passMinute();
+        expect(adapter.stream!.aborted).toBeUndefined();
+        for (let minute = 0; minute < 2; minute += 1) await passMinute();
+        jest.useRealTimers();
+        await answer.bridge.stop();
+
+        expect(adapter.streams[0]!.aborted).toBe("timeout");
+        expectEnd(adapter, row.stored);
+        expect(answer.settledRun()).toBe(1);
+      });
+
+      it.each(lostEnds)("the next Core ends it with $stored in the store", async (row) => {
+        const { transcriptStore, outcome, stored } = row;
+        const answer = await startStoredAnswer("discord:chan:lost_end_start", { transcriptStore });
+        await answer.bridge.stop();
+
+        const settled = Promise.withResolvers<void>();
+        const settle = answer.answers.settle.bind(answer.answers);
+        using _settled = spyOn(answer.answers, "settle").mockImplementation((input) => {
+          settled.resolve();
+          return settle(input);
+        });
+        const { restarted, restartedBridge } = await answer.restartEnded(outcome);
+        await settled.promise;
+        await restartedBridge.stop();
+
+        expectEnd(restarted, stored);
+        expect(answer.settledRun()).toBe(1);
+      });
+
+      it("the next Core waits until it can read the store", async () => {
+        const transcriptStore = storedAnswer(2);
+        const answer = await startStoredAnswer("discord:chan:lost_end_read", { transcriptStore });
+        await answer.bridge.stop();
+        jest.useFakeTimers();
+        const unread = spyOn(transcriptStore, "getRequestTranscript").mockImplementation(() =>
+          Result.err(
+            new TranscriptStoreSqliteDriverFailure({
+              operation: "get transcript",
+              code: "SQLITE_IOERR",
+              message: "disk I/O error",
+            }),
+          ),
+        );
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await passMinute();
+        expect(unread).toHaveBeenCalled();
+        expect(restarted.starts).toEqual([]);
+
+        unread.mockRestore();
+        await passMinute();
+        jest.useRealTimers();
+        await restartedBridge.stop();
+
+        expectEnd(restarted, "the answer");
+        expect(answer.settledRun()).toBe(1);
+      });
     });
 
     it("stores a run that the store had refused, with its messages, and settles it", async () => {

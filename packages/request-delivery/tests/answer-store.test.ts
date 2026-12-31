@@ -185,4 +185,20 @@ describe("an answer on its way to a surface", () => {
     beginRun({ requestId: "pressed" });
     expect(read("pressed")).toMatchObject({ cancelled: false });
   });
+
+  test("tells whether the delivery of its latest run has ended with an answer", () => {
+    const { answers, beginRun, setDelivery } = createTestAnswers();
+    const isCompleted = () => answers.get("request").unwrap()?.completed;
+    beginRun({ delivery: "one", now: 7 });
+    expect(answers.get("request").unwrap()).toMatchObject({ completed: false, startedAt: 7 });
+
+    setDelivery("request", "accepted");
+    expect(isCompleted()).toBe(false);
+    setDelivery("request", "terminal", "failed");
+    expect(isCompleted()).toBe(false);
+    setDelivery("request", "terminal", "completed", "two");
+    expect(isCompleted()).toBe(false);
+    setDelivery("request", "terminal", "completed");
+    expect(isCompleted()).toBe(true);
+  });
 });

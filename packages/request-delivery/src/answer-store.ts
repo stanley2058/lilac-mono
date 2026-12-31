@@ -54,6 +54,10 @@ export type StoredAnswer = AnswerRun & {
   /** Whether no run is going to write more of it. */
   readonly ended: boolean;
   readonly cancelled: boolean;
+  /** Whether the delivery with the latest run has ended with an answer. */
+  readonly completed: boolean;
+  /** When the latest run began. */
+  readonly startedAt: number;
 };
 
 type AnswerRow = {
@@ -63,6 +67,7 @@ type AnswerRow = {
   request_delivery_id: string | null;
   run: number;
   first_run: number;
+  started_at: number;
   settled_run: number;
   cancelled: number;
 };
@@ -349,6 +354,17 @@ export class SqliteAnswerStore {
     return last?.kind === "cancelled";
   }
 
+  #isCompleted({ request_delivery_id: deliveryId }: AnswerRow): boolean {
+    const completed = this.#database
+      .query<{ id: string }, [string | null]>(
+        `SELECT request_delivery_id AS id FROM request_delivery_records
+         WHERE request_delivery_id = ? AND state = 'terminal'
+           AND json_extract(terminal_outcome_json, '$.kind') = 'completed'`,
+      )
+      .get(deliveryId);
+    return completed !== null;
+  }
+
   #read(row: AnswerRow): StoredAnswer {
     const requestId = row.request_id;
     return {
@@ -373,6 +389,8 @@ export class SqliteAnswerStore {
         .all(requestId),
       ended: this.#hasEnded(requestId),
       cancelled: this.#wasCancelled(row),
+      completed: this.#isCompleted(row),
+      startedAt: row.started_at,
     };
   }
 

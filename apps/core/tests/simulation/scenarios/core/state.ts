@@ -160,8 +160,8 @@ export class CoreState {
   readonly cancelledEarly = new Set<string>();
   /** The messages that a user has deleted while the router could still wait with them. */
   readonly deletedEarly = new Set<string>();
-  /** The requests of whose output Redis has lost something, or the notice that it begins, and the life of Core then. */
-  readonly lostOutputs = new Map<string, Generation | undefined>();
+  /** The requests of whose output Redis has lost something, or the notice that it begins. */
+  readonly lostOutputs = new Set<string>();
   /** The deliveries whose stored request somebody has damaged while Core was down. */
   unreadable: ReadonlySet<string> = new Set();
   /** The entries that Redis no longer delivers. */
@@ -326,12 +326,12 @@ export class CoreState {
     const present = new Set(this.redis.streams.get("evt.request")?.map(({ id }) => id));
     for (const { fields, id } of before.stream(this.redis.streamKey("evt.request"))?.entries ?? [])
       if (fields.type === "evt.request.reply" && !present.has(id))
-        this.lostOutputs.set(this.chat.named(fields.key!), this.core);
+        this.lostOutputs.add(this.chat.named(fields.key!));
     for (const { requestId } of this.requests.values()) {
       const topic = `out.req.${this.chat.withIds(requestId)}`;
       const kept = this.redis.streams.get(topic)?.length ?? 0;
       const had = before.stream(this.redis.streamKey(topic))?.entries.length ?? 0;
-      if (kept < had) this.lostOutputs.set(requestId, this.core);
+      if (kept < had) this.lostOutputs.add(requestId);
     }
   }
 

@@ -55,7 +55,10 @@ import { parseRequestControlFromRaw } from "./bus-agent-runner/raw";
 import { resolveReplyDeliveryFromFinalText } from "@stanley2058/lilac-surface-contracts/reply-directive";
 
 import { withBlankLineBetweenTextParts } from "@stanley2058/lilac-transcript/assistant-text-history";
-import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import {
+  TranscriptStoreSqliteDriverFailure,
+  type TranscriptStore,
+} from "@stanley2058/lilac-transcript/transcript-store";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
@@ -240,6 +243,10 @@ function applyOutReqDeliveryPolicy(error: OutReqDeliveryError): DeliveryDisposit
 const RELAY_START_RETRY_MS = 500;
 /** For how long a surface can still apply a write of a process that has ended. */
 const LATE_WRITE_LIMIT_MS = 75_000;
+/** How often Core looks whether a relay still waits for output although its request has ended. */
+const WAITING_RELAY_LOOK_MS = 60_000;
+/** For how long the last output of a request that has ended can take to arrive. */
+const LAST_OUTPUT_LIMIT_MS = 30_000;
 const FAILURE_PART = "failure";
 const OUTPUT_SCAN_BATCH = 1_000;
 const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
@@ -252,7 +259,7 @@ type OutputEvent = {
 /** The output of an answer as a relay has read it. */
 type ReadOutput = {
   readonly start: Cursor | undefined;
-  readonly events: OutputEvent[];
+  readonly events: readonly OutputEvent[];
   /** By the ID of their blobs. */
   readonly files: Map<string, SurfaceAttachment>;
 };
@@ -417,6 +424,10 @@ type ActiveRelay = {
   stop(): Promise<void>;
   cancel(): Promise<void>;
   hasEnded(): boolean;
+  /** Whether it has not read the end of the answer, and nothing has come for a while. */
+  isWaiting(): boolean;
+  /** Leaves the end of the answer to whoever comes back to it. */
+  stopWaiting(): void;
   reanchor(input: {
     inheritReplyTo: boolean;
     mode?: "steer" | "interrupt";
@@ -1030,8 +1041,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       readonly endsAfter: Cursor | null | undefined;
       readonly attempt: number;
     };
-    /** What an earlier relay has read, once the output itself has expired. */
-    expired?: ReadOutput;
+    /** All that there is to show, when Redis has lost some of it. */
+    known?: ReadOutput;
   };
 
   /**
@@ -1049,6 +1060,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         /** Undefined when the output has an entry that cannot be read. */
         readonly last: Cursor | null | undefined;
         readonly finalRun: number;
+        /** What comes after the start. */
+        readonly events: readonly OutputEvent[];
       },
       EvtRequestRelayStartFailed
     >
@@ -1059,6 +1072,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let newestRun = 0;
     let unnumberedFinal: Cursor | undefined;
     let cursor: Cursor | undefined;
+    const events: OutputEvent[] = [];
+    const eventsAfterStart = () =>
+      events.slice(events.findIndex(({ cursor: at }) => at === outputStart) + 1);
     while (true) {
       const fetched = await bus.fetchTopic(outReqTopic(requestId), {
         offset: cursor ? { type: "cursor", cursor } : { type: "begin" },
@@ -1067,7 +1083,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (fetched.isErr()) {
         // The relay's own subscription skips an invalid entry, so it must not hold the answer back.
         if (EventFetchContractInvalid.is(fetched.error)) {
-          return Result.ok({ start: outputStart, last: undefined, finalRun });
+          return Result.ok({
+            start: outputStart,
+            last: undefined,
+            finalRun,
+            events: eventsAfterStart(),
+          });
         }
         return Result.err(
           new EvtRequestRelayStartFailed({
@@ -1078,6 +1099,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
       const { messages, next } = fetched.value;
       last = messages.at(-1)?.cursor ?? last;
+      events.push(...messages);
       for (const { msg, cursor: at } of messages) {
         // These two can lack the number of a run that has one.
         if (msg.type === lilacEventTypes.EvtAgentOutputActivity) continue;
@@ -1102,7 +1124,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (isEarlier) outputStart = at;
       }
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
-        return Result.ok({ start: outputStart, last, finalRun });
+        return Result.ok({ start: outputStart, last, finalRun, events: eventsAfterStart() });
       }
       cursor = next;
     }
@@ -1118,9 +1140,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const relayStartedAt = Date.now();
     const requestStartedAtMs = Math.max(0, input.requestStartedAtMs ?? relayStartedAt);
 
-    const readSoFar: ReadOutput = input.expired ?? {
+    const events: OutputEvent[] = [];
+    const readSoFar: ReadOutput = input.known ?? {
       start: input.outputStart,
-      events: [],
+      events,
       files: new Map(),
     };
     const comeBack = (attempt = 0, minDelayMs = 0): void => {
@@ -1542,44 +1565,45 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       });
     };
 
+    let lastOutputAt = relayStartedAt;
+    let hasReadEnd = false;
     let cancelTimeout: (() => void) | null = null;
-    const bumpTimeout = () => {
-      cancelTimeout?.();
-      cancelTimeout = scheduleIdleTimeout(() => {
-        const expire = () => {
-          if (stopped) return;
-          logger.warn("reply relay idle timeout", {
-            requestId,
-            sessionId,
-            idleTimeoutMs,
-          });
+    const stopWaiting = () => {
+      if (stopped) return;
+      logger.warn("reply relay idle timeout", {
+        requestId,
+        sessionId,
+        idleTimeoutMs,
+      });
 
-          const abortOutput = runBusToAdapterBestEffort({
-            operation: "abort-output",
-            effect: async () => {
-              await abortOut("timeout");
-            },
-            logger,
-            logLevel: "error",
-            logMessage: "failed to abort output stream",
-            context: { requestId },
-          });
-          const stopRelay = runBusToAdapterBestEffort({
-            operation: "stop-relay",
-            effect: relayStop,
-            logger,
-            logLevel: "error",
-            logMessage: "failed to stop relay",
-            context: { requestId },
-          });
-          // The run can have ended without the output that ends the answer.
-          const goOnLater = async () => {
-            if (openStore()) comeBack();
-          };
-          void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay, goOnLater]);
-        };
-        expire();
-      }, idleTimeoutMs);
+      const abortOutput = runBusToAdapterBestEffort({
+        operation: "abort-output",
+        effect: async () => {
+          await abortOut("timeout");
+        },
+        logger,
+        logLevel: "error",
+        logMessage: "failed to abort output stream",
+        context: { requestId },
+      });
+      const stopRelay = runBusToAdapterBestEffort({
+        operation: "stop-relay",
+        effect: relayStop,
+        logger,
+        logLevel: "error",
+        logMessage: "failed to stop relay",
+        context: { requestId },
+      });
+      // The run can have ended without the output that ends the answer.
+      const goOnLater = async () => {
+        if (openStore()) comeBack();
+      };
+      void superviseBusToAdapterCleanup([() => abortOutput, () => stopRelay, goOnLater]);
+    };
+    const bumpTimeout = () => {
+      lastOutputAt = Date.now();
+      cancelTimeout?.();
+      cancelTimeout = scheduleIdleTimeout(stopWaiting, idleTimeoutMs);
     };
 
     let outputSub: ResultSubscription | null = null;
@@ -2049,7 +2073,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const topic = outReqTopic(requestId);
       const subscribed = await bus.subscribeTopic(topic, options, handle, deliveryPolicy);
       if (subscribed.isErr()) return subscribed;
-      for (const { msg, cursor } of input.expired?.events ?? []) {
+      for (const { msg, cursor } of input.known?.events ?? []) {
         const handled = await handle(msg, { cursor });
         if (handled.isErr()) break;
       }
@@ -2058,12 +2082,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     const subStart = Date.now();
     await repeatMoves((afterCursor) => afterCursor === null);
+    const readAfter = input.known?.events.at(-1)?.cursor ?? input.outputStart;
     const outputStarted = await readOutput(
       {
         mode: "tail",
-        offset: input.outputStart
-          ? { type: "cursor", cursor: input.outputStart }
-          : { type: "begin" },
+        offset: readAfter ? { type: "cursor", cursor: readAfter } : { type: "begin" },
         batch: { maxWaitMs: 250 },
       },
       async (outMsg, { cursor }): Promise<ResultType<void, OutReqDeliveryError>> => {
@@ -2076,7 +2099,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           return correlationError();
         }
         if (stopped) return Result.ok(undefined);
-        if (!input.expired) readSoFar.events.push({ msg: outMsg, cursor });
+        events.push({ msg: outMsg, cursor });
         const eventRun = "run" in outMsg.data ? outMsg.data.run : undefined;
         // Output of an ended run can reach the bus after that of its successor.
         const isLate = eventRun !== undefined && eventRun < (outputRun ?? input.firstRun ?? 0);
@@ -2196,6 +2219,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               }
 
               case lilacEventTypes.EvtAgentOutputResponseText: {
+                hasReadEnd = true;
                 await repeatMoves(() => true);
                 if (input.ended?.cancelled && !outMsg.data.adds) {
                   await endWithoutFinalText();
@@ -2530,6 +2554,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         await outputStopped;
       },
       hasEnded: () => stopped,
+      isWaiting: () => !hasReadEnd && Date.now() - lastOutputAt >= LAST_OUTPUT_LIMIT_MS,
+      stopWaiting,
       cancel: async () => {
         cancelled = true;
         fileRetries.cancel();
@@ -2636,7 +2662,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const { requestId, run } = input;
     const started = await startRelayWhenConnected(input, signal);
     return started.map((relay) => {
-      if (!relay.hasEnded()) activeRelays.set(requestId, relay);
+      if (!relay.hasEnded()) {
+        activeRelays.set(requestId, relay);
+        if (params.answers) scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
+      }
       relayedByRequestId.set(requestId, { at: Date.now(), run });
       return relay;
     });
@@ -2678,9 +2707,70 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     });
   }
 
+  /** Redis can lose the end of an answer, and nothing else tells the relay that no more comes. */
+  async function endLostWait(requestId: string, relay: ActiveRelay): Promise<void> {
+    const answer = findUnsettledAnswer(requestId);
+    if (answer?.ended && relay.isWaiting()) {
+      const { run, firstRun } = answer;
+      const found = await findRunOutputStart(requestId, { replyTs: 0, firstRun });
+      const isLost = found.match({
+        ok: ({ last, events }) =>
+          last !== undefined &&
+          !events.some(({ msg }) => {
+            const isEnd = msg.type === lilacEventTypes.EvtAgentOutputResponseText;
+            return isEnd && (msg.data.run ?? run) >= run;
+          }),
+        err: () => false,
+      });
+      if (isLost && relay.isWaiting()) return relay.stopWaiting();
+    }
+    if (activeRelays.get(requestId) === relay)
+      scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
+  }
+
+  /** The answer as its run has stored it. */
+  function findStoredText(answer: StoredAnswer): string | undefined {
+    const { requestId, completed, cancelled, startedAt } = answer;
+    const read = params.transcriptStore?.getRequestTranscript?.({ requestId });
+    if (!completed || cancelled || !read) return undefined;
+    const transcript = adaptToolResultToHost(
+      read.tryRecover((error) =>
+        TranscriptStoreSqliteDriverFailure.is(error) ? Result.err(error) : Result.ok(null),
+      ),
+    );
+    // The request can have had an answer before this one.
+    return transcript && transcript.updatedTs >= startedAt ? transcript.finalText : undefined;
+  }
+
+  /** What Redis has lost of an answer, from what this process has read and what the run has stored. */
+  function completeOutput(
+    answer: StoredAnswer,
+    found: ReadOutput & { readonly last: Cursor | null | undefined; readonly finalRun: number },
+  ): ReadOutput | undefined {
+    const { requestId, sessionId, run } = answer;
+    const known = found.last === null ? readOutputs.get(requestId) : undefined;
+    const { last, finalRun } = known ? endOfReadOutput(known) : found;
+    const finalText = last === undefined || finalRun >= run ? undefined : findStoredText(answer);
+    if (finalText === undefined) return known;
+    const { start, events, files } = known ?? found;
+    const cursor = last ?? "0-0";
+    const msg: OutputEvent["msg"] = {
+      topic: outReqTopic(requestId),
+      key: requestId,
+      id: cursor,
+      type: lilacEventTypes.EvtAgentOutputResponseText,
+      ts: Date.now(),
+      headers: { request_id: requestId, session_id: sessionId, request_client: platform },
+      data: { run, finalText, delivery: finalText ? "reply" : "skip" },
+    };
+    return { start, events: [...events, { msg, cursor }], files };
+  }
+
   /** Brings the surface to the end of an answer that no run writes any more. */
   async function continueAnswer(requestId: string, attempt: number): Promise<void> {
-    if (ingressStopped || activeRelays.has(requestId) || startingRelays.has(requestId)) return;
+    if (ingressStopped || startingRelays.has(requestId)) return;
+    const relay = activeRelays.get(requestId);
+    if (relay) return await endLostWait(requestId, relay);
     const answer = findUnsettledAnswer(requestId);
     if (answer === null) {
       readOutputs.delete(requestId);
@@ -2693,8 +2783,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const found = adaptToolResultToHost(
         await findRunOutputStart(requestId, { replyTs: 0, firstRun }),
       );
-      const expired = found.last === null ? readOutputs.get(requestId) : undefined;
-      const output = expired ? endOfReadOutput(expired) : found;
+      const known = completeOutput(answer, { ...found, files: new Map() });
+      const output = known ? endOfReadOutput(known) : found;
       const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
       const relayInput: RelayInput = {
         requestId,
@@ -2714,7 +2804,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           endsAfter: output.finalRun >= run ? undefined : output.last,
           attempt,
         },
-        expired,
+        known,
       };
       adaptToolResultToHost(await launchRelay(relayInput, undefined));
     });

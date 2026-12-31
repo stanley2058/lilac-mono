@@ -31,7 +31,7 @@ const missing = (late: Request, taker: Request) =>
       unanswered: new Set(),
       damaged: new Set(),
       unreadable: new Set(),
-      lostOutputs: new Map(),
+      lostOutputs: new Set(),
       mayFail: () => false,
       chat: { answers: [], harmed: new Set(), server: new Map(), repliesTo: () => [] },
     } as unknown as CoreState,
