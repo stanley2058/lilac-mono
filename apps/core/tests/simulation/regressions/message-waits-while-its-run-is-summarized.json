@@ -1,0 +1,49 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 5,
+    "workflow": "agent",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "small",
+    "stored": "damaged"
+  },
+  "decisions": {
+    "many:message-1": 3,
+    "gap:talk-2": 10,
+    "many:message-4": 5,
+    "reply:core#1>redis.xadd(evt.workflow)~2": 4800,
+    "talk:talk-3": "burst",
+    "outage:core@core#1>redis/19.xread(evt.request)~16 executed": 2000,
+    "time:core#1>channel-1/message-1/tool-1/1": 1000,
+    "order:core#1>redis/18.claim-recoverable(cmd.request)~4<": 1,
+    "outage:core@core#1>redis/10.claim-recoverable(evt.adapter)~9 answered": 2000,
+    "crash:core@core#1>redis/12.claim-recoverable(cmd.request)~11 executed": 100,
+    "reply:core#2>model.request~3": 4800
+  },
+  "observed": {
+    "revision": "70a4f51a03b7f39499e9e37d7b809f2784f6a3cb",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "latest",
+      "detail": "The prompt for channel-1/message-28 does not have channel-1/message-24, but channel-1/message-1 channel-1/message-2 channel-1/message-4 channel-1/message-5 channel-1/message-21 channel-1/message-22 channel-1/message-23 channel-1/message-27 channel-1/message-3 channel-1/message-28"
+    },
+    "traceHash": "653acfb769f14bb8"
+  }
+}

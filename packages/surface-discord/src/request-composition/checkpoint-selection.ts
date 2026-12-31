@@ -112,9 +112,8 @@ function newestInputAtStart(snapshot: TranscriptSnapshot): string | undefined {
 }
 
 /**
- * Finds the messages that are older than the newest one of a compacted run, but that the run never had. For what came
- * after its start, only the request of such a message tells, because the summary of a message that joined the run does
- * not name it.
+ * Finds the messages that are older than the newest one of a compacted run, but that the run never had. When the row
+ * does not list what it had, only the request of a message tells for what came after the start of the run.
  */
 function leftOutFinder(input: {
   checkpoint: TranscriptSnapshot;
@@ -143,8 +142,11 @@ function leftOutFinder(input: {
   };
   return (messageId) => {
     if (messageId === start || held.has(messageId)) return false;
+    const had = promptHad(checkpoint, messageId);
+    if (had) return false;
     const isOlder = compareSnowflakes(messageId, start) < 0;
-    if (isOlder && promptHad(checkpoint, messageId) !== false) return false;
+    if (!isOlder && had === false) return true;
+    if (isOlder && had === undefined) return false;
     const requestId = requestIds.get(messageId) ?? findRequestId(messageId);
     if (isOlder) return !requestId || !hadRequest(requestId);
     if (requestId) return requestId !== checkpoint.requestId && beganLater(requestId);

@@ -301,10 +301,12 @@ Core takes the answers above such a summary as part of it, as before.
 `request_transcripts` in `agent-transcripts.db` has a new nullable column, `prompt_message_ids_json`: a JSON array with
 the IDs of the Discord messages that the prompt of the run covered. Only a run that has summarized the conversation has
 a value there, with at most the newest 1,000 IDs. With it, `!continue=N` can add messages from before the summarized
-conversation that the summary does not have. The router sends the IDs in the new optional field `promptMessageIds` in
+conversation that the summary does not have, and a later prompt has a message that came during the run but never
+reached it. The router sends the IDs in the new optional field `promptMessageIds` in
 the `raw` of a request. Core adds the column at startup. The schema version stays 15, and older builds that support
 schema 15 ignore the column and the field. When a row or a request has no value, or when a message is older than all
-of 1,000 IDs, Core takes the messages from before the conversation as part of the summary, as before.
+of 1,000 IDs, Core takes the messages from before the conversation as part of the summary, as before. For what came
+during the run, it then goes by the request that has the message.
 
 ### Tool server, login and review hardening
 

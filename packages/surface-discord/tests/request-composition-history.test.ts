@@ -443,6 +443,38 @@ describe("each message is in a prompt once", () => {
       );
     });
 
+    describe("when the row tells what the run had", () => {
+      const saveRow = (prompt: readonly number[]) =>
+        save({
+          request: 2,
+          answeredAt: 5,
+          isCompacted: true,
+          messages: [summary, input(4, "ask-fourth"), answer("say-second")],
+          prompt,
+        });
+
+      it.each([
+        ["still waits in the run, which ended", { 2: 2, 3: 2, 4: 2 }],
+        ["joined an earlier run that failed", { 2: 2, 3: 1, 4: 2 }],
+        ["is for a request that is forgotten", {}],
+      ])("has a message that %s", async (_, requests) => {
+        saveRow([1, 2, 4]);
+        expect(await compose([...chat, said(7, "ask-newest")], { requests })).toEqual([
+          ...summarized,
+          "ask-third",
+          "ask-newest",
+        ]);
+      });
+
+      it("does not repeat a message that joined the run", async () => {
+        saveRow([1, 2, 3, 4]);
+        expect(await compose([...chat, said(7, "ask-newest")])).toEqual([
+          ...summarized,
+          "ask-newest",
+        ]);
+      });
+    });
+
     it.each([
       ["the run", { 2: 2, 3: 2, 4: 2 }],
       ["an earlier run that the summary has", { 2: 2, 3: 1, 4: 2 }],
