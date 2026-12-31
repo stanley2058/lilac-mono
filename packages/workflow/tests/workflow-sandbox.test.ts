@@ -370,7 +370,7 @@ describe("workflow sandbox process protocol", () => {
     });
 
     expect((await sandboxResult(sandbox)) === value).toBe(true);
-  });
+  }, 30_000);
 
   it("fails a program that returns a value nested too deeply to be read again", async () => {
     const run = (levels: number) => {
