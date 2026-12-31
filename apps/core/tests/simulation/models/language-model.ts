@@ -111,7 +111,9 @@ export class SimulatedModel {
   readonly tools: ToolRun[] = [];
   readonly streams: ModelStreams;
   extension: ModelExtension | undefined;
-  /** The files that a tool has sent for an answer, each time. */
+  /** The files that a tool has begun to send for an answer, each time. A crash can end it when the file is sent. */
+  readonly begunFiles: string[] = [];
+  /** Those among them that the tool knows to be sent. */
   readonly sentFiles: string[] = [];
 
   constructor(

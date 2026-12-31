@@ -34,6 +34,7 @@ export function modelTools(
     readonly conduct: ModelConduct;
     readonly streams: ModelStreams;
     readonly tools: ToolRun[];
+    readonly begunFiles: string[];
     readonly sentFiles: string[];
   },
   generation: Generation,
@@ -83,6 +84,7 @@ export function modelTools(
       additionalProperties: false,
     }),
     execute: async ({ file }, { toolCallId, context }) => {
+      model.begunFiles.push(file);
       try {
         await sendFile(file, context);
         model.sentFiles.push(file);

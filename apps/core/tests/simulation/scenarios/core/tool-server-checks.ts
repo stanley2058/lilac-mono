@@ -49,7 +49,7 @@ export function toolServerChecks(
     const isOwed = runs.some((run) => owesAnswer(state, run) && !run.outcome!.code);
     if (!isOwed) return [];
     const { channel } = runs[0]!;
-    return faultOfFile({ state, channel, file: attachedName(id), times: 1 });
+    return faultOfFile({ state, channel, file: attachedName(id), isSent: true, limit: 1 });
   };
 
   return {

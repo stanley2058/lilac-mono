@@ -1,0 +1,16 @@
+scenario: core
+cases: 240
+A file that the agent sends once is published twice, so its user gets it twice.
+The case must not settle while the chat has the file more often than the agent has begun to send it.
+
+diff --git a/apps/core/src/tool-server/tools/attachment.ts b/apps/core/src/tool-server/tools/attachment.ts
+--- a/apps/core/src/tool-server/tools/attachment.ts
++++ b/apps/core/src/tool-server/tools/attachment.ts
+@@ -356,6 +356,7 @@
+       }
+       const publishedFile = await this.publishFile(file, ctx, headers);
+       if (publishedFile.isErr()) return Result.err(publishedFile.error);
++      await this.publishFile(file, ctx, headers);
+     }
+ 
+     return Result.ok({

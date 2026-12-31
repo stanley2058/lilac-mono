@@ -105,11 +105,6 @@ function requestsIn({ requests }: CoreState, channel: string): readonly string[]
   return [...new Set(inChannel.map(({ requestId }) => requestId))];
 }
 
-/** How often agents have published the file in the channel, also with a tool that a crash has interrupted. */
-function sentTo(state: CoreState, channel: string, file: string): number {
-  return requestsIn(state, channel).reduce((total, id) => total + state.sentCount(id, file), 0);
-}
-
 /** The files that a request has sent and that its answer does not have, or has too often. */
 export function missingFiles(state: CoreState, talk: Talk): readonly string[] {
   const { requests, model } = state;
@@ -119,32 +114,34 @@ export function missingFiles(state: CoreState, talk: Talk): readonly string[] {
     return request.inputs.flatMap((name) => {
       const file = talk.wanted.get(name);
       if (file === undefined) return [];
-      const times = model.sentFiles.filter((other) => other === file).length;
-      return faultOfFile({ state, channel: request.channel, file, times }).map(
+      const isSent = model.sentFiles.includes(file);
+      const limit = model.begunFiles.filter((other) => other === file).length;
+      return faultOfFile({ state, channel: request.channel, file, isSent, limit }).map(
         (fault) => `${name} ${fault}`,
       );
     });
   });
 }
 
-/** What is wrong with a file that the agent has sent to the channel so many times. */
+/** What is wrong with a file that the agent has sent to the channel, or has tried to send at most `limit` times. */
 export function faultOfFile({
   state,
   channel,
   file,
-  times,
+  isSent,
+  limit,
 }: {
   readonly state: CoreState;
   readonly channel: string;
   readonly file: string;
-  readonly times: number;
+  readonly isSent: boolean;
+  readonly limit: number;
 }): readonly string[] {
   const { chat } = state;
   const count = chat.filesIn(channel).filter((other) => other === file).length;
-  if (times > 0 && count === 0) {
+  if (isSent && count === 0) {
     const isTold = requestsIn(state, channel).some((id) => isToldLost(state, id, file));
     return isTold ? [] : ["has no file in its answer"];
   }
-  const sent = Math.max(times, sentTo(state, channel, file));
-  return count > sent ? [`has its file ${count} times`] : [];
+  return count > limit ? [`has its file ${count} times`] : [];
 }
