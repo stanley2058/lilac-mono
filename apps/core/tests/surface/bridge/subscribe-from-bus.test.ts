@@ -1588,6 +1588,63 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     });
 
+    describe("while the store refuses to link the answer to its work", () => {
+      const posted = { platform: "discord", channelId: sessionId, messageId: "m_1" } as const;
+
+      async function startUnlinkedAnswer(requestId: string) {
+        const link = { isRefused: true };
+        const { linked, transcriptStore } = recordingTranscriptStore();
+        const { linkSurfaceMessagesToRequest } = transcriptStore;
+        transcriptStore.linkSurfaceMessagesToRequest = (input) => {
+          if (link.isRefused) throw new Error("database or disk is full");
+          linkSurfaceMessagesToRequest(input);
+        };
+        const answer = await startStoredAnswer(requestId, {
+          postsWholeText: true,
+          transcriptStore,
+        });
+        answer.adapter.lastStart!.opts!.messages!.adopt("final:0", posted);
+        const settled = Promise.withResolvers<void>();
+        const settle = answer.answers.settle.bind(answer.answers);
+        answer.answers.settle = (input) => {
+          settled.resolve();
+          return settle(input);
+        };
+        return { ...answer, link, linked, untilSettled: () => settled.promise };
+      }
+
+      it("comes back to a posted answer until it is linked", async () => {
+        const answer = await startUnlinkedAnswer("discord:chan:unlinked");
+        const { run, publishOutput } = answer;
+        await publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." });
+        await answer.bridge.stop();
+        expect(finishedAnswers(answer.adapter)).toEqual(["Done."]);
+        expect(answer.settledRun()).toBe(0);
+
+        answer.link.isRefused = false;
+        const { restartedBridge } = await answer.restartEnded();
+        await answer.untilSettled();
+        await restartedBridge.stop();
+
+        expect(answer.linked).toContainEqual(posted);
+        expect(answer.settledRun()).toBe(run);
+      });
+
+      it("links the part that a cancelled answer leaves", async () => {
+        const answer = await startUnlinkedAnswer("discord:chan:unlinked_cancel");
+        await answer.bridge.stop();
+        answer.link.isRefused = false;
+
+        const { restarted, restartedBridge } = await answer.restartEnded("cancelled");
+        await answer.untilSettled();
+        await restartedBridge.stop();
+
+        expect(restarted.stream!.aborted).toBe("cancel");
+        expect(answer.linked).toEqual([posted]);
+        expect(answer.settledRun()).toBe(answer.run);
+      });
+    });
+
     it("posts the answer once when the number of a recovered run could not be stored", async () => {
       const answer = await startStoredAnswer("discord:chan:unstored_run");
       await answer.bridge.stop();
@@ -2481,6 +2538,31 @@ describe("bridgeBusToAdapter", () => {
       await bridge.stop();
     },
   );
+
+  it("keeps the checkpoint of an answer above a steer that the store refuses to link", async () => {
+    const deleteUnlinkedCheckpointCandidate = jest.fn(() => Result.ok(true));
+    const { transcriptStore } = recordingTranscriptStore({
+      linkSurfaceMessagesToRequest: () => {
+        throw new Error("database or disk is full");
+      },
+      deleteUnlinkedCheckpointCandidate,
+    });
+    const { adapter, bridge, publishReply, publishReanchor, publishDelta, publishFinal } =
+      await startRelay("discord:chan:msg_unlinked_checkpoint", { transcriptStore });
+    await publishReply();
+    adapter.lastStart!.opts!.messages!.adopt("inline:0:0", {
+      platform: "discord",
+      channelId: "chan",
+      messageId: "m_above",
+    });
+    await publishDelta("a");
+    await publishReanchor();
+    await publishFinal("a");
+
+    expect(adapter.streams[1]?.aborted).toBe("skip");
+    expect(deleteUnlinkedCheckpointCandidate).not.toHaveBeenCalled();
+    await bridge.stop();
+  });
 
   it("cancels an active relay on cmd.request cancel and clears typing", async () => {
     const requestId = "discord:chan:msg_cancel";

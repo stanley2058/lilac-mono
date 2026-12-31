@@ -1680,25 +1680,41 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       );
     };
 
-    const linkOutputRefs = async (created: readonly MsgRef[], last = created.at(-1)) => {
+    const linkOutputRefs = (created: readonly MsgRef[], last = created.at(-1)): boolean => {
       const { transcriptStore } = params;
-      if (!transcriptStore || !last) return;
-      await runBusToAdapterBestEffort({
-        operation: "link-transcript",
-        effect: async () => {
-          transcriptStore.linkSurfaceMessagesToRequest({
-            requestId,
-            created,
-            last,
-            outputStart: input.outputStart,
-          });
-        },
-        logger,
-        logLevel: "error",
-        logMessage: "failed to link transcript to surface messages",
-        context: { requestId, sessionId },
+      if (!transcriptStore || !last) return true;
+      const { outputStart } = input;
+      const linked = Result.try({
+        try: () =>
+          transcriptStore.linkSurfaceMessagesToRequest({ requestId, created, last, outputStart }),
+        catch: captureError,
       });
+      if (linked.isErr()) {
+        const { cause } = linked.error;
+        rethrowPanic(cause);
+        const error = new BusToAdapterEffectFailed({
+          operation: "link-transcript",
+          cause,
+          message: "Bus-to-adapter effect failed: link-transcript",
+        });
+        logger.error(
+          "failed to link transcript to surface messages",
+          formatBridgeTaggedErrorForLog(error, {
+            requestId,
+            sessionId,
+            causeErrorMessage: cause.message,
+          }),
+        );
+        return false;
+      }
+      return true;
     };
+
+    /** Only a link gives a later prompt the work behind the answer, and the store can have refused an earlier one. */
+    const linkShownMessages = () =>
+      linkOutputRefs(
+        messages.list().flatMap(({ part, ref }) => (part !== null && ref ? [ref] : [])),
+      );
 
     const clearIngressAcknowledgement = async () => {
       const clear = policy.finalization?.clearIngressAcknowledgement;
@@ -1788,7 +1804,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (!store) return;
       const now = Date.now();
       if (lateWritesUntil > now) messages.recheckIn(lateWritesUntil - now);
-      const recheckDelayMs = isRefused ? null : messages.recheckDelayMs();
+      const isLinked = linkShownMessages();
+      if (!isLinked) messages.recheckIn(0);
+      const recheckDelayMs = isRefused && isLinked ? null : messages.recheckDelayMs();
       if (recheckDelayMs !== null) {
         scheduleContinuation(requestId, (input.ended?.attempt ?? 0) + 1, recheckDelayMs);
         return;
@@ -2231,8 +2249,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                         },
                       }),
                     () => cleanupSkippedOutput(activeOutputRefs),
-                    () => linkOutputRefs(endedLaneOutputRefs),
-                    deleteUnlinkedCheckpointCandidate,
+                    async () => {
+                      const isLinked = linkOutputRefs(endedLaneOutputRefs) && linkShownMessages();
+                      if (isLinked) await deleteUnlinkedCheckpointCandidate();
+                    },
                     endAnswer,
                     clearIngressAcknowledgement,
                   ]);
@@ -2315,7 +2335,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
                 await superviseBusToAdapterCleanup([
                   () => unlinkDiscardedFinishedOutputRefs(res),
-                  () => linkOutputRefs(res.created, res.last),
+                  async () => void linkOutputRefs(res.created, res.last),
                   endAnswer,
                   clearIngressAcknowledgement,
                 ]);
