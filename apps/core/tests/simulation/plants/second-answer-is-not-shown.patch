@@ -1,14 +1,27 @@
 scenario: core
 cases: 100
-The relay shows no answer while it shows another. The invariant work-settles-in-one-life must notice.
+The relay shows no answer while it shows another, and does not come back to one that ends then. The invariant
+work-settles-in-one-life must notice.
 
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-index 11597e3da..70b8ff8e9 100644
+index 94b8c822b..c9b093c06 100644
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -877,4 +877,5 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+@@ -800,7 +800,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+             terminalLifecycleByRequestId.delete(requestId);
+           }
+           // A request can end in the queue after an earlier start of Core has begun its answer.
+-          if (!relay && findUnsettledAnswer(requestId) !== null) scheduleContinuation(requestId);
++          if (!relay && activeRelays.size === 0 && findUnsettledAnswer(requestId) !== null)
++            scheduleContinuation(requestId);
+         }
+ 
+         return Result.ok(undefined);
+@@ -907,6 +908,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
+         firstRun,
        };
  
 +      if (activeRelays.size > 0) return Result.ok(undefined);
        const relayStarted = await launchRelay(
          relayInput,
+         ctx.mode === "tail" ? undefined : ctx.signal,
