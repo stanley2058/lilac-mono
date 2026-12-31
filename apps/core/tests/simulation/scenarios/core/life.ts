@@ -1,3 +1,4 @@
+import { DEFAULT_EXIT_TIMEOUT_MS } from "../../../../src/runtime/process-handlers";
 import type { Domain } from "../../engine/decisions";
 import { SimulatedProcess, type Outages } from "../../engine/process";
 import { SimulationStopped, type Generation } from "../../engine/simulation";
@@ -40,6 +41,8 @@ type Life = {
   readonly creation: PromiseWithResolvers<void>;
   hasExited: boolean;
   isStopped: boolean;
+  /** The last error that it could not go on with. */
+  fatalError: Error | undefined;
 };
 
 function rootOf(error: Error): Error {
@@ -106,7 +109,8 @@ export class CoreLife {
     const life = this.#life;
     if (!generation.alive || life?.generation !== generation) return;
     this.#requireNoPanic(generation, error);
-    life.handlers.reportFatalError(error instanceof Error ? error : new Error(String(error)));
+    life.fatalError = error instanceof Error ? error : new Error(String(error));
+    life.handlers.reportFatalError(life.fatalError);
   }
 
   /** As main.ts: the watchdog ends Core over the handler of an uncaught exception. */
@@ -134,6 +138,20 @@ export class CoreLife {
     });
   }
 
+  /** Until its time is over, a stop goes on to its last step, whatever fails meanwhile. */
+  #requireWholeStop({ generation, fatalError }: Life, reason: string, exitedAt: number): void {
+    const stop = this.state.stopping.get(generation);
+    if (!stop?.isOrderly || exitedAt >= stop.at + DEFAULT_EXIT_TIMEOUT_MS) return;
+    // Production panics when a database fails it, and a Panic ends the process at once.
+    if (generation.failedStatements.length > 0) return;
+    const cause = fatalError?.message ?? "no fatal error";
+    this.state.simulation.violation({
+      invariant: "stop-does-all-its-steps",
+      operation: cause.replace(/[\d:].*$/u, "").trim(),
+      detail: `${generation.id} exits ${reason} ${exitedAt - stop.at} ms after it was asked to stop, before it has stopped: ${cause}`,
+    });
+  }
+
   #boot(generation: Generation): void {
     const { state, input } = this;
     this.#downMs = RESTART_MS;
@@ -144,6 +162,7 @@ export class CoreLife {
       creation: Promise.withResolvers<void>(),
       hasExited: false,
       isStopped: false,
+      fatalError: undefined,
       handlers: input.production.process.handlers.createProcessHandlers({
         logger: createLogs(state.simulation, state.logs)(generation),
         stop: (fatalError, hardDeadlineAtMs) => this.#stop(life, fatalError, hardDeadlineAtMs),
@@ -205,7 +224,9 @@ export class CoreLife {
     // The exit itself disturbs the simulation.
     if (isForced) this.state.cutOff.set(generation, this.state.troubledUntil);
     // The code that ends the process runs on to the end of its turn.
+    const exitedAt = this.state.simulation.now;
     generation.after("exit", 0, () => {
+      if (isForced) this.#requireWholeStop(life, reason, exitedAt);
       this.process.exit(isForced ? `${reason}, before it has stopped` : reason, this.#downMs);
       this.input.onMoment("ended");
     });

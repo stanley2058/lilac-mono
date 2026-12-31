@@ -1,0 +1,28 @@
+{
+  "simulator": 2,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "actions": 3,
+    "redis": "steady",
+    "server": "full",
+    "stops": "anytime",
+    "clock": "steady",
+    "extra": "none",
+    "conduct": "plain"
+  },
+  "decisions": {
+    "stop:core@core#1>model.request answered": 1000,
+    "redis-full:core#1>model.request answered": 15000,
+    "time:core#1>model-1": 1000
+  },
+  "observed": {
+    "revision": "fb3e7f261fed20872fd25f33336a690e69cdc446",
+    "violation": {
+      "invariant": "stop-does-all-its-steps",
+      "operation": "Native output publication failed",
+      "detail": "core#1 exits with 1 1500 ms after it was asked to stop, before it has stopped: Native output publication failed"
+    },
+    "traceHash": "688675b82ddb0e4f"
+  }
+}

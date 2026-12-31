@@ -1,0 +1,18 @@
+scenario: native
+cases: 2000
+Redis refuses the output of a run while Core stops. Core reports that as fatal, so it exits at once and leaves out the
+other steps of its stop. `stop-does-all-its-steps` must notice.
+
+diff --git a/packages/surface-native/src/runtime.ts b/packages/surface-native/src/runtime.ts
+index d1622b98f..49ca474e5 100644
+--- a/packages/surface-native/src/runtime.ts
++++ b/packages/surface-native/src/runtime.ts
+@@ -810,7 +810,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+     // Recovery owns the retained run once publication fences its checkpoint and terminal output.
+     // The next start is that recovery when Core stops already.
+     return published.tapError((error) => {
+-      if (!stopping) options.reportFatalError(error);
++      options.reportFatalError(error);
+     });
+   }
+ 
