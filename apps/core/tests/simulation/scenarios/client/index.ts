@@ -359,14 +359,7 @@ export const client: Scenario = {
       owner: undefined,
       run: () => workload.start(),
     });
-    const fate = new MessageFate(
-      simulation,
-      history,
-      scene.record,
-      ledger,
-      (deliveryId) => ledger.refused.has(deliveryId),
-      sharing,
-    );
+    const fate = new MessageFate(simulation, history, scene.record, ledger, sharing);
     const views = new ViewChecks(scene);
     const deletions = new Deletions(scene);
     const returning = new Returning(

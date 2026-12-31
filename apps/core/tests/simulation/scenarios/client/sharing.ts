@@ -108,19 +108,6 @@ export class Sharing {
     return told?.session !== session || told.connection !== session.connections;
   }
 
-  /** A message of somebody who may no longer write there, which holds up all that come after it. */
-  get blocked(): StoredInput | undefined {
-    const { history } = this.scene;
-    return history.pendingInputs.find(
-      ({ id, state, mode, runId, authorId, threadId }) =>
-        state === "admitted" &&
-        mode === "steer" &&
-        this.#orphaned.has(id) &&
-        history.thread(threadId).activeRunId !== runId &&
-        !this.canWrite(authorId, threadId),
-    );
-  }
-
   /** Whether the author of a message lost the right to write after a client had sent it. */
   lostWrite(user: string, threadId: string): boolean {
     return user === this.guest && this.#lostWrite.has(threadId);

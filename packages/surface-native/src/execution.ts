@@ -744,8 +744,66 @@ export function createNativeExecution(options: {
   function failInput(admitted: NativeInputRecord): ResultType<void, Error> {
     return Result.gen(function* () {
       const input = yield* store.getInput(admitted.id);
-      if (input.state === "admitted") yield* store.settleInput(input.id, "failed");
+      if (input.state === "admitted" && input.deliveryId === admitted.deliveryId)
+        yield* store.settleInput(input.id, "failed");
       return Result.ok(undefined);
+    });
+  }
+
+  /** Yields the input that is ready for its publication, or null when it ended or still waits. */
+  function prepareDelivery(
+    listed: NativeInputRecord,
+    thread: NativeThreadRecord,
+    holdsBack: boolean,
+  ): ResultType<NativeInputRecord | null, Error> {
+    return Result.gen(function* () {
+      let candidate = yield* store.getInput(listed.id);
+      if (candidate.completedAt !== undefined) return Result.ok(null);
+      if (candidate.state === "admitted" && options.deliveryState) {
+        const state = yield* options.deliveryState(candidate.deliveryId);
+        if (state === "owned") return Result.ok(null);
+        const missedRun = candidate.mode === "steer" && thread.activeRunId !== candidate.runId;
+        // No agent has read a steer that the runner abandoned or whose request was never stored.
+        const requeued =
+          state === "abandoned" || (state === "missing" && missedRun)
+            ? yield* store.requeueMissedSteer(candidate.id, "any")
+            : null;
+        // A steer that can no longer be requeued, such as after a rewind, ends as target-ended.
+        if (!requeued && state === "abandoned" && candidate.mode === "steer") {
+          yield* store.settleInput(candidate.id, "target-ended");
+          return Result.ok(null);
+        }
+        if (!requeued && state !== "missing") {
+          yield* completeInput(candidate, state === "abandoned" ? "failed" : state);
+          return Result.ok(null);
+        }
+        if (requeued) candidate = requeued;
+      }
+      if (holdsBack) return Result.ok(null);
+      if (
+        candidate.mode !== "steer" &&
+        thread.activeRunId &&
+        thread.activeRunId !== candidate.requestId
+      )
+        return Result.ok(null);
+      const prepared = yield* store.prepareInput(candidate.id);
+      return prepared ? store.settleInput(prepared.id, "admitted") : Result.ok(null);
+    });
+  }
+
+  /** Yields the error of a publication that a later pass repeats. */
+  async function publishAdmitted(
+    admitted: NativeInputRecord,
+  ): Promise<ResultType<Error | null, Error>> {
+    const published = await publishInput(admitted);
+    return published.match<ResultType<Error | null, Error>>({
+      ok: () => Result.ok(null),
+      err: (error) => {
+        options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
+        if (!isPermanentPublishFailure(error)) return Result.ok(error);
+        options.warn?.("Native input failed before it reached the runner", error);
+        return failInput(admitted).map(() => null);
+      },
     });
   }
 
@@ -753,6 +811,7 @@ export function createNativeExecution(options: {
     if (cancelingThreads.has(threadId)) return Result.ok(undefined);
     return Result.gen(async function* () {
       const pending = yield* store.listPendingInputs(threadId);
+      yield* store.releaseEndedRuns(threadId);
       options.metrics?.queue(
         threadId,
         pending.filter((input) => input.state === "uploading").length,
@@ -763,45 +822,21 @@ export function createNativeExecution(options: {
       for (const listed of pending) {
         const thread = yield* store.getThreadRecord(threadId);
         if (thread.mutationPending || thread.deleted) break;
-        let candidate = listed;
-        if (listed.state === "admitted" && options.deliveryState) {
-          const state = yield* options.deliveryState(listed.deliveryId);
-          if (state === "owned") continue;
-          // A steer the runner abandoned missed its run and is admitted below as a follow-up.
-          const requeued =
-            state === "abandoned" ? yield* store.requeueMissedSteer(listed.id, "any") : null;
-          if (requeued) candidate = requeued;
-          // A steer that can no longer be requeued, such as after a rewind, ends as target-ended.
-          if (!requeued && state === "abandoned" && listed.mode === "steer") {
-            yield* store.settleInput(listed.id, "target-ended");
-            continue;
-          }
-          if (!requeued && state !== "missing") {
-            yield* completeInput(listed, state === "abandoned" ? "failed" : state);
-            continue;
-          }
-        }
-        if (unpublished) continue;
-        if (
-          candidate.mode !== "steer" &&
-          thread.activeRunId &&
-          thread.activeRunId !== candidate.requestId
-        )
-          continue;
-        const prepared = yield* store.prepareInput(candidate.id);
-        if (!prepared) continue;
-        const admitted = yield* store.settleInput(prepared.id, "admitted");
-        const published = await publishInput(admitted);
-        if (published.isErr()) {
-          options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
-          if (!isPermanentPublishFailure(published.error)) {
-            // Later inputs wait too, but one that ended must settle before Core deletes its record.
-            unpublished = published.error;
-            continue;
-          }
-          options.warn?.("Native input failed before it reached the runner", published.error);
-          yield* failInput(admitted);
-        }
+        // Later inputs wait for a failed publication, but one that ended must settle before Core
+        // deletes its record.
+        const moved: ResultType<Error | null, Error> = await prepareDelivery(
+          listed,
+          thread,
+          unpublished !== null,
+        ).andThenAsync(async (admitted) =>
+          admitted ? publishAdmitted(admitted) : Result.ok(null),
+        );
+        moved.match({
+          ok: (failure) => {
+            unpublished ??= failure;
+          },
+          err: (error) => options.warn?.("Native input could not be moved on", error),
+        });
       }
       return unpublished ? Result.err(unpublished) : Result.ok(undefined);
     });
@@ -811,6 +846,7 @@ export function createNativeExecution(options: {
     if (!accepting) return Result.ok(undefined);
     if (!threadId) {
       return Result.gen(async function* () {
+        yield* store.releaseEndedRuns();
         const pending = yield* store.listPendingInputs();
         for (const id of new Set(pending.map((input) => input.threadId))) {
           await admitNext(id);
@@ -856,20 +892,19 @@ export function createNativeExecution(options: {
   function completeInput(
     input: NativeInputRecord,
     outcome: "completed" | "failed" | "cancelled",
+    deliveryId = input.deliveryId,
   ): ResultType<void, Error> {
     return Result.gen(function* () {
-      const thread = yield* store.getThreadRecord(input.threadId);
-      if (thread.historyGeneration !== input.historyGeneration || thread.mutationPending)
-        return Result.ok(undefined);
-      if (outcome === "cancelled") yield* store.settleInput(input.id, "canceled");
       const requestId = input.mode === "steer" ? input.runId : input.requestId;
-      const transcript = requestId ? yield* readTranscript(requestId) : null;
-      // A short retention age can delete the transcript before its run settles.
-      if (transcript || outcome === "completed") yield* store.markInputCompleted(input.id);
-      if (!transcript && outcome === "failed") yield* store.settleInput(input.id, "failed");
-      if (input.mode !== "steer" && thread.activeRunId === input.requestId)
-        yield* store.setActiveRun(input.threadId, input.historyGeneration, undefined);
-      return Result.ok(undefined);
+      // A completed run counts without its transcript, which a short retention age can delete first.
+      const transcript =
+        requestId && outcome !== "completed" ? yield* readTranscript(requestId) : null;
+      return store.endInput({
+        inputId: input.id,
+        deliveryId,
+        outcome,
+        hasTranscript: !!transcript,
+      });
     });
   }
 
@@ -882,7 +917,7 @@ export function createNativeExecution(options: {
       if (!native)
         return Result.err(nativeFailure("invalid", "Settled native request metadata is invalid"));
       const input = yield* store.getInput(native.inputId);
-      yield* completeInput(input, outcome);
+      yield* completeInput(input, outcome, native.requestDeliveryId);
       activeCompactions.delete(input.requestId);
       await admitNext(native.threadId);
       return Result.ok(undefined);

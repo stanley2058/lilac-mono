@@ -11,12 +11,7 @@ import { namesIn } from "../../models/language-model";
 import { texts } from "../../models/model-prompt";
 import { NO_REPLY } from "../../models/model-speech";
 import type { AnswerSource, WrittenAnswer } from "../../models/native-ledger";
-import {
-  hasLostOutput,
-  hasSaidMoreInALaterLife,
-  isFailedByOldDelivery,
-  withoutUnshownText,
-} from "./known-faults";
+import { hasLostOutput, hasSaidMoreInALaterLife, withoutUnshownText } from "./known-faults";
 import type { NativeState, Request } from "./state";
 
 const STATES: Readonly<Record<string, WrittenAnswer["state"]>> = {
@@ -104,7 +99,7 @@ export class AgentAnswers implements AnswerSource {
   hasFailedUnstored(deliveryId: string): boolean {
     const request = this.state.requests.get(deliveryId);
     const outcome = request && this.state.outcomeOf(request.requestId);
-    return outcome?.kind === "failed" || isFailedByOldDelivery(this.state, deliveryId);
+    return outcome?.kind === "failed";
   }
 
   /** An answer that the user sees, and what the model said if a known fault has put more into it. */

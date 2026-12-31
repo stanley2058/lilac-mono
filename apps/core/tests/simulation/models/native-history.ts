@@ -153,8 +153,6 @@ export class AuthoritativeHistory {
   /** The conversations and the turns that a known fault keeps from their end. Nobody waits for them. */
   readonly blocked = new Set<string>();
   readonly endless = new Set<string>();
-  /** The conversations that a known fault has left without a use. Every new message to them fails. */
-  readonly broken = new Set<string>();
   /** Stays empty unless the case has files. */
   uploads: ReadonlyMap<string, StoredUpload> = new Map();
   hasFiles = false;

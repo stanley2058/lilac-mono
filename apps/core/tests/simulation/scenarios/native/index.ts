@@ -196,14 +196,7 @@ export const native: Scenario = {
       owner: undefined,
       run: () => workload.start(),
     });
-    const fate = new MessageFate(
-      simulation,
-      history,
-      scene.record,
-      answers,
-      (deliveryId) => !state.requests.has(deliveryId),
-      undefined,
-    );
+    const fate = new MessageFate(simulation, history, scene.record, answers, undefined);
     const views = new ViewChecks(scene);
     const deletions = new Deletions(scene);
     const returning = new Returning(

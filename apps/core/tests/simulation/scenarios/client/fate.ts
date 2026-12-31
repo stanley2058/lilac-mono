@@ -8,7 +8,7 @@ import {
   type StoredInput,
 } from "../../models/native-history";
 import type { AnswerSource } from "../../models/native-ledger";
-import { isLeftActive, KNOWN_FAULTS } from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Interruption, Sent, UserRecord } from "./record";
 import type { Sharing } from "./sharing";
 
@@ -41,8 +41,6 @@ export class MessageFate {
     private readonly history: AuthoritativeHistory,
     private readonly record: UserRecord,
     private readonly answers: AnswerSource,
-    /** Whether the request of a message could not be stored, the last time that production tried. */
-    private readonly wasRefused: (deliveryId: string) => boolean,
     private readonly sharing: Sharing | undefined,
   ) {}
 
@@ -155,8 +153,6 @@ export class MessageFate {
       return kind === "removal" ? inputId === input.id : true;
     };
     if (this.record.interruptions.some(cancels) || this.sharing?.isOrphaned(input)) return;
-    const missedItsRun = this.#steered.has(input.id) && input.mode === "followup";
-    if (missedItsRun && KNOWN_FAULTS.has("second-missed-steer-is-canceled")) return;
     this.#violation("only-a-user-cancels-a-message", sent, "is canceled, but nobody asked for it");
   }
 
@@ -259,10 +255,8 @@ export class MessageFate {
   #checkEnd(sent: Sent, input: StoredInput): void {
     if (input.state === "canceled") return;
     if (input.state === "failed" && this.sharing?.isOrphaned(input)) return;
-    if (isUnfinished(input) && isLeftActive(this.history, input.threadId)) return;
+    if (isUnfinished(input) && this.history.blocked.has(input.threadId)) return;
     if (isUnfinished(input)) return this.#violation("a-message-ends", sent, `is ${input.state}`);
-    const isDropped = input.state === "target-ended" && this.wasRefused(input.deliveryId);
-    if (isDropped && KNOWN_FAULTS.has("failed-steer-is-dropped")) return;
     if (input.state === "failed" && this.answers.hasFailedUnstored?.(input.deliveryId)) return;
     if (input.state !== "admitted")
       return this.#violation("a-message-ends", sent, `is ${input.state} without an answer`);

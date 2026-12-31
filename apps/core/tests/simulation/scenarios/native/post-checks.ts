@@ -1,5 +1,4 @@
 import type { Post, SimulatedPosts } from "../../models/native-posts";
-import { isLeftActive } from "../client/known-faults";
 import type { Check } from "../core/state";
 import type { NativeState } from "./state";
 
@@ -55,7 +54,7 @@ export class PostChecks implements Check {
     return this.posts.posts
       .filter((post) => post.result === "sent" || post.result === "queued")
       .filter((post) => !this.#isGone(post) && this.#copiesOf(post) === 0)
-      .filter(({ isHeld, threadId }) => !isHeld || !isLeftActive(this.state.history, threadId))
+      .filter(({ isHeld, threadId }) => !isHeld || !this.state.history.blocked.has(threadId))
       .filter(
         (post) =>
           this.state.history.thread(post.threadId).historyGeneration ===

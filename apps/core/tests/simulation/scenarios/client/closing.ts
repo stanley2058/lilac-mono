@@ -6,7 +6,7 @@ import type { AnswerSource } from "../../models/native-ledger";
 import { compareList, findDeletedView, unread } from "./checks";
 import type { MessageFate } from "./fate";
 import type { FailedFile, FileChecks } from "./files";
-import { isLeftActive, KNOWN_FAULTS } from "./known-faults";
+import { KNOWN_FAULTS } from "./known-faults";
 import type { Deletions } from "./deletions";
 import type { PageChecks } from "./pages";
 import { OWNER } from "../../native-production";
@@ -84,7 +84,6 @@ export class Closing {
     if (!this.active) return;
     this.#confirmMessages();
     if (this.scene.files) this.#finishFiles(this.scene.files);
-    this.#shareAgain();
     if (
       this.#missing().length > 0 ||
       this.scene.live.some(({ generation }) => this.#left.has(generation))
@@ -153,20 +152,6 @@ export class Closing {
     );
   }
 
-  /** Lets the author of a message write again, because the conversation waits for that message. */
-  #shareAgain(): void {
-    const { scene, input } = this;
-    if (!KNOWN_FAULTS.has("steer-of-a-former-writer-holds-the-queue")) return;
-    const blocked = scene.sharing?.blocked;
-    const owner = scene.live.find(
-      ({ user, client }) => user === OWNER && client?.connectionState === "online",
-    );
-    if (!blocked || !owner || scene.busy > 0 || scene.isFrozen(owner)) return;
-    scene.act(owner, `shares ${scene.nameOf(blocked.threadId)} again`, () =>
-      input.workload.actions.share(owner, blocked.threadId, "edit"),
-    );
-  }
-
   #takeAway(session: ClientSession, { threadId, file }: FailedFile): void {
     this.scene.act(session, `takes ${fileName(file)} away`, () =>
       this.input.workload.actions.detach(session, threadId, file.key),
@@ -210,8 +195,7 @@ export class Closing {
     const { history } = scene;
     const kept = history.order.find((id) => {
       const { kind, deleted } = history.thread(id);
-      if (history.broken.has(id)) return false;
-      return kind !== "dm" && !deleted && !isLeftActive(history, id);
+      return kind !== "dm" && !deleted && !history.blocked.has(id);
     });
     if (!kept) {
       const [session] = scene.live;
@@ -234,8 +218,7 @@ export class Closing {
     if (!input.core.generation?.alive) waiting.push("core is down");
     if (!input.workload.done || scene.busy > 0) waiting.push("a user is not done");
     waiting.push(...input.ledger.open.map((name) => `${name} is not answered`));
-    for (const { text, state, threadId } of scene.history.pendingInputs)
-      if (!isLeftActive(scene.history, threadId)) waiting.push(`${text} is ${state}`);
+    for (const { text, state } of scene.history.pendingInputs) waiting.push(`${text} is ${state}`);
     const { retentionMs } = scene.record;
     for (const { id, kind, deleted, updatedAt } of scene.history.threads.values()) {
       if (retentionMs === undefined || kind === "dm" || deleted) continue;

@@ -27,7 +27,6 @@ type Row = {
 type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 
 const OUTPUT = "evt.native.output";
-const REQUESTS = "cmd.request";
 
 /** One request that Core has stored, from its first record to its end. */
 export type Request = {
@@ -72,8 +71,6 @@ export class NativeState implements LifeState, JobState {
   readonly requests = new Map<string, Request>();
   /** The runs of whose output Redis has lost something. */
   readonly lostOutputs = new Set<string>();
-  /** The entries that come again, because Redis has lost that Core was done with them. */
-  readonly returned = new Set<string>();
   readonly records: StoredRows;
   readonly #transcripts: StoredRows;
   #version = -1;
@@ -91,7 +88,6 @@ export class NativeState implements LifeState, JobState {
     this.#transcripts = stored(DATABASES.transcripts, "request_transcripts");
     redis.onRestart(({ before }) => {
       this.#noteLostOutputs(before);
-      this.#noteReturned(before);
     });
   }
 
@@ -198,18 +194,6 @@ export class NativeState implements LifeState, JobState {
       };
       this.lostOutputs.add(json.requestId);
     }
-  }
-
-  #noteReturned(before: RedisKeyspace): void {
-    const key = this.redis.streamKey(REQUESTS);
-    const isDone = (keyspace: RedisKeyspace, id: string): boolean =>
-      [...(keyspace.stream(key)?.groups.values() ?? [])].some(
-        ({ lastDelivered, pending }) =>
-          compareStreamIds(parseStreamId(id), lastDelivered) <= 0 &&
-          pending.every((entry) => entry.id !== id),
-      );
-    for (const { id } of before.stream(key)?.entries ?? [])
-      if (isDone(before, id) && !isDone(this.redis.keyspace, id)) this.returned.add(id);
   }
 
   /** Reads what Core has stored since the last time. */

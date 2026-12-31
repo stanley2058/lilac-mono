@@ -9,7 +9,6 @@ import {
   hasLostOutput,
   isForgottenSteer,
   isLostSteer,
-  isRepeatedByOrder,
   isReplacedSteer,
   withoutUnshownText,
 } from "./known-faults";
@@ -79,7 +78,6 @@ export class PromptChecks implements Check {
     for (const seen of [call.inputs, call.results]) {
       const repeated = seen.find((item, index) => seen.indexOf(item) !== index);
       if (repeated === undefined) continue;
-      if (isRepeatedByOrder(this.state, repeated.split("/")[0]!)) continue;
       this.#violation("prompt-has-no-repetition", call, `has ${repeated} twice`);
     }
   }

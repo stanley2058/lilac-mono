@@ -8,10 +8,9 @@ import { failsWithoutText } from "../core/speech-checks";
 import type { Check } from "../core/state";
 import { stepChecks } from "../core/step-checks";
 import { isDeaf } from "../core/known-faults";
-import { isLeftActive } from "../client/known-faults";
 import type { AgentAnswers } from "./answers";
 import type { Extra } from "./extras";
-import { hasRepeatedTool, keepsAnError, noteEndless } from "./known-faults";
+import { keepsAnError, noteEndless } from "./known-faults";
 import { PromptChecks } from "./prompt-checks";
 import { RequestChecks } from "./request-checks";
 import type { NativeState } from "./state";
@@ -20,12 +19,10 @@ import { StoppedTurns } from "./stopped-turns";
 /** The messages that Core still has to work on. A conversation that nobody uses has none for long. */
 function unfinishedIn(state: NativeState): readonly string[] {
   const { history } = state;
-  const isKept = (threadId: string): boolean =>
-    !history.thread(threadId).deleted && !isLeftActive(history, threadId);
   return [
     ...new Set([
       ...state.waiting.map((request) => state.nameOf(request)),
-      ...history.pendingInputs.filter(({ threadId }) => isKept(threadId)).map(({ text }) => text),
+      ...history.pendingInputs.map(({ text }) => text),
       ...history.openTurns
         .filter(({ threadId }) => !history.thread(threadId).deleted)
         .map(({ turn }) => `turn ${turn.position}`),
@@ -58,7 +55,6 @@ export function nativeChecks(
     mayFail: (request) =>
       hangs.mayFail(request) ||
       retries.mayFail(request) ||
-      hasRepeatedTool(state, answers.callsOf(request.requestId)) ||
       failsWithoutText(answers.callsOf(request.requestId).filter(({ complete }) => complete)),
   });
   let known: readonly string[] = [];

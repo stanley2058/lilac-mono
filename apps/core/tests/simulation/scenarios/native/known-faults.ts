@@ -27,10 +27,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // A user stops a run, and Core ends before the runner has. The next Core rejects the request that the run began with,
   // but not the steers that the run had read. Their deliveries and the journal of the run stay open until another start.
   "steers-of-a-stopped-run-stay-open",
-  // A message comes too late for the run that it was to join, and waits as a message of its own. When Redis has lost
-  // that Core was done with the first request, that comes again, and after five times Core gives up on it. It finds the
-  // message by its ID and ends it as failed, although its second request was still to come. No agent ever reads it.
-  "old-delivery-fails-a-requeued-steer",
   // A run goes on after a restart, but Core cannot read its messages, and fails the request. It publishes no end for the
   // turn, and because the run has stored something already, it only marks the message as completed. The turn of the
   // failed message runs for good.
@@ -46,11 +42,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // under the same ID meanwhile, and is answered. The later start then runs the message, and what that stores under
   // the ID replaces the steer and its answer.
   "late-run-replaces-that-of-its-steer",
-  // The history of a conversation is put together in the order of its messages. A steer that missed its run keeps its
-  // place when it gets a run of its own, also behind that of a later message. When its run compacts the history, the
-  // later message is a part of what it stores, and stands behind that once more. When that has a tool, Core refuses to
-  // store any later run, so every message to the conversation fails from then on.
-  "requeued-message-repeats-a-later-one",
   // Core can end when an answer is out, but not in the checkpoint of its run yet. The next one repeats the run. When
   // Redis then refuses an event of it, the run fails, and the transcript has no answer. The user still sees the whole
   // one, but no later prompt has it.
@@ -125,34 +116,6 @@ export function hasSaidMoreInALaterLife(calls: readonly ModelCall[]): boolean {
   return last.texts.flatMap(eventsIn).length > before.texts.flatMap(eventsIn).length;
 }
 
-/** Whether a compaction for an earlier message, of which the run came later, has kept this one. */
-export function isRepeatedByOrder(state: NativeState, name: string): boolean {
-  if (!KNOWN_FAULTS.has("requeued-message-repeats-a-later-one")) return false;
-  const { turnId, threadId } = inputNamed(state, name) ?? {};
-  if (turnId === undefined || threadId === undefined) return false;
-  // The place of a steer is that of the message whose run it has joined.
-  const first = state.history.inputs.find((one) => one.turnId === turnId && one.mode !== "steer");
-  if (!first) return false;
-  const { turns } = state.history.latest(threadId);
-  const placeOf = (id: string | undefined): number => turns.findIndex((turn) => turn.id === id);
-  return state.model.calls.some(({ isCompacted, inputs, deliveryId }) => {
-    if (!isCompacted || !inputs.includes(name)) return false;
-    const request = state.requests.get(deliveryId);
-    const other = request && state.inputOf(request);
-    if (other?.threadId !== threadId || other.position >= first.position) return false;
-    return placeOf(turnId) >= 0 && placeOf(other.turnId) > placeOf(turnId);
-  });
-}
-
-/** Whether a prompt of the run has the same tool twice, so that Core cannot store what the run has done. */
-export function hasRepeatedTool(state: NativeState, calls: readonly ModelCall[]): boolean {
-  return calls.some(({ results }) =>
-    results.some(
-      (id, index) => results.indexOf(id) !== index && isRepeatedByOrder(state, id.split("/")[0]!),
-    ),
-  );
-}
-
 /** Whether a run has failed for its user, and its request has not. */
 export function keepsAnError(state: NativeState): boolean {
   if (!KNOWN_FAULTS.has("refused-error-waits-for-a-start")) return false;
@@ -162,19 +125,6 @@ export function keepsAnError(state: NativeState): boolean {
     const { turns } = state.history.latest(input.threadId);
     return turns.find(({ id }) => id === input.turnId)?.state === "failed";
   });
-}
-
-/** Whether the request came again that this message had before it became one of its own. */
-export function isFailedByOldDelivery(state: NativeState, deliveryId: string): boolean {
-  if (!KNOWN_FAULTS.has("old-delivery-fails-a-requeued-steer")) return false;
-  const input = state.history.inputs.find((candidate) => candidate.deliveryId === deliveryId);
-  return [...state.requests.values()].some(
-    (request) =>
-      request.inputId === input?.id &&
-      request.id !== deliveryId &&
-      request.outcome?.kind === "abandoned" &&
-      state.returned.has(request.streamId ?? ""),
-  );
 }
 
 /** Notes what will never end, so that nobody waits for it. */
@@ -193,12 +143,6 @@ export function noteEndless(state: NativeState): void {
       if (code !== "stored-message-materialization-failed" || completedAt === undefined) continue;
       if (turnId) history.endless.add(turnId);
     }
-  for (const { isCompacted, inputs, deliveryId } of state.model.calls) {
-    if (!isCompacted || !inputs.some((name) => isRepeatedByOrder(state, name))) continue;
-    const request = state.requests.get(deliveryId);
-    const input = request && state.inputOf(request);
-    if (input) history.broken.add(input.threadId);
-  }
   for (const requestId of state.lostOutputs) {
     const owner = state.ownerOf(requestId);
     if (!owner?.outcome || !hasLostOutput(state, requestId)) continue;
