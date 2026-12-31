@@ -814,6 +814,20 @@ describe.concurrent("the messages of a Discord answer", () => {
     }
   });
 
+  it("keeps a finished reply each time that the relay comes back to its cancel", async () => {
+    const { output, restartIn, shown, recheckDelayMs } = answer("preview");
+    const first = output();
+    await show(first, text("Done."));
+    (await first.finish()).unwrap();
+
+    for (let look = 0; look < 3; look += 1) {
+      restartIn("preview");
+      (await output().abort("cancel")).unwrap();
+      expect(shown()).toEqual(["Done."]);
+      expect(recheckDelayMs()).toBeNull();
+    }
+  });
+
   describe("the button that an earlier start has left", () => {
     const inline = "inline" as const;
     const preview = "preview" as const;

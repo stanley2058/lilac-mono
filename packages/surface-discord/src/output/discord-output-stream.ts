@@ -1269,7 +1269,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const kept = await captureDiscordCall(async () => {
       const done: { readonly key: string; readonly message: Message }[] = [];
       for (const { key, part, ref } of this.messages.list()) {
-        if (!ref || (part !== null && !part.startsWith("final:"))) continue;
+        const canBeDone = part === null || /^(?:final|kept):/u.test(part);
+        if (!ref || !canBeDone) continue;
         const message = await this.retryFinal(() => this.fetchPosted(ref));
         if (message && isDone(message)) done.push({ key, message });
       }
