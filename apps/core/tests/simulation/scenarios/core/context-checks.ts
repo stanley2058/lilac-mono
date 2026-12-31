@@ -1,11 +1,26 @@
 import { TRANSCRIPT_DB } from "../../models/core";
 
 import type { ModelCall } from "../../models/language-model";
+import { SKIP_REPLY } from "../../models/tools/plan";
 import { mentionsBesideAReply } from "./blocks";
 import type { Check, CoreState, Request } from "./state";
 
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
 export const WORK_IS_KEPT_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * Whether a prompt has how the turn of a message ended. A preview of a turn that said nothing stays in the chat after a
+ * crash, and a user can reply to it. No answer names such a message, but the turn has the call that ended it.
+ */
+export function hasEndOf(name: string, call: Pick<ModelCall, "answered" | "prompted">): boolean {
+  return (
+    call.answered.has(name) ||
+    call.prompted.some(
+      ({ id, toolName, isError, isInterrupted }) =>
+        toolName === SKIP_REPLY && id.startsWith(`${name}/`) && !isError && !isInterrupted,
+    )
+  );
+}
 
 /** A prompt has what the conversation before it says. */
 export function contextChecks(state: CoreState): Check {
@@ -90,7 +105,7 @@ export function contextChecks(state: CoreState): Check {
       .filter((request) => isShown(request, call))
       .flatMap(({ inputs }) => inputs)
       .filter((name) => name === `${message.channel}/${answer.replyTo}`)
-      .find((name) => !call.inputs.includes(name) || !call.answered.has(name));
+      .find((name) => !call.inputs.includes(name) || !hasEndOf(name, call));
     if (missing === undefined) return;
     simulation.violation({
       invariant: "context-is-complete",
