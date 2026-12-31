@@ -177,6 +177,72 @@ describe("runBunSqliteTransaction", () => {
     }
   });
 
+  it("maps a write that SQLite refuses in a Result callback", () => {
+    const database = createTestDatabase();
+    database.run("INSERT INTO entries (value) VALUES (?)", ["duplicate"]);
+    const refuse = () => {
+      database.run("INSERT INTO entries (value) VALUES (?)", ["duplicate"]);
+      return Result.ok(undefined);
+    };
+    const callbacks: readonly (() => ResultType<void, TestOperationRejected>)[] = [
+      () =>
+        Result.gen(function* () {
+          database.run("INSERT INTO entries (value) VALUES (?)", ["before-refusal"]);
+          yield* refuse();
+          return Result.ok(undefined);
+        }),
+      () => Result.ok(undefined).andThen(() => Result.ok(undefined).map(() => void refuse())),
+      () =>
+        Result.gen(function* () {
+          return Result.ok(yield* Result.ok(undefined).andThen(refuse));
+        }),
+    ];
+
+    try {
+      for (const callback of callbacks) {
+        const result = runBunSqliteTransaction(database, callback, classifyTestSqliteDriverFailure);
+        expect(result.match({ ok: () => null, err: (error) => error })).toMatchObject({
+          _tag: "TestSqliteDriverFailure",
+          code: "SQLITE_CONSTRAINT_UNIQUE",
+        });
+        expect(values(database)).toEqual(["duplicate"]);
+      }
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps the Panic of a defect or an unknown commit in a Result callback", () => {
+    const database = createTestDatabase();
+    database.run("INSERT INTO entries (value) VALUES (?)", ["duplicate"]);
+    const refusal = caughtFrom(() =>
+      database.run("INSERT INTO entries (value) VALUES (?)", ["duplicate"]),
+    );
+    const causes = [
+      new Error("defect"),
+      new Panic({ message: "atomicity is unknown", cause: refusal }),
+    ];
+
+    try {
+      for (const cause of causes) {
+        const caught = caughtFrom(() =>
+          runBunSqliteTransaction(
+            database,
+            () =>
+              Result.ok(undefined).map(() => {
+                throw cause;
+              }),
+            classifyTestSqliteDriverFailure,
+          ),
+        );
+        expect(Panic.is(caught)).toBe(true);
+        expect((caught as Panic).cause).toBe(cause);
+      }
+    } finally {
+      database.close();
+    }
+  });
+
   it("uses immediate mode and maps lock contention before invoking the operation", async () => {
     const directory = await mkdtemp(path.join(tmpdir(), "lilac-utils-sqlite-transaction-"));
     const filename = path.join(directory, "contention.sqlite");

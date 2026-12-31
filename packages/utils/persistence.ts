@@ -107,6 +107,16 @@ function isCommitRolledBack(database: Database, cause: SQLiteError): boolean {
 }
 
 /**
+ * better-result wraps what a callback of `Result.gen`, `map` and the like throws in a Panic with one of
+ * these messages. SQLite refuses a write there as it does outside, so it must not end the process.
+ */
+function readWrappedDriverError(cause: unknown): SQLiteError | undefined {
+  let root = cause;
+  while (Panic.is(root) && root.message.endsWith(" threw")) root = root.cause;
+  return root instanceof SQLiteError ? root : undefined;
+}
+
+/**
  * Expected operation failures roll back through a private exception that never crosses this adapter
  * boundary.
  */
@@ -147,7 +157,12 @@ export function runBunSqliteTransaction<T, TOperationError, TDriverError extends
       },
       catch: () => true,
     });
-    if (panicObservation.isErr()) throw cause;
+    if (panicObservation.isErr()) {
+      const refused = readWrappedDriverError(cause);
+      const failure = refused && classifyBunSqliteDriverFailure(refused, classifyDriverFailure);
+      if (failure === undefined) throw cause;
+      return Result.err(failure);
+    }
 
     const isRolledBack = cause instanceof SQLiteError && isCommitRolledBack(database, cause);
     if (rollbackSentinel !== undefined || (callbackCompleted && !isRolledBack)) {

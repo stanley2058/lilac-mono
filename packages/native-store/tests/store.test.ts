@@ -487,6 +487,24 @@ describe("native store replay durability", () => {
   });
 });
 
+test("a refused write returns an error and stores nothing of its command", () => {
+  const { store, db } = fixture();
+  const thread = store.createThread("owner", { commandId: "new" }).unwrap();
+  const records = () => db.query("SELECT kind, id, data_json FROM native_records").all();
+  const before = records();
+  db.run(
+    "CREATE TRIGGER refuse BEFORE INSERT ON native_records WHEN NEW.kind='input' BEGIN SELECT RAISE(ABORT, 'database is full'); END",
+  );
+  expect(store.acceptInput("owner", prompt(thread.id, "input"))).toMatchObject({
+    status: "error",
+    error: { code: "sqlite" },
+  });
+  expect(records()).toEqual(before);
+  db.run("DROP TRIGGER refuse");
+  expect(store.acceptInput("owner", prompt(thread.id, "input")).isOk()).toBe(true);
+  db.close();
+});
+
 test("completed deletion removes native payloads while keeping fencing and idempotency receipts", () => {
   const path = `/tmp/lilac-native-delete-${crypto.randomUUID()}.sqlite`;
   const { store, db } = fixture(new Database(path));

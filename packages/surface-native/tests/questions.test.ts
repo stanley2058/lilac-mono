@@ -414,7 +414,10 @@ describe("native question wire", () => {
     f.db().run(
       "CREATE TRIGGER reject_question_reply BEFORE INSERT ON native_records WHEN NEW.kind='input' AND json_extract(NEW.data_json,'$.value.commandId')='answer' BEGIN SELECT RAISE(ABORT,'reject reply'); END",
     );
-    expect(() => f.store.acceptInput("alice", input)).toThrow();
+    expect(f.store.acceptInput("alice", input)).toMatchObject({
+      status: "error",
+      error: { code: "sqlite" },
+    });
     expect(f.native.pending("alice", { threadId: f.thread.id }).unwrap()).toHaveLength(1);
     f.db().run("DROP TRIGGER reject_question_reply");
     expect(f.store.acceptInput("alice", input).isOk()).toBe(true);

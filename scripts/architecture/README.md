@@ -195,7 +195,8 @@ rollback sentinel, Panic classifier, and SQLite driver classifier. The adapter m
   Result, outside nested functions, and recover only that sentinel from an object-form `Result.try` captured
   outcome outside the driver callback;
 - take a positive branch controlled only by exact `better-result#Panic.is` classification of the captured
-  cause and rethrow that same cause before ordinary driver classification;
+  cause and rethrow that same cause before ordinary driver classification, except that a driver
+  error that a better-result callback wrapped in a Panic is classified as that driver error;
 - return only failures recognized by the exact registered SQLite driver classifier; and
 - rethrow every unrecognized thrown value as a defect.
 

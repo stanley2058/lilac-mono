@@ -810,6 +810,7 @@ export const BOUNDARY_DECODERS: Readonly<
       "captureResponsesFailure",
       "projectResponsesEvent",
     ],
+    "packages/utils/persistence.ts": ["readWrappedDriverError"],
     "packages/utils/runtime-error-format.ts": [
       "formatRuntimeErrorForLog",
       "projectRuntimeError",
