@@ -7,9 +7,9 @@ diff --git a/apps/core/src/runtime/request-pipeline-stop.ts b/apps/core/src/runt
 index b48c717dc..646cbbece 100644
 --- a/apps/core/src/runtime/request-pipeline-stop.ts
 +++ b/apps/core/src/runtime/request-pipeline-stop.ts
-@@ -412,4 +412,5 @@ async function stopParts(input: StopInput): Promise<void> {
-   await cleanup.run("native.ingress.stop", async () => pipeline.native?.stopIngress());
+@@ -413,4 +413,5 @@ async function stopParts(input: StopInput): Promise<void> {
    const blobStore = pass === "full" ? (input.takeBlobStore?.() ?? null) : null;
+   await stopRouterOfInterruptedStart(input);
 +  await cleanup.run("bus.close", input.releases["bus.close"]);
    await drain(input);
    publicationRetries.endNow();
