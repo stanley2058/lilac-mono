@@ -1084,25 +1084,35 @@ export function createNativeExecution(options: {
     });
   }
 
-  /** Finishes the rewinds and deletions that failed halfway. Until then their threads refuse every message. */
+  async function recoverMutation(
+    { id, deleted, historyGeneration }: NativeThreadRecord,
+    runner: NativeRunnerControl,
+  ): Promise<ResultType<void, Error>> {
+    return Result.gen(async function* () {
+      yield* Result.await(runner.cancelNativeSession(nativeSessionId(id)));
+      yield* Result.await(deleted ? stopJobsOfDeleted(id) : stopDiscardedJobs(id));
+      yield* reconcileCanonical(id);
+      yield* store.finishMutation(id, historyGeneration);
+      return Result.ok(undefined);
+    });
+  }
+
+  /**
+   * Finishes the rewinds and deletions that failed halfway. Until then their threads refuse every
+   * message. One that fails again waits for the next pass.
+   */
   async function recoverMutations(): Promise<ResultType<void, Error>> {
     return Result.gen(async function* () {
       const pending = (yield* store.listPendingMutations()).filter(
         ({ id }) => !mutatingThreads.has(id),
       );
       const runner = options.runner();
-      if (!runner && pending.length)
-        return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
-      for (const thread of pending) {
-        if (runner) yield* Result.await(runner.cancelNativeSession(nativeSessionId(thread.id)));
-        const stopped = await (thread.deleted
-          ? stopJobsOfDeleted(thread.id)
-          : stopDiscardedJobs(thread.id));
-        const finished = stopped
-          .andThen(() => reconcileCanonical(thread.id))
-          .andThen(() => store.finishMutation(thread.id, thread.historyGeneration));
-        yield* store.skipUnreadable(thread.id, finished);
-      }
+      if (!runner) return Result.err(nativeFailure("conflict", "Native runner is unavailable"));
+      for (const thread of pending)
+        store.skipUnreadable(thread.id, await recoverMutation(thread, runner)).match({
+          ok: () => undefined,
+          err: (error) => options.warn?.("Native rewind or deletion is not finished", error),
+        });
       return Result.ok(undefined);
     });
   }

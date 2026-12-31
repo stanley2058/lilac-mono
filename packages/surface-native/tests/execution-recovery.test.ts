@@ -250,3 +250,27 @@ test("one input that cannot be moved on does not stop the others", async () => {
   expect(f.warnings.map(({ error }) => error.message)).toContain("damaged delivery");
   f.close();
 });
+
+test("a rewind or deletion that cannot finish does not stop the others", async () => {
+  const f = fixture();
+  const [stuck, other] = ["stuck", "other"].map((commandId) =>
+    f.store.createThread("owner", { commandId }).unwrap(),
+  );
+  for (const { id } of [stuck!, other!])
+    f.store.deleteThread("owner", { threadId: id, commandId: `delete-${id}` }).unwrap();
+  const isPending = (id: string) => f.store.getThreadRecord(id).unwrap().mutationPending;
+  const finish = f.store.finishMutation.bind(f.store);
+  const failing = spyOn(f.store, "finishMutation").mockImplementation((id, generation) =>
+    id === stuck!.id ? Result.err(nativeFailure("sqlite", "disk full")) : finish(id, generation),
+  );
+
+  (await f.execution.recoverMutations()).unwrap();
+
+  expect([stuck!, other!].map(({ id }) => isPending(id))).toEqual([true, false]);
+  expect(f.warnings.map(({ error }) => error.message)).toEqual(["disk full"]);
+
+  failing.mockRestore();
+  (await f.execution.recoverMutations()).unwrap();
+  expect(isPending(stuck!.id)).toBe(false);
+  f.close();
+});

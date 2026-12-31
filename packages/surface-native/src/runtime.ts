@@ -988,20 +988,24 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
   }
   async function maintain() {
     return Result.gen(async function* () {
-      yield* Result.await(execution.recoverMutations());
+      const recovered = await execution.recoverMutations();
       // Retries an input whose publication failed before its delivery was stored.
       yield* Result.await(execution.kick());
+      yield* recovered;
       const config = options.getConfig();
       const maxAge = (yield* store.getDeployment()).settings.storageRetentionMaxAgeMs;
       if (maxAge !== null) {
         const expired = yield* store.listExpiredThreadIds(Date.now() - maxAge, 10);
-        for (const threadId of expired)
-          yield* Result.await(
-            execution.deleteThread(config.surface.native.auth.ownerId, {
-              threadId,
-              commandId: `retention:${threadId}`,
-            }),
-          );
+        for (const threadId of expired) {
+          const deleted = await execution.deleteThread(config.surface.native.auth.ownerId, {
+            threadId,
+            commandId: `retention:${threadId}`,
+          });
+          deleted.match({
+            ok: () => undefined,
+            err: (error) => options.warn("Native thread retention deferred", error),
+          });
+        }
       }
       yield* flushSurfaceSends();
       yield* resources.reconcileReferences();

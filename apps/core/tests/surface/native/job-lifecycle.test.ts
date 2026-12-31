@@ -280,6 +280,64 @@ describe("deleting", () => {
   });
 });
 
+test("a deletion that cannot finish leaves the maintenance of the others alone", async () => {
+  const h = await harness();
+  try {
+    const { store, runtime } = h.fixture;
+    const [stuck, expired] = await Promise.all(
+      ["stuck", "expired"].map((title) =>
+        h.client.threads.create({ commandId: crypto.randomUUID(), title }),
+      ),
+    );
+    const suppress = h.jobStore.suppressPendingForSession.bind(h.jobStore);
+    using _suppress = spyOn(h.jobStore, "suppressPendingForSession").mockImplementation((id) =>
+      id === nativeSessionId(stuck!.id)
+        ? Result.err(new JobStoreFailed({ code: "SQLITE_CORRUPT", message: "damaged" }))
+        : suppress(id),
+    );
+    const settings = store.getDeployment().unwrap();
+    using _deployment = spyOn(store, "getDeployment").mockReturnValue(
+      Result.ok({ ...settings, settings: { ...settings.settings, storageRetentionMaxAgeMs: 0 } }),
+    );
+    using _expired = spyOn(store, "listExpiredThreadIds").mockReturnValue(
+      Result.ok([stuck!.id, expired!.id]),
+    );
+    using kick = spyOn(runtime.execution, "kick");
+
+    (await runtime.maintain()).unwrap();
+    (await runtime.maintain()).unwrap();
+
+    expect(kick).toHaveBeenCalledWith();
+    expect(store.getThreadRecord(stuck!.id).unwrap()).toMatchObject({
+      deleted: true,
+      mutationPending: true,
+    });
+    expect(store.getThreadRecord(expired!.id).unwrap()).toMatchObject({
+      deleted: true,
+      mutationPending: false,
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test("messages are sent again also when no rewind or deletion can be recovered", async () => {
+  const h = await harness();
+  try {
+    const { store, runtime } = h.fixture;
+    using _pending = spyOn(store, "listPendingMutations").mockReturnValue(
+      Result.err(nativeFailure("sqlite", "disk I/O error")),
+    );
+    using kick = spyOn(runtime.execution, "kick");
+
+    expect((await runtime.maintain()).isErr()).toBe(true);
+
+    expect(kick).toHaveBeenCalledWith();
+  } finally {
+    await h.close();
+  }
+});
+
 describe("rewinding", () => {
   test("stops jobs from the discarded turns and keeps earlier ones", async () => {
     const h = await harness();
