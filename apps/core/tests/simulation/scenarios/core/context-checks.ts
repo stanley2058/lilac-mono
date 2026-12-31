@@ -1,5 +1,6 @@
 import { TRANSCRIPT_DB } from "../../models/core";
 
+import { DIVIDER } from "../../models/discord/view";
 import type { ModelCall } from "../../models/language-model";
 import { SKIP_REPLY } from "../../models/tools/plan";
 import { mentionsBesideAReply } from "./blocks";
@@ -66,6 +67,25 @@ export function contextChecks(state: CoreState): Check {
   const isUnlinked = ({ writer }: Request): boolean =>
     writer?.failedStatements.some((label) => label.startsWith(TRANSCRIPT_DB)) === true;
 
+  /**
+   * Whether the run of a request began above a divider, with a message that the prompt does not have. Its answer below the
+   * divider then comes without its work, which can have what stands above.
+   */
+  const isDivided = ({ requestId, channel }: Request, call: ModelCall): boolean => {
+    const all = chat.server.in(channel);
+    const divider = all.findLastIndex(
+      ({ own, payload }) => own && payload.content.includes(DIVIDER),
+    );
+    const above = new Set(
+      all.slice(0, Math.max(0, divider)).map(({ name }) => `${channel}/${name}`),
+    );
+    return [...state.requests.values()].some(
+      (other) =>
+        other.requestId === requestId &&
+        other.inputs.some((name) => above.has(name) && !call.inputs.includes(name)),
+    );
+  };
+
   /** An answer comes with the tool results that led to it. */
   const requireWork = (call: ModelCall): void => {
     for (const request of state.requests.values()) {
@@ -82,7 +102,7 @@ export function contextChecks(state: CoreState): Check {
         .filter((result) => request.inputs.some((name) => result.startsWith(`${name}/`)))
         .find((result) => !call.results.includes(result));
       if (missing === undefined) continue;
-      if (isAnsweredHere(request, call)) continue;
+      if (isAnsweredHere(request, call) || isDivided(request, call)) continue;
       // The answer of a later request can name the message too, after it has done the same work again.
       const step = missing.slice(0, missing.lastIndexOf("/") + 1);
       if (call.results.some((result) => result.startsWith(step))) continue;
