@@ -13,8 +13,6 @@ export type Sent = {
   /** One for each time that a client tried. Empty while the first try runs, or when the client ended. */
   readonly outcomes: Array<SubmitOutcome["kind"]>;
   isTrying: boolean;
-  /** How each try reached for Core. A page decides that anew for each. */
-  readonly triedAs: Set<NativeInput["mode"]>;
   /** A page said that this message was not sent, although it was. */
   isMistaken: boolean;
 };
@@ -60,17 +58,14 @@ export class UserRecord {
       outcomes: [],
       isTrying: false,
       isMistaken: false,
-      triedAs: new Set<never>(),
     };
     const sent = { name, commandId, mode, files, user, ...progress };
     this.sent.set(commandId, sent);
     return sent;
   }
 
-  tries({ commandId, mode }: Pick<NativeInput, "commandId" | "mode">): void {
-    const sent = this.sent.get(commandId)!;
-    sent.isTrying = true;
-    sent.triedAs.add(mode);
+  tries({ commandId }: Pick<NativeInput, "commandId">): void {
+    this.sent.get(commandId)!.isTrying = true;
   }
 
   hears(commandId: string, outcome: SubmitOutcome["kind"]): void {

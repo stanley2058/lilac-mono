@@ -138,6 +138,20 @@ function htmlPreviewKey(turnId: string, path: string): string {
   return fingerprint({ kind: "html-preview", turnId, path });
 }
 
+/**
+ * What makes two sends the same message. A page that lost its copy sends the text again, and then the mode,
+ * the model and the device are those of the new moment.
+ */
+function inputPayload(input: NativeInput): object {
+  const ofTheMoment = {
+    mode: undefined,
+    modelId: undefined,
+    reasoning: undefined,
+    deviceId: undefined,
+  };
+  return { operation: "input", ...input, ...ofTheMoment };
+}
+
 function commandKey(actorId: string, commandId: string): string {
   return fingerprint({ actorId, commandId });
 }
@@ -2542,11 +2556,10 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const thread = yield* this.authorizeThread(actorId, input.threadId, true);
-        const result = yield* this.command(
-          actorId,
-          input.commandId,
-          { operation: "input", ...input },
-          () => this.acceptInputCommand(actorId, input, options, thread),
+        const existing = yield* this.findInputReceipt(actorId, input);
+        if (existing) return Result.ok(existing);
+        const result = yield* this.command(actorId, input.commandId, inputPayload(input), () =>
+          this.acceptInputCommand(actorId, input, options, thread),
         );
         if (!result.inputId)
           return Result.err(nativeFailure("invalid", "Input receipt is missing its identity"));
@@ -5180,15 +5193,7 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         yield* this.authorizeThread(actorId, input.threadId, true);
-        const receipt = yield* this.readRecord("command", commandKey(actorId, input.commandId));
-        if (receipt?.kind !== "command") return Result.ok(null);
-        if (receipt.value.fingerprint !== fingerprint({ operation: "input", ...input }))
-          return Result.err(
-            nativeFailure("conflict", "Command ID was already used with different content"),
-          );
-        if (!receipt.value.result.inputId)
-          return Result.err(nativeFailure("invalid", "Input receipt is incomplete"));
-        return this.getInput(receipt.value.result.inputId).map(inputReceipt);
+        return this.findInputReceipt(actorId, input);
       }, this),
     );
   }
@@ -5206,6 +5211,25 @@ export class NativeStore {
           {
             kind: "input",
             value: {
+  private findInputReceipt(
+    actorId: string,
+    input: NativeInput,
+  ): NativeStoreResult<NativeInputReceipt | null> {
+    return Result.gen(function* () {
+      const receipt = yield* this.readRecord("command", commandKey(actorId, input.commandId));
+      if (receipt?.kind !== "command") return Result.ok(null);
+      // Earlier builds counted every field of the input.
+      const known = [inputPayload(input), { operation: "input", ...input }].map(fingerprint);
+      if (!known.includes(receipt.value.fingerprint))
+        return Result.err(
+          nativeFailure("conflict", "Command ID was already used with different content"),
+        );
+      if (!receipt.value.result.inputId)
+        return Result.err(nativeFailure("invalid", "Input receipt is incomplete"));
+      return this.getInput(receipt.value.result.inputId).map(inputReceipt);
+    }, this);
+  }
+
               ...record.value,
               text: "",
               attachmentIds: [],

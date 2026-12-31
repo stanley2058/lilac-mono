@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { type DisplayMessage, nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { NativeStore, WINDOW_BYTES } from "../src/store";
@@ -1048,4 +1049,20 @@ test("agent discovery lists archived threads and the actor's own DM", () => {
   expect(ids("alice", true)).toEqual([open.id, archived.id, dm.id].sort());
   expect(ids("owner", true)).toEqual([open.id, archived.id].sort());
   expect(ids("owner", true)).not.toContain(bobDm.id);
+});
+
+test("a send that an earlier build accepted is known by all of its fields", () => {
+  const { store, db } = fixture();
+  const input = prompt(store.createThread("owner", { commandId: "new" }).unwrap().id, "earlier");
+  const receipt = store.acceptInput("owner", input).unwrap();
+  const hash = createHash("sha256")
+    .update(JSON.stringify({ operation: "input", ...input }))
+    .digest("hex");
+  db.run(
+    "UPDATE native_records SET data_json=json_set(data_json,'$.value.fingerprint',?) WHERE kind='command' AND json_extract(data_json,'$.value.id')='earlier'",
+    [hash],
+  );
+  expect(store.acceptInput("owner", input).unwrap()).toEqual(receipt);
+  expect(store.lookupInputReceipt("owner", input).unwrap()).toEqual(receipt);
+  expect(store.acceptInput("owner", { ...input, mode: "followup" }).isErr()).toBe(true);
 });

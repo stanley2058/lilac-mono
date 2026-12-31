@@ -473,7 +473,7 @@ describe("native RPC service projection", () => {
   });
 
   test.each(["steer", "prompt"] as const)(
-    "active custom %s queues a full follow-up with a fresh model and unchanged retry fingerprint",
+    "active custom %s queues a full follow-up with a fresh model, and a retry in any mode finds it",
     async (mode) => {
       using state = fixture();
       const initial = state.store
@@ -522,12 +522,43 @@ describe("native RPC service projection", () => {
       expect((await state.services.inputs.submit(principal, input)).unwrap()).toEqual(receipt);
       expect(state.modelResolutions()).toBe(1);
       expect(
-        (await state.services.inputs.submit(principal, { ...input, mode: "followup" })).isErr(),
-      ).toBe(true);
+        (await state.services.inputs.submit(principal, { ...input, mode: "followup" })).unwrap(),
+      ).toEqual(receipt);
       state.store.cancelRun("owner", state.thread.id, active.requestId).unwrap();
       expect(state.store.getInput(receipt.inputId).unwrap().state).toBe("canceled");
     },
   );
+
+  test("a page that lost its copy sends a message again with the choices of the new moment", async () => {
+    using state = fixture();
+    const input: NativeRpcInputs["inputs"]["submit"] = {
+      threadId: state.thread.id,
+      commandId: "resent",
+      historyGeneration: 0,
+      text: "Hello",
+      mode: "steer",
+      attachmentIds: [],
+      skillIds: [],
+      modelId: "configured",
+      reasoning: "high",
+      deviceId: "a".repeat(64),
+    };
+    const first = (await state.services.inputs.submit(principal, input)).unwrap();
+    const again: typeof input = {
+      ...input,
+      mode: "prompt",
+      modelId: undefined,
+      reasoning: undefined,
+      deviceId: "b".repeat(64),
+    };
+    expect((await state.services.inputs.submit(principal, again)).unwrap()).toEqual(first);
+    expect(state.store.acceptInput("owner", again).unwrap()).toEqual(first);
+    expect(state.store.listPendingInputs(state.thread.id).unwrap()).toHaveLength(1);
+    for (const other of [{ text: "Bye" }, { skillIds: ["skill:other"] }])
+      expect((await state.services.inputs.submit(principal, { ...again, ...other })).isErr()).toBe(
+        true,
+      );
+  });
 
   test("model validation happens before creating persistent input", async () => {
     using state = fixture();

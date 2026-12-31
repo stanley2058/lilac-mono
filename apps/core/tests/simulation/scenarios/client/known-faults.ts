@@ -31,8 +31,4 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // because the disk was too full or another page has deleted it already, the page only asks to sign in. The drafts
   // and unsent messages stay in the browser.
   "start-without-a-snapshot-keeps-the-drafts",
-  // A page that sends a message again decides anew whether it opens a turn or waits for the end of a run. When a run
-  // began or ended in between, Core takes that for another message with the same ID, and refuses it. The page says
-  // that the message was not sent, although Core has it.
-  "resend-in-another-mode-is-refused",
 ]);

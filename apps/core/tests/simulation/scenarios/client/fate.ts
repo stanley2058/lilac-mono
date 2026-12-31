@@ -20,10 +20,6 @@ const ANSWER_STATES: Readonly<Record<string, string>> = {
 
 const ENDED: ReadonlySet<string> = new Set(Object.values(ANSWER_STATES));
 
-function hasChangedMode({ triedAs }: Sent): boolean {
-  return triedAs.size > 1 && KNOWN_FAULTS.has("resend-in-another-mode-is-refused");
-}
-
 /**
  * Follows every message from the client to its end: it is stored once if the client says so, it has one place
  * in the history, and it ends once, with an answer or with something that a user did.
@@ -99,7 +95,7 @@ export class MessageFate {
   /** Whether an earlier try can have reached Core, and Core then refused the next one. */
   #canBeMistaken(sent: Sent, { threadId }: StoredInput): boolean {
     // The user can have lost the right to write in between.
-    return hasChangedMode(sent) || this.sharing?.lostWrite(sent.user, threadId) === true;
+    return this.sharing?.lostWrite(sent.user, threadId) === true;
   }
 
   #isDiscarded({ threadId, turnId, historyGeneration }: StoredInput): boolean {
