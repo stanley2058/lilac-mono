@@ -1098,7 +1098,7 @@ export class DiscordAdapter
       };
     });
 
-    client.on("raw", ({ t }: { readonly t?: string | null }) => {
+    client.on("raw", ({ t, d }: { readonly t?: string | null; readonly d?: RawMessage | null }) => {
       if (t === "READY") this.heardBeforeSession = this.heardUntil;
       this.noteGatewayEvent("raw");
       this.refreshGatewayPing(client);
@@ -4060,8 +4060,27 @@ export class DiscordAdapter
       (id) => client.channels.cache.get(id)?.isDMBased() ?? true,
     );
     await Promise.all(
-      direct.map((id) => callOr(() => client.channels.fetch(id, { force: true }), null)),
+      direct.map((id) => callOr(() => this.fetchDirectChannel(client, id), undefined)),
     );
+  }
+
+  private async fetchDirectChannel(client: Client, channelId: string): Promise<void> {
+    const fetched = await retryTemporary(
+      new RetryBudget(),
+      () =>
+        captureDiscordOperation("list-messages", () =>
+          client.channels.fetch(channelId, { force: true }),
+        ),
+      temporaryRetryAfterMs,
+    );
+    fetched.match({
+      ok: () => undefined,
+      err: (error) =>
+        this.logger.warn("could not read a direct channel", {
+          channelId,
+          ...formatTaggedErrorForLog(error),
+        }),
+    });
   }
 
   private channelsWithMessages({ channels }: Client | Guild, cfg: CoreConfig) {

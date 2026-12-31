@@ -2684,6 +2684,18 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("asks for a direct channel again when Discord does not answer once", async () => {
+      await withGateway(async ({ client, heard, write, begin }) => {
+        write("missed", { channelId: "direct" });
+        client.channels.cache.delete("direct");
+        spyOn(client.channels, "fetch").mockRejectedValueOnce(
+          Object.assign(new Error("Bad gateway"), { status: 502 }),
+        );
+        await begin();
+        expect(heard).toEqual(["missed"]);
+      });
+    });
+
     it("receives missed ones although a newer one comes before the session is ready", async () => {
       jest.useFakeTimers();
       try {
