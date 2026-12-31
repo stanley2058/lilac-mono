@@ -1176,11 +1176,12 @@ export class DiscordAdapter
       this.presenceTimer = null;
     }
     const c = this.client;
-    const [destroyed, rendererClosed] = await Promise.allSettled([
+    const closing = Promise.allSettled([
       Promise.resolve().then(() => c?.destroy()),
       this.tableImageRenderer.close(),
     ]);
-    await this.settleIngress();
+    await this.settleIngress(closing);
+    const [destroyed, rendererClosed] = await closing;
     this.client = null;
     const store = this.store;
     this.store = null;
@@ -2734,11 +2735,15 @@ export class DiscordAdapter
     void work.then(() => this.ingress.delete(work));
   }
 
-  /** Discord tells no later session of an event that this one has received. */
-  private async settleIngress(): Promise<void> {
+  /**
+   * Discord tells no later session of an event that this one has received. Without a network the connection closes too
+   * late for a stop that has to say what it leaves behind, so the limit includes that time.
+   */
+  private async settleIngress(closing: Promise<unknown>): Promise<void> {
     const limit = Promise.withResolvers<void>();
     const timer = setTimeout(limit.resolve, INGRESS_SETTLE_LIMIT_MS);
     const settle = async () => {
+      await closing;
       while (this.ingress.size > 0) await Promise.all(this.ingress.keys());
     };
     await Promise.race([settle(), limit.promise]);

@@ -2833,6 +2833,26 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    it("names them although the gateway connection does not close", async () => {
+      await withGateway(async ({ adapter, client, write }) => {
+        const { logger } = adapter as unknown as { logger: Logger };
+        const named = Promise.withResolvers<unknown>();
+        spyOn(logger, "warn").mockImplementation((_, context) => named.resolve(context));
+        const released = Promise.withResolvers<void>();
+        const closed = Promise.withResolvers<void>();
+        spyOn(client, "destroy").mockReturnValue(closed.promise);
+        await adapter.subscribe(() => released.promise);
+        const message = write("told");
+        client.emit("messageCreate", message as OmitPartialGroupDMChannel<Message>);
+
+        const disconnected = adapter.disconnect();
+        expect(await named.promise).toEqual({ openCount: 1, messageIds: [message.id] });
+        closed.resolve();
+        released.resolve();
+        await disconnected;
+      });
+    });
+
     it("asks again when Discord does not answer once", async () => {
       await withGateway(async ({ client, heard, write, begin }) => {
         write("missed");
