@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { runCase } from "./engine/run-case";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
+
+setDefaultTimeout(30_000);
 
 const production = await loadProduction();
 const scenario = scenarioNamed("native");

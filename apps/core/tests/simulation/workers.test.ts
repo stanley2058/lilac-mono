@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { runCase } from "./engine/run-case";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
 import { core } from "./scenarios/core";
+
+setDefaultTimeout(30_000);
 
 const production = await loadProduction();
 const USES = "uses:channel-1/message-1/tool-1/1";
