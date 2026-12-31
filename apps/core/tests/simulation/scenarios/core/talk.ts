@@ -414,7 +414,9 @@ export class Talk {
     this.cancels.push({ channel, message: id, at, core, isWaiting });
     // The cancel can still wait when a request comes that has the message in its conversation.
     if (!routed.has(name)) this.state.cancelledEarly.add(`discord:${channel}:${id}`);
-    const { requestId: shownFor } = chat.answers.find((answer) => answer.id === id) ?? {};
+    const answer = chat.answers.find((shown) => shown.id === id);
+    // Core can wait for the reply of Discord to a message that the chat shows. Its button then tells what it is for.
+    const shownFor = answer?.requestId ?? answer?.cancels;
     const ofChannel = [...requests.values()].filter((request) => request.channel === channel);
     // The run can have ended while the chat still waits for the rest. The answer then ends with what it shows.
     const unshown = ofChannel.filter(

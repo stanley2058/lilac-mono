@@ -8,7 +8,7 @@ setDefaultTimeout(30_000);
 
 const production = await loadProduction();
 const FACTS =
-  /^(?:core#1 model reads|the workflow takes|core#1 routes|gate |channel-1\/message-21 ended)/u;
+  /^(?:core#1 model reads|the workflow takes|core#1 routes|gate |guest cancels|channel-1\/message-21 ended)/u;
 
 /** What Core makes of the acts of a lively chat until it ends for the first time. */
 async function play(decisions: Decisions, others = {}): Promise<readonly string[]> {
@@ -123,6 +123,21 @@ test("nobody misses a message that is deleted while the router waits for more", 
     "gap:talk-1": 200,
   });
   expect(facts.filter((fact) => fact.includes("channel-1/message-1 "))).toEqual([]);
+});
+
+test("nobody misses an answer that a guest cancels before Core knows that the chat shows it", async () => {
+  const facts = await play(
+    {
+      "talk:talk-1": "cancel-any",
+      "gap:talk-1": 10,
+      "reply:core#1<discord/create(channel-1).response": 40,
+    },
+    { output: "preview", chat: "outages" },
+  );
+  expect(facts.slice(0, 2)).toEqual([
+    "core#1 model reads channel-1/message-1 and 0 tool results",
+    "guest cancels at reply-1",
+  ]);
 });
 
 test("nobody misses an answer after Core has asked for the message again", async () => {
