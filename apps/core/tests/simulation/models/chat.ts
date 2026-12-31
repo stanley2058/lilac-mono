@@ -71,6 +71,8 @@ export class SimulatedChat {
   readonly unheard = new Set<string>();
   /** By the message, the request that Core wrote it for. */
   readonly #requests = new Map<string, string>();
+  /** The messages that Core sent beside its answers. */
+  readonly #asides = new Set<string>();
   readonly #shown = new WeakMap<object, ChatMessage>();
   readonly #withIds = new Map<string, string>();
   #answers: { readonly changes: number; readonly list: readonly ChatAnswer[] } | undefined;
@@ -215,6 +217,11 @@ export class SimulatedChat {
     this.#answers = undefined;
   }
 
+  /** Core has learned that a message exists that is no part of an answer. */
+  setAside(id: string): void {
+    this.#asides.add(id);
+  }
+
   repliesTo(id: string): readonly ChatMessage[] {
     const channel = this.server.get(id)?.channel;
     return channel ? this.list(channel).filter(({ replyTo }) => replyTo === id) : [];
@@ -235,8 +242,11 @@ export class SimulatedChat {
 
   /** Messages that still promise more, or that still offer to cancel. */
   leftoversIn(channel: string): readonly string[] {
-    const requestOf = (name: string): string | undefined => this.#requests.get(name);
-    return leftoversIn(this.server, channel, requestOf).map(({ name }) => name);
+    const origin = {
+      requestOf: (name: string) => this.#requests.get(name),
+      isAside: (name: string) => this.#asides.has(name),
+    };
+    return leftoversIn(this.server, channel, origin).map(({ name }) => name);
   }
 
   /** Those among all that the bot shows for one message. */
@@ -295,8 +305,13 @@ export type ConnectedChat = {
   startIndexer(): Promise<{ stop(): Promise<void> }>;
 };
 
-/** Notes which message belongs to which request, and which request Discord has failed. */
+/** Notes which message belongs to which request or to none, and which request Discord has failed. */
 function recordOutputs(adapter: DiscordAdapter, chat: SimulatedChat): void {
+  const send = adapter.sendMsg.bind(adapter);
+  adapter.sendMsg = async (...args) => {
+    const sent = await send(...args);
+    return sent.tap(({ messageId }) => chat.setAside(chat.named(messageId)));
+  };
   const start = adapter.startOutput.bind(adapter);
   adapter.startOutput = async (session, options = {}) => {
     const requestId = chat.named(options.requestId ?? "");

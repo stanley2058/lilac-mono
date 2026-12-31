@@ -79,26 +79,33 @@ export type Answer = {
   readonly cancelButton: string | undefined;
 };
 
-/** The request that a message of the bot is for, by its name, where that is known. */
-type RequestOf = (name: string) => string | undefined;
+/** What Core has said of the messages of the bot, by their names. */
+type Origin = {
+  /** The request that a message is for, where that is known. */
+  readonly requestOf: (name: string) => string | undefined;
+  /** Whether it is a message beside the answers: a card, a notice, or what a tool sends. */
+  readonly isAside: (name: string) => boolean;
+};
+
+const UNKNOWN: Origin = { requestOf: () => undefined, isAside: () => false };
 
 /**
  * The messages of the bot that belong to a message of a user. The first part answers it. A later part answers the
  * part before it, or nothing: then it belongs to the message of the bot before it, because Core writes one answer
  * at a time in a channel, unless both are known to be for different requests. A divider also answers nothing, but
- * belongs to no answer.
+ * belongs to no answer. What Core sends beside its answers belongs to none either.
  */
 export function outputFor(
   server: DiscordServer,
   name: string,
-  requestOf: RequestOf = () => undefined,
+  { requestOf, isAside }: Origin = UNKNOWN,
 ): readonly Message[] {
   const target = server.get(name);
   if (!target) return [];
   const belonging = new Set<Message>();
   let previous: Message | undefined;
   for (const message of server.messages) {
-    if (!message.own || message.channel !== target.channel) continue;
+    if (!message.own || message.channel !== target.channel || isAside(message.name)) continue;
     const before = previous && isForAnother(previous, message, requestOf) ? undefined : previous;
     const answered = message.meantFor === undefined ? before : server.get(message.meantFor);
     const isPart = answered === target || (answered !== undefined && belonging.has(answered));
@@ -108,7 +115,7 @@ export function outputFor(
   return [...belonging].filter(({ deleted }) => !deleted);
 }
 
-function isForAnother(before: Message, message: Message, requestOf: RequestOf): boolean {
+function isForAnother(before: Message, message: Message, requestOf: Origin["requestOf"]): boolean {
   const [one, other] = [requestOf(before.name), requestOf(message.name)];
   return one !== undefined && other !== undefined && one !== other;
 }
@@ -145,12 +152,12 @@ function isLeftBehind(message: Message): boolean {
 export function leftoversIn(
   server: DiscordServer,
   channel: string,
-  requestOf?: RequestOf,
+  origin?: Origin,
 ): readonly Message[] {
   const messages = server.in(channel);
   const beside = messages
     .filter(({ own }) => !own)
-    .flatMap(({ name }) => leftoversFor(server, name, requestOf));
+    .flatMap(({ name }) => leftoversFor(server, name, origin));
   return messages.filter(
     (message) => message.own && (isLeftBehind(message) || beside.includes(message)),
   );
@@ -160,9 +167,9 @@ export function leftoversIn(
 export function leftoversFor(
   server: DiscordServer,
   name: string,
-  requestOf?: RequestOf,
+  origin?: Origin,
 ): readonly Message[] {
-  const shown = outputFor(server, name, requestOf);
+  const shown = outputFor(server, name, origin);
   const isAnswered = shown.some((message) => !isPreview(message));
   return shown.filter((message) => isLeftBehind(message) || (isAnswered && isPreview(message)));
 }

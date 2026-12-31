@@ -135,11 +135,33 @@ test("a message below the cancelled answer to another request is not a part of i
   answer({ content: "two" });
   const requests = new Map([["reply-1", "message-1"]]);
   const left = () =>
-    leftoversIn(server, CHANNEL, (name) => requests.get(name)).map(({ name }) => name);
+    leftoversIn(server, CHANNEL, {
+      requestOf: (name) => requests.get(name),
+      isAside: () => false,
+    }).map(({ name }) => name);
 
   expect(left()).toEqual(["reply-1"]);
   requests.set("reply-2", "message-1");
   expect(left()).toEqual(["reply-1"]);
   requests.set("reply-2", "message-2");
   expect(left()).toEqual([]);
+});
+
+test("a card or a message of a tool is not the final answer beside a preview", () => {
+  const { server, channel, say, answer } = open();
+  const { id } = say("message-1");
+  const toMessage = { message_reference: { message_id: id, channel_id: channel } };
+  answer({ content: "Cancelled.", flags: SUPPRESSED, ...toMessage });
+  answer({ embeds: [{ description: "**Question cancelled**" }], ...toMessage });
+  answer({ content: "note" });
+  const asides = new Set(["reply-2", "reply-3"]);
+  const left = () =>
+    leftoversIn(server, CHANNEL, {
+      requestOf: () => undefined,
+      isAside: (name) => asides.has(name),
+    }).map(({ name }) => name);
+
+  expect(left()).toEqual([]);
+  answer({ content: "the final answer" });
+  expect(left()).toEqual(["reply-1"]);
 });
