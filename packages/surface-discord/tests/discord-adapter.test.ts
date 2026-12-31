@@ -9,6 +9,7 @@ import {
   DMChannel,
   GatewayIntentBits,
   HTTPError,
+  type Guild,
   type GuildMember,
   MessageType,
   type Message,
@@ -2669,6 +2670,42 @@ describe("DiscordAdapter failure reasons", () => {
         jest.useRealTimers();
       }
     });
+
+    it.each(["the session begins without it", "it goes away in a session"])(
+      "receives what a guild has missed when it comes back after %s",
+      async (outage) => {
+        jest.useFakeTimers();
+        try {
+          await withGateway(async ({ client, heard, write, begin, settle }) => {
+            const channels = client.channels;
+            const guild = { id: "g1", channels } as unknown as Guild;
+            if (outage === "it goes away in a session") client.emit("guildUnavailable", guild);
+            const guilds = new Set(["g1"]);
+            client.emit("raw", { t: "READY" }, 0);
+            client.emit("shardReady", 0, guilds);
+            await settle();
+            write("missed");
+            jest.setSystemTime(Date.now() + 5 * 60_000);
+            const direct = write("told", { channelId: "direct" });
+            client.emit("messageCreate", direct as OmitPartialGroupDMChannel<Message>);
+            await settle();
+            expect(heard).toEqual(["told"]);
+
+            client.emit("guildAvailable", guild);
+            await settle();
+            expect(heard).toEqual(["told", "missed"]);
+            write("not told of");
+            client.emit("guildAvailable", guild);
+            await settle();
+            expect(heard).toEqual(["told", "missed"]);
+            await begin();
+            expect(heard).toEqual(["told", "missed", "not told of"]);
+          });
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
 
     it("reads no channel that is not allowed", async () => {
       await withGateway(async ({ heard, fetched, write, begin }) => {

@@ -13,6 +13,7 @@ import {
   type Channel,
   Client,
   EmbedBuilder,
+  type Guild,
   type GuildMember,
   type ChatInputCommandInteraction,
   GatewayIntentBits,
@@ -783,6 +784,8 @@ export class DiscordAdapter
   private heardUntil = 0;
   /** The same when the newest session began, which tells of new messages before it is ready. */
   private heardBeforeSession = 0;
+  /** The same for each guild that Discord cannot serve. Its messages do not come later. */
+  private readonly heardBeforeOutage = new Map<string, number>();
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -999,7 +1002,7 @@ export class DiscordAdapter
       });
     });
 
-    client.on("shardReady", () => {
+    client.on("shardReady", (_shardId, unavailableGuilds) => {
       this.noteGatewayEvent("shardReady");
       this.noteGatewayRestored();
       this.healthState = {
@@ -1010,7 +1013,16 @@ export class DiscordAdapter
       };
       this.refreshGatewayPing(client);
       const heardUntil = this.heardBeforeSession;
+      for (const guildId of unavailableGuilds ?? []) this.noteOutage(guildId, heardUntil);
       this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil));
+    });
+
+    client.on("guildUnavailable", ({ id }) => this.noteOutage(id, this.heardUntil));
+    client.on("guildAvailable", (guild) => {
+      const heardUntil = this.heardBeforeOutage.get(guild.id);
+      if (heardUntil === undefined) return;
+      this.heardBeforeOutage.delete(guild.id);
+      this.superviseIngress("missed messages", () => this.receiveMissed(client, heardUntil, guild));
     });
 
     client.on("shardResume", () => {
@@ -4003,12 +4015,18 @@ export class DiscordAdapter
     });
   }
 
-  /** A new session tells nothing of what happened before it. */
-  private async receiveMissed(client: Client, heardUntil: number): Promise<void> {
+  /** The outage can outlast a session, so the first value counts. */
+  private noteOutage(guildId: string, heardUntil: number): void {
+    if (!this.heardBeforeOutage.has(guildId)) this.heardBeforeOutage.set(guildId, heardUntil);
+  }
+
+  /** A new session tells nothing of what happened before it, and neither does a guild that is back. */
+  private async receiveMissed(client: Client, heardUntil: number, guild?: Guild): Promise<void> {
     const cfg = this.cfg;
     if (!cfg) return;
     const since = Math.max(this.connectStartedAt, heardUntil - MISSED_MESSAGES.overlapMs);
-    const channels = (await this.channelsWithMessages(client, cfg)).filter(
+    if (!guild) await this.fetchDirectChannels(client, cfg);
+    const channels = this.channelsWithMessages(guild ?? client, cfg).filter(
       ({ lastMessageId }) => lastMessageId && SnowflakeUtil.timestampFrom(lastMessageId) >= since,
     );
     await mapWithConcurrency({
@@ -4018,15 +4036,18 @@ export class DiscordAdapter
     });
   }
 
-  private async channelsWithMessages(client: Client, cfg: CoreConfig) {
-    // A session begins with every channel of a guild, but with no direct one.
+  /** A session begins with every channel of a guild, but with no direct one. */
+  private async fetchDirectChannels(client: Client, cfg: CoreConfig): Promise<void> {
     const direct = cfg.surface.discord.allowedChannelIds.filter(
       (id) => client.channels.cache.get(id)?.isDMBased() ?? true,
     );
     await Promise.all(
       direct.map((id) => callOr(() => client.channels.fetch(id, { force: true }), null)),
     );
-    return [...client.channels.cache.values()]
+  }
+
+  private channelsWithMessages({ channels }: Client | Guild, cfg: CoreConfig) {
+    return [...channels.cache.values()]
       .filter((channel) => channel.isTextBased())
       .filter((channel) =>
         this.isAllowedChannel(cfg, {
