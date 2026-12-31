@@ -45,6 +45,8 @@ export type StoredAnswer = AnswerRun & {
   readonly requestId: string;
   readonly platform: string;
   readonly sessionId: string;
+  /** The delivery with the latest run. */
+  readonly requestDeliveryId: string | null;
   /** The last run whose answer the surface shows as it ended. */
   readonly settledRun: number;
   readonly moves: readonly AnswerMove[];
@@ -261,6 +263,22 @@ export class SqliteAnswerStore {
     });
   }
 
+  /** The request whose answer has the message. */
+  requestOfMessage(
+    platform: string,
+    messageId: string,
+  ): ResultType<string | null, AnswerStoreFailed> {
+    return transaction(this.#database, "request-of-message", () => {
+      const owner = this.#database
+        .query<{ id: string }, [string, string]>(
+          `SELECT request_id AS id FROM answer_messages JOIN answer_runs USING (request_id)
+           WHERE platform = ? AND message_id = ? LIMIT 1`,
+        )
+        .get(platform, messageId);
+      return Result.ok(owner?.id ?? null);
+    });
+  }
+
   removeMessage(key: string): ResultType<void, AnswerStoreFailed> {
     return transaction(this.#database, "remove-message", () => {
       this.#database.run("DELETE FROM answer_messages WHERE key = ?", [key]);
@@ -337,6 +355,7 @@ export class SqliteAnswerStore {
       requestId,
       platform: row.platform,
       sessionId: row.session_id,
+      requestDeliveryId: row.request_delivery_id,
       run: row.run,
       firstRun: row.first_run,
       settledRun: row.settled_run,

@@ -1318,9 +1318,12 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     };
 
     const isOfOtherRequest = (ref: MsgRef): boolean => {
+      // The answer of a request that never ran has no transcript.
+      const answered = params.answers?.requestOfMessage(platform, ref.messageId);
       const linked = params.transcriptStore?.getTranscriptBySurfaceMessage(ref);
-      const transcript = linked?.unwrapOr(null);
-      return transcript != null && transcript.requestId !== requestId;
+      const owner =
+        answerValueOr(answered, null, logger, requestId) ?? linked?.unwrapOr(null)?.requestId;
+      return owner != null && owner !== requestId;
     };
 
     const buildStartOpts = (

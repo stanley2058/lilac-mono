@@ -100,6 +100,16 @@ describe("an answer on its way to a surface", () => {
     createdAt: 1,
   });
 
+  test("is found by its message on the same surface", () => {
+    const { answers, beginRun } = createTestAnswers();
+    beginRun({ delivery: "one" });
+    answers.saveMessage("request", messageOf("first", "m_1")).unwrap();
+
+    expect(answers.requestOfMessage("discord", "m_1").unwrap()).toBe("request");
+    expect(answers.requestOfMessage("github", "m_1").unwrap()).toBeNull();
+    expect(answers.requestOfMessage("discord", "m_2").unwrap()).toBeNull();
+  });
+
   test("is unsettled until the surface shows the end of its latest run", () => {
     const { answers, beginRun } = createTestAnswers();
     beginRun({ delivery: "one" });

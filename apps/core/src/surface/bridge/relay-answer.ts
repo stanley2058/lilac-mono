@@ -13,6 +13,7 @@ export type RelayAnswerStore = Pick<
   SqliteAnswerStore,
   | "get"
   | "listUnsettled"
+  | "requestOfMessage"
   | "beginUnstoredRun"
   | "settle"
   | "cancel"

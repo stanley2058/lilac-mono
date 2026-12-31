@@ -1438,6 +1438,28 @@ describe("bridgeBusToAdapter", () => {
       await endedBridge.stop();
     });
 
+    it("tells the output that a message is of another answer without a transcript", async () => {
+      const { answers, beginRun } = createTestAnswers();
+      const requestId = "discord:chan:own_notice";
+      for (const id of ["discord:chan:other_notice", requestId])
+        beginRun({ requestId: id, sessionId });
+      const save = (id: string, messageId: string) =>
+        answers.saveMessage(id, { key: messageId, part: "final:0", messageId, createdAt: 1 });
+      save("discord:chan:other_notice", "m_other").unwrap();
+      save(requestId, "m_own").unwrap();
+      const { adapter, bridge, publishReply } = await startRelay(requestId, { answers });
+      await publishReply({ run: 1, firstRun: 1 });
+
+      const isOfOther = (messageId: string) =>
+        adapter.lastStart?.opts?.isOfOtherRequest?.({
+          platform: "discord",
+          channelId: sessionId,
+          messageId,
+        });
+      expect(["m_other", "m_own", "m_unknown"].map(isOfOther)).toEqual([true, false, false]);
+      await bridge.stop();
+    });
+
     it("tells the output when the store cannot say what an earlier relay has posted", async () => {
       const { answers, beginRun } = createTestAnswers();
       const { run, firstRun } = beginRun({ requestId: "discord:chan:unread", sessionId });
