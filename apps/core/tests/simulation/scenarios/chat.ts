@@ -126,7 +126,10 @@ export const chatScenario: Scenario = {
     let sent = 0;
     let ready: Generation | undefined;
     let isProbing = false;
-    let seenChanges = -1;
+    let hasChanged = false;
+    chat.server.onChange(() => {
+      hasChanged = true;
+    });
     let seenDeleted = 0;
 
     const refOf = (id: string): MsgRef => ({ ...session, messageId: chat.server.idOf(id) });
@@ -158,8 +161,8 @@ export const chatScenario: Scenario = {
     };
     /** Core deletes a message of a whole answer only when the chat has a whole answer without it. */
     const requireKept = (): void => {
-      if (chat.server.changes === seenChanges) return;
-      seenChanges = chat.server.changes;
+      if (!hasChanged) return;
+      hasChanged = false;
       const deleted = chat.rest.deleted.slice(seenDeleted);
       seenDeleted += deleted.length;
       for (const answer of answers.values()) {
