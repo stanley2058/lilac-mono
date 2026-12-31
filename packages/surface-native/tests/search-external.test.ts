@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { Result } from "better-result";
 import { buildCoreLineageManifestV2, type StoredMessageV1 } from "@stanley2058/lilac-event-bus";
@@ -149,6 +150,42 @@ function lineage(messages: StoredMessageV1[]): CoreStoredLineageManifestV2 {
 }
 
 describe("retained external runs", () => {
+  test("returns a failure when the message positions cannot be read", async () => {
+    const db = new Database(":memory:");
+    const unreadable = () => db.query("SELECT 1 FROM missing").all() as never;
+    const f = fixture(
+      [snapshot("run", 1, [{ role: "assistant", content: "Answer" }])],
+      undefined,
+      undefined,
+      undefined,
+      { getMessagePosition: unreadable, listMessagePositionsBefore: unreadable },
+    );
+    const failure = { status: "error", error: { code: "sqlite" } };
+    expect(
+      await f.service.read("owner", { threadId: externalThreadId("discord", "123") }),
+    ).toMatchObject(failure);
+    const target = { surface: "discord", sessionId: "123", messageId: "reply-run" } as const;
+    expect(f.service.resolveReference("owner", target)).toMatchObject(failure);
+    db.close();
+  });
+
+  test("returns a failure when the runs cannot be read", async () => {
+    const db = new Database(":memory:");
+    const f = fixture([]);
+    const { params } = f.service as unknown as { params: { transcripts: object } };
+    const unreadable = () => db.query("SELECT 1 FROM missing").all();
+    Object.assign(params.transcripts, {
+      listDiscoveryRecords: unreadable,
+      listDiscoveryRecordsInSurfaceChannel: unreadable,
+    });
+    const failure = { status: "error", error: { code: "sqlite" } };
+    const threadId = externalThreadId("discord", "123");
+    expect(await f.service.list("owner", {})).toMatchObject(failure);
+    expect(await f.service.read("owner", { threadId })).toMatchObject(failure);
+    expect(f.service.file("owner", `xf_${"a".repeat(64)}_0_0`)).toMatchObject(failure);
+    db.close();
+  });
+
   test("recovers active-channel inputs and images through cached thread membership without lineage", async () => {
     const prompt: StoredMessageV1 = {
       role: "user",

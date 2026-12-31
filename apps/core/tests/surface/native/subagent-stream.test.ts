@@ -7,6 +7,7 @@ import { Attachment } from "../../../src/tool-server/tools/attachment";
 import { expect, spyOn, test } from "bun:test";
 import { lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
+import { DurableWorkflowSqliteDriverFailure } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { NativeThreadStore } from "../../../../../packages/client/src/thread-store";
 import {
   threadEventSchema,
@@ -279,6 +280,43 @@ test("a cancelled run closes its stream after the store had no room for it", asy
   } finally {
     sleeping.mockRestore();
     settling.mockRestore();
+    await f.close();
+  }
+}, 15000);
+
+test("a cancelled run closes its stream after the workflow store could not be read", async () => {
+  const f = await fixture();
+  const reading = spyOn(f.workflows, "getRun");
+  const sleeping = spyOn(Bun, "sleep").mockResolvedValue(undefined);
+  try {
+    f.workflows.transitionRun({
+      runId: f.child.run.runId,
+      from: "running",
+      to: "cancelled",
+      now: Date.now(),
+      detail: "Stopped",
+    });
+    reading.mockReturnValueOnce(
+      Result.err(
+        new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_IOERR", message: "disk I/O error" }),
+      ),
+    );
+    (
+      await f.bus.publish(lilacEventTypes.EvtWorkflowRunChanged, {
+        runId: f.child.run.runId,
+        revisionId: f.child.run.revisionId,
+        state: "cancelled",
+        ts: Date.now(),
+      })
+    ).unwrap();
+    const stream = f.store.findAgentStream(f.child.run.runId).unwrap()!;
+    expect(f.store.syncAgentStream("owner", f.thread.id, stream.id).unwrap()).toMatchObject({
+      slots: [{ state: "canceled" }],
+    });
+    expect(f.fatalErrors).toEqual([]);
+  } finally {
+    sleeping.mockRestore();
+    reading.mockRestore();
     await f.close();
   }
 }, 15000);

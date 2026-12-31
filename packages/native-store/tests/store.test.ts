@@ -1,7 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { type DisplayMessage, nativeThreadSchema } from "@stanley2058/lilac-client-protocol";
+import {
+  type DisplayMessage,
+  type NativeThread,
+  nativeThreadSchema,
+} from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
 import { NativeStore, WINDOW_BYTES } from "../src/store";
 import { NativeSearchStore } from "../src/store-search";
@@ -502,6 +506,49 @@ test("a refused write returns an error and stores nothing of its command", () =>
   expect(records()).toEqual(before);
   db.run("DROP TRIGGER refuse");
   expect(store.acceptInput("owner", prompt(thread.id, "input")).isOk()).toBe(true);
+  db.close();
+});
+
+type Read = (store: NativeStore, threadId: string) => Result<unknown, unknown>;
+// `getUser` and `getThreadRecord` come first where access is checked, and only the grant is read after them.
+const READS: readonly [method: string, table: string, read: Read][] = [
+  ["findAgentStream", "native_records", (store) => store.findAgentStream("run")],
+  ["agentStreamMessages", "native_records", (store) => store.agentStreamMessages("run")],
+  ["getDisplayThread", "native_records", (store, id) => store.getDisplayThread(id)],
+  ["hasCommand", "native_records", (store) => store.hasCommand("owner", "new")],
+  ["getTitleGeneration", "native_records", (store, id) => store.getTitleGeneration(id)],
+  ["authorizeThread", "native_grants", (store, id) => store.authorizeThread("owner", id)],
+  ["notificationOrigin", "native_grants", (store, id) => store.notificationOrigin("owner", id)],
+  [
+    "notificationContent",
+    "native_records",
+    (store, id) => {
+      spyOn(store, "getThread").mockReturnValue(Result.ok({ id } as NativeThread));
+      return store.notificationContent("owner", id);
+    },
+  ],
+  ["listPendingQuestions", "native_grants", (store, id) => store.listPendingQuestions("owner", id)],
+  [
+    "authorizeQuestionReply",
+    "native_grants",
+    (store, id) =>
+      store.authorizeQuestionReply("owner", id, 0, { messageId: "question", token: "a" }),
+  ],
+  [
+    "readPendingSecretRequest",
+    "native_grants",
+    (store, id) => store.readPendingSecretRequest("owner", id, "secret"),
+  ],
+];
+
+test.each(READS)("a failed read of %s returns an error", (_method, table, read) => {
+  const { store, db } = fixture();
+  const thread = store.createThread("owner", { commandId: "new" }).unwrap();
+  db.run(`ALTER TABLE ${table} RENAME TO unreadable`);
+  const caller = Result.gen(function* () {
+    return Result.ok(yield* read(store, thread.id));
+  });
+  expect(caller).toMatchObject({ status: "error", error: { code: "sqlite" } });
   db.close();
 });
 

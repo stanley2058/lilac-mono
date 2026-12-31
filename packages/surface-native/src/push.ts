@@ -4,6 +4,7 @@ import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 import { Result } from "better-result";
 import type { NativeRpcInputs, NativeThread } from "@stanley2058/lilac-client-protocol";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import { nativeStoreTransaction, type NativeStore } from "@stanley2058/lilac-native-store/store";
 
 type Subscription = {
@@ -134,13 +135,15 @@ export class NativePush {
     }
   }
 
-  /** Excludes devices whose session expired: they are signed out. */
+  /** Excludes devices whose session expired: they are signed out. A failed read costs a notification only. */
   private subscriptions(): Subscription[] {
-    return this.db
-      .query<Subscription, [number]>(
-        "SELECT * FROM native_push_subscriptions WHERE endpoint NOT IN (SELECT push_endpoint FROM native_web_sessions WHERE push_endpoint IS NOT NULL AND expires_at<=?)",
-      )
-      .all(Math.floor(Date.now() / 1000));
+    return readBunSqlite(() =>
+      this.db
+        .query<Subscription, [number]>(
+          "SELECT * FROM native_push_subscriptions WHERE endpoint NOT IN (SELECT push_endpoint FROM native_web_sessions WHERE push_endpoint IS NOT NULL AND expires_at<=?)",
+        )
+        .all(Math.floor(Date.now() / 1000)),
+    ).unwrapOr([]);
   }
 
   unsubscribe(userId: string, endpoint: string) {
@@ -251,7 +254,7 @@ export class NativePush {
     )
       return;
     const payload = this.store.notificationContent(userId, threadId).unwrapOr(undefined);
-    const keys = this.keys();
+    const keys = readBunSqlite(() => this.keys()).unwrapOr(null);
     if (!payload || !keys) return;
     const eligible = subscriptions.filter((entry) => entry.user_id === userId && entry[kind]);
     if (

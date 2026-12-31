@@ -40,6 +40,7 @@ import {
 import { linkedDiscordIds, type NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeUser } from "@stanley2058/lilac-native-store/codec";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import type { NativeStoreError } from "@stanley2058/lilac-native-store/store";
 
 export type ExternalThreadDisplay = {
@@ -130,10 +131,20 @@ function retainedRunsInChannel(
   transcripts: Pick<ExternalTranscripts, "listDiscoveryRecordsInSurfaceChannel">,
   platform: ConversationReference["surface"],
   channelId: string,
-): RetainedRun[] {
-  return toRetainedRuns(
+): ResultType<RetainedRun[], NativeStoreError> {
+  return readHistory(() =>
     transcripts.listDiscoveryRecordsInSurfaceChannel({ platform, channelId }),
-  ).filter((run) => run.platform === platform && run.channelId === channelId);
+  ).map((records) =>
+    toRetainedRuns(records).filter(
+      (run) => run.platform === platform && run.channelId === channelId,
+    ),
+  );
+}
+
+function readHistory<T>(read: () => Awaited<T>): ResultType<T, NativeStoreError> {
+  return readBunSqlite<T>(read).mapError(() =>
+    nativeFailure("sqlite", "Run history is unavailable"),
+  );
 }
 
 function toRetainedRuns(records: readonly TranscriptDiscoveryRecord[]): RetainedRun[] {
@@ -194,7 +205,7 @@ function conversationGroup(
         current = parent.requestId;
         continue;
       }
-      const position = history ? cachedPosition(history, records.get(current)) : null;
+      const position = yield* cachedPosition(history, records.get(current));
       if (position)
         return Result.ok(rememberConversationGroup(groups, path, runId(position.threadId)));
       const first = lineage?.segments
@@ -214,14 +225,16 @@ function conversationGroup(
   });
 }
 
-function cachedPosition(history: ExternalHistory, record?: TranscriptDiscoveryRecord) {
-  const positions =
-    record?.surfaceRefs.flatMap((ref) => {
+function cachedPosition(history?: ExternalHistory, record?: TranscriptDiscoveryRecord) {
+  return readHistory(() => {
+    if (!history || !record) return null;
+    const positions = record.surfaceRefs.flatMap((ref) => {
       if (ref.platform !== "discord") return [];
       const position = history.getMessagePosition(ref.channelId, ref.messageId);
       return position ? [{ ...position, channelId: ref.channelId }] : [];
-    }) ?? [];
-  return positions.sort((a, b) => a.ordinal - b.ordinal)[0] ?? null;
+    });
+    return positions.sort((a, b) => a.ordinal - b.ordinal)[0] ?? null;
+  });
 }
 
 function cachedInputs(
@@ -230,12 +243,14 @@ function cachedInputs(
   record?: TranscriptDiscoveryRecord,
 ): ResultType<StoredMessageV1[], NativeStoreError> {
   return Result.gen(function* () {
-    const position = cachedPosition(history, record);
+    const position = yield* cachedPosition(history, record);
     if (!position) return Result.ok([]);
     const inputs: StoredMessageV1[] = [];
     let end = position.ordinal;
     while (end > 0) {
-      const preceding = history.listMessagePositionsBefore(position.threadId, end);
+      const preceding = yield* readHistory(() =>
+        history.listMessagePositionsBefore(position.threadId, end),
+      );
       for (const message of preceding) {
         if (message.authorId === position.authorId) return Result.ok(inputs);
         const projection = yield* transcripts
@@ -533,7 +548,11 @@ export class NativeExternalThreads {
   private groupVersion = "";
   private readonly lineageGroups = new Map<string, string>();
 
-  private retainedRuns(): RetainedRun[] {
+  private retainedRuns(): ResultType<RetainedRun[], NativeStoreError> {
+    return readHistory(() => this.readRetainedRuns());
+  }
+
+  private readRetainedRuns(): RetainedRun[] {
     const version = this.params.transcripts.getDiscoveryVersion?.();
     if (version !== undefined && version === this.discoveryVersion) return this.discoveryRuns;
     const snapshot = this.params.transcripts.getDiscoverySnapshot?.();
@@ -595,7 +614,7 @@ export class NativeExternalThreads {
       yield* owner(this.params.getUser, userId);
       const sessions = await this.sessions();
       const byId = new Map<string, ExternalThreadDisplay>();
-      for (const run of this.retainedRuns()) {
+      for (const run of yield* this.retainedRuns()) {
         const item = this.display(run, sessions);
         if (item.id.length <= 128 && !byId.has(item.id)) byId.set(item.id, item);
       }
@@ -626,7 +645,9 @@ export class NativeExternalThreads {
       if (outputMatch) return this.outputFile(outputMatch[1]!, outputMatch[2]!);
       const match = /^xf_([a-f0-9]{64})_(\d+)_(\d+)$/.exec(resourceId);
       if (!match) return Result.err(nativeFailure("not-found", "File is unavailable"));
-      const run = this.retainedRuns().find((run) => runId(run.record.requestId) === match[1]);
+      const run = (yield* this.retainedRuns()).find(
+        (run) => runId(run.record.requestId) === match[1],
+      );
       if (!run) return Result.err(nativeFailure("not-found", "File is unavailable"));
       const snapshot = yield* this.params.transcripts
         .getRequestTranscript({ requestId: run.record.requestId })
@@ -657,7 +678,9 @@ export class NativeExternalThreads {
     objectId: string,
   ): ResultType<ExternalFile, NativeStoreError> {
     return Result.gen(function* () {
-      const run = this.retainedRuns().find((run) => runId(run.record.requestId) === requestHash);
+      const run = (yield* this.retainedRuns()).find(
+        (run) => runId(run.record.requestId) === requestHash,
+      );
       if (!run || !this.params.outputs)
         return Result.err(nativeFailure("not-found", "File is unavailable"));
       const outputs = yield* this.params.outputs(run.record.requestId);
@@ -686,23 +709,33 @@ export class NativeExternalThreads {
     return Result.gen(function* () {
       yield* owner(this.params.getUser, userId);
       if (!target.messageId) return Result.ok({});
-      const position = this.params.history?.getMessagePosition(target.sessionId, target.messageId);
+      const position = yield* this.messagePosition(target.sessionId, target.messageId);
       if (position) return Result.ok({ conversationThreadId: position.threadId });
-      const run = retainedRunsInChannel(
+      const runs = yield* retainedRunsInChannel(
         this.params.transcripts,
         target.surface,
         target.sessionId,
-      ).find((run) => run.record.surfaceRefs.some((ref) => ref.messageId === target.messageId));
-      const origin =
-        run && this.params.history ? cachedPosition(this.params.history, run.record) : null;
+      );
+      const run = runs.find((run) =>
+        run.record.surfaceRefs.some((ref) => ref.messageId === target.messageId),
+      );
+      const origin = yield* cachedPosition(this.params.history, run?.record);
       return Result.ok(origin ? { conversationThreadId: origin.threadId } : {});
     }, this);
+  }
+
+  private messagePosition(sessionId: string, messageId: string) {
+    return readHistory(() => this.params.history?.getMessagePosition(sessionId, messageId) ?? null);
   }
 
   async describeReference(userId: string, target: ConversationReference) {
     return Result.gen(async function* () {
       const resolved = yield* this.resolveReference(userId, target);
-      const runs = retainedRunsInChannel(this.params.transcripts, target.surface, target.sessionId);
+      const runs = yield* retainedRunsInChannel(
+        this.params.transcripts,
+        target.surface,
+        target.sessionId,
+      );
       const run = runs[0];
       if (!run) return Result.err(nativeFailure("not-found", "Conversation is unavailable"));
       const display = this.display(run, await this.sessions());
@@ -734,8 +767,7 @@ export class NativeExternalThreads {
         item.record.surfaceRefs.some((ref) => ref.messageId === messageId) ||
         runId(item.record.requestId) === projectedRun,
     );
-    if (!run && !this.params.history?.getMessagePosition(target.sessionId, messageId))
-      return undefined;
+    if (!run && !this.messagePosition(target.sessionId, messageId).unwrapOr(null)) return undefined;
     const page = await this.readPage(userId, {
       threadId: externalThreadId(target.surface, target.sessionId),
       messageId,
@@ -810,7 +842,11 @@ export class NativeExternalThreads {
     return Result.gen(async function* () {
       yield* owner(this.params.getUser, userId);
       const ref = yield* parseExternalThreadId(input.threadId);
-      const runs = retainedRunsInChannel(this.params.transcripts, ref.platform, ref.sessionId);
+      const runs = yield* retainedRunsInChannel(
+        this.params.transcripts,
+        ref.platform,
+        ref.sessionId,
+      );
       const newest = runs[0];
       if (!newest) return Result.err(nativeFailure("not-found", "Conversation is unavailable"));
       const cursor = input.cursor ? /^([a-f0-9]{64})_(\d+)$/.exec(input.cursor) : null;
@@ -826,15 +862,14 @@ export class NativeExternalThreads {
       const linkedDiscordIds =
         ref.platform === "discord" ? await this.linkedDiscordIds(userId) : [];
       const messages: DisplayMessage[] = [];
-      const groupVersion =
-        this.discoveryVersion +
-        JSON.stringify(
-          runs.map((run) => [
-            run.record.requestId,
-            run.record.updatedTs,
-            this.params.history ? cachedPosition(this.params.history, run.record) : null,
-          ]),
-        );
+      const positions: object[] = [];
+      for (const { record } of runs)
+        positions.push([
+          record.requestId,
+          record.updatedTs,
+          yield* cachedPosition(this.params.history, record),
+        ]);
+      const groupVersion = this.discoveryVersion + JSON.stringify(positions);
       if (this.discoveryVersion === undefined || this.groupVersion !== groupVersion) {
         this.lineageGroups.clear();
         this.groupVersion = groupVersion;

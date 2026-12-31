@@ -1,12 +1,16 @@
 import type { WorkflowRunSummary } from "@stanley2058/lilac-client-protocol";
 import { Result } from "better-result";
-import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
+import {
+  isTemporaryWorkflowStoreFailure,
+  type DurableWorkflowReadError,
+  type DurableWorkflowStore,
+} from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowRun, WorkflowRunState } from "@stanley2058/lilac-workflow/workflow-domain";
 import {
   buildWorkflowProgressCard,
   buildWorkflowProgressViewResult,
 } from "@stanley2058/lilac-workflow/workflow-progress-view";
-import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { NativeSurfaceStore } from "@stanley2058/lilac-native-store/store-surface";
@@ -55,6 +59,16 @@ function runThreadId(run: WorkflowRun) {
     : undefined;
 }
 
+/** Keeps whether the read can succeed later, which decides whether an event is worth another attempt. */
+export function workflowReadFailure(message: string) {
+  return (error: DurableWorkflowReadError) =>
+    new NativeStoreFailure({
+      code: "sqlite",
+      message,
+      temporary: isTemporaryWorkflowStoreFailure(error),
+    });
+}
+
 export class NativeWorkflows {
   constructor(
     private readonly options: {
@@ -73,7 +87,7 @@ export class NativeWorkflows {
         if (threadId)
           this.options.native.setWorkflowActive(threadId, runId, activeState(run.state));
       })
-      .mapError(() => nativeFailure("sqlite", "Workflows are unavailable"));
+      .mapError(workflowReadFailure("Workflows are unavailable"));
   }
 
   seedActive() {

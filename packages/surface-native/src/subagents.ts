@@ -18,6 +18,7 @@ import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-s
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { NativeAgentStreamRecord } from "@stanley2058/lilac-native-store/codec";
 import { activityPartData } from "./output-projection";
+import { workflowReadFailure } from "./workflows";
 import {
   nativeToolActivityLabel,
   nativeToolActivityDetail,
@@ -475,11 +476,11 @@ export class NativeSubagents {
     return Result.gen(function* () {
       const operation = yield* this.options.workflows
         .getOperationByRequestId(target.parentRequestId)
-        .mapError(() => nativeFailure("sqlite", "Subagent is unavailable"));
+        .mapError(workflowReadFailure("Subagent is unavailable"));
       if (!operation) return Result.ok(null);
       const parent = yield* this.options.workflows
         .getRun(operation.runId)
-        .mapError(() => nativeFailure("sqlite", "Subagent is unavailable"));
+        .mapError(workflowReadFailure("Subagent is unavailable"));
       if (
         parent?.completionTarget.kind !== "live_parent" ||
         parent.completionTarget.childSessionId !== target.parentSessionId
@@ -561,7 +562,7 @@ export class NativeSubagents {
     return Result.gen(function* () {
       const run = yield* this.options.workflows
         .getRun(runId)
-        .mapError(() => nativeFailure("sqlite", "Subagent is unavailable"));
+        .mapError(workflowReadFailure("Subagent is unavailable"));
       if (!run || run.completionTarget.kind !== "live_parent") return Result.ok(undefined);
       const root = yield* this.root(run);
       if (!root) return Result.ok(undefined);

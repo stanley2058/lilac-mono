@@ -791,20 +791,24 @@ export class NativeStore {
 
   findAgentStream(runId: string): NativeStoreResult<NativeAgentStreamRecord | null> {
     const id = `agent_${fingerprint({ runId }).slice(0, 48)}`;
-    return this.readRecord("agent-stream", id).map((record) =>
-      record?.kind === "agent-stream" && !record.value.deleted ? record.value : null,
+    return nativeStoreTransaction(this.db, () =>
+      this.readRecord("agent-stream", id).map((record) =>
+        record?.kind === "agent-stream" && !record.value.deleted ? record.value : null,
+      ),
     );
   }
 
   /** Null when the run has no stream. */
   agentStreamMessages(runId: string): NativeStoreResult<DisplayMessage[] | null> {
-    return Result.gen(function* () {
-      const stream = yield* this.findAgentStream(runId);
-      if (!stream) return Result.ok(null);
-      const turns = yield* this.agentStreamTurns(stream);
-      if (!turns.some((turn) => turn.value.turnId === stream.turnId)) return Result.ok(null);
-      return Result.ok(turns.flatMap((turn) => turn.value.messages));
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const stream = yield* this.findAgentStream(runId);
+        if (!stream) return Result.ok(null);
+        const turns = yield* this.agentStreamTurns(stream);
+        if (!turns.some((turn) => turn.value.turnId === stream.turnId)) return Result.ok(null);
+        return Result.ok(turns.flatMap((turn) => turn.value.messages));
+      }, this),
+    );
   }
 
   /**
@@ -959,10 +963,12 @@ export class NativeStore {
   }
 
   getDisplayThread(id: string): NativeStoreResult<NativeThreadRecord> {
-    return this.getOutputConversation(id).andThen((conversation) =>
-      "parentThreadId" in conversation
-        ? this.getThreadRecord(conversation.parentThreadId)
-        : Result.ok(conversation),
+    return nativeStoreTransaction(this.db, () =>
+      this.getOutputConversation(id).andThen((conversation) =>
+        "parentThreadId" in conversation
+          ? this.getThreadRecord(conversation.parentThreadId)
+          : Result.ok(conversation),
+      ),
     );
   }
 
@@ -1073,7 +1079,9 @@ export class NativeStore {
     threadId: string,
     edit = false,
   ): NativeStoreResult<NativeThreadRecord> {
-    return this.threadAccess(actorId, threadId, edit).map(({ thread }) => thread);
+    return nativeStoreTransaction(this.db, () =>
+      this.threadAccess(actorId, threadId, edit).map(({ thread }) => thread),
+    );
   }
 
   private threadAccess(actorId: string, threadId: string, edit: boolean, actor?: NativeUser) {
@@ -1266,60 +1274,64 @@ export class NativeStore {
   }
 
   notificationOrigin(actorId: string, threadId: string) {
-    return Result.gen(function* () {
-      const thread = yield* this.authorizeThread(actorId, threadId);
-      const row = this.db
-        .query<{ turn_id: string; input_id: string | null }, [string]>(
-          `SELECT id AS turn_id,json_extract(data_json,'$.value.messages[0].metadata.inputId') AS input_id FROM native_records WHERE kind='turn' AND thread_id=? AND ${TURN_VISIBLE} ORDER BY position DESC LIMIT 1`,
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const thread = yield* this.authorizeThread(actorId, threadId);
+        const row = this.db
+          .query<{ turn_id: string; input_id: string | null }, [string]>(
+            `SELECT id AS turn_id,json_extract(data_json,'$.value.messages[0].metadata.inputId') AS input_id FROM native_records WHERE kind='turn' AND thread_id=? AND ${TURN_VISIBLE} ORDER BY position DESC LIMIT 1`,
+          )
+          .get(threadId);
+        if (!row?.input_id) return Result.ok(undefined);
+        const input = yield* this.getInput(row.input_id);
+        if (
+          input.threadId !== threadId ||
+          input.turnId !== row.turn_id ||
+          input.historyGeneration !== thread.historyGeneration
         )
-        .get(threadId);
-      if (!row?.input_id) return Result.ok(undefined);
-      const input = yield* this.getInput(row.input_id);
-      if (
-        input.threadId !== threadId ||
-        input.turnId !== row.turn_id ||
-        input.historyGeneration !== thread.historyGeneration
-      )
-        return Result.ok(undefined);
-      return Result.ok({
-        turnId: row.turn_id,
-        generation: thread.historyGeneration,
-        userId: input.initiatingUserId,
-        deviceId: input.deviceId,
-      });
-    }, this);
+          return Result.ok(undefined);
+        return Result.ok({
+          turnId: row.turn_id,
+          generation: thread.historyGeneration,
+          userId: input.initiatingUserId,
+          deviceId: input.deviceId,
+        });
+      }, this),
+    );
   }
 
   notificationContent(actorId: string, threadId: string) {
-    return Result.gen(function* () {
-      const thread = yield* this.getThread(actorId, threadId);
-      const latest = this.db
-        .query<{ quiet: number }, [string]>(
-          `SELECT ${TURN_IS_QUIET_SCHEDULE} AS quiet FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1`,
-        )
-        .get(threadId);
-      // The status falls back to an older unread reply, which was already announced.
-      if (latest?.quiet)
-        return Result.err(nativeFailure("not-found", "The latest run wrote no reply"));
-      const row = this.db
-        .query<{ text: string | null }, [string]>(
-          `SELECT (SELECT group_concat(json_extract(p.value,'$.text'),' ' ORDER BY p.key) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text') AS text FROM (SELECT data_json FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1) r,json_each(r.data_json,'$.value.messages') m WHERE json_extract(m.value,'$.role')='assistant' AND COALESCE(json_extract(m.value,'$.metadata.phase'),'final')='final' ORDER BY m.key DESC LIMIT 1`,
-        )
-        .get(threadId);
-      const preview = (row?.text ?? "")
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-        .replace(/[`*_#~]/g, "")
-        .replace(/\s+/g, " ")
-        .trim();
-      const body = notificationBody(thread, preview);
-      return Result.ok({
-        threadId,
-        title: `Lilac · ${thread.title || "Untitled thread"}`,
-        body: body.slice(0, 200).replace(/[\uD800-\uDBFF]$/, ""),
-        tag: `lilac:${threadId}:${thread.revision}`,
-      });
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const thread = yield* this.getThread(actorId, threadId);
+        const latest = this.db
+          .query<{ quiet: number }, [string]>(
+            `SELECT ${TURN_IS_QUIET_SCHEDULE} AS quiet FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1`,
+          )
+          .get(threadId);
+        // The status falls back to an older unread reply, which was already announced.
+        if (latest?.quiet)
+          return Result.err(nativeFailure("not-found", "The latest run wrote no reply"));
+        const row = this.db
+          .query<{ text: string | null }, [string]>(
+            `SELECT (SELECT group_concat(json_extract(p.value,'$.text'),' ' ORDER BY p.key) FROM json_each(m.value,'$.parts') p WHERE json_extract(p.value,'$.type')='text') AS text FROM (SELECT data_json FROM native_records WHERE kind='turn' AND thread_id=? ORDER BY position DESC LIMIT 1) r,json_each(r.data_json,'$.value.messages') m WHERE json_extract(m.value,'$.role')='assistant' AND COALESCE(json_extract(m.value,'$.metadata.phase'),'final')='final' ORDER BY m.key DESC LIMIT 1`,
+          )
+          .get(threadId);
+        const preview = (row?.text ?? "")
+          .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+          .replace(/[`*_#~]/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const body = notificationBody(thread, preview);
+        return Result.ok({
+          threadId,
+          title: `Lilac · ${thread.title || "Untitled thread"}`,
+          body: body.slice(0, 200).replace(/[\uD800-\uDBFF]$/, ""),
+          tag: `lilac:${threadId}:${thread.revision}`,
+        });
+      }, this),
+    );
   }
 
   listThreads(
@@ -1613,8 +1625,8 @@ export class NativeStore {
   }
 
   hasCommand(actorId: string, commandId: string): NativeStoreResult<boolean> {
-    return this.readRecord("command", commandKey(actorId, commandId)).map(
-      (record) => record !== null,
+    return nativeStoreTransaction(this.db, () =>
+      this.readRecord("command", commandKey(actorId, commandId)).map((record) => record !== null),
     );
   }
 
@@ -1872,39 +1884,41 @@ export class NativeStore {
     user: string;
     assistant?: string;
   } | null> {
-    return Result.gen(function* () {
-      const agentStream = yield* this.readRecord("agent-stream", threadId);
-      if (agentStream?.kind === "agent-stream") {
-        const stream = agentStream.value;
-        return Result.ok(
-          stream.titlePrompt && !stream.deleted
-            ? { inputId: stream.requestId, phase: "initial" as const, user: stream.titlePrompt }
-            : null,
-        );
-      }
-      const thread = yield* this.getThreadRecord(threadId);
-      const state = thread.titleGeneration;
-      if (
-        !state?.inputId ||
-        thread.deleted ||
-        thread.mutationPending ||
-        thread.historyGeneration !== 0
-      )
-        return Result.ok(null);
-      const input = yield* this.getInput(state.inputId);
-      if (input.state === "canceled" || input.state === "failed") return Result.ok(null);
-      const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
-      const user = [input.text, ...uploads.map((upload) => `Attachment: ${upload.filename}`)]
-        .join("\n")
-        .slice(0, 8000);
-      if (state.phase === "initial")
-        return Result.ok({ inputId: input.id, phase: state.phase, user });
-      const turn = input.turnId ? yield* this.readRecord("turn", input.turnId) : null;
-      if (turn?.kind !== "turn" || turn.value.state !== "complete") return Result.ok(null);
-      const assistant = finalAssistantText(turn.value.messages).slice(0, 4000);
-      if (!assistant) return Result.ok(null);
-      return Result.ok({ inputId: input.id, phase: state.phase, user, assistant });
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const agentStream = yield* this.readRecord("agent-stream", threadId);
+        if (agentStream?.kind === "agent-stream") {
+          const stream = agentStream.value;
+          return Result.ok(
+            stream.titlePrompt && !stream.deleted
+              ? { inputId: stream.requestId, phase: "initial" as const, user: stream.titlePrompt }
+              : null,
+          );
+        }
+        const thread = yield* this.getThreadRecord(threadId);
+        const state = thread.titleGeneration;
+        if (
+          !state?.inputId ||
+          thread.deleted ||
+          thread.mutationPending ||
+          thread.historyGeneration !== 0
+        )
+          return Result.ok(null);
+        const input = yield* this.getInput(state.inputId);
+        if (input.state === "canceled" || input.state === "failed") return Result.ok(null);
+        const uploads = yield* Result.all(input.attachmentIds.map((id) => this.getUpload(id)));
+        const user = [input.text, ...uploads.map((upload) => `Attachment: ${upload.filename}`)]
+          .join("\n")
+          .slice(0, 8000);
+        if (state.phase === "initial")
+          return Result.ok({ inputId: input.id, phase: state.phase, user });
+        const turn = input.turnId ? yield* this.readRecord("turn", input.turnId) : null;
+        if (turn?.kind !== "turn" || turn.value.state !== "complete") return Result.ok(null);
+        const assistant = finalAssistantText(turn.value.messages).slice(0, 4000);
+        if (!assistant) return Result.ok(null);
+        return Result.ok({ inputId: input.id, phase: state.phase, user, assistant });
+      }, this),
+    );
   }
 
   getTitleTranscript(threadId: string): NativeStoreResult<{
@@ -4384,26 +4398,28 @@ export class NativeStore {
   }
 
   listPendingQuestions(actorId: string, threadId: string): NativeStoreResult<NativeQuestion[]> {
-    return Result.gen(function* (this: NativeStore) {
-      const thread = yield* this.authorizeThread(actorId, threadId);
-      const records = yield* this.readRows(
-        "SELECT * FROM native_records WHERE kind='turn' AND thread_id=? AND EXISTS(SELECT 1 FROM json_each(json_extract(data_json,'$.value.messages')) m, json_each(json_extract(m.value,'$.parts')) p WHERE json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending') ORDER BY position",
-        [threadId],
-      );
-      const questions: NativeQuestion[] = [];
-      for (const record of records) {
-        if (record.kind !== "turn") continue;
-        for (const message of record.value.messages)
-          for (const part of message.parts)
-            if (
-              part.type === "data-question" &&
-              part.data.view.state === "pending" &&
-              part.data.historyGeneration === thread.historyGeneration
-            )
-              questions.push(part.data);
-      }
-      return Result.ok(questions);
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* (this: NativeStore) {
+        const thread = yield* this.authorizeThread(actorId, threadId);
+        const records = yield* this.readRows(
+          "SELECT * FROM native_records WHERE kind='turn' AND thread_id=? AND EXISTS(SELECT 1 FROM json_each(json_extract(data_json,'$.value.messages')) m, json_each(json_extract(m.value,'$.parts')) p WHERE json_extract(p.value,'$.type')='data-question' AND json_extract(p.value,'$.data.view.state')='pending') ORDER BY position",
+          [threadId],
+        );
+        const questions: NativeQuestion[] = [];
+        for (const record of records) {
+          if (record.kind !== "turn") continue;
+          for (const message of record.value.messages)
+            for (const part of message.parts)
+              if (
+                part.type === "data-question" &&
+                part.data.view.state === "pending" &&
+                part.data.historyGeneration === thread.historyGeneration
+              )
+                questions.push(part.data);
+        }
+        return Result.ok(questions);
+      }, this),
+    );
   }
 
   authorizeQuestionReply(
@@ -4412,22 +4428,24 @@ export class NativeStore {
     historyGeneration: number,
     reply: { messageId: string; token: string },
   ): NativeStoreResult<NativeQuestion> {
-    return Result.gen(function* (this: NativeStore) {
-      const thread = yield* this.authorizeThread(actorId, threadId, true);
-      const question = yield* this.readQuestion(actorId, threadId, reply.messageId);
-      if (question.respondentId !== actorId)
-        return Result.err(nativeFailure("forbidden", "Question belongs to another respondent"));
-      if (
-        thread.mutationPending ||
-        historyGeneration !== thread.historyGeneration ||
-        question.historyGeneration !== historyGeneration ||
-        question.view.state !== "pending"
-      )
-        return Result.err(nativeFailure("stale", "Question is no longer pending"));
-      if (reply.token !== question.view.prompt.customToken)
-        return Result.err(nativeFailure("stale", "Question token is no longer valid"));
-      return Result.ok(question);
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* (this: NativeStore) {
+        const thread = yield* this.authorizeThread(actorId, threadId, true);
+        const question = yield* this.readQuestion(actorId, threadId, reply.messageId);
+        if (question.respondentId !== actorId)
+          return Result.err(nativeFailure("forbidden", "Question belongs to another respondent"));
+        if (
+          thread.mutationPending ||
+          historyGeneration !== thread.historyGeneration ||
+          question.historyGeneration !== historyGeneration ||
+          question.view.state !== "pending"
+        )
+          return Result.err(nativeFailure("stale", "Question is no longer pending"));
+        if (reply.token !== question.view.prompt.customToken)
+          return Result.err(nativeFailure("stale", "Question token is no longer valid"));
+        return Result.ok(question);
+      }, this),
+    );
   }
 
   updateQuestion(
@@ -4468,19 +4486,21 @@ export class NativeStore {
     threadId: string,
     messageId: string,
   ): NativeStoreResult<PendingSecretRequest> {
-    return Result.gen(function* (this: NativeStore) {
-      const thread = yield* this.authorizeThread(actorId, threadId, true);
-      const request = yield* this.pendingSecretRequest(actorId, thread, messageId);
-      if (request.respondentId !== actorId)
-        return Result.err(
-          nativeFailure("forbidden", "Secret request belongs to another respondent"),
-        );
-      // Stopping a run cancels its input before the waiting tool call hears about it.
-      const input = yield* this.getInputByRequestId(request.requestId);
-      if (!input || input.state === "canceled")
-        return Result.err(nativeFailure("stale", "Secret request is no longer pending"));
-      return Result.ok(request);
-    }, this);
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* (this: NativeStore) {
+        const thread = yield* this.authorizeThread(actorId, threadId, true);
+        const request = yield* this.pendingSecretRequest(actorId, thread, messageId);
+        if (request.respondentId !== actorId)
+          return Result.err(
+            nativeFailure("forbidden", "Secret request belongs to another respondent"),
+          );
+        // Stopping a run cancels its input before the waiting tool call hears about it.
+        const input = yield* this.getInputByRequestId(request.requestId);
+        if (!input || input.state === "canceled")
+          return Result.err(nativeFailure("stale", "Secret request is no longer pending"));
+        return Result.ok(request);
+      }, this),
+    );
   }
 
   private pendingSecretRequest(
