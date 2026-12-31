@@ -29,6 +29,7 @@ import {
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
   type FinishedReply,
+  type RunResponse,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
 import {
@@ -90,6 +91,8 @@ export type Enqueued = {
     nativeOutputFrontier?: NativeOutputFrontier;
     anthropicThinkingRepaired?: boolean;
     finishedReply?: FinishedReply;
+    /** Unknown for a checkpoint of an older version. */
+    response?: RunResponse;
   };
   storedRecoveryCheckpoint?: StoredMessageV1[];
   recoveryMcpImages?: McpImageCheckpointReference[];
@@ -392,6 +395,7 @@ export type SessionQueue = {
         readonly finishedReply?: FinishedReply;
         readonly publishedText: string;
         readonly acknowledgeNews: () => void;
+        readonly response: RunResponse;
       } | null;
       operation: Promise<void> | null;
       closed: boolean;

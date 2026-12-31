@@ -176,6 +176,14 @@ A restarted Core sets the reply back to that text before it continues. Checkpoin
 resume as before. An older build rejects a checkpoint that has it and restarts the run from its accepted
 message. Before a rollback, let active runs finish.
 
+### Start of the response
+
+A stored run checkpoint can now have `response`: the index of the first message that the run itself has added,
+and how often the run has compacted its history. A restarted Core uses it to store the work from before the
+restart together with the answer. For a checkpoint without the field it stores as much as before. An older
+build rejects a checkpoint that has it and restarts the run from its accepted message. Before a rollback, let
+active runs finish.
+
 ### Discord delivery IDs
 
 The delivery ID of a Discord message now comes from the message, and was random before. An event that Core

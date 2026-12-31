@@ -44,10 +44,6 @@ export const KNOWN_FAULTS: ReadonlySet<string> = new Set([
   // and posts the whole answer twice. The same happens a minute after a crash, when Core had not acknowledged that event.
   // When Core still knows the message of the answer, it writes the answer into that again, so only a file is there twice.
   "late-event-doubles-answer",
-  // A run that goes on after a crash stores only what it did since then, unless Core still knows where the input of
-  // the run ended. Later prompts then have its answer without the tools that ran before the crash. Core does not know it
-  // after a compaction either, so they lack the summary too.
-  "early-work-is-not-stored",
   // A run has published its last text, but its end is not stored when Core ends. It goes on in the next life, for example
   // with the end of a job. When the relay has not handled the earlier start of its answer yet, it takes the earlier text
   // for the end, and the chat never gets the rest.
@@ -477,17 +473,6 @@ export function joinedAnEndedOne(state: CoreState, deliveryId: string): boolean 
       endedAt !== undefined &&
       endedAt <= request.recordedAt,
   );
-}
-
-/** Whether another life of Core has finished the request than the one that got this result. */
-export function isEarlyWork(state: CoreState, last: ModelCall, result: string): boolean {
-  if (!KNOWN_FAULTS.has("early-work-is-not-stored")) return false;
-  const first = state.model.calls.find(({ results }) => results.includes(result));
-  if (!first) return false;
-  if (first.generation !== last.generation) return true;
-  // A Core that finds the answer of a compacted run finished stores only what came after the compaction.
-  const writer = state.requests.get(last.deliveryId)?.writer;
-  return last.isCompacted && writer !== undefined && writer !== last.generation;
 }
 
 /** Whether a request has ended with one run, and another message that waited to join it now has a run of its own. */

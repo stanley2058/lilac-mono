@@ -24,6 +24,7 @@ import {
   type AgentRunCheckpointV1,
   type AgentRunJournalHandle,
   type FinishedReply,
+  type RunResponse,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { formatBridgeTaggedErrorForLog } from "@stanley2058/lilac-surface-contracts/bridge-log";
 import type { startBusAgentRunner } from "../bus-agent-runner";
@@ -129,6 +130,7 @@ export function createRunCheckpointWriter(context: {
     canonicalInputIds: readonly AgentInputQueueId[],
     identityProjection: StoredMessageIdentityProjectionV1,
     publishedText: string,
+    response: RunResponse,
     nativeOutputFrontier?: NativeOutputFrontier,
     anthropicThinkingRepaired?: boolean,
     finishedReply?: FinishedReply,
@@ -173,6 +175,7 @@ export function createRunCheckpointWriter(context: {
       anthropicThinkingRepaired,
       finishedReply,
       publishedText,
+      response,
       questionResultIds: run.questionContinuation.checkpoint(messages),
       ...(run.currentTurnUserId ? { currentTurnUserId: run.currentTurnUserId } : {}),
       retainedRequestDeliveries: [...run.retainedRequestDeliveries]
@@ -248,6 +251,7 @@ export function createRunCheckpointWriter(context: {
     messages: readonly ModelMessage[],
     canonicalInputIds: readonly AgentInputQueueId[],
     identityProjection: StoredMessageIdentityProjectionV1,
+    response: RunResponse,
   ): void => {
     if (
       run.checkpointWriter.closed ||
@@ -276,6 +280,7 @@ export function createRunCheckpointWriter(context: {
       finishedReply: messages.at(-1)?.role === "assistant" ? run.finishedReply : undefined,
       publishedText: run.partialText,
       acknowledgeNews: run.news.capture(),
+      response,
     };
     startRunCheckpointWriter(run);
   };
@@ -355,6 +360,7 @@ export function createRunCheckpointWriter(context: {
         [...canonicalInputIds],
         pending.identityProjection,
         pending.publishedText,
+        pending.response,
         pending.nativeOutputFrontier,
         pending.anthropicThinkingRepaired,
         pending.finishedReply,
@@ -498,6 +504,7 @@ export function createRunCheckpointWriter(context: {
     input.recovery.anthropicThinkingRepaired = input.checkpoint.anthropicThinkingRepaired;
     input.recovery.finishedReply = input.checkpoint.finishedReply;
     input.recovery.partialText = input.checkpoint.publishedText;
+    input.recovery.response = input.checkpoint.response;
     input.entry.questionResultIds = input.checkpoint.questionResultIds;
     input.entry.storedRecoveryCheckpoint = [...input.checkpoint.messages];
     input.entry.recoveryMcpImages = input.checkpoint.mcpImages;

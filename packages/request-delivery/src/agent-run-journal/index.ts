@@ -52,6 +52,15 @@ const finishedReplySchema = z.strictObject({
 
 export type FinishedReply = z.output<typeof finishedReplySchema>;
 
+const runResponseSchema = z.strictObject({
+  /** Index of the first message that the run itself has added to `messages`. */
+  start: z.number().int().nonnegative(),
+  /** How often the run has put a summary in the place of its older messages. */
+  compactionCount: z.number().int().nonnegative(),
+});
+
+export type RunResponse = z.output<typeof runResponseSchema>;
+
 export const agentRunCheckpointV1Schema = z
   .strictObject({
     version: z.literal(1),
@@ -65,6 +74,7 @@ export const agentRunCheckpointV1Schema = z
     anthropicThinkingRepaired: z.boolean().optional(),
     finishedReply: finishedReplySchema.optional(),
     publishedText: z.string().optional(),
+    response: runResponseSchema.optional(),
     retainedRequestDeliveries: z.array(retainedDeliverySchema),
   })
   .refine(validMcpImageCheckpointReferences, {
@@ -87,6 +97,7 @@ const agentRunCheckpointDeltaSchema = z.strictObject({
   anthropicThinkingRepaired: z.boolean().optional(),
   finishedReply: finishedReplySchema.optional(),
   publishedText: z.string().optional(),
+  response: runResponseSchema.optional(),
   retainedRequestDeliveries: z.array(retainedDeliverySchema),
 });
 
@@ -1103,6 +1114,7 @@ export function createAgentRunCheckpoint(input: {
   readonly finishedReply?: FinishedReply;
   /** Reply text that the run had published when it reached this checkpoint. */
   readonly publishedText?: string;
+  readonly response?: RunResponse;
   readonly retainedRequestDeliveries?: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -1119,6 +1131,7 @@ export function createAgentRunCheckpoint(input: {
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
     ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
     ...(input.publishedText === undefined ? {} : { publishedText: input.publishedText }),
+    ...(input.response ? { response: input.response } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: [...(input.retainedRequestDeliveries ?? [])],
   };

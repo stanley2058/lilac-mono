@@ -3972,7 +3972,9 @@ export async function startBusAgentRunner(params: {
       "provider"
     > | null = null;
     let initialMessagesEndWithGeneratedContext = false;
-    let responseStartIndex = recoveredInputEnd ?? 0;
+    const recoveredResponse = next.recovery?.response;
+    const recoveredResponseStart = recoveredResponse?.start ?? recoveredInputEnd;
+    let responseStartIndex = recoveredResponseStart ?? 0;
     let repairedCheckpointPending = false;
     let recoveredAnthropicThinking = next.recovery?.anthropicThinkingRepaired === true;
     let transcriptHasCompactionCheckpoint = corePrimaryLineageHasCompactionCheckpoint(
@@ -3984,7 +3986,7 @@ export async function startBusAgentRunner(params: {
       lastTurnFinishReason?: FinishReason;
     } = {};
     const runSpeed = createRunSpeedTracker();
-    let completedCompactionCount = 0;
+    let completedCompactionCount = recoveredResponse?.compactionCount ?? 0;
     const streamWarnings: CallWarning[] = [];
     const modelCapabilityConfig = cfg.models.capability;
     const modelCapability = new ModelCapability({
@@ -5326,7 +5328,13 @@ export async function startBusAgentRunner(params: {
               recoveryCheckpointHandler: async (messages, canonicalInputIds) => {
                 const activeRun = state.activeRun;
                 if (!activeRun || activeRun.requestId !== next.requestId) return;
-                enqueueRunCheckpoint(activeRun, messages, canonicalInputIds, storedMessageIdentity);
+                enqueueRunCheckpoint(
+                  activeRun,
+                  messages,
+                  canonicalInputIds,
+                  storedMessageIdentity,
+                  { start: responseStartIndex, compactionCount: completedCompactionCount },
+                );
                 if (!repairedCheckpointPending) return;
                 await flushRunCheckpointWriter(activeRun, false);
                 if (
@@ -6709,7 +6717,7 @@ export async function startBusAgentRunner(params: {
                 ? [buildResumePrompt(next.recovery.partialText), ...recoveredQueuedControls]
                 : recoveredQueuedControls;
             responseStartIndex =
-              recoveredInputEnd ??
+              recoveredResponseStart ??
               settledReplyStart ??
               agent.state.messages.length + initialMessages.length;
           } else if (parsedCustomCommand) {
@@ -6919,7 +6927,7 @@ export async function startBusAgentRunner(params: {
             if (recoveredInputEnd === undefined) recordHeartbeatLineage(heartbeatContext);
             initialMessages = [...initialMessages, heartbeatContext];
             initialMessagesEndWithGeneratedContext = true;
-            if (recoveredInputEnd === undefined && settledReplyStart === undefined)
+            if (recoveredResponseStart === undefined && settledReplyStart === undefined)
               responseStartIndex += 1;
           };
 
@@ -8896,6 +8904,7 @@ export async function startBusAgentRunner(params: {
               nativeOutputFrontier: recoveryHead.checkpoint.nativeOutput,
               anthropicThinkingRepaired: recoveryHead.checkpoint.anthropicThinkingRepaired,
               finishedReply: recoveryHead.checkpoint.finishedReply,
+              response: recoveryHead.checkpoint.response,
             },
             storedRecoveryCheckpoint: [...recoveryHead.checkpoint.messages],
             recoveryMcpImages: recoveryHead.checkpoint.mcpImages,

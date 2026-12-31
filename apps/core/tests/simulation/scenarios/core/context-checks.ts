@@ -3,7 +3,7 @@ import { TRANSCRIPT_DB } from "../../models/core";
 import type { ModelCall } from "../../models/language-model";
 import { isLostWithCore } from "./answers";
 import { mentionsBesideAReply } from "./blocks";
-import { isEarlyWork, joinedAnEndedOne, KNOWN_FAULTS, ranAgain } from "./known-faults";
+import { joinedAnEndedOne, KNOWN_FAULTS, ranAgain } from "./known-faults";
 import type { Check, CoreState, Request } from "./state";
 
 /** By default, Core forgets the work of a request after this time. Its answer stays in the chat. */
@@ -73,7 +73,7 @@ export function contextChecks(state: CoreState): Check {
       const missing = last.results
         .filter((result) => request.inputs.some((name) => result.startsWith(`${name}/`)))
         .find((result) => !call.results.includes(result));
-      if (missing === undefined || isEarlyWork(state, last!, missing)) continue;
+      if (missing === undefined) continue;
       if (isAnsweredHere(request, call)) continue;
       // The answer of a later request can name the message too, after it has done the same work again.
       const step = missing.slice(0, missing.lastIndexOf("/") + 1);

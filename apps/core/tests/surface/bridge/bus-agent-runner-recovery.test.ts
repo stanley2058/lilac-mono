@@ -3004,7 +3004,7 @@ describe("restart after a finished answer", () => {
     ]);
   });
 
-  it("saves only the reply when a compaction shortened the conversation before it", async () => {
+  it("saves the whole conversation when a compaction shortened it before the restart", async () => {
     const requestId = "github:restarted:compacted";
     const config = scriptedModelConfig();
     config.models.capability = {
@@ -3041,9 +3041,42 @@ describe("restart after a finished answer", () => {
 
     expect(resumed.prompts).toEqual([]);
     expect(resumed.finalTexts).toEqual(["Checking first.\n\nDone."]);
+    expect(resumed.saved?.messages).toEqual(checkpoint.messages);
+    expect(JSON.stringify(resumed.saved?.messages[0])).toContain("## Summary");
+    expect(resumed.saved?.contextMeta?.type).toBe("compaction");
+  });
+
+  it("saves the work from before the restart when the lineage does not say where it began", async () => {
+    const requestId = "github:restarted:early-work";
+    const finishing = Promise.withResolvers<void>();
+    let step = 0;
+    const checkpoint = await lastCheckpointOf({
+      requestId,
+      messages: [
+        { role: "user", content: "earlier question" },
+        { role: "assistant", content: "earlier answer" },
+        { role: "user", content: "what is the answer?" },
+      ],
+      doStream: async () => {
+        step += 1;
+        if (step === 1)
+          return level1TextAndToolCallStep("Checking first.", {
+            toolCallId: "check",
+            toolName: "builtin",
+          });
+        finishing.resolve(undefined);
+        return await new Promise<never>(() => {});
+      },
+      modelStarted: finishing.promise,
+    });
+    expect(checkpoint.response).toEqual({ start: 3, compactionCount: 0 });
+    const resumed = await resume({ requestId, checkpoint });
+
+    expect(resumed.prompts).toHaveLength(1);
     expect(resumed.saved?.messages.map(({ role }) => role)).toEqual([
       "assistant",
       "tool",
+      "user",
       "assistant",
     ]);
   });

@@ -26,6 +26,7 @@ import {
   type AgentRunJournalError,
   type AgentRunJournalHandle,
   type FinishedReply,
+  type RunResponse,
 } from "./agent-run-journal";
 
 export class AgentRunCheckpointPreparationFailed extends TaggedError(
@@ -224,6 +225,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
   readonly anthropicThinkingRepaired?: boolean;
   readonly finishedReply?: FinishedReply;
   readonly publishedText?: string;
+  readonly response?: RunResponse;
   readonly retainedRequestDeliveries: readonly {
     readonly requestDeliveryId: string;
     readonly outcome: RequestDeliveryTerminalOutcome;
@@ -296,6 +298,7 @@ export async function persistBlobBackedAgentRunCheckpoint(input: {
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
     ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
     ...(input.publishedText === undefined ? {} : { publishedText: input.publishedText }),
+    ...(input.response ? { response: input.response } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),
     retainedRequestDeliveries: input.retainedRequestDeliveries,
   });
