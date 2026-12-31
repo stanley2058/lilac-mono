@@ -146,6 +146,14 @@ function durableWorkflowReadResult<T>(
   });
 }
 
+function captureWorkflowStore<T>(run: () => Awaited<T>): ResultType<T, ServerToolFailure> {
+  return captureToolOperation<T, ServerToolFailure>({
+    run,
+    fallback: WORKFLOW_FAILURE_FALLBACK,
+    mapError: (cause) => workflowFailure("unavailable", cause.message),
+  });
+}
+
 export function decodeWorkflowJsonObject(
   value: unknown,
 ): ResultType<JsonObject, ServerToolFailure> {
@@ -899,11 +907,7 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
         limits: definition.validation.limits,
         createdAt: now,
       };
-      yield* captureToolOperation({
-        run: () => store.createRevision(revision),
-        fallback: WORKFLOW_FAILURE_FALLBACK,
-        mapError: (cause) => workflowFailure("unavailable", cause.message),
-      });
+      yield* captureWorkflowStore(() => store.createRevision(revision));
       const storedRevisionResult = store.findRevisionByIdentity(revisionIdentity);
       const storedRevision = yield* durableWorkflowReadResult(storedRevisionResult);
       if (!storedRevision || storedRevision.revisionId !== revisionId) {
@@ -1115,13 +1119,16 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
           changed: false,
         });
       }
-      const changed = store.transitionTrigger({
-        triggerId: trigger.triggerId,
-        from: trigger.state,
-        to: "cancelled",
-        now: this.params.now?.() ?? Date.now(),
-        nextFireAt: null,
-      });
+      const now = this.params.now?.() ?? Date.now();
+      const changed = yield* captureWorkflowStore(() =>
+        store.transitionTrigger({
+          triggerId: trigger.triggerId,
+          from: trigger.state,
+          to: "cancelled",
+          now,
+          nextFireAt: null,
+        }),
+      );
       const updatedResult = store.getTrigger(trigger.triggerId);
       const updated = yield* durableWorkflowReadResult(updatedResult);
       return Result.ok({
@@ -1477,25 +1484,26 @@ export class ProgrammaticWorkflow extends DefinedServerTool {
       const now = this.params.now?.() ?? Date.now();
       const paused =
         to === "paused"
-          ? store.pauseRunAndChildren({
-              runId: run.runId,
-              now,
-              detail: "Paused through workflow.run.pause",
-            })
+          ? yield* captureWorkflowStore(() =>
+              store.pauseRunAndChildren({
+                runId: run.runId,
+                now,
+                detail: "Paused through workflow.run.pause",
+              }),
+            )
           : null;
       const changed =
         to === "paused"
           ? paused?.state === "paused"
-          : store.transitionRun({
-              runId: run.runId,
-              from: run.state,
-              to,
-              now,
-            });
+          : yield* captureWorkflowStore(() =>
+              store.transitionRun({ runId: run.runId, from: run.state, to, now }),
+            );
       const updatedResult = paused === null ? store.getRun(run.runId) : Result.ok(paused);
       const updated = yield* durableWorkflowReadResult(updatedResult);
       if (to === "queued" && !changed) {
-        const ambiguity = store.getManualReconciliationDetail(run.runId);
+        const ambiguity = yield* captureWorkflowStore(() =>
+          store.getManualReconciliationDetail(run.runId),
+        );
         if (ambiguity) return Result.err(workflowFailure("conflict", ambiguity));
       }
       if (changed && updated) {
