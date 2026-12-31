@@ -4532,6 +4532,17 @@ describe("messages that wait for their debounce", () => {
         config: routingConfig({ activeDebounceMs: 60_000 }),
       },
     ],
+    [
+      "meet a fatal error",
+      {
+        requestDelivery: {
+          prepareAndPublish: async () => {
+            throw new Panic({ message: "atomicity is unknown" });
+          },
+        },
+        config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+      },
+    ],
   ])("leaves them to the next router when they %s at the stop", async (_, options) => {
     const { bus, router, received, publishMessage } = await startRouting({
       messages: [
@@ -4553,7 +4564,7 @@ describe("messages that wait for their debounce", () => {
       },
     );
 
-    await router.stop();
+    await Promise.allSettled([router.stop(), router.done]);
 
     expect(received).toHaveLength(0);
     expect(left).toEqual(["hello there", "and this"]);

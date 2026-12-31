@@ -2759,7 +2759,10 @@ export async function startDiscordRequestRouter(
     const batch = buffers.get(sessionId);
     const flushed = await captureRouterDebounceFlush({
       operation: () => flushDebounce(sessionId),
-      reportFatalPanic: debounceDefect.reject,
+      reportFatalPanic: (panic) => {
+        unpublishedAtStop.push(...(batch?.messages ?? []));
+        debounceDefect.reject(panic);
+      },
     });
     if (flushed.isErr()) {
       logger.error(
