@@ -46,6 +46,8 @@ export function createFakeDiscordClient(opts?: {
   /** Discord knows a nonce for some minutes only. */
   forgetNonces(): void;
   embedsOf(messageId: string): readonly APIEmbed[];
+  /** The messages that still have a button. */
+  messagesWithButton(): string[];
   sendAttempts: unknown[];
   replyAttemptOptions: unknown[];
   /** After which message each read of the channel looked, or null for the newest ones. */
@@ -293,6 +295,8 @@ export function createFakeDiscordClient(opts?: {
     createdMessageIds,
     deletedMessageIds,
     forgetNonces: () => messagesByNonce.clear(),
+    messagesWithButton: () =>
+      [...messages.values()].filter(({ components }) => components.length > 0).map(({ id }) => id),
     embedsOf: (messageId) => messages.get(messageId)?.embeds ?? [],
     sendAttempts,
     replyAttemptOptions,

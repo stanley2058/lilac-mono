@@ -2438,6 +2438,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     await this.searchOrComeBack(() => this.discardUnrecordedLiveMessages());
     this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
     await this.removeDiscarded(() => true);
+    await this.removeLeftButtons();
 
     const last = this.created.at(-1);
     if (!last) {
@@ -2477,6 +2478,25 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       if (ref && part?.startsWith(ofLane)) isEnded = (await this.endLeftMessage(ref)) && isEnded;
     }
     return isEnded;
+  }
+
+  /** An earlier start can have left a button in another lane, or in the other output mode. */
+  private async removeLeftButtons(): Promise<void> {
+    if (!this.deps.opts?.mayBePosted) return;
+    for (const { part, ref } of this.messages.list()) {
+      if (!ref || !part || !isLivePart(part) || ref.messageId === this.firstMsg?.id) continue;
+      const fetched = await captureDiscordCall(() =>
+        this.retryFinal(() => this.fetchPosted(ref, { force: true })),
+      );
+      const isEnded = await fetched.match({
+        ok: async (message) => {
+          if (!message || message.components.length === 0) return true;
+          return (await this.editShown(message, { components: [] })).kind !== "failed";
+        },
+        err: async () => false,
+      });
+      if (!isEnded) this.messages.recheckIn(0);
+    }
   }
 
   private async endLeftMessage(ref: MsgRef): Promise<boolean> {
@@ -2535,7 +2555,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       isCancel &&
       (this.pendingAttachments.length > 0 ||
         isUnseenCancel ||
-        this.messages.find(this.livePart(0)) !== undefined);
+        this.messages.list().some(({ part }) => part !== null && isLivePart(part)));
     if ((isStartOverdue || cancelNeedsMessage) && !this.firstMsg) {
       // Ensure there is a message that shows the cancel or the text no push could show, and that
       // anchors buffered attachments.
@@ -2624,6 +2644,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (keepsEarlier === null) this.messages.recheckIn(0);
     const isReplaced = isCancelShown || reason === "skip" || reason === "superseded";
     await this.removeDiscarded((key) => isReplaced || replaced.has(key));
+    if (!isReanchor) await this.removeLeftButtons();
   }
 }
 

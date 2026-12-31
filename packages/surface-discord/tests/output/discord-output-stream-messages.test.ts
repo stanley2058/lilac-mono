@@ -25,9 +25,10 @@ function answer(
   const discord = createFakeDiscordClient(failures);
   let messages = new AnswerMessages();
   let mayBePosted = false;
+  let mode = outputMode;
   const output = (lane = 0, replyTo?: MsgRef, resumeAt?: MsgRef) =>
     createTestOutput(discord.client, {
-      outputMode,
+      outputMode: mode,
       outputPreviewModeFinalStyle: finalStyle,
       retryClock: instantClock(),
       opts: {
@@ -61,6 +62,12 @@ function answer(
     restartWithoutRecords: () => {
       messages = new AnswerMessages();
       mayBePosted = true;
+    },
+    /** A later start of Core knows the records, and shows its output in this mode. */
+    restartIn: (outputMode: "inline" | "preview") => {
+      messages = new AnswerMessages(messages.list());
+      mayBePosted = true;
+      mode = outputMode;
     },
     /** Leaves what a later start of Core finds in the store. */
     restart: ({ afterMs = 0 } = {}) => {
@@ -805,6 +812,63 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect(shown()).toHaveLength(1);
       expect(shown()[0]).toStartWith("Half an answer");
     }
+  });
+
+  describe("the button that an earlier start has left", () => {
+    const inline = "inline" as const;
+    const preview = "preview" as const;
+
+    it.each([
+      ...["cancel", "failed", "superseded"].flatMap((end) => [
+        { end, left: preview, mode: inline, lane: 0 },
+        { end, left: inline, mode: preview, lane: 0 },
+        { end, left: preview, mode: preview, lane: 1 },
+        { end, left: inline, mode: inline, lane: 1 },
+      ]),
+      { end: "finish", left: inline, mode: inline, lane: 1 },
+    ])("goes at a $end in $mode mode and lane $lane, from $left mode", async (row) => {
+      const { output, restartIn, messagesWithButton, recheckDelayMs } = answer(row.left);
+      await show(output(0), text("Half"));
+      expect(messagesWithButton()).toEqual(["m_1"]);
+
+      restartIn(row.mode);
+      const last = output(row.lane);
+      if (row.end === "finish") {
+        await show(last, text("Done."));
+        (await last.finish()).unwrap();
+      } else (await last.abort(row.end)).unwrap();
+
+      expect(messagesWithButton()).toEqual([]);
+      expect(recheckDelayMs()).toBeNull();
+    });
+
+    it("makes the relay come back when Discord does not take it", async () => {
+      const { output, restartIn, failures, recheckDelayMs } = answer("preview");
+      await show(output(0), text("Half"));
+
+      restartIn("inline");
+      failures.editFailure = Object.assign(new Error("unavailable"), { status: 503 });
+      (await output(0).abort("superseded")).unwrap();
+
+      expect(recheckDelayMs()).not.toBeNull();
+    });
+
+    it("goes when Discord refuses the files of a cancelled answer", async () => {
+      const { output, restartIn, failures, messagesWithButton } = answer("inline");
+      await show(output(0), text("Half"));
+
+      restartIn("inline");
+      const last = output(1);
+      await show(last, text("an answer"), {
+        type: "attachment.add",
+        attachment: makeAttachment(1),
+      });
+      const refused = Object.assign(new Error("refused"), { status: 403, code: 50_013 });
+      Object.assign(failures, { failEditWithFiles: true, failReplyAt: 1, replyFailure: refused });
+
+      (await last.abort("cancel")).unwrap();
+      expect(messagesWithButton()).toEqual([]);
+    });
   });
 
   it("posts a file alone when the run has nothing to say", async () => {
