@@ -71,7 +71,10 @@ class TokenFailingQuestionStore extends SqliteQuestionStore {
 }
 
 class TransitionFailingQuestionStore extends SqliteQuestionStore {
-  override transitionPending() {
+  isFull = true;
+
+  override transitionPending(...input: Parameters<SqliteQuestionStore["transitionPending"]>) {
+    if (!this.isFull) return super.transitionPending(...input);
     return Result.err(
       new QuestionStoreFailed({
         operation: "transition-pending",
@@ -630,6 +633,60 @@ describe("question service", () => {
 
     await service.stop();
     store.close();
+  });
+
+  describe("when the store refuses the end of a question", () => {
+    async function endedInAFullStore() {
+      jest.useFakeTimers({ now: 0 });
+      const store = (await createStore(
+        (dbPath) => new TransitionFailingQuestionStore({ dbPath }),
+      )) as TransitionFailingQuestionStore;
+      const port = new TestQuestionPort();
+      const service = createService(store, port);
+      (await service.start()).unwrap();
+      const handle = (await service.begin(askInput("tool-call-1", { mode: "sync" }))).unwrap();
+      jest.advanceTimersByTime(QUESTION_INACTIVITY_TIMEOUT_MS);
+      expect((await handle.completion).isErr()).toBe(true);
+      const stateOf = () => store.getById(handle.questionCallId).unwrap()!.state;
+      return { store, port, service, stateOf };
+    }
+
+    it("stores the end once it can, and ends the card", async () => {
+      const { store, port, service, stateOf } = await endedInAFullStore();
+      jest.advanceTimersByTime(30_000);
+      await flushMicrotasks();
+      expect(stateOf()).toBe("pending");
+      expect(port.finishes).toEqual([]);
+
+      store.isFull = false;
+      jest.advanceTimersByTime(5_000);
+      await flushMicrotasks();
+      expect(stateOf()).toBe("expired");
+      expect(port.edits).toEqual([{ messageId: "card-1", shows: "expired" }]);
+
+      await service.stop();
+      store.close();
+    });
+
+    it("takes no answer for it any more", async () => {
+      const { store, port, service, stateOf } = await endedInAFullStore();
+      store.isFull = false;
+
+      expect((await port.answerOption(1)).unwrap()).toBe("stale");
+      expect(stateOf()).toBe("expired");
+
+      await service.stop();
+      store.close();
+    });
+
+    it("leaves it to the next start when Core stops", async () => {
+      const { store, service, stateOf } = await endedInAFullStore();
+      await service.stop();
+      store.isFull = false;
+      jest.advanceTimersByTime(60_000);
+      expect(stateOf()).toBe("pending");
+      store.close();
+    });
   });
 
   it("interrupts active cards before shutdown settles their tool calls", async () => {

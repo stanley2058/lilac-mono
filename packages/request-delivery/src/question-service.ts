@@ -47,7 +47,13 @@ type PendingQuestion = {
   terminalOperation: Promise<void> | null;
 };
 
+type QuestionEnd = "cancelled" | "interrupted" | "expired";
+
+/** An end that the store has refused, and what the card needs once the store has it. */
+type RefusedEnd = { readonly state: QuestionEnd; readonly settleCard: () => void };
+
 export const QUESTION_INACTIVITY_TIMEOUT_MS = 10 * 60 * 1_000;
+const REFUSED_END_RETRY_MS = 5_000;
 
 type IssuedPrompt = {
   readonly prompt: SurfaceQuestionPrompt;
@@ -122,6 +128,9 @@ export class QuestionService {
   readonly #waiters = new Map<string, PendingQuestion>();
   readonly #subscriptions: SurfaceQuestionAnswerSubscription[] = [];
   readonly #cards: QuestionCards;
+  readonly #refusedEnds = new Map<string, RefusedEnd>();
+  #refusedEndTimer: ReturnType<typeof setTimeout> | null = null;
+  #isStopped = false;
 
   constructor(
     private readonly input: {
@@ -177,6 +186,9 @@ export class QuestionService {
       );
       await operation;
     }
+    this.#isStopped = true;
+    if (this.#refusedEndTimer) clearTimeout(this.#refusedEndTimer);
+    this.#refusedEnds.clear();
     this.#cards.stop();
     this.#waiters.clear();
     this.#deferredFailures.clear();
@@ -309,9 +321,48 @@ export class QuestionService {
     messageId: string,
   ): ResultType<void, QuestionServiceError> {
     return this.input.store.bindMessage(questionCallId, messageId).tapError(() => {
-      this.input.store.transitionPending(questionCallId, "cancelled");
-      void this.#cards.show(questionCallId, messageId);
+      const settleCard = () => void this.#cards.show(questionCallId, messageId);
+      this.endQuestion(questionCallId, "cancelled", settleCard);
+      settleCard();
     });
+  }
+
+  /**
+   * Nobody else ends a question whose run goes on without it, and its card would take an answer that reaches no one. So
+   * an end that the store refuses is stored later. The next start of Core ends what is still open.
+   */
+  private endQuestion(
+    questionCallId: string,
+    state: QuestionEnd,
+    settleCard: () => void = () => void this.#cards.show(questionCallId),
+  ): ResultType<void, QuestionStoreFailed> {
+    return this.input.store.transitionPending(questionCallId, state).tapError((error) => {
+      if (this.#isStopped) return;
+      this.input.logger.warn("The end of a question waits for another attempt", {
+        questionCallId,
+        errorTag: error._tag,
+        errorMessage: error.message,
+      });
+      this.#refusedEnds.set(questionCallId, { state, settleCard });
+      this.scheduleRefusedEnds();
+    });
+  }
+
+  private scheduleRefusedEnds(): void {
+    this.#refusedEndTimer ??= setTimeout(() => {
+      this.#refusedEndTimer = null;
+      this.storeRefusedEnds();
+      if (this.#refusedEnds.size > 0) this.scheduleRefusedEnds();
+    }, REFUSED_END_RETRY_MS);
+  }
+
+  private storeRefusedEnds(): void {
+    for (const [questionCallId, { state, settleCard }] of this.#refusedEnds) {
+      this.input.store.transitionPending(questionCallId, state).tap(() => {
+        this.#refusedEnds.delete(questionCallId);
+        settleCard();
+      });
+    }
   }
 
   /** The surface can have posted the card all the same. */
@@ -322,20 +373,23 @@ export class QuestionService {
     const stored = this.input.store.getById(questionCallId).unwrapOr(null);
     // Someone has pressed it.
     if (stored?.messageId) return Result.ok(undefined);
-    this.input.store.transitionPending(questionCallId, "cancelled");
-    if (cause._tag === "SurfaceUnavailable") void this.#cards.show(questionCallId);
-    else this.#cards.forget({ questionCallId, state: "cancelled", currentIndex });
+    const settleCard = () => {
+      if (cause._tag === "SurfaceUnavailable") void this.#cards.show(questionCallId);
+      else this.#cards.forget({ questionCallId, state: "cancelled", currentIndex });
+    };
+    this.endQuestion(questionCallId, "cancelled", settleCard);
+    settleCard();
     return Result.err(presentationFailure("present", cause));
   }
 
   private endUnshowableQuestion(questionCallId: string, cause: SurfaceOperationError): void {
     const waiter = this.#waiters.get(questionCallId);
     if (!waiter) {
-      this.input.store.transitionPending(questionCallId, "cancelled");
+      this.endQuestion(questionCallId, "cancelled");
       return;
     }
     void this.queueTerminalOperation(questionCallId, waiter, async () => {
-      this.input.store.transitionPending(questionCallId, "cancelled");
+      this.endQuestion(questionCallId, "cancelled");
       waiter.resolve(Result.err(presentationFailure("update", cause)));
       await this.#cards.show(questionCallId);
     });
@@ -512,9 +566,9 @@ export class QuestionService {
 
   private async transitionAndFinishQuestion(
     questionCallId: string,
-    state: "cancelled" | "interrupted" | "expired",
+    state: QuestionEnd,
   ): Promise<QuestionStoreFailed | null> {
-    const transitioned = this.input.store.transitionPending(questionCallId, state);
+    const transitioned = this.endQuestion(questionCallId, state);
     if (transitioned.isErr()) return transitioned.error;
     await this.#cards.show(questionCallId);
     return null;
@@ -529,6 +583,7 @@ export class QuestionService {
       SurfaceQuestionAnswerHandlingFailed
     >
   > {
+    this.storeRefusedEnds();
     const applied = this.input.store.applyAnswer({
       tokenSha256: sha256(answer.token),
       platform: answer.platform,
@@ -574,7 +629,7 @@ export class QuestionService {
     call: QuestionCall,
     failure: QuestionStoreFailed,
   ): Promise<ResultType<never, SurfaceQuestionAnswerHandlingFailed>> {
-    this.input.store.transitionPending(call.questionCallId, "cancelled");
+    this.endQuestion(call.questionCallId, "cancelled");
     await this.#cards.show(call.questionCallId);
     this.#waiters.get(call.questionCallId)?.resolve(Result.err(failure));
     return Result.err(answerHandlingFailure(failure));
@@ -614,6 +669,7 @@ export class QuestionService {
   private async handleActivity(
     activity: SurfaceQuestionActivity<QuestionPlatform>,
   ): Promise<ResultType<SurfaceQuestionAnswerDisposition, SurfaceQuestionAnswerHandlingFailed>> {
+    this.storeRefusedEnds();
     const validated = this.input.store.validateActivity({
       tokenSha256: sha256(activity.token),
       platform: activity.platform,
