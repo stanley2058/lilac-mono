@@ -395,14 +395,25 @@ async function startRelay(
   const requestEventDeliveries: Array<() => Promise<unknown>> = [];
   let handleRequestEvent: Parameters<RawBus["subscribe"]>[2] | undefined;
   let isOutputForgotten = false;
+  const lostOutput = new Set<string>();
   const isForgotten = (topic: string) => isOutputForgotten && topic.startsWith("out.req.");
   const bus = createLilacBus({
     ...raw,
     fetch: async (topic, opts) =>
-      isForgotten(topic) ? { messages: [] } : await raw.fetch(topic, opts),
+      isForgotten(topic)
+        ? { messages: [] }
+        : await raw.fetch(topic, opts).then(({ messages, ...rest }) => ({
+            ...rest,
+            messages: messages.filter(({ msg }) => !lostOutput.has(msg.id)),
+          })),
     subscribe: (topic, opts, handler) => {
       if (isForgotten(topic)) {
         return raw.subscribe(topic, { ...opts, mode: "tail", offset: { type: "now" } }, handler);
+      }
+      if (topic.startsWith("out.req.")) {
+        return raw.subscribe(topic, opts, async (message, context) =>
+          lostOutput.has(message.id) ? { disposition: "commit" } : await handler(message, context),
+        );
       }
       if (topic !== "evt.request") return raw.subscribe(topic, opts, handler);
       handleRequestEvent = handler;
@@ -439,6 +450,8 @@ async function startRelay(
     forgetOutput: () => {
       isOutputForgotten = true;
     },
+    /** As a Redis that restarts without its last writes. */
+    loseOutput: (cursor: string) => lostOutput.add(cursor),
     /** Starts the bridge of a restarted Core, which gets the events that are delivered from now on. */
     startBridge,
     /** Delivers a recorded evt.request event again, as after a lost acknowledgement. */
@@ -2268,6 +2281,40 @@ describe("bridgeBusToAdapter", () => {
       expect(restarted.streams[0]!.aborted).toBe("reanchor");
       expect(finishedAnswers(restarted)).toEqual(["Below."]);
       await restartedBridge.stop();
+    });
+
+    it.each([
+      { lost: "the last event before a move", losesSecond: false },
+      { lost: "the last events before both moves", losesSecond: true },
+    ])("repeats the moves before the text below them when Redis has lost $lost", async (row) => {
+      const answer = await startStoredAnswer("discord:chan:lost_move");
+      const { run, publishOutput, publishReanchor } = answer;
+      const publishActivity = () =>
+        publishOutput(lilacEventTypes.EvtAgentOutputActivity, { run, source: "model" });
+      await publishActivity();
+      const first = await publishActivity();
+      await publishReanchor();
+      const second = await publishActivity();
+      await publishReanchor();
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Answer." });
+      await answer.bridge.stop();
+      await answer.publishUnread("Answer.");
+      answer.loseOutput(first.unwrap().cursor);
+      if (row.losesSecond) answer.loseOutput(second.unwrap().cursor);
+
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+
+      const textsByLane = restarted.streams.map(({ parts }) =>
+        parts.flatMap((part) =>
+          part.type === "text.set" ? [part.text] : part.type === "text.delta" ? [part.delta] : [],
+        ),
+      );
+      expect(restarted.starts.map(({ opts }) => opts?.lane)).toEqual([0, 1, 2]);
+      expect(textsByLane.slice(0, 2)).toEqual([[], []]);
+      expect(finishedAnswers(restarted)).toEqual(["Answer."]);
+      expect(answer.settledRun()).toBe(1);
     });
 
     it("ends an answer that a user has cancelled as a cancel", async () => {

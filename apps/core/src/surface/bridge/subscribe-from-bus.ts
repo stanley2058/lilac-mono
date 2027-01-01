@@ -308,6 +308,13 @@ export async function captureBusToAdapterEffect<T>(
   return attempt.value;
 }
 
+/** Whether the output event comes before the other one. Redis numbers the events of a stream upwards. */
+function isCursorBefore(cursor: Cursor, other: Cursor): boolean {
+  const [time = 0, sequence = 0] = cursor.split("-").map(Number);
+  const [otherTime = 0, otherSequence = 0] = other.split("-").map(Number);
+  return time < otherTime || (time === otherTime && sequence < otherSequence);
+}
+
 /** Keeps only the tag, because the message of a surface error can hold provider text. */
 function relaySurfaceOperationFailure(
   operation: BusToAdapterEffect,
@@ -2211,6 +2218,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             return;
           }
 
+          // Redis can have lost the event of a move, and then the move comes before this one.
+          await repeatMoves((after) => after !== null && isCursorBefore(after, cursor));
           lastCursor = cursor;
           const outcome = await (async () => {
             let part: SurfaceOutputPart | null = null;
