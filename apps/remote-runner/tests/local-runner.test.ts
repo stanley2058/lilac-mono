@@ -262,8 +262,10 @@ describe.skipIf(process.platform !== "linux")("a failing local runner", () => {
       const started = runner.spawn(bash("exec sleep 300"), controller.signal);
       const mine = () => runners().filter((pid) => !before.has(pid));
       await Promise.resolve();
-      const [runnerPid] = mine();
-      process.kill(runnerPid!, "SIGSTOP");
+      // A process gets its name just after its parent goes on. To yield here would let the runner answer.
+      let runnerPid = mine()[0];
+      while (runnerPid === undefined) runnerPid = mine()[0];
+      process.kill(runnerPid, "SIGSTOP");
       controller.abort();
       const failure = await started;
       expect(failure.isErr() && failure.error.code).toBe("ABORT_ERR");
@@ -302,6 +304,7 @@ describe.skipIf(process.platform !== "linux")("a failing local runner", () => {
       const left = Number(result.stdout);
       expect(result.exitCode).toBe(0);
       await until(() => runners().every((pid) => before.has(pid)));
+      await until(() => stateOf(left)?.name !== "bash");
       expect(stateOf(left)?.name).toBe("sleep");
       process.kill(left, "SIGKILL");
     },
