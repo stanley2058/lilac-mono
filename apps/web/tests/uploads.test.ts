@@ -527,6 +527,53 @@ it("tries the file of a sent message again until Core has it", async () => {
   }
 });
 
+it("tries a file in the field again while Core still has a transfer that broke off", async () => {
+  jest.useFakeTimers();
+  try {
+    // The connection of the page stays up, so nothing else makes it try.
+    const f = sentFile(async (attempt) => {
+      if (attempt === 1) throw new Error(UPLOAD_INTERRUPTED_ERROR);
+      if (attempt < 5) throw new Error(UPLOAD_ALREADY_ACTIVE_ERROR);
+    });
+    const item = () => f.pool.get("thread")[0];
+    const tried = (count: number) =>
+      f.until(() => f.attempts() === count && item()?.state === "failed");
+    await tried(1);
+    jest.advanceTimersByTime(10 * 60_000);
+    expect(f.attempts()).toBe(1);
+
+    f.pool.retry("thread", f.key);
+    await tried(2);
+    jest.advanceTimersByTime(2_000);
+    await tried(3);
+    jest.advanceTimersByTime(4_000);
+    await tried(4);
+    jest.advanceTimersByTime(8_000);
+    await f.until(() => item()?.state === "ready");
+
+    expect(f.attempts()).toBe(5);
+    f.pool.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("does not try a removed file again", async () => {
+  jest.useFakeTimers();
+  try {
+    const f = sentFile(async () => {
+      throw new Error(UPLOAD_ALREADY_ACTIVE_ERROR);
+    });
+    await f.until(() => f.pool.get("thread")[0]?.state === "failed");
+    f.pool.remove("thread", f.key);
+    jest.advanceTimersByTime(10 * 60_000);
+    expect(f.attempts()).toBe(1);
+    f.pool.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 it.each([UPLOAD_REFUSED_ERROR, UPLOAD_FORBIDDEN_ERROR])(
   "keeps the file of a sent message that Core refused (%s), and stops trying",
   async (refusal) => {
