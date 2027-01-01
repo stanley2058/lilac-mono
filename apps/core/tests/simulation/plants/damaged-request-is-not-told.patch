@@ -7,12 +7,12 @@ diff --git a/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts b
 index 19fc61623..c6a884c8c 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner/damaged-requests.ts
-@@ -31,7 +31,7 @@ function routeOfRequestId(requestId: string): Route | null {
- export function messageOfDamagedRequest(request: DamagedRequestDelivery): CmdRequestMessage | null {
+@@ -48,7 +48,7 @@
+ ): CmdRequestMessage | null {
    const { requestDeliveryId, requestId } = request;
    const stored = readDamagedCoreRequest(request);
--  const headers = stored?.headers ?? routeOfRequestId(requestId);
-+  const headers = stored?.headers;
+-  const headers = stored?.headers ?? routeOfStep(workflow) ?? routeOfRequestId(requestId);
++  const headers = stored?.headers ?? routeOfStep(workflow);
    if (!headers) return null;
+   const empty = { requestDeliveryId, queue: "prompt" as const, messages: [] };
    return {
-     id: requestDeliveryId,

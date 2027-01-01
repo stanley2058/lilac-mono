@@ -50,6 +50,7 @@ import {
   isTemporaryWorkflowStoreFailure,
   type DurableWorkflowReadError,
   type WorkflowRequestTerminalReceipt,
+  workflowPromptDeliveryId,
 } from "./durable-workflow-store";
 import {
   canonicalJson,
@@ -2790,9 +2791,7 @@ export class WorkflowEngine {
                   this.input.bus.publish(
                     lilacEventTypes.CmdRequestMessage,
                     {
-                      // Sent again after a crash, the request must stay the same delivery.
-                      requestDeliveryId: deriveRequestDeliveryId(
-                        "workflow-prompt",
+                      requestDeliveryId: workflowPromptDeliveryId(
                         input.requestId,
                         input.dispatchEpoch,
                       ),

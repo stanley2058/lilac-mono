@@ -27,7 +27,7 @@ import {
   outReqTopic,
   type NativeOutputEvent,
 } from "@stanley2058/lilac-event-bus";
-import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
+import { CorruptPersistedFields, parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
 import { APICallError, jsonSchema, tool, type ModelMessage, type ToolSet } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result, type Result as ResultType } from "better-result";
@@ -1783,6 +1783,108 @@ describe("storage errors at intake", () => {
       ]);
     } finally {
       await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { name: "the prompt, which says nothing any more", isPrompt: true, storedJson: () => "{" },
+    {
+      name: "the prompt, which still has its headers",
+      isPrompt: true,
+      storedJson: (headers: unknown) => JSON.stringify({ json: { headers } }),
+    },
+    { name: "only a steer", isPrompt: false, storedJson: () => "{" },
+  ])(
+    "tells a workflow that its agent is gone when a restart finds $name damaged",
+    async (damaged) => {
+      const root = await mkdtemp(path.join(tmpdir(), "workflow-damaged-"));
+      const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+      // The runner does not get the prompt, because only the damaged record is left of it.
+      const bus = createLilacBus(createInMemoryRawBus());
+      const publish = spyOn(bus, "publish");
+      const storage = failingDelivery(() => true);
+      await using harness = await startScriptedRunner({
+        requestDelivery: storage.requestDelivery,
+        durableWorkflowStore: store,
+        doStream: async () => level1TextStep("must not run"),
+      });
+      const engine = delegatingEngine(bus, store, root);
+      try {
+        await engine.start();
+        const runId = await delegateToAgent(store, root);
+        const prompt = () =>
+          publish.mock.calls.find(([type]) => type === lilacEventTypes.CmdRequestMessage);
+        await waitFor(() => prompt() !== undefined);
+        const [, data, options] = prompt()!;
+        const { requestDeliveryId } = data as { requestDeliveryId: string };
+
+        const ended = await harness.runner.endDamagedRequest({
+          requestDeliveryId: damaged.isPrompt ? requestDeliveryId : crypto.randomUUID(),
+          requestId: options!.headers!.request_id!,
+          storedJson: damaged.storedJson(options!.headers),
+          error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+        });
+        expect(ended.isOk()).toBe(true);
+        expect(storage.outcomes).toHaveLength(1);
+        if (!damaged.isPrompt) {
+          expect(store.listOperations(runId).unwrap()[0]?.state).toBe("dispatched");
+          return;
+        }
+        await waitFor(() => store.getRun(runId).unwrap()?.state === "failed");
+        expect(store.listOperations(runId).unwrap()).toEqual([
+          expect.objectContaining({ kind: "agent", state: "failed", error: failureText }),
+        ]);
+      } finally {
+        await engine.stop();
+        store.close();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    {
+      name: "keeps a damaged request while the database refuses to say who waits for it",
+      error: new DurableWorkflowSqliteDriverFailure({
+        code: "SQLITE_BUSY",
+        message: "database is locked",
+      }),
+      outcomes: [],
+    },
+    {
+      name: "ends a damaged request when what it says of who waits is damaged too",
+      error: new CorruptPersistedFields({
+        table: "workflow_request_dispatches",
+        field: "policy_json",
+        version: 1,
+        issueCode: "malformed-json",
+        recordId: "wfr:run:step:0",
+        message: "Synthetic damage",
+      }),
+      outcomes: [{ kind: "failed", code: "record-damaged" }],
+    },
+  ])("$name", async ({ error, outcomes }) => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-damaged-unread-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    store.getWorkflowRequestDispatchOfPrompt = () => Result.err(error);
+    const storage = failingDelivery(() => true);
+    await using harness = await startScriptedRunner({
+      requestDelivery: storage.requestDelivery,
+      durableWorkflowStore: store,
+      doStream: async () => level1TextStep("must not run"),
+    });
+    try {
+      const ended = await harness.runner.endDamagedRequest({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: "wfr:run:step:0",
+        storedJson: "{",
+        error: new RequestDeliveryCodecFailure({ message: "Synthetic damage" }),
+      });
+      expect(ended.isOk()).toBe(outcomes.length > 0);
+      expect(storage.outcomes).toEqual([...outcomes]);
+    } finally {
       store.close();
       await rm(root, { recursive: true, force: true });
     }

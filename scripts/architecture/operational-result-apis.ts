@@ -658,6 +658,7 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
     "DurableWorkflowStore.getOperationByRequestId",
     "DurableWorkflowStore.getWorkflowRequestTerminalReceipt",
     "DurableWorkflowStore.getWorkflowRequestDispatchPolicy",
+    "DurableWorkflowStore.getWorkflowRequestDispatchOfPrompt",
     "DurableWorkflowStore.listOperations",
     "DurableWorkflowStore.getManualReconciliationDetail",
     "DurableWorkflowStore.summarizeMeaningfulOperations",

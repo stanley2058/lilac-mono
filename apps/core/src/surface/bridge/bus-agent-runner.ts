@@ -153,9 +153,10 @@ import type {
   WorkflowLiveParentCompletionIdentity,
 } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import type { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
-import type {
-  DurableWorkflowStore,
-  WorkflowRequestTerminalReceipt,
+import {
+  DurableWorkflowSqliteDriverFailure,
+  type DurableWorkflowStore,
+  type WorkflowRequestTerminalReceipt,
 } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowUsage } from "@stanley2058/lilac-workflow/workflow-domain";
 import type { WorkflowRequestPolicy } from "@stanley2058/lilac-workflow/workflow-request-authority";
@@ -8590,12 +8591,19 @@ export async function startBusAgentRunner(params: {
     });
   }
 
-  /** Ends a request that no attempt can read again, and tells its user as far as the record or the ID names one. */
+  /** Ends a request that no attempt can read again, and tells whoever the record, the ID or the workflow names. */
   async function endDamagedRequest(
     request: DamagedRequestDelivery,
   ): Promise<ResultType<void, Error>> {
     const { requestDeliveryId, requestId } = request;
-    const message = messageOfDamagedRequest(request);
+    const dispatch =
+      params.durableWorkflowStore?.getWorkflowRequestDispatchOfPrompt(request) ?? Result.ok(null);
+    // Once the request has ended, nothing would tell the workflow any more.
+    const workflow = dispatch.tryRecover((error) =>
+      DurableWorkflowSqliteDriverFailure.is(error) ? Result.err(error) : Result.ok(null),
+    );
+    if (workflow.isErr()) return Result.err(workflow.error);
+    const message = messageOfDamagedRequest(request, workflow.value);
     if (message) {
       return endFailedIntake(
         message,

@@ -24,6 +24,7 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import type { EvtAdapterMessageCreatedData } from "@stanley2058/lilac-event-bus";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 
 import {
   captureRuntimeError,
@@ -387,6 +388,11 @@ export type WorkflowRequestDispatchHandoff =
   /** The prompt was never sent, or an earlier request of the operation has it. */
   | { status: "stale"; dispatchEpoch: string; policy: WorkflowRequestPolicy }
   | { status: "fresh" };
+
+/** Sent again after a crash, the prompt of a dispatch must stay the same delivery. */
+export function workflowPromptDeliveryId(requestId: string, dispatchEpoch: string): string {
+  return deriveRequestDeliveryId("workflow-prompt", requestId, dispatchEpoch);
+}
 
 export type WorkflowActionOutboxEntry = DecodedWorkflowActionOutboxEntry;
 
@@ -2308,6 +2314,25 @@ export class DurableWorkflowStore {
       ).get(requestId);
       if (!row) return Result.ok(null);
       return this.decodeRow(row, decodeWorkflowRequestDispatchRow).map((value) => value.policy);
+    });
+  }
+
+  /** The dispatch whose prompt came with this delivery. Its IDs are enough when the stored request is damaged. */
+  getWorkflowRequestDispatchOfPrompt(input: {
+    requestId: string;
+    requestDeliveryId: string;
+  }): ResultType<DecodedWorkflowRequestDispatch | null, DurableWorkflowReadError> {
+    const { requestId, requestDeliveryId } = input;
+    return captureWorkflowRead(() => {
+      const row = this.persistedRows(
+        "SELECT * FROM workflow_request_dispatches WHERE request_id = ?",
+      ).get(requestId);
+      if (!row) return Result.ok(null);
+      return this.decodeRow(row, decodeWorkflowRequestDispatchRow).map((dispatch) =>
+        workflowPromptDeliveryId(requestId, dispatch.dispatchEpoch) === requestDeliveryId
+          ? dispatch
+          : null,
+      );
     });
   }
 
