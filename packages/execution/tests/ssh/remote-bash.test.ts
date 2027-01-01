@@ -143,9 +143,15 @@ describe("bash on an SSH host", () => {
     async () => {
       const host = hosts.freshHost();
       const runs = path.join(hosts.tempDir, `${host}.runs`);
-      const result = await run(host, {
-        command: `echo $$ >> ${runs}; echo before; kill -KILL $(${PRINT_RUNNER}); exec sleep 300`,
+      const gate = path.join(hosts.tempDir, `${host}.gate`);
+      const running = run(host, {
+        command: `echo $$ >> ${runs}; echo before; until [ -e ${gate} ]; do sleep 0.02; done; kill -KILL $(${PRINT_RUNNER}); exec sleep 300`,
       });
+      await untilExists(runs);
+      // The same connection answers this one later, so Core knows by then that the first has started.
+      expect(await run(host, { command: "true" })).toMatchObject({ exitCode: 0 });
+      writeFileSync(gate, "");
+      const result = await running;
       expect(result).toMatchObject({
         exitCode: -1,
         executionError: {
@@ -258,10 +264,12 @@ describe("jobs on an SSH host", () => {
     "reports a job lost when the connection drops",
     async () => {
       const host = hosts.freshHost();
+      const gate = path.join(hosts.tempDir, `${host}.gate`);
       const started = await bash(host, {
-        command: `echo before; kill -KILL $(${PRINT_RUNNER}); exec sleep 300`,
+        command: `echo before; until [ -e ${gate} ]; do sleep 0.02; done; kill -KILL $(${PRINT_RUNNER}); exec sleep 300`,
         background: "service",
       });
+      writeFileSync(gate, "");
       const ended = await untilEnded(started.job!.jobId);
       expect(ended).toMatchObject({
         status: "lost",
