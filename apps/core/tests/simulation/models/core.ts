@@ -74,6 +74,8 @@ export async function startSimulatedCore(input: {
   ) => ReturnType<Gate>;
   /** The router drops what the gate has refused. */
   readonly onGateObeyed?: (sessionId: string) => void;
+  /** Another message has taken the batch along while the gate thought about it. */
+  readonly onGateSuperseded?: (sessionId: string) => void;
 }): Promise<SimulatedCore> {
   const { generation, production, core, workflow, directory, blobStore, fatal, model } = input;
   const { Result } = production;
@@ -145,6 +147,7 @@ export async function startSimulatedCore(input: {
     const { messageId = "a batch", decision: chosen, reason } = context ?? {};
     generation.note(`routes ${input.chat.named(String(messageId))}: ${chosen}, ${reason}`);
     if (String(reason).endsWith("_gate:refuse")) input.onGateObeyed?.(String(context?.sessionId));
+    if (reason === "active_batch_superseded") input.onGateSuperseded?.(String(context?.sessionId));
   };
   const routerLogger = { ...logger, info: decision, debug: decision } as unknown as Logger;
   const chatSurface = core.discord.createDiscordSurfaceRuntimeDescriptor({

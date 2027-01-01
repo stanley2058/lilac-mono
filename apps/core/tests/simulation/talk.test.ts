@@ -3,6 +3,8 @@ import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { runCase } from "./engine/run-case";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
+import { SimulatedGate } from "./scenarios/core/gate";
+import type { CoreState } from "./scenarios/core/state";
 
 setDefaultTimeout(30_000);
 
@@ -93,6 +95,59 @@ test("a message that mentions the bot takes those with it for which the gate has
     "core#1 model reads channel-1/message-1 channel-1/message-2 and 0 tool results",
   ]);
 });
+
+test("a message that mentions the bot keeps those that the gate refuses only after it took them", async () => {
+  const facts = await play(
+    {
+      ...FAILS,
+      "gate:core#1>gate/channel-1/message-1~2": "refuse",
+      "gap:message-2": 3_000,
+      // The mention takes the batch along, and makes its request only once the gate has answered.
+      "cpu:core#1@core#1<discord/read(message-1).response arrives": 900,
+      "cpu:core#1@core#1<discord/list(channel-1)~4.response arrives": 900,
+    },
+    { ...GATED, messages: 2 },
+  );
+  expect(facts.slice(0, 4)).toEqual([
+    "gate errors channel-1/message-1",
+    "gate refuses channel-1/message-1",
+    "core#1 routes a batch: skip, active_batch_superseded",
+    "core#1 model reads channel-1/message-1 channel-1/message-2 and 0 tool results",
+  ]);
+});
+
+const MENTION = "channel-1/message-2";
+const REFUSED = "channel-1/message-1";
+
+test.each([
+  ["another message takes it along", true, [REFUSED, MENTION], 0],
+  ["nothing takes it along", true, [REFUSED], 1],
+  ["the router follows the gate", false, [REFUSED, MENTION], 1],
+])(
+  "a request for a refused message is right only when %s first",
+  async (_, late, inputs, count) => {
+    const violations: unknown[] = [];
+    const requests = new Map<string, object>();
+    const state = {
+      requests,
+      refused: new Set<string>(),
+      simulation: {
+        uniqueId: (id: string) => id,
+        choose: (key: string) => (key.startsWith("gate:") ? "refuse" : 0),
+        note: () => {},
+        violation: (violation: unknown) => violations.push(violation),
+      },
+    } as unknown as CoreState;
+    const gate = new SimulatedGate(state);
+    const core = { id: "core#1", alive: true } as Parameters<typeof gate.decide>[0];
+    const messages = [{ text: REFUSED }] as Parameters<typeof gate.decide>[1]["messages"];
+    await gate.decide(core, { sessionId: "channel", botName: "lilac", messages }, () => false);
+    if (late) gate.superseded("channel");
+    requests.set("request", { id: "request", inputs, queue: "prompt" });
+    gate.check();
+    expect(violations).toHaveLength(count);
+  },
+);
 
 test("nobody answers a message when its gate fails until the router gives up", async () => {
   const again = [2, 3, 4, 5].map((n) => [`gate:core#1>gate/channel-1/message-1~${n}`, "error"]);

@@ -27,6 +27,10 @@ export class SimulatedGate implements Check {
   readonly #refusedIn = new Map<string, Generation>();
   /** What the gate has refused while the router stops, by session, until the router says that it obeys. */
   readonly #refusedAtStop = new Map<string, readonly string[]>();
+  /** The batch that the gate has judged last, by session. */
+  readonly #judged = new Map<string, readonly string[]>();
+  /** The batch of each message that the router had given to another one before the gate refused it. */
+  readonly #supersededWith = new Map<string, readonly string[]>();
   /** How often the gate has failed for a message in the newest life of Core. */
   readonly #failures = new Map<string, Failures>();
 
@@ -51,7 +55,9 @@ export class SimulatedGate implements Check {
     const isForwarded = verdict === "forward" || (verdict === "error" && isReply);
     simulation.note(`gate ${verdict}s ${names.join(" ")}`);
     if (verdict === "refuse" && isStopping()) this.#refusedAtStop.set(sessionId, names);
+    if (!isReply) this.#judged.set(sessionId, names);
     for (const name of names) {
+      this.#supersededWith.delete(name);
       if (isForwarded) refused.delete(name);
       // A stopping router can have forwarded what the gate still thought about, unless the gate fails.
       const isPassed = isForwarded || (isStopping() && verdict !== "error");
@@ -71,6 +77,14 @@ export class SimulatedGate implements Check {
   readonly obeyed = (sessionId: string): void => {
     for (const name of this.#refusedAtStop.get(sessionId) ?? []) this.state.refused.add(name);
     this.#refusedAtStop.delete(sessionId);
+  };
+
+  /** A message that mentions the bot took the batch along first, so the router does not follow this verdict. */
+  readonly superseded = (sessionId: string): void => {
+    const batch = this.#judged.get(sessionId) ?? [];
+    for (const name of batch) {
+      if (this.state.refused.delete(name)) this.#supersededWith.set(name, batch);
+    }
   };
 
   /** Counts another failure. The router asks again unless its next attempt comes later than its limit allows. */
@@ -93,13 +107,21 @@ export class SimulatedGate implements Check {
     return !this.#refusedIn.get(name)?.alive;
   }
 
+  /** Whether the gate has refused a message, and no other message has taken it into this request. */
+  #isUnwanted(name: string, inputs: readonly string[]): boolean {
+    if (this.#isHandledAgain(name)) return false;
+    const batch = this.#supersededWith.get(name);
+    if (batch) return inputs.every((input) => batch.includes(input));
+    return this.state.refused.has(name);
+  }
+
   /** Nobody answers what the gate has refused. A later prompt can still have it for context. */
   check(): void {
-    const { simulation, requests, refused } = this.state;
+    const { simulation, requests } = this.state;
     for (const { id, inputs, queue } of requests.values()) {
       if (this.#checked.has(id)) continue;
       this.#checked.add(id);
-      const unwanted = inputs.find((name) => refused.has(name) && !this.#isHandledAgain(name));
+      const unwanted = inputs.find((name) => this.#isUnwanted(name, inputs));
       if (unwanted === undefined) continue;
       simulation.violation({
         invariant: "refused-message-gets-no-request",
