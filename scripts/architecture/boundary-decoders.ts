@@ -241,7 +241,8 @@ export const BOUNDARY_DECODERS: Readonly<
       "exchangeCodeForTokensResult",
       "exchangeRefreshToken",
     ],
-    "packages/utils/model-catalog-cache.ts": ["ModelCatalogCache.refresh"],
+    "packages/utils/model-catalog-cache.ts": ["ModelCatalogCache.refreshRegistry"],
+    "packages/utils/model-catalog-curation.ts": ["decodeCuratedCatalog"],
     "packages/utils/model-catalog-schema.ts": [
       "decodeModelsDevRegistry",
       "decodeModelsDevProviderInfo",

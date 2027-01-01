@@ -1,43 +1,82 @@
-import type { ModelReasoningEffort } from "./core-config/types";
-import type { ModelCatalog, ModelCost, ModelsDevModel } from "./model-catalog-schema";
+import { z } from "zod";
 
-export type CuratedCost = Omit<ModelCost, "context_over_200k" | "tiers"> & {
+import { MODEL_REASONING_EFFORTS } from "./core-config/types";
+import {
+  modelModalitiesSchema,
+  type ModelCatalog,
+  type ModelCost,
+  type ModelsDevModel,
+} from "./model-catalog-schema";
+
+const price = z.number().nonnegative();
+const tokens = z.number().int().positive();
+const tokenPrices = z.object({
+  input: price,
+  output: price,
+  cache_read: price.optional(),
+  cache_write: price.optional(),
+});
+const modelSpec = z.string().regex(/^[^/]+\/./);
+const curatedCostSchema = tokenPrices.extend({
+  input_audio: price.optional(),
+  output_audio: price.optional(),
   /** Prices for a whole request whose input is larger than `above` tokens. */
-  tiers?: Array<
-    { above: number } & Pick<ModelCost, "input" | "output" | "cache_read" | "cache_write">
-  >;
-};
-
-export type CuratedModel = {
-  current?: boolean;
+  tiers: z.array(tokenPrices.extend({ above: tokens })).optional(),
+});
+const curatedModelSchema = z.object({
+  current: z.boolean().optional(),
   /** `provider/model` that supplies values found neither here nor on models.dev. */
-  inherit?: string;
-  name?: string;
-  released?: string;
+  inherit: modelSpec.optional(),
+  name: z.string().optional(),
+  released: z.iso.date().optional(),
   /** `limit` is the model's window. `default` is the window Lilac compacts for. */
-  context?: { limit?: number; default?: number };
-  output?: number;
-  reasoning?: Array<Exclude<ModelReasoningEffort, "provider-default">>;
-  modalities?: ModelsDevModel["modalities"];
+  context: z.object({ limit: tokens.optional(), default: tokens.optional() }).optional(),
+  output: tokens.optional(),
+  reasoning: z.array(z.enum(MODEL_REASONING_EFFORTS).exclude(["provider-default"])).optional(),
+  modalities: modelModalitiesSchema.optional(),
   /** Replaces the whole price, so an old tier or cache price cannot survive a price change. */
-  cost?: CuratedCost;
-};
-
-export type CuratedCatalog = {
+  cost: curatedCostSchema.optional(),
+});
+const curatedCatalogSchema = z.object({
+  /** Raised with every edit. An install uses its bundled copy when that one is newer. */
+  revision: z.number().int().positive(),
   /** Unlisted models released after this day still show as current. */
-  reviewed: string;
+  reviewed: z.iso.date(),
   /** By vendor, for models without a `context.default` of their own. Smaller windows ignore it. */
-  defaultContexts?: Record<string, number>;
+  defaultContexts: z.record(z.string(), tokens).optional(),
+  models: z.record(z.string(), z.unknown()),
+});
+
+type CuratedCost = z.output<typeof curatedCostSchema>;
+export type CuratedModel = z.output<typeof curatedModelSchema>;
+export type CuratedCatalog = Omit<z.output<typeof curatedCatalogSchema>, "models"> & {
   models: Record<string, CuratedModel>;
 };
 
-const HARNESS_UPSTREAMS: Record<string, string> = { codex: "openai", "claude-code": "anthropic" };
+/** Skips entries this version cannot read, so a newer file still updates the others. */
+export function decodeCuratedCatalog(value: unknown): CuratedCatalog | undefined {
+  const parsed = curatedCatalogSchema.safeParse(value);
+  if (!parsed.success) return undefined;
+  const models = Object.entries(parsed.data.models).flatMap(([spec, entry]) => {
+    const model = curatedModelSchema.safeParse(entry);
+    return model.success && modelSpec.safeParse(spec).success ? [[spec, model.data] as const] : [];
+  });
+  return { ...parsed.data, models: Object.fromEntries(models) };
+}
+
+const HARNESS_UPSTREAMS = new Map([
+  ["codex", "openai"],
+  ["claude-code", "anthropic"],
+]);
 const RESELLERS = ["openrouter", "vercel"];
-const RESELLER_VENDORS: Record<string, string> = { "x-ai": "xai", spacexai: "xai" };
+const RESELLER_VENDORS = new Map([
+  ["x-ai", "xai"],
+  ["spacexai", "xai"],
+]);
 
 /** Harness providers sell another provider's models, and models.dev lists those only once. */
 export function catalogUpstream(provider: string): string {
-  return HARNESS_UPSTREAMS[provider] ?? provider;
+  return HARNESS_UPSTREAMS.get(provider) ?? provider;
 }
 
 /** The harness's own section in a curated catalog, or its upstream's in a plain models.dev one. */
@@ -62,7 +101,7 @@ export function versionKey(spec: string): string {
 export function vendorSpec(provider: string, id: string): string {
   if (!RESELLERS.includes(provider)) return `${catalogUpstream(provider)}/${id}`;
   const vendor = specProvider(id).replace(/^~/, "");
-  return `${RESELLER_VENDORS[vendor] ?? vendor}/${specModel(id)}`;
+  return `${RESELLER_VENDORS.get(vendor) ?? vendor}/${specModel(id)}`;
 }
 
 function curatedCost(cost: CuratedCost): ModelCost {

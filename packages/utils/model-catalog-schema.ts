@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 const modelModalitySchema = z.enum(["text", "image", "audio", "video", "pdf"]);
+export const modelModalitiesSchema = z.object({
+  input: z.array(modelModalitySchema),
+  output: z.array(modelModalitySchema),
+});
 const modelCostSchema = z.object({
   input: z.number(),
   output: z.number(),
@@ -44,10 +48,7 @@ const modelsDevModelSchema = z.object({
   knowledge: z.string().optional(),
   release_date: z.string().optional(),
   last_updated: z.string().optional(),
-  modalities: z.object({
-    input: z.array(modelModalitySchema),
-    output: z.array(modelModalitySchema),
-  }),
+  modalities: modelModalitiesSchema,
   open_weights: z.boolean().optional(),
   cost: modelCostSchema.optional(),
   limit: modelLimitsSchema,

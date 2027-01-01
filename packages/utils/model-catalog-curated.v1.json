@@ -1,0 +1,68 @@
+{
+  "revision": 1,
+  "reviewed": "2027-01-01",
+  "defaultContexts": {
+    "anthropic": 400000
+  },
+  "models": {
+    "openai/gpt-6.3-astra": {
+      "current": true
+    },
+    "openai/gpt-6.2-sol": {
+      "current": true
+    },
+    "openai/gpt-6.1-terra": {
+      "current": true
+    },
+    "openai/gpt-6-luna": {
+      "current": true
+    },
+    "codex/gpt-6.3-astra": {
+      "context": {
+        "default": 272000
+      }
+    },
+    "codex/gpt-6.2-sol": {
+      "context": {
+        "default": 500000
+      }
+    },
+    "codex/gpt-6.1-terra": {
+      "context": {
+        "default": 500000
+      }
+    },
+    "codex/gpt-6-luna": {
+      "context": {
+        "default": 272000
+      }
+    },
+    "anthropic/claude-fable-5-2": {
+      "current": true
+    },
+    "anthropic/claude-opus-5-6": {
+      "current": true
+    },
+    "anthropic/claude-sonnet-5-6": {
+      "current": true
+    },
+    "anthropic/claude-haiku-5-5": {
+      "current": true
+    },
+    "google/gemini-4-carbon": {
+      "current": true
+    },
+    "google/gemini-4-neon": {
+      "current": true
+    },
+    "google/gemini-helium": {
+      "current": true
+    },
+    "google/gemini-3.8-flash": {
+      "current": true
+    },
+    "xai/grok-4.7": {
+      "current": true
+    }
+  }
+}

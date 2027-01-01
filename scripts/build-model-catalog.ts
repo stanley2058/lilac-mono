@@ -177,7 +177,9 @@ function section(title: string, lines: readonly string[]): void {
   if (lines.length > 0) console.log(`\n${title}\n${lines.map((line) => `  ${line}`).join("\n")}`);
 }
 
-console.log(`Snapshot updated. Curated listing last reviewed ${curatedCatalog.reviewed}.`);
+console.log(
+  `Snapshot updated. Curated listing revision ${curatedCatalog.revision}, last reviewed ${curatedCatalog.reviewed}.`,
+);
 section("New models to review", [...added.values()]);
 section("Listed values that differ from Lilac's", differing);
 section("Inherited values to check", inherited);

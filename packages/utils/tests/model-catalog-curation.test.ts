@@ -6,9 +6,10 @@ import path from "node:path";
 import { parseCoreConfigV3ToUniversal } from "../core-config/v3";
 import { ModelCapability } from "../model-capability";
 import { projectModelCatalog } from "../model-catalog";
-import { curatedCatalog } from "../model-catalog-curated";
+import { CURATED_CATALOG_URL, curatedCatalog } from "../model-catalog-curated";
 import {
   curateModelCatalog,
+  decodeCuratedCatalog,
   specModel,
   specProvider,
   type CuratedCatalog,
@@ -54,7 +55,7 @@ function curate(
 ) {
   return curateModelCatalog(
     registryModelCatalog(registry(models)),
-    { reviewed: "2027-01-01", models: curated },
+    { revision: 1, reviewed: "2027-01-01", models: curated },
     bundled,
   );
 }
@@ -192,6 +193,7 @@ test("a vendor's default window covers its unlisted models wherever they are sol
       }),
     ),
     {
+      revision: 1,
       reviewed: "2027-01-01",
       defaultContexts: { anthropic: 400_000 },
       models: {
@@ -264,6 +266,44 @@ test("entries without a known window, and inherit cycles, resolve to nothing", (
   expect(catalog.models("openai")).toEqual([]);
 });
 
+test("an inherit from an unknown provider resolves to nothing", async () => {
+  const cache = new ModelCatalogCache({
+    cachePath: ":memory:",
+    snapshot: registry({ openai: [model("gpt-8")] }),
+    curated: {
+      revision: 1,
+      reviewed: "2027-01-01",
+      models: { "openai/gpt-9": { inherit: "constructor/gpt-8" } },
+    },
+  });
+  expect(cache.current().model("openai", "gpt-9")).toBeUndefined();
+});
+
+test("a slow curated fetch does not hold back a models.dev update", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-slow-"));
+  const slow = Promise.withResolvers<Response>();
+  const cache = new ModelCatalogCache({
+    cachePath: path.join(dir, "catalog.sqlite"),
+    snapshot: registry({ openai: [model("gpt-8")] }),
+    curated: { revision: 1, reviewed: "2027-01-01", models: {} },
+    fetch: async (url) =>
+      url === CURATED_CATALOG_URL
+        ? slow.promise
+        : Response.json(registry({ openai: [model("gpt-9")] })),
+  });
+  cache.supervise((error) => {
+    throw error;
+  });
+  const updated = Promise.withResolvers<void>();
+  cache.subscribe(() => updated.resolve());
+  await cache.read();
+  await updated.promise;
+  expect(cache.current().modelIds("openai")).toEqual(["gpt-9"]);
+  slow.resolve(new Response(null, { status: 404 }));
+  await cache.settled();
+  await rm(dir, { recursive: true, force: true });
+});
+
 test("a user override can restore the full window", async () => {
   const catalog = curate(
     { openai: [model("gpt-9")] },
@@ -289,6 +329,86 @@ test("every shipped entry resolves from the bundled snapshot", () => {
   const catalog = curateModelCatalog(registryModelCatalog(snapshot), curatedCatalog);
   for (const spec of Object.keys(curatedCatalog.models))
     expect(catalog.model(specProvider(spec), specModel(spec)), spec).toBeDefined();
+});
+
+test("the published file decodes without losing anything", async () => {
+  const published = CURATED_CATALOG_URL.split("/main/")[1]!;
+  const file = Bun.file(path.join(import.meta.dir, "../../..", published));
+  expect(await file.json()).toEqual(curatedCatalog);
+});
+
+test("an older install skips the entries and fields it cannot read", () => {
+  const readable = { current: true, context: { default: 400_000 } };
+  const decoded = decodeCuratedCatalog({
+    revision: 9,
+    reviewed: "2027-03-01",
+    later: true,
+    models: {
+      "openai/a": { ...readable, later: true },
+      "openai/b": { reasoning: ["beyond"] },
+      "openai/c": { inherit: "a" },
+      openaiX: { current: true },
+    },
+  });
+  expect(decoded?.models).toEqual({ "openai/a": readable });
+  expect(decodeCuratedCatalog({ revision: 9, models: {} })).toBeUndefined();
+});
+
+test("a published listing replaces an older bundled one in every isolate", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-published-"));
+  const listing = (revision: number, current: string): CuratedCatalog => ({
+    revision,
+    reviewed: "2027-01-01",
+    models: { [`openai/${current}`]: { current: true } },
+  });
+  const options = {
+    cachePath: path.join(dir, "catalog.sqlite"),
+    snapshot: registry({ openai: [model("gpt-8"), model("gpt-9")] }),
+  };
+  let now = Date.now();
+  let publish = () => Response.json(listing(5, "gpt-9"));
+  const main = new ModelCatalogCache({
+    ...options,
+    curated: listing(4, "gpt-8"),
+    now: () => now,
+    fetch: async (url) =>
+      url === CURATED_CATALOG_URL ? publish() : new Response(null, { status: 503 }),
+  });
+  main.supervise((error) => {
+    throw error;
+  });
+  let updates = 0;
+  main.subscribe(() => updates++);
+  const worker = new ModelCatalogCache({ ...options, curated: listing(4, "gpt-8") });
+  const newerBuild = new ModelCatalogCache({ ...options, curated: listing(6, "gpt-8") });
+  const before = { "gpt-8": false, "gpt-9": true };
+  const after = { "gpt-8": true, "gpt-9": false };
+  expect(legacyById(worker.current(), "openai")).toEqual(before);
+
+  const refresh = async () => {
+    now += 60 * 60 * 1000;
+    await main.read();
+    await main.settled();
+  };
+  await refresh();
+  expect(legacyById(main.current(), "openai")).toEqual(after);
+  expect(legacyById(worker.current(), "openai")).toEqual(after);
+  expect(legacyById(newerBuild.current(), "openai")).toEqual(before);
+  expect(updates).toBe(1);
+
+  for (const broken of [
+    () => new Response("not json"),
+    () => Response.json({ revision: 7 }),
+    () => Response.json(listing(4, "gpt-8")),
+    () => new Response(null, { status: 404 }),
+    () => Response.json(listing(5, "gpt-9")),
+  ]) {
+    publish = broken;
+    await refresh();
+    expect(legacyById(main.current(), "openai")).toEqual(after);
+  }
+  expect(updates).toBe(1);
+  await rm(dir, { recursive: true, force: true });
 });
 
 test("the shared cache serves shipped models that its stored catalog predates", async () => {
