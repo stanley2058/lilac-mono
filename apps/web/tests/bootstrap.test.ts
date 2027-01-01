@@ -72,6 +72,11 @@ function setup(options: WebSessionOptions = {}) {
   return { controller, cache, opened };
 }
 
+/** As a page names a sign-out that began then. */
+function signOutId(name: string, at = Date.now()) {
+  return `${at}:${name}`;
+}
+
 /** Its purges begin at once, and end when the test lets them. */
 function slowToPurge(factory: IDBFactory) {
   const purging = Promise.withResolvers<void>();
@@ -330,6 +335,111 @@ describe("WebSessionController", () => {
     });
   });
 
+  describe("a notice of a sign-out", () => {
+    const HOUR_MS = 60 * 60_000;
+    async function page(hasSession: () => boolean, factory: IDBFactory | null = null) {
+      const name = `lilac-test-${crypto.randomUUID()}`;
+      const other = new BroadcastChannel(name);
+      cleanup.push(() => other.close());
+      const cache = new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+      let asks = 0;
+      const changed = new Set<() => void>();
+      const { controller } = setup({
+        cache,
+        channel: new BroadcastChannel(name),
+        bootstrap: async () => {
+          asks++;
+          for (const check of changed) check();
+          if (asks === 1 || hasSession()) return bootstrap;
+          throw new ORPCError("UNAUTHENTICATED");
+        },
+      });
+      await controller.start();
+      await cache.saveDraft(scope, "selected", { text: "new draft", skillIds: [] });
+      const until = (isDone: () => boolean) =>
+        new Promise<void>((resolve) => {
+          const check = () => isDone() && resolve();
+          changed.add(check);
+          cleanup.push(controller.subscribe(check));
+          check();
+        });
+      const state = () => controller.getSnapshot();
+      return { controller, cache, other, until, state, asks: () => asks };
+    }
+    const late = [
+      ["that is an hour old", signOutId("late", Date.now() - HOUR_MS)],
+      ["from a page with older code", crypto.randomUUID()],
+    ] as const;
+
+    test.each(late)("%s keeps a newer session and its drafts", async (_, id) => {
+      const f = await page(() => true);
+      for (const notice of [
+        { kind: "ending", id },
+        { kind: "ended", id, failed: false },
+      ]) {
+        const before = f.asks();
+        f.other.postMessage(notice);
+        await f.until(() => f.asks() > before);
+      }
+      expect(f.state().kind).toBe("ready");
+      expect((await f.cache.readDraft(scope, "selected")).text).toBe("new draft");
+    });
+
+    test.each(late)("%s signs out when Core has no session", async (_, id) => {
+      const f = await page(() => false);
+      f.other.postMessage({ kind: "ending", id });
+      f.other.postMessage({ kind: "ended", id, failed: false });
+      await f.until(() => f.state().kind === "login");
+      await f.controller.dispose();
+      expect((await f.cache.readDraft(scope, "selected")).text).toBe("");
+    });
+
+    test("whose end comes late removes nothing that a newer session stored", async () => {
+      const factory = new IDBFactory();
+      const f = await page(() => true, factory);
+      const id = signOutId("slow");
+      f.other.postMessage({ kind: "ending", id });
+      await f.until(() => f.state().kind === "login");
+      const newer = new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+      cleanup.push(() => newer.close());
+      // Its read waits for the removal that the first notice began.
+      expect((await newer.readDraft(scope, "selected")).text).toBe("");
+      await newer.saveDraft(scope, "selected", { text: "newer draft", skillIds: [] });
+
+      f.other.postMessage({ kind: "ended", id, failed: false });
+      await f.until(() => {
+        const state = f.state();
+        return state.kind === "login" && !state.signingOut;
+      });
+      await f.controller.dispose();
+      const next = new WebNativeCache({ indexedDB: factory });
+      cleanup.push(() => next.close());
+      expect((await next.readDraft(scope, "selected")).text).toBe("newer draft");
+    });
+
+    test("tells when it began, in a form that older code reads", async () => {
+      const f = await page(() => false);
+      const notices: { kind: string; id: string; failed?: boolean }[] = [];
+      const ended = Promise.withResolvers<void>();
+      f.other.addEventListener(
+        "message",
+        ({ data }: MessageEvent<{ kind: string; id: string }>) => {
+          notices.push(data);
+          if (data.kind === "ended") ended.resolve();
+        },
+      );
+      const before = Date.now();
+      await f.controller.logout();
+      await ended.promise;
+      const id = expect.stringMatching(/^\d+:[0-9a-f-]{36}$/u);
+      expect(notices).toEqual([
+        { kind: "ending", id },
+        { kind: "ended", id, failed: false },
+      ]);
+      expect(Number.parseInt(notices[0]!.id, 10)).toBeWithin(before, Date.now() + 1);
+    });
+  });
+
   test("a page whose session ended removes nothing that a newer session stores during its purge", async () => {
     const factory = new IDBFactory();
     const open = () => new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
@@ -400,7 +510,7 @@ describe("WebSessionController", () => {
     jest.useFakeTimers();
     cleanup.push(() => void jest.useRealTimers());
     const begun = states();
-    other.postMessage({ kind: "ending", id: "gone" });
+    other.postMessage({ kind: "ending", id: signOutId("gone") });
     await begun;
     jest.advanceTimersByTime(29_000);
     expect(controller.getSnapshot()).toMatchObject({ signingOut: true, logoutFailed: false });
@@ -416,6 +526,7 @@ describe("WebSessionController", () => {
   });
 
   test("a sign-out that ends after it was given up spares the next session", async () => {
+    const id = signOutId("slow");
     const name = `lilac-test-${crypto.randomUUID()}`;
     const other = new BroadcastChannel(name);
     cleanup.push(() => other.close());
@@ -425,7 +536,7 @@ describe("WebSessionController", () => {
     const stop = controller.subscribe(() => begun.resolve());
     jest.useFakeTimers();
     cleanup.push(() => void jest.useRealTimers());
-    other.postMessage({ kind: "ending", id: "slow" });
+    other.postMessage({ kind: "ending", id });
     await begun.promise;
     stop();
     jest.advanceTimersByTime(30_000);
@@ -439,7 +550,7 @@ describe("WebSessionController", () => {
     const listener = new BroadcastChannel(name);
     cleanup.push(() => listener.close());
     listener.addEventListener("message", () => heard.resolve());
-    other.postMessage({ kind: "ended", id: "slow", failed: false });
+    other.postMessage({ kind: "ended", id, failed: false });
     await heard.promise;
 
     expect(controller.getSnapshot().kind).toBe("ready");
@@ -447,6 +558,7 @@ describe("WebSessionController", () => {
   });
 
   test("a sign-out that ends after it was given up lets its user sign in", async () => {
+    const id = signOutId("slow");
     const name = `lilac-test-${crypto.randomUUID()}`;
     const other = new BroadcastChannel(name);
     cleanup.push(() => other.close());
@@ -463,19 +575,20 @@ describe("WebSessionController", () => {
     jest.useFakeTimers();
     cleanup.push(() => void jest.useRealTimers());
     const begun = next();
-    other.postMessage({ kind: "ending", id: "slow" });
+    other.postMessage({ kind: "ending", id });
     await begun;
     jest.advanceTimersByTime(30_000);
     expect(controller.getSnapshot()).toMatchObject({ logoutFailed: true });
 
     const ended = next();
-    other.postMessage({ kind: "ended", id: "slow", failed: false });
+    other.postMessage({ kind: "ended", id, failed: false });
     await ended;
 
     expect(controller.getSnapshot()).toMatchObject({ kind: "login", logoutFailed: false });
   });
 
   test("a sign-out that ends in time is not given up later", async () => {
+    const id = signOutId("slow");
     const name = `lilac-test-${crypto.randomUUID()}`;
     const other = new BroadcastChannel(name);
     cleanup.push(() => other.close());
@@ -488,8 +601,8 @@ describe("WebSessionController", () => {
     controller.subscribe(() => {
       if (++changes === 2) ended.resolve();
     });
-    other.postMessage({ kind: "ending", id: "slow" });
-    other.postMessage({ kind: "ended", id: "slow" });
+    other.postMessage({ kind: "ending", id });
+    other.postMessage({ kind: "ended", id });
     await ended.promise;
     jest.advanceTimersByTime(60_000);
     expect(controller.getSnapshot()).toMatchObject({ signingOut: false, logoutFailed: false });

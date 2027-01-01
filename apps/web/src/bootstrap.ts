@@ -88,6 +88,23 @@ function isSignedOut(error: unknown): boolean {
 const SIGN_OUT_LIMIT_MS = 30_000;
 const SIGN_OUT_UNFINISHED = "Could not finish signing out. Retry before leaving this device.";
 
+/**
+ * A page that stood still hears late, and its user can have signed in again since. In less than this time
+ * nobody signs out, signs in and writes something.
+ */
+const NOTICE_FRESH_MS = 1_000;
+
+/** The id tells when the sign-out began. Pages with older code ignore a notice with another field. */
+function createSignoutId(): string {
+  return `${Date.now()}:${crypto.randomUUID()}`;
+}
+
+/** An id from older code tells no time. */
+function isFreshSignout(id: string): boolean {
+  const age = Date.now() - Number(/^(\d+):/u.exec(id)?.[1]);
+  return age >= 0 && age <= NOTICE_FRESH_MS;
+}
+
 const sessionNoticeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ending"), id: z.string().min(1).max(128) }),
   z.strictObject({
@@ -151,34 +168,46 @@ export class WebSessionController {
   private readonly receiveSessionEvent = (event: MessageEvent<unknown>): void => {
     const notice = decodeSessionNotice(event.data);
     if (!notice) return;
-    if (notice.kind === "ended" && !notice.id) return this.checkSession();
-    if (notice.kind === "ending") {
-      this.settleSignout(notice.id);
-      this.pendingSignouts.add(notice.id);
-      this.signoutLimits.set(
-        notice.id,
-        setTimeout(() => this.giveUpSignout(notice.id), SIGN_OUT_LIMIT_MS),
-      );
-    }
-    if (notice.kind === "ended") {
-      // Its user has signed out here since, and can have signed in again.
-      if (notice.id && this.givenUpSignouts.delete(notice.id) && !this.logoutFailed) return;
-      if (notice.id) this.settleSignout(notice.id);
-      this.logoutFailed = notice.failed ?? false;
-    }
-    void this.clearSession("notice");
+    if (notice.kind === "ending") return this.beginSignout(notice.id);
+    this.endSignout(notice.id, notice.failed ?? false);
   };
-  /** Core has told another page that its session ended. Only Core knows whether this one has a newer one. */
-  private checkSession(): void {
-    if (this.active) return this.active.reconnect();
-    if (!this.logoutFailed) return;
-    this.logoutFailed = false;
+  private beginSignout(id: string): void {
+    if (!isFreshSignout(id)) return this.active?.reconnect();
+    this.settleSignout(id);
+    this.pendingSignouts.add(id);
+    this.signoutLimits.set(
+      id,
+      setTimeout(() => this.giveUpSignout(id), SIGN_OUT_LIMIT_MS),
+    );
+    void this.clearSession("notice");
+  }
+  /** Removes nothing. The first notice has, and this one can come after a new session began. */
+  private endSignout(id: string | undefined, failed: boolean): void {
+    if (id && this.pendingSignouts.has(id)) {
+      this.settleSignout(id);
+      return this.showSignoutEnd(failed);
+    }
+    if (id && this.givenUpSignouts.delete(id)) {
+      // Its user has signed out here since, and can have signed in again.
+      if (this.logoutFailed) this.showSignoutEnd(failed);
+      return;
+    }
+    if (failed) return this.active?.reconnect();
+    this.checkSession();
+  }
+  private showSignoutEnd(failed: boolean): void {
+    this.logoutFailed = failed;
     this.set({
       kind: "login",
       signingOut: this.pendingSignouts.size > 0,
-      logoutFailed: false,
-      message: this.purgeFailure,
+      logoutFailed: failed,
+      message: failed ? SIGN_OUT_UNFINISHED : this.purgeFailure,
     });
+  }
+  /** Core has told another page that its session ended. Only Core knows whether this one has a newer one. */
+  private checkSession(): void {
+    if (this.active) return this.active.reconnect();
+    if (this.logoutFailed) this.showSignoutEnd(false);
   }
   private settleSignout(id: string): void {
     this.pendingSignouts.delete(id);
@@ -189,13 +218,7 @@ export class WebSessionController {
   private giveUpSignout(id: string): void {
     this.settleSignout(id);
     this.givenUpSignouts.add(id);
-    this.logoutFailed = true;
-    this.set({
-      kind: "login",
-      signingOut: this.pendingSignouts.size > 0,
-      logoutFailed: true,
-      message: SIGN_OUT_UNFINISHED,
-    });
+    this.showSignoutEnd(true);
   }
   getSnapshot = (): WebState => this.state;
   subscribe = (listener: () => void): (() => void) => {
@@ -367,7 +390,7 @@ export class WebSessionController {
   private async performLogout(
     providerOperation?: () => Promise<Result<void, Error>>,
   ): Promise<void> {
-    const id = crypto.randomUUID();
+    const id = createSignoutId();
     this.pendingSignouts.add(id);
     this.broadcast({ kind: "ending", id });
     const remote = Result.tryPromise({
