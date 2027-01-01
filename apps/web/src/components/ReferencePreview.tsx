@@ -1,3 +1,5 @@
+import { previewError } from "../connection-lifecycle";
+import { useNativeOnline } from "../queries";
 import { useQuery } from "@tanstack/react-query";
 import type { ConversationReference } from "@stanley2058/lilac-client-protocol";
 import { referencePreviewOptions } from "../reference-pages";
@@ -13,9 +15,10 @@ const noResource = () => "";
 
 export default function ReferencePreview({ target }: { target: ConversationReference }) {
   const workspace = useOptionalWorkspace();
-  const read = useQuery(referencePreviewOptions(workspace?.client, target));
+  const online = useNativeOnline(workspace?.client);
+  const read = useQuery({ ...referencePreviewOptions(workspace?.client, target), enabled: online });
   if (read.isLoading) return <SkeletonLines label="Loading preview" lines={3} className="p-3" />;
-  if (read.error || !read.data?.messageFound)
+  if (previewError(read) || !read.data?.messageFound)
     return (
       <p className="px-3 pb-3 text-muted-foreground">
         {target.messageId && read.data ? "Message unavailable" : "Conversation unavailable"}

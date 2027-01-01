@@ -1,3 +1,10 @@
+import { ORPCError } from "@orpc/client";
+import {
+  previewErrorMessage,
+  referenceDenied,
+  revokeReferenceThread,
+  workspaceQueryCache,
+} from "../src/connection-lifecycle";
 import { expect, test } from "bun:test";
 import { QueryClient, InfiniteQueryObserver } from "@tanstack/react-query";
 import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
@@ -6,6 +13,11 @@ import {
   newerReferencePage,
   olderReferencePage,
   referenceContent,
+  referenceThreadKey,
+  resetReferencePages,
+  referenceOptions,
+  referenceMessagesOptions,
+  referencePreviewOptions,
   referenceRows,
   updateReferencePages,
   type ReferencePages,
@@ -256,4 +268,78 @@ test("a link to a folded message points at the one that shows it", () => {
   const running = referenceRows(messages, [turn(1, "running")]);
   expect(linkedMessageId(running, "read")).toBe("search");
   expect(linkedMessageId(running, "image")).toBe("image");
+});
+
+test("revoking a thread clears all its badge, hover and panel targets", async () => {
+  const client = new QueryClient({ queryCache: workspaceQueryCache() });
+  const target = { surface: "native", sessionId: "thread" } as const;
+  const keys = [
+    referenceOptions(undefined, target).queryKey,
+    referencePreviewOptions(undefined, { ...target, messageId: "a" }).queryKey,
+    referenceMessagesOptions(undefined, {
+      ...target,
+      range: { startMessageId: "a", endMessageId: "b" },
+    }).queryKey,
+  ];
+  const other = referenceOptions(undefined, { ...target, sessionId: "thread2" }).queryKey;
+  const range = [...keys[2]!];
+  async function fail(code: string) {
+    const error = new ORPCError(code, { defined: true });
+    await expect(
+      client.fetchQuery({ queryKey: range, retry: false, queryFn: () => Promise.reject(error) }),
+    ).rejects.toBe(error);
+  }
+  client.setQueryData([...other], "cached");
+  for (const source of ["watch", "read"]) {
+    for (const key of keys) client.setQueryData([...key], "cached");
+    await fail("NOT_READY");
+    expect(client.getQueryData(range)).toBe("cached");
+    await fail("NOT_FOUND");
+    expect(client.getQueryData(range)).toBeUndefined();
+    expect(client.getQueryData([...keys[0]!])).toBe("cached");
+    if (source === "watch") {
+      expect(previewErrorMessage(new ORPCError("FORBIDDEN", { defined: true }))).toBe(
+        referenceDenied,
+      );
+      revokeReferenceThread(client.getQueryCache(), referenceThreadKey(target));
+    } else await fail("FORBIDDEN");
+    for (const key of keys) expect(client.getQueryData([...key])).toBeUndefined();
+    expect(client.getQueryData([...other])).toBe("cached");
+  }
+  client.clear();
+});
+
+test("a cursor failure only affects the panel and a late watch read cannot restore revoked data", async () => {
+  const client = new QueryClient({ queryCache: workspaceQueryCache() });
+  const target = { surface: "native", sessionId: "thread" } as const;
+  const panel = referenceMessagesOptions(undefined, target).queryKey;
+  const badge = referenceOptions(undefined, target).queryKey;
+  client.setQueryData(badge, { title: "Cached" });
+  const missing = new ORPCError("NOT_FOUND", {
+    defined: true,
+    message: "Message cursor is unavailable",
+  });
+  await expect(
+    client.fetchQuery({
+      queryKey: [...panel],
+      retry: false,
+      queryFn: () => Promise.reject(missing),
+    }),
+  ).rejects.toBe(missing);
+  expect(client.getQueryData(badge)?.title).toBe("Cached");
+  const page: ReferencePage = { title: "Thread", messageFound: true, messages: [] };
+  client.setQueryData<ReferencePages>(panel, { pages: [page], pageParams: [undefined] });
+  const late = Promise.withResolvers<ReferencePage>();
+  const pending = resetReferencePages(
+    client,
+    target,
+    () => late.promise,
+    new AbortController().signal,
+  );
+  revokeReferenceThread(client.getQueryCache(), referenceThreadKey(target));
+  late.resolve(page);
+  await pending;
+  expect(client.getQueryData(panel)).toBeUndefined();
+  expect(client.getQueryData(badge)).toBeUndefined();
+  client.clear();
 });

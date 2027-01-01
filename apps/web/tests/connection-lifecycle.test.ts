@@ -1,9 +1,13 @@
+import { ORPCError } from "@orpc/client";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   CONNECTION_CHECK_INTERVAL_MS,
   isConnectionFailure,
+  previewError,
   reconnectAttempt,
   watchConnectionLifecycle,
+  workspaceQueryCache,
 } from "../src/connection-lifecycle";
 
 const restore: Array<() => void> = [];
@@ -169,4 +173,40 @@ test("a reconnect attempt stops waiting when the client only ever reports connec
   expire();
   await attempt;
   expect(listeners.size).toBe(0);
+});
+
+test("a preview survives an interrupted refresh but hides missing or revoked data", () => {
+  const data = { title: "Cached" };
+  for (const error of [
+    new DOMException("Interrupted", "AbortError"),
+    new ORPCError("NOT_READY", { defined: true, message: "Native service is unavailable" }),
+    new Error("Failed to fetch"),
+  ]) {
+    expect(previewError({ data, error })).toBeUndefined();
+    expect(previewError({ data: undefined, error })).toBe(error);
+  }
+  for (const error of [new Error("Forbidden"), new Error("Conversation not found")])
+    expect(previewError({ data, error })).toBe(error);
+});
+
+test("a second interruption cannot reveal a preview after access was denied", async () => {
+  const client = new QueryClient({ queryCache: workspaceQueryCache() });
+  for (const queryKey of [
+    ["reference", "native", "thread"],
+    ["file-resolution", "thread", "path"],
+  ]) {
+    client.setQueryData(queryKey, "title");
+    for (const message of ["Failed to fetch", "Forbidden", "Failed to fetch"]) {
+      await expect(
+        client.fetchQuery({
+          queryKey,
+          retry: false,
+          queryFn: () => Promise.reject(new Error(message)),
+        }),
+      ).rejects.toThrow(message);
+      const state = client.getQueryState(queryKey)!;
+      expect(state.data).toBe(state.errorUpdateCount === 1 ? "title" : undefined);
+    }
+  }
+  client.clear();
 });

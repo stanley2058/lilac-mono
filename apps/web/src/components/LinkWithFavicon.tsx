@@ -207,7 +207,7 @@ function ResolvedLink({
     <LinkPreviewAnchor
       href={href}
       preview={local ?? preview.data}
-      loading={!local && preview.isFetching}
+      loading={!local && preview.isLoading}
       anchorRef={ref}
     >
       {children}

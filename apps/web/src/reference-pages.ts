@@ -1,4 +1,9 @@
-import { infiniteQueryOptions, queryOptions, type InfiniteData } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  queryOptions,
+  type QueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { updateDisplayMessage, type NativeClient } from "@stanley2058/lilac-client";
 import {
   referenceHref,
@@ -22,9 +27,17 @@ export const newerReferencePage = (page: ReferencePage): ReferenceCursor =>
 
 type ReferenceClient = Pick<NativeClient, "rpc"> | undefined;
 
+export function referenceThreadKey(target: ConversationReference) {
+  return ["reference", target.surface, target.sessionId] as const;
+}
+
+function referenceQueryKey(target: ConversationReference, kind: "badge" | "preview" | "messages") {
+  return [...referenceThreadKey(target), kind, referenceHref(target)] as const;
+}
+
 export function referenceOptions(client: ReferenceClient, target: ConversationReference) {
   return queryOptions({
-    queryKey: ["reference", referenceHref(target)],
+    queryKey: referenceQueryKey(target, "badge"),
     queryFn: ({ signal }) => client!.rpc!.references.resolve(target, { signal }),
     retry: false,
   });
@@ -33,7 +46,7 @@ export function referenceOptions(client: ReferenceClient, target: ConversationRe
 /** Kept apart from the panel's pages, whose refetch can start past the message and miss its removal. */
 export function referencePreviewOptions(client: ReferenceClient, target: ConversationReference) {
   return queryOptions({
-    queryKey: ["reference-preview", referenceHref(target)],
+    queryKey: referenceQueryKey(target, "preview"),
     queryFn: ({ signal }) => client!.rpc!.references.read({ target }, { signal }),
     enabled: !!client?.rpc,
   });
@@ -41,7 +54,7 @@ export function referencePreviewOptions(client: ReferenceClient, target: Convers
 
 export function referenceMessagesOptions(client: ReferenceClient, target: ConversationReference) {
   return infiniteQueryOptions({
-    queryKey: ["reference-messages", referenceHref(target)],
+    queryKey: referenceQueryKey(target, "messages"),
     initialPageParam: undefined as ReferenceCursor,
     queryFn: ({ pageParam, signal }) =>
       client!.rpc!.references.read({ target, ...pageParam }, { signal }),
@@ -49,6 +62,21 @@ export function referenceMessagesOptions(client: ReferenceClient, target: Conver
     getPreviousPageParam: newerReferencePage,
     enabled: !!client?.rpc,
   });
+}
+
+/** A watch reset can finish after a revocation has cleared the page it was refreshing. */
+export async function resetReferencePages(
+  queries: QueryClient,
+  target: ConversationReference,
+  read: () => Promise<ReferencePage>,
+  signal: AbortSignal,
+) {
+  const queryKey = referenceQueryKey(target, "messages");
+  const previous = queries.getQueryData<ReferencePages>(queryKey);
+  if (!previous) return;
+  const page = await read();
+  if (signal.aborted || queries.getQueryData(queryKey) !== previous) return;
+  queries.setQueryData<ReferencePages>(queryKey, { pages: [page], pageParams: [undefined] });
 }
 
 /** Oldest to newest, without the overlap between pages. */

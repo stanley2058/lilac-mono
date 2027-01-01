@@ -2,7 +2,7 @@ import { createFileEditors, hasFileEdits } from "./file-editors";
 import { createThreadPresence } from "./thread-presence";
 import { createBackgroundPush } from "./background-push";
 import { createNotificationPreferences } from "./notifications";
-import { watchConnectionLifecycle } from "./connection-lifecycle";
+import { watchConnectionLifecycle, workspaceQueryCache } from "./connection-lifecycle";
 import { watchImageRetries } from "./image-retry";
 import { createPanelStore } from "./panel-store";
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
@@ -149,6 +149,7 @@ export function WorkspaceProvider({ children, ...props }: AppProps & { children:
   );
   const queries = useMemo(() => {
     const queries = new QueryClient({
+      queryCache: workspaceQueryCache(),
       defaultOptions: {
         queries: { staleTime: 30_000, retry: false, refetchOnWindowFocus: false },
       },

@@ -1,3 +1,4 @@
+import { previewError } from "../connection-lifecycle";
 import { createContext, useContext, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useOptionalWorkspace, useWorkspace } from "../workspace-context";
@@ -52,14 +53,14 @@ export function useFileResolution(target: FileTarget, enabled = true) {
     retry: false,
   });
   if (target.type === "resource") return { file: target, error: undefined };
+  const failure = previewError(query);
+  if (failure) return { file: undefined, error: failure.message };
   const file: Extract<FileTarget, { type: "resource" }> | undefined = query.data
     ? { type: "resource", ...query.data, line: target.line, endLine: target.endLine }
     : undefined;
   const unavailable = (!workspace?.client.rpc && !viewer?.resolveFile) || !viewer;
   return {
     file,
-    error:
-      query.error?.message ??
-      (unavailable ? "File browsing is unavailable in this conversation." : undefined),
+    error: unavailable && !file ? "File browsing is unavailable in this conversation." : undefined,
   };
 }

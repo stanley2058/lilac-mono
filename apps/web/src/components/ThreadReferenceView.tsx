@@ -1,7 +1,15 @@
 import {
+  referenceDenied,
+  revokeReferenceThread,
+  isInterruptedPreview,
+  previewErrorMessage,
+  previewError,
+} from "../connection-lifecycle";
+import {
   referenceContent,
+  referenceThreadKey,
+  resetReferencePages,
   referenceMessagesOptions,
-  referencePreviewOptions,
   updateReferencePages,
   type ReferencePages,
 } from "../reference-pages";
@@ -13,7 +21,8 @@ import { useNativeOnline } from "../queries";
 import { ExternalMessages } from "./ExternalMessages";
 import { ConversationContext, ConversationIcon, ReferenceActions } from "./ConversationReference";
 import { Button } from "./ui/button";
-import { ErrorNotice, attempt } from "./ui";
+import { Result } from "better-result";
+import { ErrorNotice } from "./ui";
 import { ExternalLink, MessageSquare } from "lucide-react";
 
 export function ThreadReferenceView({
@@ -34,7 +43,7 @@ export function ThreadReferenceView({
     ...referenceMessagesOptions(client, target),
     enabled: active && online && !!client.rpc,
   });
-  const error = watchError?.key === key ? watchError.message : read.error?.message;
+  const error = watchError?.key === key ? watchError.message : previewError(read)?.message;
   const loaded = !!read.data;
   const { messages, turns } = useMemo(
     () => referenceContent(error ? undefined : read.data?.pages),
@@ -48,13 +57,19 @@ export function ThreadReferenceView({
     const controller = new AbortController();
     const { queryKey } = referenceMessagesOptions(client, target);
     setWatchError(undefined);
-    async function reset() {
-      const page = await client.rpc!.references.read({ target }, { signal: controller.signal });
-      if (!controller.signal.aborted)
-        queries.setQueryData<ReferencePages>(queryKey, { pages: [page], pageParams: [undefined] });
+    function revoke() {
+      revokeReferenceThread(queries.getQueryCache(), referenceThreadKey(target));
     }
-    void attempt(
-      async () => {
+    function reset() {
+      return resetReferencePages(
+        queries,
+        target,
+        () => client.rpc!.references.read({ target }, { signal: controller.signal }),
+        controller.signal,
+      );
+    }
+    void Result.tryPromise({
+      try: async () => {
         const cached = queries.getQueryData<ReferencePages>(queryKey);
         const checkpoint = cached?.pages
           .map((page) => page.checkpoint)
@@ -66,14 +81,7 @@ export function ThreadReferenceView({
         );
         for await (const event of stream) {
           if (controller.signal.aborted) return;
-          if (event.kind === "revoked" || event.kind === "deleted") {
-            queries.setQueryData<ReferencePages>(queryKey, { pages: [], pageParams: [] });
-            void queries.resetQueries({
-              queryKey: referencePreviewOptions(client, target).queryKey,
-            });
-            setWatchError({ key, message: "Conversation unavailable" });
-            return;
-          }
+          if (event.kind === "revoked" || event.kind === "deleted") return revoke();
           if (event.kind === "thread") {
             queries.setQueryData<ReferencePages>(
               queryKey,
@@ -104,9 +112,14 @@ export function ThreadReferenceView({
           else await reset();
         }
       },
-      (message) => {
-        if (!controller.signal.aborted) setWatchError({ key, message });
-      },
+      catch: (cause) =>
+        cause instanceof Error ? previewErrorMessage(cause) : "The request failed",
+    }).then((result) =>
+      result.tapError((message) => {
+        if (controller.signal.aborted || isInterruptedPreview(message)) return;
+        if (message === referenceDenied) return revoke();
+        if (message) setWatchError({ key, message });
+      }),
     );
     return () => controller.abort();
   }, [client, queries, key, loaded, active, online, target.surface, target.sessionId]);
@@ -179,8 +192,15 @@ export function ThreadReferenceView({
               read.data?.pages.find((page) => page.anchorMessageId)?.anchorMessageId ??
               target.messageId
             }
-            hasMore={!!read.hasNextPage && !read.error && active}
-            loading={read.isFetching}
+            hasMore={
+              !!read.hasNextPage &&
+              !read.isFetching &&
+              !read.isFetchNextPageError &&
+              !error &&
+              active &&
+              online
+            }
+            loading={read.isLoading || read.isFetchingNextPage || read.isFetchingPreviousPage}
             onLoadMore={() => {
               void read.fetchNextPage({ cancelRefetch: false });
             }}

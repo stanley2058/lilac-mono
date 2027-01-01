@@ -1,3 +1,5 @@
+import { ORPCError } from "@orpc/client";
+import { matchQuery, QueryCache, type QueryKey } from "@tanstack/react-query";
 import type { NativeClient } from "@stanley2058/lilac-client";
 
 export const CONNECTION_CHECK_INTERVAL_MS = 20_000;
@@ -9,6 +11,64 @@ const CONNECTION_FAILURE =
 
 export function isConnectionFailure(message: string): boolean {
   return CONNECTION_FAILURE.test(message);
+}
+
+export const referenceDenied = Symbol("reference denied");
+
+export function previewErrorMessage(error: Error) {
+  if (error instanceof ORPCError) {
+    if (error.code === "NOT_READY") return;
+    if (error.defined && (error.code === "FORBIDDEN" || error.code === "NOT_FOUND"))
+      return referenceDenied;
+  }
+  return error.name === "AbortError" ? undefined : error.message;
+}
+
+export function isInterruptedPreview(message: ReturnType<typeof previewErrorMessage>) {
+  return message === undefined || (typeof message === "string" && isConnectionFailure(message));
+}
+
+export function revokeReferenceThread(cache: QueryCache, queryKey: QueryKey) {
+  for (const query of cache.findAll({ queryKey })) {
+    void query.cancel({ silent: true });
+    query.setState({
+      data: undefined,
+      dataUpdatedAt: 0,
+      fetchStatus: "idle",
+      status: "error",
+      error: new Error("Conversation unavailable"),
+    });
+  }
+}
+
+// A later interruption replaces the query error. It must not reveal a previously denied preview.
+export function workspaceQueryCache() {
+  const cache = new QueryCache({
+    onError(error, query) {
+      if (
+        !matchQuery({ queryKey: ["reference"] }, query) &&
+        !matchQuery({ queryKey: ["file-resolution"] }, query)
+      )
+        return;
+      const message = previewErrorMessage(error);
+      if (isInterruptedPreview(message)) return;
+      // A missing page cursor or range endpoint does not mean the thread is gone.
+      const threadDenied =
+        message === referenceDenied &&
+        error instanceof ORPCError &&
+        (error.code === "FORBIDDEN" || error.message === "Thread is unavailable");
+      if (threadDenied && matchQuery({ queryKey: ["reference", "native"] }, query))
+        return revokeReferenceThread(cache, query.queryKey.slice(0, 3));
+      query.setState({ data: undefined, dataUpdatedAt: 0 });
+    },
+  });
+  return cache;
+}
+
+export function previewError<T>({ data, error }: { data: T; error: Error | null }) {
+  if (!error) return;
+  if (data !== undefined && isInterruptedPreview(previewErrorMessage(error))) return;
+  return error;
 }
 
 // A stalled attempt is replaced at the client's own 10-second deadline by another that only reports

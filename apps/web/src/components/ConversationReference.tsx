@@ -1,3 +1,4 @@
+import { previewError } from "../connection-lifecycle";
 import {
   createContext,
   lazy,
@@ -159,10 +160,11 @@ export function ConversationBadge({ target }: { target: ConversationReference })
   const viewer = useFileViewer();
   const { ref, enabled } = useVisibleOnline(workspace?.client);
   const query = useQuery({ ...referenceOptions(workspace?.client, target), enabled });
-  const snippet = query.error ? undefined : query.data?.snippet;
-  const title = (!query.error && query.data?.title) || target.sessionId;
+  const reference = previewError(query) ? undefined : query.data;
+  const snippet = reference?.snippet;
+  const title = reference?.title || target.sessionId;
   const sourceUrl =
-    query.data?.sourceUrl ??
+    reference?.sourceUrl ??
     (target.surface === "discord"
       ? `https://discord.com/channels/@me/${target.sessionId}${target.messageId ? `/${target.messageId}` : ""}`
       : undefined);
@@ -192,7 +194,7 @@ export function ConversationBadge({ target }: { target: ConversationReference })
                 event.preventDefault();
                 workspace.panels
                   .getState()
-                  .openThread(viewer.threadId, target, title, query.data?.conversationThreadId);
+                  .openThread(viewer.threadId, target, title, reference?.conversationThreadId);
               }}
             >
               <ConversationIcon surface={target.surface} />
