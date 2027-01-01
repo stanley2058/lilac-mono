@@ -45,6 +45,7 @@ export type Press = {
 export class CardUsers {
   readonly presses: Press[] = [];
   readonly #posted = new Set<string>();
+  #isRecorded = false;
   /** What the cards offered when somebody last looked. */
   #offered = "";
   #looks = 0;
@@ -59,8 +60,27 @@ export class CardUsers {
     return this.state.chat.answers.filter(({ text }) => text.startsWith(HEADING));
   }
 
-  /** The host of Core can go away after Discord has posted a card, and before Core hears which message it is. */
+  /** The host of Core can go away while Core posts a card: before Discord has it, and before Core hears of it. */
   disturb(core: SimulatedProcess): void {
+    this.#disturbPost(core);
+    this.#disturbAnswer(core);
+  }
+
+  /** Whether Discord still gets the card depends on what becomes of the request of a Core that has ended. */
+  #disturbPost(core: SimulatedProcess): void {
+    const { live, simulation, workflows } = this.state;
+    if (this.#isRecorded || !live?.generation.alive) return;
+    const [record] = workflows.read("SELECT 1 FROM workflow_surface_bindings");
+    if (!record) return;
+    this.#isRecorded = true;
+    if (this.cards.length > 0) return;
+    const away = Number(simulation.choose("unposted:card", AWAY));
+    if (away === 0) return;
+    simulation.note("the host of Core goes away while Core posts the card");
+    core.restart(away);
+  }
+
+  #disturbAnswer(core: SimulatedProcess): void {
     const { chat, simulation } = this.state;
     const card = this.cards.find(({ id }) => !this.#posted.has(id));
     if (!card) return;

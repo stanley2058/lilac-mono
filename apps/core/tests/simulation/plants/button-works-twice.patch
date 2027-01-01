@@ -1,5 +1,5 @@
 scenario: core
-cases: 300
+cases: 1000
 A button of a workflow card works each time that somebody presses it. The invariant press-acts-once must notice.
 
 diff --git a/packages/workflow/src/durable-workflow-store.ts b/packages/workflow/src/durable-workflow-store.ts

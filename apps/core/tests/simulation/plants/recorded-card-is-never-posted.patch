@@ -1,0 +1,17 @@
+scenario: core
+cases: 3000
+A card is not due from the time when Core records it. When the run has ended and Core ends before it posts the card,
+the next start leaves the run out. The invariant run-has-one-card must notice.
+
+diff --git a/packages/workflow/src/workflow-progress-projector.ts b/packages/workflow/src/workflow-progress-projector.ts
+--- a/packages/workflow/src/workflow-progress-projector.ts
++++ b/packages/workflow/src/workflow-progress-projector.ts
+@@ -52,7 +52,7 @@
+ /** For as long as this, a surface surely returns the message that it has posted for a card key before. */
+ const CARD_KEY_LIFETIME_MS = 5 * 60_000;
+ /** Marks a card before Core posts it, so that the next start goes on with it, also when the run has ended by then. */
+-const DUE = 0;
++const DUE: number | null = null;
+ 
+ export interface WorkflowProgressCardService {
+   resolveTarget(platform: string): RegisteredSurfacePlatform | null;

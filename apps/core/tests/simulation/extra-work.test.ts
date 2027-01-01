@@ -18,14 +18,15 @@ type Story = {
   readonly extra: "jobs" | "questions" | "cards";
   readonly decisions: Decisions;
   readonly output?: "preview";
+  readonly workflow?: "quick";
   readonly history: readonly string[];
 };
 
 /** Plays one request, and another 40 s later. Returns what became of its other work, each line with its time. */
-async function play({ extra, decisions, output }: Story): Promise<readonly string[]> {
+async function play({ extra, decisions, output, ...story }: Story): Promise<readonly string[]> {
   const scenario = scenarioNamed("core");
   const chooser = new RecordedChooser({ "gap:message-2": 40_000, ...decisions });
-  const workflow = extra === "cards" && !output ? "nap" : "none";
+  const workflow = story.workflow ?? (extra === "cards" && !output ? "nap" : "none");
   const base = scenario.exhaustive[0]!;
   const parameters = { ...base, messages: 2, workflow, extra, ...(output ? { output } : {}) };
   const run = await runCase({ scenario, production, parameters, chooser, sharedHost: true });
@@ -144,6 +145,23 @@ test.each<Story>([
       "4000 run is queued by Resume",
       "4000 run is running",
       "12250 run is succeeded",
+    ],
+  },
+  {
+    what: "the card of a run that has ended is posted although Core ended before it could",
+    extra: "cards",
+    workflow: "quick",
+    decisions: {
+      "unposted:card": 660_000,
+      "unsent:core#1>discord/create(channel-1)~2": "unsent",
+    },
+    history: [
+      "0 run is queued",
+      "0 run is running",
+      `0 ${ENDED}`,
+      `0 ${SHOWN}`,
+      "30 run is succeeded",
+      "250 the host of Core goes away while Core posts the card",
     ],
   },
   {

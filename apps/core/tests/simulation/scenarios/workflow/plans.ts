@@ -37,6 +37,13 @@ export const AGENT_OPTIONS = {
 
 const explore = (prompt: string): string => `agent(${prompt}, { profile: "explore" })`;
 
+/** Ends before anybody can look at it. Only for a case that asks for it. */
+const QUICK: Plan = {
+  uses: "",
+  body: (mark) => `return "quick${mark}";`,
+  outcome: (_, mark) => `quick${mark}`,
+};
+
 const PLANS: Readonly<Record<string, Plan>> = {
   agent: {
     uses: "agent",
@@ -162,7 +169,7 @@ export function answerTo(prompt: string, execution = 1): string {
 }
 
 export function planNamed(name: string): Plan {
-  const plan = PLANS[name];
+  const plan = name === "quick" ? QUICK : PLANS[name];
   if (!plan) throw new Error(`No workflow is named ${name}`);
   return plan;
 }

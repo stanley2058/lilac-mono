@@ -144,6 +144,7 @@ export const core: Scenario = {
     answers: [0.5, 0.9],
     presses: [0.6, 0.9],
     away: [0, 0.5],
+    unposted: [0.5],
     old: [0.8],
     talk: [0.8],
     place: [0.3],
@@ -211,7 +212,10 @@ export const core: Scenario = {
       chosen.extra === "tools" ? { ...chosen, editing: pick("patch", "edit", "anchors") } : chosen;
     const server = rarely("steady", pick("restarts", "loses", "full"));
     const conduct = conductFor(equipped, pick);
-    return { ...equipped, server, conduct, stored: rarely("whole", "damaged") };
+    const drawn = { ...equipped, server, conduct, stored: rarely("whole", "damaged") };
+    // Its card is first drawn when it has ended already.
+    const isQuick = drawn.extra === "cards" && drawn.workflow === "none" && random() < 0.5;
+    return isQuick ? { ...drawn, workflow: "quick" } : drawn;
   },
   exhaustive: ["none", "agent"].map((plan) => ({ ...SIMPLEST, workflow: plan })),
   simpler: (parameters) =>
