@@ -30,9 +30,9 @@ surface:
 
 Set `LILAC_NATIVE_LOCAL_USERNAME`, `LILAC_NATIVE_LOCAL_PASSWORD_HASH` and
 `LILAC_NATIVE_SESSION_SECRET` in the existing process environment or credential configuration. The
-password hash must use Argon2id; the session signing secret must contain at least 32 bytes. Keep these
+password hash must use Argon2id; the session secret must contain at least 32 bytes. Keep these
 values outside core-config and source control. Local authentication has one configured owner and no
-user creation endpoint. Restarting Core invalidates its local sessions.
+user creation endpoint. See [Session lifetime](#session-lifetime).
 
 Start Core normally and open `http://localhost:8789`. Discord credentials are optional when the native
 surface is enabled. The listener defaults to loopback and remains disabled on existing installations.
@@ -80,14 +80,22 @@ Settings → Account embeds Clerk's profile and security controls, including con
 Local-password installations keep the name and avatar editor. Thread preferences and the access
 summary are in Settings → Options.
 
-### Clerk session lifetime
+### Session lifetime
 
-After a Clerk sign-in, Core issues its own session in an HttpOnly cookie. The session lasts 90 days and
-extends while the device is in use, so Clerk's session limit (7 days on its free plan) does not sign a
-device out. Sessions survive Core restarts. Chrome caps every cookie at 400 days, which extending resets.
+After a local or Clerk sign-in, Core issues its own session in an HttpOnly cookie. The session lasts 90 days
+and extends while the device is in use. Sessions survive Core restarts. Chrome caps every cookie at 400 days,
+which extending resets.
 
 Settings → Account lists the devices that hold a session, named from their browser and system, with their
-last use accurate to about an hour. Safari on iPad identifies itself as macOS.
+last use accurate to about an hour. Safari on iPad identifies itself as macOS. One device or all of them can
+be signed out there, which also removes their push subscriptions.
+
+A change of the local username, password hash or session secret ends the local sessions from before it when
+Core restarts.
+
+### Clerk sessions
+
+Clerk's own session limit (7 days on its free plan) does not sign a device out of Lilac.
 
 Core asks Clerk once a day whether the account still exists and is not banned. A deleted or banned account
 loses its sessions at that check, up to 25 hours after its last one. If Clerk is unreachable the session

@@ -50,7 +50,7 @@ test("a run killed mid model call resumes after restart and renders once", async
   });
   const session = await e2e.session({ style: "web" });
   const threadId = await session.createThread("Crash during model call");
-  session.watch(threadId);
+  const store = session.watch(threadId);
   const first = e2e.model.hold("crash-model");
   first.release();
   const held = e2e.model.hold("crash-model");
@@ -59,12 +59,9 @@ test("a run killed mid model call resumes after restart and renders once", async
   await e2e.restart({ kill: true });
   held.release();
 
-  // Local sessions are process-local by design, so the open web client must end logged out
-  // instead of retrying forever.
-  await session.loggedOut();
-  const fresh = await e2e.session({ style: "web" });
-  const turns = await fresh.waitForTurns(
-    fresh.watch(threadId),
+  // The open web client keeps its session and continues.
+  const turns = await session.waitForTurns(
+    store,
     (rendered) =>
       rendered.length === 1 &&
       rendered[0]!.state === "complete" &&

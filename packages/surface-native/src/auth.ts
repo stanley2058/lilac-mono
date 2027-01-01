@@ -14,7 +14,13 @@ export class NativeAuthError extends TaggedError("NativeAuthError")<{
 }> {}
 
 export type NativeAuthContext = { socket?: boolean; mutation?: boolean };
-export type NativeLogin = { principal: NativePrincipal; token: string; setCookie: string };
+export type NativeLogin = {
+  principal: NativePrincipal;
+  token: string;
+  setCookie: string;
+  /** The session that this browser held before. */
+  replacedSessionId?: string;
+};
 
 export interface NativeAuthenticator {
   checkSession(principal: NativePrincipal): Result<void, NativeAuthError>;

@@ -1,4 +1,6 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
+import { NativeStore } from "../../../packages/native-store/src/store";
 import { createNativeLocalAuthenticator } from "../../../packages/surface-native/src/auth-local";
 import { configureNative } from "../src/native";
 import {
@@ -87,14 +89,26 @@ describe("native installer", () => {
     expect(
       Buffer.from(setup.draft.secrets.LILAC_NATIVE_SESSION_SECRET!, "base64url").byteLength,
     ).toBe(32);
+    using database = new Database(":memory:");
+    const store = new NativeStore(database);
+    store.initialize().unwrap();
+    store
+      .upsertUser({
+        id: "owner",
+        providerId: setup.draft.secrets.LILAC_NATIVE_LOCAL_USERNAME!,
+        displayName: "Owner",
+        role: "owner",
+        toolMode: "full",
+      })
+      .unwrap();
     const auth = createNativeLocalAuthenticator({
+      database,
       ownerUserId: "owner",
       username: setup.draft.secrets.LILAC_NATIVE_LOCAL_USERNAME!,
       passwordHash: setup.draft.secrets.LILAC_NATIVE_LOCAL_PASSWORD_HASH!,
-      signingKey: new TextEncoder().encode(setup.draft.secrets.LILAC_NATIVE_SESSION_SECRET!),
-      installationId: String(setup.draft.get(["surface", "native", "installationId"])),
+      sessionSecret: new TextEncoder().encode(setup.draft.secrets.LILAC_NATIVE_SESSION_SECRET!),
       allowedOrigins: ["http://localhost:8789"],
-    });
+    }).unwrap();
     const login = (
       await auth.login(
         new Request("http://localhost:8789/api/native/login", {

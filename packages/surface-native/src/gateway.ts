@@ -666,10 +666,12 @@ export function createNativeGateway(options: NativeGatewayOptions) {
         nativeLoginClient(original, running.requestIP(original)?.address),
       );
       return login.match({
-        ok: (value) =>
-          privateJson({ token: value.token, expiresAt: value.principal.expiresAt }, 200, {
+        ok: (value) => {
+          if (value.replacedSessionId) closeSession(value.replacedSessionId);
+          return privateJson({ token: value.token, expiresAt: value.principal.expiresAt }, 200, {
             "set-cookie": value.setCookie,
-          }),
+          });
+        },
         err: httpFailure,
       });
     }

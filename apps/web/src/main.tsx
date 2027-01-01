@@ -10,13 +10,7 @@ import { createRoot } from "react-dom/client";
 import { Result } from "better-result";
 import { WebSessionController, webCache, type WebState } from "./bootstrap";
 import { LocalLogin } from "./auth";
-import {
-  logoutDeviceHttp,
-  logoutEverywhereHttp,
-  readSignedInDevices,
-  resourceUrl,
-  uploadResource,
-} from "./http";
+import { resourceUrl, uploadResource } from "./http";
 import { clerkPublishableKey, createAuthInfoLoader, providerTokenRequired } from "./auth-info";
 import { requireConnectionCredentials } from "./connection-credentials";
 import { isConnectionFailure } from "./connection-lifecycle";
@@ -25,7 +19,6 @@ import { watchAppUpdates, watchAppUpdateChecks, type AppUpdate } from "./updates
 import { showAppUpdateToast } from "./app-update-toast";
 import { watchSessionRenewal } from "./session-renewal";
 import { LoadBoundary } from "./LoadBoundary";
-import { SignedInDevices } from "./components/SignedInDevices";
 import App from "./App";
 import "./styles.css";
 import { Toaster, toast } from "./components/ui/toast";
@@ -116,11 +109,10 @@ function Root() {
     if (!client) return;
     return watchAppUpdateChecks(client);
   }, [client]);
-  const renewsSession = !!clerkPublishableKey(auth);
   useEffect(() => {
-    if (!client || !renewsSession) return;
+    if (!client) return;
     return watchSessionRenewal(client);
-  }, [client, renewsSession]);
+  }, [client]);
   useEffect(() => {
     if (!update) return;
     const id = showAppUpdateToast(update.activate);
@@ -187,19 +179,11 @@ function Root() {
   const { session } = state;
   const accountProfile =
     auth?.provider === "clerk" && auth.publishableKey ? (
-      <div className="grid gap-8">
-        <LoadBoundary onReload={reload} message="Unable to load account settings.">
-          <Suspense fallback={<SkeletonLines label="Loading account" lines={5} className="py-2" />}>
-            <ClerkAccount publishableKey={auth.publishableKey} onSessionReplaced={reloadPage} />
-          </Suspense>
-        </LoadBoundary>
-        <SignedInDevices
-          load={readSignedInDevices}
-          signOutDevice={logoutDeviceHttp}
-          signOutAll={logoutEverywhereHttp}
-          onSignedOut={logout}
-        />
-      </div>
+      <LoadBoundary onReload={reload} message="Unable to load account settings.">
+        <Suspense fallback={<SkeletonLines label="Loading account" lines={5} className="py-2" />}>
+          <ClerkAccount publishableKey={auth.publishableKey} onSessionReplaced={reloadPage} />
+        </Suspense>
+      </LoadBoundary>
     ) : undefined;
   return (
     <App

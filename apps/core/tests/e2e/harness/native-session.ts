@@ -204,10 +204,6 @@ export class NativeSession {
     );
   }
 
-  async loggedOut(): Promise<void> {
-    await this.until(() => this.client.connectionState === "logged-out", "client logged out");
-  }
-
   get rpc() {
     const rpc = this.client.rpc;
     if (!rpc) throw new Error("Native client has no live connection");

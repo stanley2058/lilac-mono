@@ -528,6 +528,18 @@ schedules. `HEARTBEAT.md` is not changed.
   and restore the oldest copy of the notes that the move made. A build that has schedules but not this change cannot
   read these rows. Follow-ups created after the upgrade are lost, so write down their notes first.
 
+### Local sign-in sessions
+
+Local sign-ins are kept in `native_web_sessions`, as Clerk sign-ins are. They last 90 days from their last use and
+survive a restart. Everyone who uses local sign-in signs in once more after the upgrade.
+
+- The database schema version is unchanged. Rows of local sessions have a `provider_session_id` that starts with
+  `local:`. Older builds ignore them, so a rollback needs one more sign-in.
+- The `token` that `POST /api/auth/login` returns is no longer a JWT. It still works as a bearer credential.
+- A changed `LILAC_NATIVE_LOCAL_USERNAME`, `LILAC_NATIVE_LOCAL_PASSWORD_HASH` or `LILAC_NATIVE_SESSION_SECRET` ends
+  the earlier sessions at the next start.
+- The first start removes push subscriptions from before the upgrade. A device restores its own after it signs in.
+
 ### Workflow triggers
 
 - `workflow.trigger.create` rejects a timestamp in the past. It used to accept one and run at once.

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +17,7 @@ import { createNativeLocalAuthenticator } from "../src/auth-local";
 import { createNativeGateway, type NativeGatewayOptions } from "../src/gateway";
 import { nativeRpcValue, type NativeRpcServices } from "../src/rpc";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { createNativeMetrics, type NativeMetricSink } from "../src/metrics";
 import { BinaryRelay } from "@stanley2058/lilac-utils/binary-relay";
 
@@ -46,7 +48,13 @@ async function fixture(
   const metrics = createNativeMetrics((event, fields) => measurements.push({ event, fields }));
   const fatalErrors: Error[] = [];
   const fatal = Promise.withResolvers<Error>();
+  const database = new Database(":memory:");
+  cleanup.push(() => database.close());
+  const store = new NativeStore(database);
+  store.initialize().unwrap();
+  store.upsertUser({ ...user, providerId: "operator" }).unwrap();
   const auth = createNativeLocalAuthenticator({
+    database,
     ownerUserId: user.id,
     username: "operator",
     passwordHash: await Bun.password.hash("test-password", {
@@ -54,10 +62,9 @@ async function fixture(
       memoryCost: 8,
       timeCost: 1,
     }),
-    signingKey: crypto.getRandomValues(new Uint8Array(32)),
-    installationId: "test",
+    sessionSecret: crypto.getRandomValues(new Uint8Array(32)),
     allowedOrigins: ["http://localhost"],
-  });
+  }).unwrap();
   const services = {
     bootstrap: {
       get: () =>

@@ -4,12 +4,14 @@ import { Result } from "better-result";
 import {
   authFailure,
   checkNativeRequestOrigin,
+  nativeBearer,
   nativeCookie,
   nativeSessionCookie,
   sameNativePrincipal,
   type NativeAuthContext,
   type NativeAuthenticator,
   type NativeAuthError,
+  type NativeLogin,
   type NativePrincipal,
 } from "./auth";
 import type { NativeClerkAuthenticator } from "./auth-clerk";
@@ -20,6 +22,8 @@ const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 const SESSION_LIFETIME = 90 * DAY;
 const PROVIDER_RETRY = 5 * 60;
+/** Starts the `provider_session_id` of each session that came from a password. */
+const LOCAL_PREFIX = "local:";
 
 export type NativeWebSession = {
   /** False when the request's own session was extended. */
@@ -46,7 +50,24 @@ export interface NativeWebSessions {
     request: Request,
   ): Promise<Result<{ userId: string; setCookie: string }, NativeAuthError>>;
 }
-export type NativeSessionAuthenticator = NativeAuthenticator & NativeWebSessions;
+type NativeVerifiedUser = Pick<NativePrincipal, "userId" | "providerUserId" | "sessionId">;
+export type NativeSessionAuthenticator = NativeAuthenticator &
+  NativeWebSessions & {
+    /**
+     * Opens a session for a user whose password the caller has verified, in place of the one in the
+     * request cookie. `credentials` names the password.
+     */
+    signIn(
+      request: Request,
+      user: Pick<NativePrincipal, "userId" | "providerUserId">,
+      credentials: string,
+    ): Promise<Result<NativeLogin, NativeAuthError>>;
+    /** Ends the local sessions of a user that other credentials opened. */
+    endSessionsOfOtherCredentials(
+      userId: string,
+      credentials: string,
+    ): Result<void, NativeAuthError>;
+  };
 
 export type NativeSessionAuthConfig = {
   database: Database;
@@ -57,6 +78,8 @@ export type NativeSessionAuthConfig = {
     >;
   allowedOrigins: readonly string[];
   resolveUser: (providerUserId: string) => Promise<Result<{ userId: string }, NativeAuthError>>;
+  /** Set when Core checks the password itself. A bearer credential then carries a Lilac session. */
+  local?: { checkTransport: (request: Request) => Result<void, NativeAuthError> };
 };
 
 type SessionRow = {
@@ -89,6 +112,8 @@ export function createNativeSessionAuthenticator(
   now: () => number = () => Math.floor(Date.now() / 1000),
 ): NativeSessionAuthenticator {
   const { database, provider } = config;
+  // An installation can switch its sign-in method, and each one may only use the sessions it opened.
+  const ownSessions = `provider_session_id ${config.local ? "" : "NOT "}GLOB '${LOCAL_PREFIX}*'`;
   const checks = new Map<string, Promise<Result<boolean, NativeAuthError>>>();
   const retryAt = new Map<string, number>();
 
@@ -98,18 +123,48 @@ export function createNativeSessionAuthenticator(
     );
   }
 
-  function readSession(request: Request): Result<CurrentSession | null, NativeAuthError> {
-    const token = nativeCookie(request, "lilac_native_session");
+  function checkRequest(
+    request: Request,
+    context: NativeAuthContext,
+  ): Result<void, NativeAuthError> {
+    const transport = config.local?.checkTransport(request) ?? Result.ok();
+    return transport.andThen(() =>
+      checkNativeRequestOrigin(request, config.allowedOrigins, context),
+    );
+  }
+
+  function cookieToken(request: Request): string | undefined {
+    return nativeCookie(request, "lilac_native_session");
+  }
+
+  function sessionToken(request: Request): string | undefined {
+    if (!request.headers.has("authorization")) return cookieToken(request);
+    return config.local ? nativeBearer(request) : undefined;
+  }
+
+  function readSession(token: string | undefined): Result<CurrentSession | null, NativeAuthError> {
     if (!token) return Result.ok(null);
     return Result.try({
       try: () =>
         database
           .query<SessionRow, [string, number]>(
-            "SELECT id,user_id,provider_user_id,provider_session_id,expires_at,provider_checked_at FROM native_web_sessions WHERE token_hash=? AND expires_at>?",
+            `SELECT id,user_id,provider_user_id,provider_session_id,expires_at,provider_checked_at FROM native_web_sessions WHERE token_hash=? AND expires_at>? AND ${ownSessions}`,
           )
           .get(tokenHash(token), now()),
       catch: () => authFailure("unavailable", "Session storage is unavailable"),
     }).map((row) => row && { ...row, token });
+  }
+
+  /**
+   * A subscription without a session could belong to a device that is signed out: those made before
+   * sessions existed have no link. Any other device restores its own when it next connects.
+   */
+  function deleteUnclaimedSubscriptions(userId: string): void {
+    database
+      .query(
+        "DELETE FROM native_push_subscriptions WHERE user_id=? AND endpoint NOT IN (SELECT push_endpoint FROM native_web_sessions WHERE push_endpoint IS NOT NULL)",
+      )
+      .run(userId);
   }
 
   /** Reports false when the session is gone, or is no longer linked to `providerSessionId`. */
@@ -121,14 +176,22 @@ export function createNativeSessionAuthenticator(
         )
         .get(id, providerSessionId ?? null);
       if (!deleted) return false;
-      // A subscription without a session could belong to this device: those made before sessions
-      // existed have no link. Any other device restores its own when it next connects.
+      deleteUnclaimedSubscriptions(deleted.user_id);
+      return true;
+    });
+  }
+
+  function endSessionsOfOtherCredentials(
+    userId: string,
+    credentials: string,
+  ): Result<void, NativeAuthError> {
+    return write(() => {
       database
         .query(
-          "DELETE FROM native_push_subscriptions WHERE user_id=? AND endpoint NOT IN (SELECT push_endpoint FROM native_web_sessions WHERE push_endpoint IS NOT NULL)",
+          `DELETE FROM native_web_sessions WHERE user_id=? AND ${ownSessions} AND provider_session_id NOT GLOB ?`,
         )
-        .run(deleted.user_id);
-      return true;
+        .run(userId, `${LOCAL_PREFIX}${credentials}:*`);
+      deleteUnclaimedSubscriptions(userId);
     });
   }
 
@@ -137,7 +200,7 @@ export function createNativeSessionAuthenticator(
   ): Result<void, NativeAuthError> {
     return write(() => {
       database
-        .query("DELETE FROM native_web_sessions WHERE provider_user_id=?")
+        .query(`DELETE FROM native_web_sessions WHERE provider_user_id=? AND ${ownSessions}`)
         .run(user.provider_user_id);
       database.query("DELETE FROM native_push_subscriptions WHERE user_id=?").run(user.user_id);
     });
@@ -155,6 +218,7 @@ export function createNativeSessionAuthenticator(
   // Returns when the principal must authenticate again. An unreachable provider keeps the session,
   // so a provider outage cannot sign everyone out.
   async function confirmUser(row: SessionRow): Promise<Result<number, NativeAuthError>> {
+    if (config.local) return Result.ok(row.expires_at);
     const time = now();
     if (time < row.provider_checked_at + DAY)
       return Result.ok(Math.min(row.expires_at, row.provider_checked_at + DAY + HOUR));
@@ -190,7 +254,7 @@ export function createNativeSessionAuthenticator(
       const principal: NativePrincipal = {
         userId: row.user_id,
         providerUserId: row.provider_user_id,
-        provider: "clerk",
+        provider: config.local ? "local" : "clerk",
         expiresAt,
         sessionId: row.id,
       };
@@ -222,17 +286,15 @@ export function createNativeSessionAuthenticator(
     context: NativeAuthContext = {},
   ): Promise<Result<NativePrincipal, NativeAuthError>> {
     return Result.gen(async function* () {
-      yield* checkNativeRequestOrigin(request, config.allowedOrigins, context);
-      const row = request.headers.has("authorization") ? null : yield* readSession(request);
+      yield* checkRequest(request, context);
+      const row = yield* readSession(sessionToken(request));
       if (!row) return provider.authenticate(request, context);
       return sessionPrincipal(row);
     });
   }
 
-  function issue(
-    request: Request,
-    principal: NativePrincipal,
-  ): Result<NativeWebSession, NativeAuthError> {
+  /** Returns the token of the new session. */
+  function issue(request: Request, user: NativeVerifiedUser): Result<string, NativeAuthError> {
     const token = randomBytes(32).toString("base64url");
     const time = now();
     return write(() => {
@@ -251,15 +313,25 @@ export function createNativeSessionAuthenticator(
         .run(
           tokenHash(token),
           `web_${crypto.randomUUID()}`,
-          principal.userId,
-          principal.providerUserId,
-          principal.sessionId,
+          user.userId,
+          user.providerUserId,
+          user.sessionId,
           userAgent(request),
           time,
           time + SESSION_LIFETIME,
           time,
         );
-    }).map(() => ({ created: true, setCookie: sessionCookie(request, token) }));
+    }).map(() => token);
+  }
+
+  /** Issues a session in place of the one this browser holds. */
+  function replace(
+    request: Request,
+    current: CurrentSession | null,
+    user: NativeVerifiedUser,
+  ): Result<string, NativeAuthError> {
+    if (!current) return issue(request, user);
+    return deleteSession(current.id).andThen(() => issue(request, user));
   }
 
   function extend(
@@ -339,18 +411,38 @@ export function createNativeSessionAuthenticator(
 
   async function establish(request: Request): Promise<Result<NativeWebSession, NativeAuthError>> {
     return Result.gen(async function* () {
-      yield* checkNativeRequestOrigin(request, config.allowedOrigins, { mutation: true });
-      const current = yield* readSession(request);
+      yield* checkRequest(request, { mutation: true });
+      const current = yield* readSession(cookieToken(request));
       if (current && !request.headers.has("authorization")) return renew(request, current);
       const principal = yield* Result.await(authenticateProvider(request));
       if (current?.provider_user_id === principal.providerUserId)
         return relink(request, current, principal.sessionId);
-      if (!current) return issue(request, principal);
-      yield* deleteSession(current.id);
-      return issue(request, principal).map((session) => ({
-        ...session,
-        replacedSessionId: current.id,
+      return replace(request, current, principal).map((token) => ({
+        created: true,
+        setCookie: sessionCookie(request, token),
+        replacedSessionId: current?.id,
       }));
+    });
+  }
+
+  async function signIn(
+    request: Request,
+    user: Pick<NativePrincipal, "userId" | "providerUserId">,
+    credentials: string,
+  ): Promise<Result<NativeLogin, NativeAuthError>> {
+    return Result.gen(async function* () {
+      const current = yield* readSession(cookieToken(request));
+      const sessionId = `${LOCAL_PREFIX}${credentials}:${crypto.randomUUID()}`;
+      const token = yield* replace(request, current, { ...user, sessionId });
+      const session = yield* readSession(token);
+      if (!session) return Result.err(authFailure("unauthorized", "Session is no longer active"));
+      const principal = yield* Result.await(sessionPrincipal(session));
+      return Result.ok({
+        principal,
+        token,
+        setCookie: sessionCookie(request, token),
+        replacedSessionId: current?.id,
+      });
     });
   }
 
@@ -361,7 +453,7 @@ export function createNativeSessionAuthenticator(
         try: () =>
           database
             .query<DeviceRow, [string, number]>(
-              "SELECT id,provider_session_id,user_agent,last_used_at FROM native_web_sessions WHERE provider_user_id=? AND expires_at>? ORDER BY last_used_at DESC,id",
+              `SELECT id,provider_session_id,user_agent,last_used_at FROM native_web_sessions WHERE provider_user_id=? AND expires_at>? AND ${ownSessions} ORDER BY last_used_at DESC,id`,
             )
             .all(principal.providerUserId, now()),
         catch: () => authFailure("unavailable", "Session storage is unavailable"),
@@ -389,8 +481,8 @@ export function createNativeSessionAuthenticator(
 
   async function logout(request: Request): Promise<Result<{ setCookie: string }, NativeAuthError>> {
     return Result.gen(async function* () {
-      yield* checkNativeRequestOrigin(request, config.allowedOrigins, { mutation: true });
-      const row = request.headers.has("authorization") ? null : yield* readSession(request);
+      yield* checkRequest(request, { mutation: true });
+      const row = yield* readSession(sessionToken(request));
       if (!row) return provider.logout(request);
       yield* deleteSession(row.id);
       // The provider session usually expired long ago, so failing to end it is not a failed logout.
@@ -407,7 +499,7 @@ export function createNativeSessionAuthenticator(
       try: () =>
         database
           .query<{ id: string; provider_session_id: string }, [string, number]>(
-            "SELECT id,provider_session_id FROM native_web_sessions WHERE provider_user_id=? AND expires_at>?",
+            `SELECT id,provider_session_id FROM native_web_sessions WHERE provider_user_id=? AND expires_at>? AND ${ownSessions}`,
           )
           .all(providerUserId, now()),
       catch: () => authFailure("unavailable", "Session storage is unavailable"),
@@ -459,11 +551,13 @@ export function createNativeSessionAuthenticator(
   return {
     authenticate,
     checkSession,
+    endSessionsOfOtherCredentials,
     establish,
     listDevices,
     logout,
     logoutAll,
     logoutDevice,
     reauthenticate,
+    signIn,
   };
 }

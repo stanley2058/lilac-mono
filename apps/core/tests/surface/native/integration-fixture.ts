@@ -55,6 +55,7 @@ import {
   type NativeLogin,
   type NativeAuthError,
 } from "../../../../../packages/surface-native/src/auth";
+import type { NativeWebSessions } from "../../../../../packages/surface-native/src/auth-session";
 import {
   openNativeInstallation,
   type NativeInstallationSecrets,
@@ -171,7 +172,6 @@ export async function createNativeIntegrationFixture(
       userId: string;
       username: string;
       password: string;
-      sessionLifetimeSeconds?: number;
     }[];
     prepare?: (input: {
       workspaceRoot: string;
@@ -234,7 +234,11 @@ export async function createNativeIntegrationFixture(
     const originalAuth = installation.auth;
     const originalLogin = installation.login;
     if (!originalLogin) throw new Error("Local fixture login is unavailable");
-    const authenticators = new Map<string, NativeAuthenticator>([["owner", originalAuth]]);
+    const originalSessions = installation.webSessions;
+    if (!originalSessions) throw new Error("Local fixture sessions are unavailable");
+    const authenticators = new Map<string, NativeAuthenticator & NativeWebSessions>([
+      ["owner", { ...originalAuth, ...originalSessions }],
+    ]);
     const logins = new Map<
       string,
       (request: Request, client: NativeLoginClient) => Promise<Result<NativeLogin, NativeAuthError>>
@@ -252,6 +256,7 @@ export async function createNativeIntegrationFixture(
         })
         .unwrap();
       const auth = createNativeLocalAuthenticator({
+        database: installation.database,
         ownerUserId: user.userId,
         username: user.username,
         passwordHash: await Bun.password.hash(user.password, {
@@ -259,11 +264,9 @@ export async function createNativeIntegrationFixture(
           memoryCost: 8,
           timeCost: 1,
         }),
-        signingKey: crypto.getRandomValues(new Uint8Array(32)),
-        installationId: config.surface.native.installationId!,
+        sessionSecret: crypto.getRandomValues(new Uint8Array(32)),
         allowedOrigins: config.surface.native.allowedOrigins,
-        sessionLifetimeSeconds: user.sessionLifetimeSeconds,
-      });
+      }).unwrap();
       authenticators.set(user.userId, auth);
       logins.set(user.username, auth.login);
     }
@@ -288,6 +291,16 @@ export async function createNativeIntegrationFixture(
         if (principal.isErr()) return Result.err(principal.error);
         return await authenticators.get(principal.value.userId)!.logout(request);
       },
+    };
+    const sessionsFor = async (request: Request): Promise<NativeWebSessions> => {
+      const principal = (await authenticate(request)).unwrapOr(undefined);
+      return authenticators.get(principal?.userId ?? "") ?? originalSessions;
+    };
+    installation.webSessions = {
+      establish: async (request) => (await sessionsFor(request)).establish(request),
+      listDevices: async (request) => (await sessionsFor(request)).listDevices(request),
+      logoutDevice: async (request, id) => (await sessionsFor(request)).logoutDevice(request, id),
+      logoutAll: async (request) => (await sessionsFor(request)).logoutAll(request),
     };
     installation.login = (request, client) => {
       const header = request.headers.get("authorization") ?? "";

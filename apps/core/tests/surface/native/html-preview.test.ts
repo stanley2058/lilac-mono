@@ -32,7 +32,6 @@ test("a reply's html-preview-file fence serves the page saved when the turn ende
         userId: "participant",
         username: "participant",
         password: "native-participant-password",
-        sessionLifetimeSeconds: 60,
       },
     ],
   });

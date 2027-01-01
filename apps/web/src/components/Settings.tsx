@@ -8,6 +8,8 @@ import { userOptions, useNativeOnline } from "../queries";
 import { DeploymentSettings } from "./DeploymentSettings";
 import { SidebarPreferences } from "./SidebarPreferences";
 import { AccountProfile } from "./AccountProfile";
+import { SignedInDevices } from "./SignedInDevices";
+import { logoutDeviceHttp, logoutEverywhereHttp, readSignedInDevices } from "../http";
 import { AgentIdentity } from "./AgentIdentity";
 import { AppearanceSettings } from "./AppearanceSettings";
 import type { ActorIdentity } from "./ActorAvatar";
@@ -40,8 +42,10 @@ export function Settings({
   onTheme,
   agent,
   viewer,
+  onLogout,
 }: {
   viewer: NativeUser;
+  onLogout: () => Promise<void>;
   onClose: () => void;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
@@ -157,6 +161,14 @@ export function Settings({
                     <AccountProfile viewer={viewer} />
                   </>
                 )}
+                <div className="mt-8">
+                  <SignedInDevices
+                    load={readSignedInDevices}
+                    signOutDevice={logoutDeviceHttp}
+                    signOutAll={logoutEverywhereHttp}
+                    onSignedOut={onLogout}
+                  />
+                </div>
               </TabsContent>
               <TabsContent value="keybindings" className="settings-section">
                 <KeybindingsSettings store={keybindings} />

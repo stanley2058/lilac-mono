@@ -1588,6 +1588,7 @@ function Workspace(props: AppProps) {
                   {settings ? (
                     <Settings
                       viewer={viewer}
+                      onLogout={props.onLogout}
                       onClose={() => changeView({ settings: undefined })}
                       tab={settings}
                       onTabChange={(settings) => changeView({ settings })}

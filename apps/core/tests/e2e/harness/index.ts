@@ -47,6 +47,7 @@ export async function startE2E(
     const layout = await prepareCore(directory, { ...options, modelUrl: model.url });
     const sessions: NativeSession[] = [];
     let core = await startCore(layout, redis.url, options.root);
+    let root = options.root;
     let credentials: { token: string; cookie: string } | undefined;
     cleanup.defer(async () => {
       for (const session of sessions.splice(0)) await session.close().catch(() => undefined);
@@ -68,11 +69,12 @@ export async function startE2E(
         return session;
       },
       async restart(restartOptions = {}) {
-        // Local sessions do not survive a restart.
-        credentials = undefined;
+        // Another release may not read the session.
+        if (restartOptions.root !== root) credentials = undefined;
+        root = restartOptions.root;
         if (restartOptions.kill) await core.kill();
         else await core.stop();
-        core = await startCore(layout, redis.url, restartOptions.root);
+        core = await startCore(layout, redis.url, root);
         await core.ready();
         return core;
       },

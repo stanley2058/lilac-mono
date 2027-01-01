@@ -738,7 +738,6 @@ export async function startNativeBrowserFixture(
             {
               userId: "participant",
               ...browserFixtureParticipant,
-              sessionLifetimeSeconds: 60,
             },
           ],
         }),

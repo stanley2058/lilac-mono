@@ -1,4 +1,5 @@
-import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Result } from "better-result";
 import { exportSPKI, generateKeyPair, SignJWT } from "jose";
 import {
@@ -13,9 +14,17 @@ import {
   sameNativePrincipal,
   type NativePrincipal,
 } from "../src/auth";
+import { createNativeSessionAuthenticator } from "../src/auth-session";
+import { NativePush } from "../src/push";
+import { NativeStore } from "@stanley2058/lilac-native-store/store";
 
 const origin = "https://lilac.example";
 const issuer = "https://fixture.clerk.accounts.dev";
+const DAY = 24 * 60 * 60;
+const databases: Database[] = [];
+afterEach(() => {
+  for (const database of databases.splice(0)) database.close();
+});
 
 function request(token: string, extra: Record<string, string> = {}): Request {
   return new Request(`${origin}/native`, {
@@ -26,25 +35,37 @@ function request(token: string, extra: Record<string, string> = {}): Request {
 describe("native local authentication", () => {
   async function setup(passwordValue = "fixture-password", usernameValue = "operator") {
     let clock = 1000;
-    const auth = createNativeLocalAuthenticator(
-      {
-        ownerUserId: "owner",
-        username: usernameValue,
-        passwordHash: await Bun.password.hash(passwordValue, {
-          algorithm: "argon2id",
-          memoryCost: 8,
-          timeCost: 1,
-        }),
-        signingKey: crypto.getRandomValues(new Uint8Array(32)),
-        installationId: "fixture",
-        allowedOrigins: [origin],
-        sessionLifetimeSeconds: 60,
-      },
-      () => clock,
-    );
+    const database = new Database(":memory:");
+    databases.push(database);
+    const store = new NativeStore(database);
+    store.initialize().unwrap();
+    store
+      .upsertUser({
+        id: "owner",
+        providerId: usernameValue,
+        displayName: "Owner",
+        role: "owner",
+        toolMode: "full",
+      })
+      .unwrap();
+    const hash = (password: string) =>
+      Bun.password.hash(password, { algorithm: "argon2id", memoryCost: 8, timeCost: 1 });
+    const config = {
+      database,
+      ownerUserId: "owner",
+      username: usernameValue,
+      passwordHash: await hash(passwordValue),
+      sessionSecret: crypto.getRandomValues(new Uint8Array(32)),
+      allowedOrigins: [origin],
+    };
+    /** Opens the same storage again, as Core does when it starts. */
+    const restart = (changes: Partial<typeof config> = {}) =>
+      createNativeLocalAuthenticator({ ...config, ...changes }, () => clock).unwrap();
+    const auth = restart();
     const login = (
       password = passwordValue,
       client: NativeLoginClient = { address: "203.0.113.1" },
+      headers: Record<string, string> = {},
     ) =>
       auth.login(
         new Request(`${origin}/login`, {
@@ -52,15 +73,20 @@ describe("native local authentication", () => {
           headers: {
             authorization: `Basic ${Buffer.from(`${usernameValue}:${password}`, "utf8").toString("base64")}`,
             origin,
+            ...headers,
           },
         }),
         client,
       );
     return {
       auth,
+      database,
+      store,
+      hash,
+      restart,
       login,
-      advance: () => {
-        clock += 61;
+      advance: (seconds: number) => {
+        clock += seconds;
       },
     };
   }
@@ -91,6 +117,173 @@ describe("native local authentication", () => {
         err: (error) => error.code,
       }),
     ).toBe("unauthorized");
+  });
+
+  const withCookie = (setCookie: string) =>
+    new Request(`${origin}/api/auth/session`, {
+      method: "POST",
+      headers: { origin, cookie: setCookie.split(";")[0]! },
+    });
+
+  test("a session survives a restart, and its cookie lasts 90 days", async () => {
+    const { database, login, restart } = await setup();
+    const session = (await login()).unwrap();
+    expect(session.setCookie).toContain(`Max-Age=${90 * DAY};`);
+    expect(session.principal.expiresAt).toBe(1000 + 90 * DAY);
+    expect((await restart().authenticate(withCookie(session.setCookie))).unwrap()).toMatchObject({
+      userId: "owner",
+      provider: "local",
+      sessionId: session.principal.sessionId,
+    });
+    expect(JSON.stringify(database.query("SELECT * FROM native_web_sessions").all())).not.toContain(
+      session.token,
+    );
+  });
+
+  test("use extends the session past 90 days, and an unused session expires", async () => {
+    const { auth, login, advance } = await setup();
+    const { setCookie } = (await login()).unwrap();
+    advance(60 * DAY);
+    const renewed = (await auth.establish(withCookie(setCookie))).unwrap();
+    expect(renewed.created).toBe(false);
+    expect(renewed.setCookie).toBe(setCookie);
+    advance(60 * DAY);
+    expect((await auth.authenticate(withCookie(setCookie))).isOk()).toBe(true);
+    advance(30 * DAY);
+    expect((await auth.authenticate(withCookie(setCookie))).isErr()).toBe(true);
+    expect((await auth.establish(withCookie(setCookie))).isErr()).toBe(true);
+  });
+
+  test("a changed password or session secret ends earlier sessions and their push at the next start", async () => {
+    for (const change of ["password", "secret"]) {
+      const { database, hash, login, restart, store } = await setup();
+      const session = (await login()).unwrap();
+      const push = new NativePush(database, store);
+      push
+        .subscribe(
+          "owner",
+          {
+            endpoint: "https://fcm.googleapis.com/device",
+            keys: { p256dh: "key", auth: "auth" },
+            completion: true,
+            failure: true,
+          },
+          session.principal.sessionId,
+        )
+        .unwrap();
+      const restarted = restart(
+        change === "password"
+          ? { passwordHash: await hash("another-password") }
+          : { sessionSecret: crypto.getRandomValues(new Uint8Array(32)) },
+      );
+      expect((await restarted.authenticate(withCookie(session.setCookie))).isErr()).toBe(true);
+      expect(database.query("SELECT id FROM native_web_sessions").all()).toEqual([]);
+      expect(database.query("SELECT endpoint FROM native_push_subscriptions").all()).toEqual([]);
+    }
+  });
+
+  test("a restart keeps the push of live sessions and removes push that no session claims", async () => {
+    const { database, login, restart, store } = await setup();
+    const session = (await login()).unwrap();
+    const push = new NativePush(database, store);
+    const subscribe = (name: string, sessionId?: string) =>
+      push
+        .subscribe(
+          "owner",
+          {
+            endpoint: `https://fcm.googleapis.com/${name}`,
+            keys: { p256dh: "key", auth: "auth" },
+            completion: true,
+            failure: true,
+          },
+          sessionId,
+        )
+        .unwrap();
+    subscribe("live", session.principal.sessionId);
+    subscribe("before-sessions");
+    restart();
+    expect(database.query("SELECT endpoint FROM native_push_subscriptions").all()).toEqual([
+      { endpoint: "https://fcm.googleapis.com/live" },
+    ]);
+  });
+
+  test("a session works only with the sign-in method that opened it", async () => {
+    const { auth, database, login, restart } = await setup();
+    const local = (await login()).unwrap();
+    const clerkUser = { userId: "owner", providerUserId: "operator", sessionId: "sess_1" };
+    const unused = async () => Result.err(authFailure("unauthorized", "Provider session required"));
+    const clerk = createNativeSessionAuthenticator(
+      {
+        database,
+        allowedOrigins: [origin],
+        resolveUser: async () => Result.ok({ userId: "owner" }),
+        provider: {
+          checkSession: () => Result.ok(),
+          authenticate: async (input) =>
+            input.headers.has("authorization")
+              ? Result.ok({ ...clerkUser, provider: "clerk", expiresAt: 2000 })
+              : unused(),
+          reauthenticate: unused,
+          logout: unused,
+          isSessionActive: async () => Result.ok(true),
+          isUserActive: async () => Result.ok(true),
+          endSession: async () => Result.ok(),
+          endUserSessions: async () => Result.ok(),
+        },
+      },
+      () => 1000,
+    );
+    const session = (await clerk.establish(request("provider-token", { origin }))).unwrap();
+    expect((await clerk.authenticate(withCookie(session.setCookie))).isOk()).toBe(true);
+    expect((await clerk.authenticate(withCookie(local.setCookie))).isErr()).toBe(true);
+    expect((await auth.authenticate(withCookie(session.setCookie))).isErr()).toBe(true);
+    const [clerkDevice, ...others] = (
+      await clerk.listDevices(withCookie(session.setCookie))
+    ).unwrap();
+    expect(others).toEqual([]);
+    expect((await auth.listDevices(withCookie(local.setCookie))).unwrap()).toMatchObject([
+      { id: local.principal.sessionId },
+    ]);
+    expect((await auth.logoutDevice(withCookie(local.setCookie), clerkDevice!.id)).unwrap()).toBe(
+      false,
+    );
+    (await auth.logoutAll(withCookie(local.setCookie))).unwrap();
+    expect((await clerk.authenticate(withCookie(session.setCookie))).isOk()).toBe(true);
+    restart({ sessionSecret: crypto.getRandomValues(new Uint8Array(32)) });
+    expect((await clerk.authenticate(withCookie(session.setCookie))).isOk()).toBe(true);
+  });
+
+  test("devices are listed and signed out one at a time or together", async () => {
+    const { auth, login } = await setup();
+    const desktop = (await login()).unwrap();
+    const phone = (await login()).unwrap();
+    const tablet = (await login()).unwrap();
+    const devices = (await auth.listDevices(withCookie(desktop.setCookie))).unwrap();
+    expect(devices).toHaveLength(3);
+    expect(devices.filter((device) => device.current).map((device) => device.id)).toEqual([
+      desktop.principal.sessionId,
+    ]);
+    expect(
+      (await auth.logoutDevice(withCookie(desktop.setCookie), phone.principal.sessionId)).unwrap(),
+    ).toBe(true);
+    expect((await auth.authenticate(withCookie(phone.setCookie))).isErr()).toBe(true);
+    expect((await auth.authenticate(withCookie(tablet.setCookie))).isOk()).toBe(true);
+    expect((await auth.logoutAll(withCookie(desktop.setCookie))).unwrap().setCookie).toContain(
+      "Max-Age=0",
+    );
+    for (const { setCookie } of [desktop, tablet])
+      expect((await auth.authenticate(withCookie(setCookie))).isErr()).toBe(true);
+  });
+
+  test("signing in again in one browser replaces its session", async () => {
+    const { auth, login } = await setup();
+    const first = (await login()).unwrap();
+    const second = (
+      await login(undefined, undefined, { cookie: first.setCookie.split(";")[0]! })
+    ).unwrap();
+    expect(second.replacedSessionId).toBe(first.principal.sessionId);
+    expect((await auth.authenticate(withCookie(first.setCookie))).isErr()).toBe(true);
+    expect((await auth.listDevices(withCookie(second.setCookie))).unwrap()).toHaveLength(1);
   });
 
   test("Basic login decodes UTF-8 credentials and rejects invalid UTF-8", async () => {
@@ -132,7 +325,7 @@ describe("native local authentication", () => {
         err: (error) => error.code,
       }),
     ).toBe("forbidden");
-    advance();
+    advance(90 * DAY);
     expect(
       (await auth.authenticate(request(result.token))).match({
         ok: () => "unexpected success",
@@ -185,7 +378,7 @@ describe("native local authentication", () => {
     });
     const late = login();
     await started.promise;
-    advance();
+    advance(61);
     for (let i = 0; i < 5; i++) expect(outcome(await login("wrong"))).toBe("unauthorized");
     gate.resolve();
     expect(outcome(await late)).toBe("ok");

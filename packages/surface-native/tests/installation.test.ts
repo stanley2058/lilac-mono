@@ -69,6 +69,31 @@ test("installation creates fixed owner and service user, and canonical HTTPS aut
   expect((await installation.login!(wrongOrigin, { address: "127.0.0.1" })).isErr()).toBe(true);
 });
 
+test("a local session opened through HTTP survives reopening the installation", async () => {
+  const options = await fixture();
+  const origin = "https://lilac.example";
+  const before = (await openNativeInstallation(options)).unwrap();
+  const login = (
+    await before.login!(
+      new Request("http://127.0.0.1:8787/api/auth/login", {
+        method: "POST",
+        headers: { authorization: `Basic ${btoa("owner:fixture-password")}`, origin },
+      }),
+      { address: "127.0.0.1" },
+    )
+  ).unwrap();
+  before.store.close();
+  const after = (await openNativeInstallation(options)).unwrap();
+  installations.push(after);
+  const request = new Request("http://127.0.0.1:8787/api/auth/session", {
+    method: "POST",
+    headers: { cookie: login.setCookie.split(";")[0]!, origin },
+  });
+  expect((await after.auth.authenticate(request)).unwrap().userId).toBe("owner");
+  const renewed = (await after.webSessions!.establish(request)).unwrap();
+  expect(renewed).toEqual({ created: false, setCookie: login.setCookie });
+});
+
 test("canonical auth URL uses installation URL and preserves actual Origin while dropping forwarded headers", () => {
   const request = new Request("http://internal:8787/api/socket?checkpoint=1", {
     headers: {

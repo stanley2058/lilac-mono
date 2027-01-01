@@ -143,6 +143,16 @@ function canonicalAuthenticator(auth: NativeAuthenticator, publicUrl: string): N
   };
 }
 
+function canonicalWebSessions(sessions: NativeWebSessions, publicUrl: string): NativeWebSessions {
+  const canonical = (request: Request) => canonicalNativeAuthRequest(request, publicUrl);
+  return {
+    establish: (request) => sessions.establish(canonical(request)),
+    listDevices: (request) => sessions.listDevices(canonical(request)),
+    logoutDevice: (request, id) => sessions.logoutDevice(canonical(request), id),
+    logoutAll: (request) => sessions.logoutAll(canonical(request)),
+  };
+}
+
 async function initializeNativeInstallation(
   database: Database,
   input: {
@@ -205,18 +215,19 @@ async function initializeNativeInstallation(
           }),
         );
       }
-      const auth = createNativeLocalAuthenticator({
+      const auth = yield* createNativeLocalAuthenticator({
+        database,
         ownerUserId: config.auth.ownerId,
         username: providerId,
         passwordHash: secrets.localPasswordHash,
-        signingKey: new TextEncoder().encode(secrets.sessionSecret),
-        installationId: config.installationId,
+        sessionSecret: new TextEncoder().encode(secrets.sessionSecret),
         allowedOrigins: config.allowedOrigins,
       });
       return Result.ok({
         database,
         store,
         auth: canonicalAuthenticator(auth, config.publicUrl),
+        webSessions: canonicalWebSessions(auth, config.publicUrl),
         login: (request: Request, client: NativeLoginClient) =>
           auth.login(canonicalNativeAuthRequest(request, config.publicUrl), client),
       });
@@ -252,19 +263,12 @@ async function initializeNativeInstallation(
       allowedOrigins: config.allowedOrigins,
       resolveUser,
     });
-    const canonical = (request: Request) => canonicalNativeAuthRequest(request, config.publicUrl);
     return Result.ok({
       database,
       store,
       auth: canonicalAuthenticator(sessions, config.publicUrl),
       clerk,
-      webSessions: {
-        establish: (request: Request) => sessions.establish(canonical(request)),
-        listDevices: (request: Request) => sessions.listDevices(canonical(request)),
-        logoutDevice: (request: Request, id: string) =>
-          sessions.logoutDevice(canonical(request), id),
-        logoutAll: (request: Request) => sessions.logoutAll(canonical(request)),
-      },
+      webSessions: canonicalWebSessions(sessions, config.publicUrl),
     });
   });
 }
