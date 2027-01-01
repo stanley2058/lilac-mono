@@ -2653,6 +2653,96 @@ describe("bridgeBusToAdapter", () => {
         expect(partsOf(restarted)).toEqual([["m_1", "discarded"]]);
       });
 
+      describe("and that shows more than Redis still has", () => {
+        const whole = "Let me see.\n\nThe answer.";
+        /** The next Core reads what the callback publishes, and the chat shows the whole answer. */
+        const restartOn = async (
+          requestId: string,
+          publish: (answer: Awaited<ReturnType<typeof startStoredAnswer>>) => Promise<unknown>,
+          transcriptStore?: TranscriptStore,
+        ) => {
+          const answer = await startStoredAnswer(requestId, { transcriptStore });
+          answer.adapter.lastStart!.opts!.messages!.adopt("text:0:0", refOf("m_1"));
+          await answer.bridge.stop();
+          await publish(answer);
+          const restarted = new FakeAdapter();
+          restarted.posted.push({ messageId: "m_1", text: whole });
+          const { restartedBridge } = await answer.restartEnded("completed", restarted);
+          await restarted.untilFinished();
+          await restartedBridge.stop();
+          return restarted;
+        };
+        const headersOf = (requestId: string) => ({ headers: discordHeaders(requestId) });
+        const takeBack = { text: "", discardPreview: true } as const;
+
+        it("keeps it when an older run has taken back its text late", async () => {
+          const requestId = "discord:chan:late_take_back";
+          const restarted = await restartOn(requestId, async ({ begin, bus, run }) => {
+            begin();
+            const late = { run, ...takeBack };
+            await bus.publish(EvtAgentOutputTextReset, late, headersOf(requestId));
+          });
+          expect(restarted.streams.map(({ aborted }) => aborted)).toEqual(["failed"]);
+          expect(partsOf(restarted)[0]).toEqual(["m_1", "text:0:0"]);
+        });
+
+        it("writes nothing over it when only the begin of the answer is left", async () => {
+          const requestId = "discord:chan:only_the_begin";
+          const restarted = await restartOn(requestId, async ({ bus, run }) => {
+            const begin = { run, delta: "Let me see." };
+            await bus.publish(EvtAgentOutputDeltaText, begin, headersOf(requestId));
+          });
+          expect(restarted.streams.map(({ parts }) => parts)).toEqual([[]]);
+          expect(partsOf(restarted)[0]).toEqual(["m_1", "text:0:0"]);
+        });
+
+        it("writes nothing over the text above a steer when no output is left", async () => {
+          const restarted = await restartOn("discord:chan:only_the_move", async (answer) => {
+            const { requestId } = answer.answers.get("discord:chan:only_the_move").unwrap()!;
+            const move = { requestId, lane: 1, replyTo: "m_steer", afterCursor: null };
+            answer.answers.recordMove(move).unwrap();
+          });
+          expect(restarted.streams.map(({ aborted }) => aborted)).toEqual(["failed"]);
+          expect(restarted.lastStart!.opts!.lane).toBe(1);
+        });
+
+        it("keeps it until the stored answer stands when its run has taken back a text", async () => {
+          const requestId = "discord:chan:take_back_before_the_end";
+          const { transcriptStore } = recordingTranscriptStore({
+            getRequestTranscript: () =>
+              Result.ok({
+                requestId,
+                sessionId,
+                requestClient: "discord",
+                createdTs: 2,
+                updatedTs: 2,
+                messages: [],
+                finalText: whole,
+              }),
+          });
+          const restarted = await restartOn(
+            requestId,
+            ({ bus, run }) =>
+              bus.publish(EvtAgentOutputTextReset, { run, ...takeBack }, headersOf(requestId)),
+            transcriptStore,
+          );
+          expect(restarted.streams.map(({ aborted }) => aborted)).toEqual([undefined]);
+          expect(finishedAnswers(restarted)).toEqual([whole]);
+        });
+      });
+
+      it("keeps the message of a later run when an older one has taken back its text late", async () => {
+        const requestId = "discord:chan:late_take_back_live";
+        const answer = await startStoredAnswer(requestId);
+        const { adapter, run, publishOutput } = answer;
+        answer.begin();
+        adapter.lastStart!.opts!.messages!.adopt("text:0:0", refOf("m_1"));
+        await publishOutput(EvtAgentOutputTextReset, { run, text: "", discardPreview: true });
+        expect(adapter.streams.map(({ aborted }) => aborted)).toEqual([undefined]);
+        expect(partsOf(adapter)).toEqual([["m_1", "text:0:0"]]);
+        await answer.bridge.stop();
+      });
+
       it("keeps the files of a run that decided not to answer", async () => {
         const answer = await startStoredAnswer("discord:chan:repeated_files");
         const { adapter, bridge, run, publishOutput } = answer;

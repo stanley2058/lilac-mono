@@ -71,6 +71,7 @@ import {
   finishDiscordMessageLatencyTrace,
   recordRequestLatencyStage,
 } from "@stanley2058/lilac-surface-contracts/request-latency-trace";
+import type { AnswerMessage } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import {
   AnswerWrites,
   answerValueOr,
@@ -217,6 +218,7 @@ type BusToAdapterEffect =
   | "link-transcript"
   | "publish-output-created"
   | "push-output"
+  | "read-answer"
   | "reanchor-output"
   | "find-failure-notice"
   | "send-failure-notice"
@@ -259,6 +261,28 @@ const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to
 /** Whether the message has text that stays. A preview goes when the final reply is there. */
 function isTextPart(part: string): boolean {
   return part.startsWith("text:") || part.startsWith("final:");
+}
+
+/** The output as text, without what a surface adds to it or takes from it. */
+function lettersOf(text: string): string {
+  return text.replaceAll(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** Whether the output has the text, also when the run has taken it back. */
+function hasSaid(events: readonly OutputEvent[], text: string): boolean {
+  const said: string[] = [];
+  let state = createRelayStreamState();
+  for (const { msg } of events) {
+    if (msg.type === lilacEventTypes.EvtAgentOutputResponseBinary) continue;
+    if (msg.type === lilacEventTypes.EvtAgentOutputResponseText) {
+      said.push(msg.data.finalText);
+      continue;
+    }
+    if (msg.type === lilacEventTypes.EvtAgentOutputTextReset) said.push(state.fullText);
+    state = reduceRelayStreamEvent(state, msg).state;
+  }
+  const letters = lettersOf(text);
+  return [...said, state.fullText].some((known) => lettersOf(known).includes(letters));
 }
 
 /** Messages and embeds can lose the whitespace at their ends. */
@@ -1333,8 +1357,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const earlierWritesUntil =
       messages.list().length > 0 || mayBePosted ? startedAt + lateWriteLimitMs : 0;
     const lateWritesUntil = Math.max(earlierWritesUntil, lateWriteTimes.get(requestId) ?? 0);
-    let lane = 0;
-    const pendingMoves = [...(stored?.moves ?? [])];
+    const moves = stored?.moves ?? [];
+    // Without output to repeat, a move would only write over the text above it.
+    const isAtEnd = input.ended?.endsAfter === null;
+    let lane = isAtEnd ? moves.length : 0;
+    const pendingMoves = isAtEnd ? [] : [...moves];
     let lastCursor: Cursor | null = null;
     let isCaughtUp = input.repeatsUntil === null;
     let endedLanes: readonly EndedLane[] = [];
@@ -2005,15 +2032,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const lookForEnd = async (): Promise<"whole" | "cut" | "unread"> => {
       const end = withoutWhitespace(input.ended?.storedEnd ?? "");
       if (!end) return "cut";
-      let shown = "";
-      for (const { part, ref } of messages.list()) {
-        if (!ref || !part || !isTextPart(part)) continue;
-        const read = await adapter.readMsg(ref);
-        if (read.isErr()) return surfaceRetryAfterMs(read.error) === null ? "cut" : "unread";
-        shown += read.value?.text ?? "";
-      }
+      const shown = await readShownText(messages.list());
+      if (shown.isErr()) return surfaceRetryAfterMs(shown.error) === null ? "cut" : "unread";
       // A message that still streams has an indicator behind its text.
-      return withoutWhitespace(shown).endsWith(end) ? "whole" : "cut";
+      return withoutWhitespace(shown.value).endsWith(end) ? "whole" : "cut";
     };
 
     /** Stops the output without a note that something is lost. */
@@ -2326,12 +2348,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                   await correctEndedLanes(outMsg.data.text);
                 }
                 // With text left, the message can have the whole answer to what came before the skipped reply. While
-                // the relay repeats old output, or looks at an ended answer, the message can have what came after it.
+                // the relay repeats old output, the message can have what came after it. What an older run takes
+                // back can arrive when a later one has answered.
                 if (
                   outMsg.type === lilacEventTypes.EvtAgentOutputTextReset &&
                   outMsg.data.discardPreview &&
                   !relayStream.visibleTextAcc.trim() &&
                   isCaughtUp &&
+                  !(eventRun !== undefined && isLaterRunKnown(eventRun)) &&
                   platform === "discord"
                 ) {
                   const discarded = await captureBusToAdapterEffect(
@@ -2886,6 +2910,43 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
   }
 
+  /** What the messages show that stay. A preview goes in any case. */
+  async function readShownText(
+    messages: readonly Pick<AnswerMessage, "part" | "ref">[],
+  ): Promise<SurfaceOperationResult<string>> {
+    let shown = "";
+    for (const { part, ref } of messages) {
+      if (!ref || !part || !isTextPart(part)) continue;
+      const read = await adapter.readMsg(ref);
+      if (read.isErr()) return Result.err(read.error);
+      shown += read.value?.text ?? "";
+    }
+    return Result.ok(shown);
+  }
+
+  /**
+   * Whether the surface shows text that the output does not have any more. It can be the only place that has the answer,
+   * so nothing that is left of the output may be repeated over it.
+   */
+  async function showsLostText(
+    { sessionId, messages }: StoredAnswer,
+    events: readonly OutputEvent[],
+  ): Promise<boolean> {
+    const sessionRef: SessionRef = policy.refs.createSessionRef(sessionId);
+    const shown = await readShownText(
+      messages.map(({ part, messageId }) => ({
+        part,
+        ref: messageId === null ? undefined : ({ ...sessionRef, messageId } as MsgRef),
+      })),
+    );
+    const isLost = shown
+      .map((text) => lettersOf(text) !== "" && !hasSaid(events, text))
+      .tryRecover((error) =>
+        surfaceRetryAfterMs(error) === null ? Result.ok(true) : Result.err(error),
+      );
+    return adaptSurfaceOperationToRelay("read-answer", isLost);
+  }
+
   /** The final text that the run has stored. Only a run that completed has all of its answer in it. */
   function findStoredEnd(answer: StoredAnswer): string | undefined {
     const { requestId, cancelled, completed, startedAt } = answer;
@@ -2949,6 +3010,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const output = known ? endOfReadOutput(known) : found;
       const isEndKnown = output.finalRun >= run;
       const hasLostEnd = !isEndKnown || known?.mayLackFiles;
+      // A cancel after the run had completed must not replace the text that only the surface has now.
+      const isCancelled = cancelled && !(completed && hasLostEnd);
+      const mayBeAhead = !isEndKnown && !isCancelled && output.last !== undefined;
+      const isAhead = mayBeAhead && (await showsLostText(answer, (known ?? found).events));
+      const endsAfter = isAhead ? null : output.last;
       const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
       const relayInput: RelayInput = {
         requestId,
@@ -2959,19 +3025,19 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         requestClient: platform,
         idleTimeoutMs,
         initialReplyTo: target.kind === "target" ? target.ref : undefined,
-        outputStart: output.start,
-        repeatsUntil: output.last,
+        outputStart: isAhead ? (output.last ?? undefined) : output.start,
+        // The end replaces what it has to, so nothing before it takes a message back.
+        repeatsUntil: isEndKnown ? undefined : endsAfter,
         repeatedText: found.repeatedText,
         run,
         firstRun,
         ended: {
-          // A cancel after the run had completed must not replace the text that only the surface has now.
-          cancelled: cancelled && !(completed && hasLostEnd),
-          endsAfter: isEndKnown ? undefined : output.last,
+          cancelled: isCancelled,
+          endsAfter: isEndKnown ? undefined : endsAfter,
           storedEnd: isEndKnown ? undefined : findStoredEnd(answer),
           attempt,
         },
-        known,
+        known: isAhead ? undefined : known,
       };
       adaptToolResultToHost(await launchRelay(relayInput, undefined));
     });

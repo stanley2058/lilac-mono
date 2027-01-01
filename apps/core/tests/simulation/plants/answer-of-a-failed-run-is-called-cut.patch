@@ -6,11 +6,11 @@ end. The invariant work-settles-in-one-life must notice.
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -2013,7 +2013,7 @@
-         shown += read.value?.text ?? "";
-       }
+@@ -2035,7 +2035,7 @@
+       const shown = await readShownText(messages.list());
+       if (shown.isErr()) return surfaceRetryAfterMs(shown.error) === null ? "cut" : "unread";
        // A message that still streams has an indicator behind its text.
--      return withoutWhitespace(shown).endsWith(end) ? "whole" : "cut";
+-      return withoutWhitespace(shown.value).endsWith(end) ? "whole" : "cut";
 +      return "cut";
      };
  
