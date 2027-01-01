@@ -1152,7 +1152,8 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           text: input.text,
           attachmentIds: [],
           skillIds: [],
-          mode: thread.activeRunId ? "followup" : "prompt",
+          // A scheduled run has a time to keep, so it joins a run that is at work.
+          mode: input.scheduledRun ? "steer" : "followup",
         },
         "lilac",
         undefined,

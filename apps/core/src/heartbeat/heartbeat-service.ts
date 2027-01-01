@@ -17,28 +17,25 @@ import {
 } from "@stanley2058/lilac-utils";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
-import {
-  adaptToolResultToHost,
-  preserveToolPanic,
-} from "@stanley2058/lilac-utils/tool-result-adapters";
+import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
 
 import {
-  buildHeartbeatRequestMessages,
   HEARTBEAT_SESSION_ID,
-  type HeartbeatWakeReason,
   isHeartbeatSessionId,
   resolveHeartbeatModelOverride,
 } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
 import { acceptPendingPublication } from "@stanley2058/lilac-event-bus/event-bus-result";
-import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
+import {
+  isHeartbeatDiscovery,
+  ScheduleInvalid,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import type {
+  SchedulePort,
+  ScheduleService,
+} from "@stanley2058/lilac-workflow/schedules/schedule-service";
 
-type TimerHandle = ReturnType<typeof setTimeout> | ReturnType<typeof setInterval>;
-
-type HeartbeatTimers = {
-  setTimeout(fn: () => void, ms: number): TimerHandle;
-  clearTimeout(handle: TimerHandle): void;
-};
+import { formatHeartbeatWakeText } from "./heartbeat-wake-text";
 
 type HeartbeatLifecycleSubscription = {
   readonly done: Promise<ResultType<void, EventDeliveryDoneError>>;
@@ -46,19 +43,12 @@ type HeartbeatLifecycleSubscription = {
 };
 
 const DEFAULT_HEARTBEAT_CRON = "*/30 * * * *";
-/** A longer timeout fires at once. */
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 export class HeartbeatLifecycleEventInvalid extends TaggedError("HeartbeatLifecycleEventInvalid")<{
   readonly message: string;
 }> {}
 
 class HeartbeatConfigReloadError extends TaggedError("HeartbeatConfigReloadError")<{
-  readonly cause: unknown;
-  readonly message: string;
-}> {}
-
-class HeartbeatCronInvalidError extends TaggedError("HeartbeatCronInvalidError")<{
   readonly cause: unknown;
   readonly message: string;
 }> {}
@@ -74,13 +64,14 @@ type HeartbeatServiceStopError =
   | EventDeliveryDoneError
   | HeartbeatServiceStopFailed;
 
-export type HeartbeatService = {
-  tick(reason: HeartbeatWakeReason): Promise<void>;
-  stopOutcome(): Promise<
-    | { readonly kind: "result"; readonly result: ResultType<void, HeartbeatServiceStopError> }
-    | { readonly kind: "panic"; readonly panic: import("better-result").Panic }
-  >;
-};
+/** Runs the heartbeat's schedules in its own session. */
+export type HeartbeatService = Required<Pick<SchedulePort, "prepare" | "formatRun">> &
+  Pick<SchedulePort, "mustWait" | "deliver"> & {
+    stopOutcome(): Promise<
+      | { readonly kind: "result"; readonly result: ResultType<void, HeartbeatServiceStopError> }
+      | { readonly kind: "panic"; readonly panic: import("better-result").Panic }
+    >;
+  };
 
 async function reloadHeartbeatCoreConfig(): Promise<
   ResultType<CoreConfig, HeartbeatConfigReloadError>
@@ -105,49 +96,22 @@ async function reloadHeartbeatCoreConfig(): Promise<
   return captured.value;
 }
 
-function computeHeartbeatCronAtMs(
-  cron: string,
-  currentMs: number,
-): ResultType<number, HeartbeatCronInvalidError> {
-  const captured = Result.try({
-    try: () => {
-      return Result.ok(computeNextCronAtMs({ expr: cron }, currentMs));
-    },
-    catch: captureError,
-  });
-
-  if (captured.isErr()) {
-    const caught = captured.error.cause;
-    if (isPanic(caught)) preserveToolPanic(caught);
-    return Result.err(
-      new HeartbeatCronInvalidError({
-        cause: opaqueErrorCause(caught, "Opaque heartbeat cron failure"),
-        message: safeRuntimeErrorText(caught, "Heartbeat cron is invalid"),
-      }),
-    );
-  }
-  return captured.value;
-}
-
 export async function startHeartbeatServiceResult(params: {
   bus: LilacBus;
   subscriptionId: string;
+  schedules: Pick<ScheduleService, "syncHeartbeatDiscovery">;
+  /** Whether a wake has finished, and so has moved the watches of an older version to schedules. */
+  hasFinishedWake: () => boolean;
   config?: CoreConfig;
   initialExternalState?: {
     activeRequestIds?: readonly string[];
   };
   hasUnfinishedRequest: (requestId: string) => ResultType<boolean, Error>;
   now?: () => number;
-  timers?: HeartbeatTimers;
   reportFatalError: (error: Error) => void;
 }): Promise<ResultType<HeartbeatService, HeartbeatServiceStartError>> {
   const logger = createLogger({ module: "heartbeat-service" });
   const now = params.now ?? (() => Date.now());
-  const timers: HeartbeatTimers = params.timers ?? {
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-  };
-
   let cfg: CoreConfig;
   if (params.config) {
     cfg = params.config;
@@ -161,13 +125,11 @@ export async function startHeartbeatServiceResult(params: {
 
   const activeExternalRequestIds = new Set(params.initialExternalState?.activeRequestIds ?? []);
   const outstandingHeartbeatRequestIds = new Set<string>();
+  let runningHeartbeatRequestId: string | null = null;
   let lastExternalActivityAt = 0;
-  let lastActivityAt = 0;
-  let scheduledWakeHandle: TimerHandle | null = null;
-  let retryHandle: TimerHandle | null = null;
-  let scheduledWakeAtMs: number | null = null;
+  let blockedUntil = 0;
+  let unusableCron: string | null = null;
   let stopped = false;
-  let activeTick: Promise<void> | null = null;
 
   async function reloadCoreConfigIfNeeded(): Promise<void> {
     if (params.config) return;
@@ -195,118 +157,68 @@ export async function startHeartbeatServiceResult(params: {
     lastCoreConfigReloadError = null;
   }
 
-  function clearRetryTimer(): void {
-    if (!retryHandle) return;
-    timers.clearTimeout(retryHandle);
-    retryHandle = null;
-  }
-
-  function resolveNextScheduledWakeAtMs(baseNowMs: number): number {
-    const currentMs = Math.min(Number.MAX_SAFE_INTEGER, baseNowMs + 1);
-    const configuredCron = cfg.surface.heartbeat.cron;
-    const scheduled = computeHeartbeatCronAtMs(configuredCron, currentMs);
-    if (scheduled.isErr()) {
-      logger.warn("invalid heartbeat cron; falling back to */30 * * * *", {
-        cron: configuredCron,
-        ...formatTaggedErrorForLog(scheduled.error),
+  function syncDiscovery(): void {
+    const { enabled, cron } = cfg.surface.heartbeat;
+    const expression = cron === unusableCron ? DEFAULT_HEARTBEAT_CRON : cron;
+    params.schedules.syncHeartbeatDiscovery(enabled ? expression : null).tapError((error) => {
+      if (!ScheduleInvalid.is(error) || expression === DEFAULT_HEARTBEAT_CRON) {
+        logger.error("heartbeat schedule could not be stored", formatTaggedErrorForLog(error));
+        return;
+      }
+      logger.warn("heartbeat cron is unusable; falling back to */30 * * * *", {
+        cron,
+        ...formatTaggedErrorForLog(error),
         outcome: "using-default-cron",
       });
-      const fallback = computeHeartbeatCronAtMs(DEFAULT_HEARTBEAT_CRON, currentMs);
-      if (fallback.isErr()) {
-        logger.error("default heartbeat cron unexpectedly failed; using a 30-minute delay", {
-          cron: DEFAULT_HEARTBEAT_CRON,
-          outcome: "using-fixed-delay",
-        });
-        return Math.min(Number.MAX_SAFE_INTEGER, currentMs + 30 * 60 * 1000);
-      }
-      return fallback.value;
-    }
-    return scheduled.value;
-  }
-
-  function clearScheduledWakeTimer(): void {
-    if (!scheduledWakeHandle) return;
-    timers.clearTimeout(scheduledWakeHandle);
-    scheduledWakeHandle = null;
-    scheduledWakeAtMs = null;
-  }
-
-  function ensureScheduledWake(baseNowMs: number): void {
-    const nextWakeAtMs = resolveNextScheduledWakeAtMs(baseNowMs);
-    if (scheduledWakeHandle && scheduledWakeAtMs === nextWakeAtMs) return;
-
-    if (scheduledWakeHandle) {
-      timers.clearTimeout(scheduledWakeHandle);
-    }
-
-    const delayMs = Math.max(0, nextWakeAtMs - baseNowMs);
-    scheduledWakeAtMs = nextWakeAtMs;
-    scheduledWakeHandle = timers.setTimeout(
-      () => {
-        const callbackNowMs = now();
-        scheduledWakeHandle = null;
-        scheduledWakeAtMs = null;
-        ensureScheduledWake(callbackNowMs);
-        const isDue = delayMs <= MAX_TIMER_DELAY_MS || callbackNowMs >= nextWakeAtMs;
-        if (isDue) void tickFromTimer("interval");
-      },
-      Math.min(delayMs, MAX_TIMER_DELAY_MS),
-    );
-  }
-
-  function scheduleRetry(): void {
-    if (retryHandle || stopped) return;
-
-    retryHandle = timers.setTimeout(() => {
-      retryHandle = null;
-      void tickFromTimer("retry");
-    }, cfg.surface.heartbeat.retryBusyMs);
-  }
-
-  async function publishHeartbeatRequest(reason: HeartbeatWakeReason): Promise<void> {
-    const requestId = `heartbeat:${now()}`;
-    const requestDeliveryId = crypto.randomUUID();
-    const modelOverride = resolveHeartbeatModelOverride(cfg);
-    const messages = buildHeartbeatRequestMessages({
-      reason,
-      nowMs: now(),
-      lastActivityAt: lastActivityAt || undefined,
-      heartbeat: cfg.surface.heartbeat,
+      unusableCron = cron;
+      syncDiscovery();
     });
+  }
 
+  /** The wake that can take a follow-up as input. */
+  function runningWake(): string | null {
+    forgetEndedRequests(outstandingHeartbeatRequestIds);
+    if (!runningHeartbeatRequestId) return null;
+    return outstandingHeartbeatRequestIds.has(runningHeartbeatRequestId)
+      ? runningHeartbeatRequestId
+      : null;
+  }
+
+  const deliver: HeartbeatService["deliver"] = async ({ schedule, wakeId, text }) => {
+    if (stopped) return Result.ok("unavailable");
+    const joinedRequestId = isHeartbeatDiscovery(schedule) ? null : runningWake();
+    const requestId = joinedRequestId ?? `heartbeat:${wakeId}`;
+    const modelOverride = resolveHeartbeatModelOverride(cfg);
     const data: CmdRequestMessageData = {
-      requestDeliveryId,
-      queue: "prompt",
-      runPolicy: "idle_only_global",
-      origin: { kind: "heartbeat", reason },
-      messages,
+      requestDeliveryId: wakeId,
+      queue: joinedRequestId ? "steer" : "prompt",
+      // The look for work must not run beside other work. A follow-up has a time to keep.
+      ...(isHeartbeatDiscovery(schedule) ? { runPolicy: "idle_only_global" as const } : {}),
+      origin: { kind: "heartbeat", reason: "interval" },
+      messages: [{ role: "user", content: text }],
       ...(modelOverride ? { modelOverride } : {}),
     };
-
     outstandingHeartbeatRequestIds.add(requestId);
-    let published = false;
-    await (async () => {
-      adaptToolResultToHost(
-        acceptPendingPublication(
-          await params.bus.publish(lilacEventTypes.CmdRequestMessage, data, {
-            headers: {
-              request_id: requestId,
-              session_id: HEARTBEAT_SESSION_ID,
-              request_client: "unknown",
-            },
-          }),
-        ),
-      );
-      published = true;
-    })().finally(() => {
-      if (!published) outstandingHeartbeatRequestIds.delete(requestId);
-    });
-
+    const published = acceptPendingPublication(
+      await params.bus.publish(lilacEventTypes.CmdRequestMessage, data, {
+        headers: {
+          request_id: requestId,
+          session_id: HEARTBEAT_SESSION_ID,
+          request_client: "unknown",
+        },
+      }),
+    );
+    if (published.isErr()) {
+      if (!joinedRequestId) outstandingHeartbeatRequestIds.delete(requestId);
+      return Result.err(new Error(published.error.message));
+    }
     logger.info("heartbeat request published", {
       requestId,
-      reason,
+      scheduleId: schedule.scheduleId,
+      joinsRunningWake: joinedRequestId !== null,
     });
-  }
+    return Result.ok("accepted");
+  };
 
   /** Redis can deliver the start of a request again after its end, and can lose the end. */
   function forgetEndedRequests(requestIds: Set<string>): void {
@@ -315,82 +227,36 @@ export async function startHeartbeatServiceResult(params: {
     }
   }
 
-  async function tick(reason: HeartbeatWakeReason): Promise<void> {
-    if (stopped) return;
-    if (activeTick) {
-      await activeTick;
-      return;
+  function isInUse(): boolean {
+    forgetEndedRequests(activeExternalRequestIds);
+    if (activeExternalRequestIds.size > 0) {
+      logger.info("heartbeat wake suppressed", {
+        suppression: "external_request_running",
+        activeExternalRequests: activeExternalRequestIds.size,
+      });
+      return true;
     }
-
-    const runningTick = (async () => {
-      await reloadCoreConfigIfNeeded();
-      if (stopped) return;
-
-      ensureScheduledWake(now());
-
-      const heartbeat = cfg.surface.heartbeat;
-      if (!heartbeat.enabled) {
-        clearRetryTimer();
-        return;
-      }
-
-      forgetEndedRequests(outstandingHeartbeatRequestIds);
-      forgetEndedRequests(activeExternalRequestIds);
-
-      if (outstandingHeartbeatRequestIds.size > 0) {
-        scheduleRetry();
-        return;
-      }
-
-      if (activeExternalRequestIds.size > 0) {
-        logger.info("heartbeat wake suppressed", {
-          reason,
-          suppression: "external_request_running",
-          activeExternalRequests: activeExternalRequestIds.size,
-        });
-        scheduleRetry();
-        return;
-      }
-
-      const quietAfterActivityMs = heartbeat.quietAfterActivityMs;
-      if (lastExternalActivityAt > 0 && now() - lastExternalActivityAt < quietAfterActivityMs) {
-        logger.info("heartbeat wake suppressed", {
-          reason,
-          suppression: "recent_external_activity",
-          quietAfterActivityMs,
-          ageMs: now() - lastExternalActivityAt,
-        });
-        scheduleRetry();
-        return;
-      }
-
-      clearRetryTimer();
-      if (stopped) return;
-      await publishHeartbeatRequest(reason);
-    })();
-
-    activeTick = runningTick;
-    await runningTick.finally(() => {
-      if (activeTick === runningTick) {
-        activeTick = null;
-      }
+    const { quietAfterActivityMs } = cfg.surface.heartbeat;
+    const ageMs = now() - lastExternalActivityAt;
+    if (lastExternalActivityAt === 0 || ageMs >= quietAfterActivityMs) return false;
+    logger.info("heartbeat wake suppressed", {
+      suppression: "recent_external_activity",
+      quietAfterActivityMs,
+      ageMs,
     });
+    return true;
   }
 
-  async function tickFromTimer(reason: HeartbeatWakeReason): Promise<void> {
-    const ticked = await Result.tryPromise({ try: () => tick(reason), catch: captureError });
-    ticked.match({
-      ok: () => undefined,
-      err: ({ cause }) => {
-        if (isPanic(cause)) return params.reportFatalError(cause);
-        logger.error("heartbeat wake failed", {
-          reason,
-          error: safeRuntimeErrorText(cause, "Heartbeat wake failed"),
-          outcome: "waiting-for-next-wake",
-        });
-      },
-    });
-  }
+  const mustWait: HeartbeatService["mustWait"] = (schedule) => {
+    if (stopped || !cfg.surface.heartbeat.enabled) return true;
+    if (!isHeartbeatDiscovery(schedule)) return false;
+    forgetEndedRequests(outstandingHeartbeatRequestIds);
+    if (outstandingHeartbeatRequestIds.size > 0) return true;
+    if (now() < blockedUntil) return true;
+    if (!isInUse()) return false;
+    blockedUntil = now() + cfg.surface.heartbeat.retryBusyMs;
+    return true;
+  };
 
   async function startHeartbeatLifecycleResult(): Promise<
     ResultType<HeartbeatLifecycleSubscription, EventDeliveryStartFailed>
@@ -427,6 +293,7 @@ export async function startHeartbeatServiceResult(params: {
           if (msg.data.state === "running" || msg.data.state === "queued") {
             outstandingHeartbeatRequestIds.add(requestId);
           }
+          if (msg.data.state === "running") runningHeartbeatRequestId = requestId;
 
           if (
             msg.data.state === "resolved" ||
@@ -440,8 +307,7 @@ export async function startHeartbeatServiceResult(params: {
         }
 
         const activityTs = msg.data.ts ?? msg.ts;
-        lastExternalActivityAt = activityTs;
-        lastActivityAt = Math.max(lastActivityAt, activityTs);
+        lastExternalActivityAt = Math.max(lastExternalActivityAt, activityTs);
 
         if (msg.data.state === "running") {
           activeExternalRequestIds.add(requestId);
@@ -489,7 +355,7 @@ export async function startHeartbeatServiceResult(params: {
     return Result.ok(undefined);
   }
 
-  ensureScheduledWake(now());
+  syncDiscovery();
 
   const stopOutcome = async (): Promise<
     | { readonly kind: "result"; readonly result: ResultType<void, HeartbeatServiceStopError> }
@@ -498,20 +364,11 @@ export async function startHeartbeatServiceResult(params: {
     if (stopped) return { kind: "result", result: Result.ok(undefined) };
     stopped = true;
 
-    clearRetryTimer();
-    clearScheduledWakeTimer();
-
-    const [lifecycleStop, tickSettled] = await Promise.allSettled([
-      stopHeartbeatLifecycleResult(),
-      activeTick,
-    ]);
+    const [lifecycleStop] = await Promise.allSettled([stopHeartbeatLifecycleResult()]);
     activeExternalRequestIds.clear();
     outstandingHeartbeatRequestIds.clear();
     if (lifecycleStop.status === "rejected") {
       if (isPanic(lifecycleStop.reason)) return { kind: "panic", panic: lifecycleStop.reason };
-    }
-    if (tickSettled.status === "rejected" && isPanic(tickSettled.reason)) {
-      return { kind: "panic", panic: tickSettled.reason };
     }
     if (lifecycleStop.status === "rejected") {
       return {
@@ -529,22 +386,26 @@ export async function startHeartbeatServiceResult(params: {
     }
     const captured = lifecycleStop.value;
     if (captured.isErr()) return { kind: "result", result: Result.err(captured.error) };
-    if (tickSettled.status === "rejected") {
-      return {
-        kind: "result",
-        result: Result.err(
-          new HeartbeatServiceStopFailed({
-            cause: opaqueErrorCause(tickSettled.reason, "Opaque heartbeat tick failure"),
-            message: "Heartbeat tick failed while stopping",
-          }),
-        ),
-      };
-    }
     return { kind: "result", result: Result.ok(undefined) };
   };
 
   return Result.ok({
-    tick,
+    prepare: async () => {
+      if (stopped) return;
+      await reloadCoreConfigIfNeeded();
+      if (!stopped) syncDiscovery();
+    },
+    formatRun: (schedule, run, nowMs) =>
+      formatHeartbeatWakeText({
+        schedule,
+        run,
+        nowMs,
+        lastActivityAt: lastExternalActivityAt,
+        defaultOutputSession: cfg.surface.heartbeat.defaultOutputSession,
+        isFirstWake: !params.hasFinishedWake() && runningWake() === null,
+      }),
+    mustWait,
+    deliver,
     stopOutcome,
   });
 }

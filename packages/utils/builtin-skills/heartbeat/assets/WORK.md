@@ -1,15 +1,8 @@
-# Heartbeat work index
+# Open matters without a time
 
-## Wake and discovery progress
+None yet. Anything with a time is a schedule of the heartbeat instead. Keep one short entry for each
+matter, for example:
 
-No checks yet. Keep only the latest wake summary, last examined activity reference, and coverage gap.
+- <Matter>: <next action>. Continues when <condition>. [Details](topics/<topic>.md)
 
-## Active topics
-
-None yet. Keep one short route per unresolved topic. For example:
-
-- <Topic>: <next action>. Next: <date, time and timezone, or condition for resuming>.
-  [Details](topics/<topic>.md)
-
-Keep current watch details in the linked topic file, following the heartbeat skill's "Keep notes
-current" rules. Remove settled routes; keep useful outcomes in `archive/<topic>.md`.
+Remove an entry when its matter ends.

@@ -258,6 +258,14 @@ function requestPublishRoutingError(
   });
 }
 
+function wakeLookupRoutingError(cause: SurfaceOperationError): BusRequestRouterRoutingError {
+  return new BusRequestRouterRoutingError({
+    cause,
+    retryable: discordSurfaceCompositionFailurePolicy(cause).retryable,
+    message: cause.message,
+  });
+}
+
 function suppressionRoutingError(
   cause: BusRequestRouterSuppressionFailed,
 ): BusRequestRouterRoutingError {
@@ -358,7 +366,8 @@ export type DiscordJobWakeInput = {
   readonly promptText: string;
   /**
    * A scheduled run starts even when the session has no history, because its prompt says what to do.
-   * Outside threads and DMs it takes no history, which by then can be another conversation.
+   * Outside threads and DMs it takes no history, which by then can be another conversation. It has a
+   * time to keep, so it joins a request that is at work.
    */
   readonly isScheduled?: boolean;
 };
@@ -378,6 +387,13 @@ export type DiscordMissedInput = {
   isWaiting(): boolean;
 };
 
+/** A scheduled run that joined a request which ended without reading it. */
+export type DiscordMissedScheduledRun = Pick<
+  DiscordJobWakeInput,
+  "sessionId" | "origins" | "promptText"
+> &
+  Pick<DiscordMissedInput, "requestDeliveryId" | "endedRequestId" | "isWaiting">;
+
 /** A deferred input needs another try on the next start. A settled one needs nothing more. */
 export type DiscordMissedInputOutcome = "settled" | "deferred";
 
@@ -390,6 +406,7 @@ export type DiscordCancelTarget =
 export type DiscordRequestRouter = {
   /** A new request takes over the delivery of the input in the transaction that prepares it. */
   resubmitMissedInput(input: DiscordMissedInput): Promise<DiscordMissedInputOutcome>;
+  resubmitMissedScheduledRun(input: DiscordMissedScheduledRun): Promise<DiscordMissedInputOutcome>;
   /** What a cancel at the message ends. A message without a request gets none from then on. */
   cancelMessage(
     message: DiscordMessageKey,
@@ -961,6 +978,11 @@ export async function startDiscordRequestRouter(
     if (!active || active.publishing || mayRun(active.requestId)) return active;
     activeBySession.delete(sessionId);
     return undefined;
+  }
+  /** Waits for a request that is being published, because that can still fail. */
+  async function settledRequestIn(sessionId: string): Promise<ActiveSessionState | undefined> {
+    await activeBySession.get(sessionId)?.publishing;
+    return activeRequestIn(sessionId);
   }
   function mayRun(requestId: string): boolean {
     return params.requestDelivery.hasUnfinishedRequest(requestId).unwrapOr(true);
@@ -2162,6 +2184,47 @@ export async function startDiscordRequestRouter(
     return (await sendUnansweredNotice(input.messageRef)) ? "settled" : "deferred";
   }
 
+  async function resubmitMissedScheduledRun(
+    input: DiscordMissedScheduledRun,
+  ): Promise<DiscordMissedInputOutcome> {
+    if (stopping) return "deferred";
+    await reloadCoreConfigIfNeeded();
+    const { sessionId, origins, promptText, requestDeliveryId, endedRequestId } = input;
+    const isFinal = (error: Error): boolean =>
+      BusRequestRouterRoutingError.is(error) && !error.retryable;
+    const drop = (reason: string): DiscordMissedInputOutcome => {
+      logger.error("dropping a scheduled run that missed its request", {
+        sessionId,
+        requestDeliveryId,
+        reason,
+      });
+      return "settled";
+    };
+    const delivered = await retryTemporary(
+      batchRetries.fork(),
+      () =>
+        publishJobWake(
+          {
+            wakeId: deriveRequestDeliveryId("discord-missed-input", requestDeliveryId),
+            sessionId,
+            origins,
+            promptText,
+            isScheduled: true,
+          },
+          { requestDeliveryId, endedRequestId },
+        ),
+      (error) => (!isFinal(error) && input.isWaiting() ? 0 : null),
+    );
+    return delivered.match<DiscordMissedInputOutcome>({
+      ok: (outcome) =>
+        outcome === "accepted" ? "settled" : drop("The conversation cannot take the run"),
+      err: (error) => {
+        if (!input.isWaiting()) return "settled";
+        return isFinal(error) ? drop(error.message) : "deferred";
+      },
+    });
+  }
+
   async function publishMissedInput(
     input: DiscordMissedInput,
   ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
@@ -2198,8 +2261,7 @@ export async function startDiscordRequestRouter(
     } as const;
     const transformUserText = stripRoutingDirectives(message.text, botNames);
 
-    await activeBySession.get(sessionId)?.publishing;
-    const active = activeRequestIn(sessionId);
+    const active = await settledRequestIn(sessionId);
     // The router can still hold a request that has ended, because it reads of the end later.
     const isOpen =
       active !== undefined &&
@@ -2328,9 +2390,35 @@ export async function startDiscordRequestRouter(
     return failure ? Result.err(failure) : Result.ok(null);
   }
 
-  async function findDiscordSession(sessionId: string): Promise<SessionRef | null> {
-    const sessions = (await adapter.listSessions({ limit: Number.MAX_SAFE_INTEGER })).unwrapOr([]);
-    return sessions.find(({ ref }) => ref.channelId === sessionId)?.ref ?? null;
+  async function findDiscordSession(
+    sessionId: string,
+  ): Promise<ResultType<SessionRef | null, SurfaceOperationError>> {
+    const sessions = await adapter.listSessions({ limit: Number.MAX_SAFE_INTEGER });
+    return sessions.map((all) => all.find(({ ref }) => ref.channelId === sessionId)?.ref ?? null);
+  }
+
+  async function steerScheduledRun(
+    active: ActiveSessionState,
+    request: PublishBusRequestInput,
+  ): Promise<ResultType<"accepted", BusRequestRouterRoutingError>> {
+    const { requestId, sessionId, originMessage } = request;
+    return captureRouterRouting(() =>
+      Result.gen(async function* () {
+        const published = yield* Result.await(publishBusRequest(request));
+        // After a restart, an earlier request can have the run already, and this one keeps its place.
+        if (published === "already-handled") return Result.ok("accepted" as const);
+        await publishSurfaceOutputReanchor({
+          bus,
+          requestId,
+          sessionId,
+          inheritReplyTo: !originMessage,
+          replyTo: originMessage?.ref,
+          mode: "steer",
+        });
+        active.activeOutputMessageIds.clear();
+        return Result.ok("accepted" as const);
+      }),
+    );
   }
 
   /**
@@ -2341,17 +2429,57 @@ export async function startDiscordRequestRouter(
    */
   async function publishJobWake(
     input: DiscordJobWakeInput,
+    missed?: Pick<DiscordMissedInput, "requestDeliveryId" | "endedRequestId">,
   ): Promise<ResultType<JobWakeDelivery, Error>> {
+    const unavailable = (error: Error): ResultType<JobWakeDelivery, Error> =>
+      input.isScheduled ? Result.err(error) : Result.ok("unavailable");
     const found = await findWakeOrigin(input.sessionId, input.origins);
-    if (found.isErr()) return Result.ok("unavailable");
+    if (found.isErr()) return unavailable(wakeLookupRoutingError(found.error));
     const origin = found.value;
     const originMessageId = origin?.ref.messageId;
     const userId = origin?.userId ?? input.origins.find((owner) => owner.userId)?.userId;
-    const session = origin?.session ?? (await findDiscordSession(input.sessionId));
+    const listed = origin ? Result.ok(origin.session) : await findDiscordSession(input.sessionId);
+    if (listed.isErr()) return unavailable(wakeLookupRoutingError(listed.error));
+    const session = listed.value;
     if (!userId || session?.platform !== "discord") return Result.ok("unavailable");
     const { parentChannelId, guildId } = session;
 
     const isDm = guildId === undefined;
+    const target = {
+      requestDeliveryId: input.wakeId,
+      takesOver: missed && {
+        requestDeliveryId: missed.requestDeliveryId,
+        outcome: { kind: "abandoned" as const, code: "target-ended" },
+      },
+      sessionId: input.sessionId,
+      sessionConfigId: isDm
+        ? input.sessionId
+        : resolveSessionConfigId({ cfg, sessionId: input.sessionId, parentChannelId, guildId }),
+      parentChannelId,
+      triggerType: "reply",
+      sessionMode: isDm ? "active" : getSessionMode(cfg, input.sessionId, parentChannelId, guildId),
+      originMessage: origin,
+    } as const;
+    const wakeRaw = {
+      triggerType: "reply",
+      jobWake: true,
+      participantUserIds: [userId],
+      ...(origin ? {} : { authenticatedActor: { platform: "discord", userId } }),
+    };
+    const active = input.isScheduled ? await settledRequestIn(input.sessionId) : undefined;
+    // The router can still hold a request that has ended, because it reads of the end later.
+    if (active && active.requestId !== missed?.endedRequestId) {
+      return steerScheduledRun(active, {
+        ...target,
+        requestId: active.requestId,
+        queue: "steer",
+        messages: [{ role: "user", content: input.promptText }],
+        inputHandles: [],
+        corePrimaryLineage: createFreshOnlyLineage("job-wake", 0),
+        raw: wakeRaw,
+      });
+    }
+
     const takesHistory = !input.isScheduled || isDm || parentChannelId !== undefined;
     const transcriptStore = takesHistory ? params.transcriptStore : undefined;
     const earlier = readWakeHistory(transcriptStore, input.sessionId).unwrapOr(null);
@@ -2388,31 +2516,22 @@ export async function startDiscordRequestRouter(
       blobStore: params.blobStore,
       messages: [...wakeHistory, { role: "user", content: input.promptText }],
     });
-    const bus = prepared.unwrapOr(null);
-    if (!bus) return Result.ok("unavailable");
+    if (prepared.isErr()) return unavailable(prepared.error);
+    const envelope = prepared.value;
 
     const published = await publishBusRequest({
-      requestDeliveryId: input.wakeId,
+      ...target,
       requestId: formatDiscordJobWakeRequestId({
         channelId: input.sessionId,
         messageId: originMessageId,
         wakeId: input.wakeId,
       }),
-      sessionId: input.sessionId,
-      sessionConfigId: isDm
-        ? input.sessionId
-        : resolveSessionConfigId({ cfg, sessionId: input.sessionId, parentChannelId, guildId }),
-      parentChannelId,
       queue: "prompt",
-      triggerType: "reply",
-      sessionMode: isDm ? "active" : getSessionMode(cfg, input.sessionId, parentChannelId, guildId),
-      messages: bus.messages,
-      inputHandles: bus.inputHandles,
+      messages: envelope.messages,
+      inputHandles: envelope.inputHandles,
       corePrimaryLineage: createFreshOnlyLineage("job-wake", wakeHistory.length),
-      originMessage: origin,
       raw: {
-        triggerType: "reply",
-        jobWake: true,
+        ...wakeRaw,
         chainMessageIds: originMessageId ? [originMessageId] : [],
         promptMessageIds: joinPromptMessageIds(
           discordInputMessageIds(wakeHistory),
@@ -2424,11 +2543,9 @@ export async function startDiscordRequestRouter(
           )?.map(({ messageId }) => messageId),
           wakeRow && holdsSummary(wakeRow) ? wakeRow.promptMessageIds : [],
         ),
-        participantUserIds: [userId],
-        ...(origin ? {} : { authenticatedActor: { platform: "discord", userId } }),
       },
     });
-    return published.map(() => "accepted" as const).mapError((error) => new Error(error.message));
+    return published.map(() => "accepted" as const);
   }
 
   async function handleActiveChannelMode(input: {
@@ -3446,6 +3563,7 @@ export async function startDiscordRequestRouter(
       },
       relayAdmission,
       resubmitMissedInput,
+      resubmitMissedScheduledRun,
       cancelMessage,
       stop: async () => {
         stopping = true;

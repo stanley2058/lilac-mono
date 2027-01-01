@@ -40,14 +40,14 @@ producers stopped. There is no automatic downgrade. Never remove migration marke
 binary to open current data. Drain active runs, workflows, and jobs first: older strict decoders can
 reject newer checkpoints, events, and records even when the schema version matches.
 
-| Store | Current version | Older builds |
-| --- | --- | --- |
-| Workflow database | 30 | Reject it |
-| `agent-transcripts.db` | 15 | Reject it, unless they support schema 15 |
-| `native-surface.db` | 8 | Reject it |
-| Agent-run journal in `request-delivery.db` | 2 | Recreate the journal and restart active runs from their accepted messages |
-| Computer-use gateway SQLite | 1 | Have no gateway store |
-| Conversation-memory index | `conversation_index_v3` marker | Need the derived index rebuilt |
+| Store                                      | Current version                | Older builds                                                              |
+| ------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------- |
+| Workflow database                          | 30                             | Reject it                                                                 |
+| `agent-transcripts.db`                     | 15                             | Reject it, unless they support schema 15                                  |
+| `native-surface.db`                        | 8                              | Reject it                                                                 |
+| Agent-run journal in `request-delivery.db` | 2                              | Recreate the journal and restart active runs from their accepted messages |
+| Computer-use gateway SQLite                | 1                              | Have no gateway store                                                     |
+| Conversation-memory index                  | `conversation_index_v3` marker | Need the derived index rebuilt                                            |
 
 Recovery is at least once. A restart can repeat model calls, tool calls, external effects, or terminal
 output.
@@ -98,17 +98,17 @@ docker compose -f compose.yaml -f bridge.yaml run --rm --no-deps --service-ports
 Only for the retry in step 3, insert `-e LILAC_CONFIRM_SINGLE_VERSION_WORKFLOW_WAIT_RESOLVER=1` before
 the final `lilac` in the run command. Omit the bridge override when starting current Core.
 
-| Store | Oldest supported version | If the data is older |
-| --- | --- | --- |
-| `agent-transcripts.db` | Schema 15 | Core does not start |
-| Workflow database | Schema 26 | Core does not start |
-| `native-surface.db` | Every version | Core upgrades it at startup, as before |
-| Agent-run journal in `request-delivery.db` | Schema 2 | Core does not start |
-| Questions in `request-delivery.db` | `platform` accepts `native`, and `mode` exists | Core does not start |
-| `background-jobs.db` | `platform` accepts `github` and `unknown` | Core does not start |
-| `discord-search.db` | `attachments_hash`, and the attachment cache columns `blob_ref_version` to `blob_cached_at`, exist | Core does not start |
-| Conversation-memory index | `conversation_index_v3` marker with `discord_rebuild_pending` | Core rebuilds it, as before |
-| Redis `evt.adapter` stream | No `workflow-waits` consumer group | Core does not trim the stream past that group |
+| Store                                      | Oldest supported version                                                                           | If the data is older                          |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `agent-transcripts.db`                     | Schema 15                                                                                          | Core does not start                           |
+| Workflow database                          | Schema 26                                                                                          | Core does not start                           |
+| `native-surface.db`                        | Every version                                                                                      | Core upgrades it at startup, as before        |
+| Agent-run journal in `request-delivery.db` | Schema 2                                                                                           | Core does not start                           |
+| Questions in `request-delivery.db`         | `platform` accepts `native`, and `mode` exists                                                     | Core does not start                           |
+| `background-jobs.db`                       | `platform` accepts `github` and `unknown`                                                          | Core does not start                           |
+| `discord-search.db`                        | `attachments_hash`, and the attachment cache columns `blob_ref_version` to `blob_cached_at`, exist | Core does not start                           |
+| Conversation-memory index                  | `conversation_index_v3` marker with `discord_rebuild_pending`                                      | Core rebuilds it, as before                   |
+| Redis `evt.adapter` stream                 | No `workflow-waits` consumer group                                                                 | Core does not trim the stream past that group |
 
 When Core refuses a file, it keeps the data in it. The message names the file and that release. For a workflow
 database below schema 26, it names the offline blob migration instead. Do not delete the file to get past the
@@ -510,7 +510,23 @@ Agents on native and Discord can load `schedule`, which runs them again in the s
 - Native turns can hold the new part, and stored inputs the new `scheduledRun` field. The database schema
   version is unchanged, but older builds reject both. Restore a pre-upgrade native database to roll back.
 - An older build ignores `schedules.db`, so its schedules stop.
-- A customized `AGENTS.md` in the data directory can still send every watch to heartbeat.
+- A customized `AGENTS.md` in the data directory can still tell the agent to keep watches in `heartbeat/WORK.md`.
+
+### Heartbeat
+
+The heartbeat keeps one transcript across its wakes, and its follow-ups are schedules. Settings do not change, and
+an install whose heartbeat is off stays off. If the notes have matters with a check time, the first wake after the
+upgrade copies `heartbeat/WORK.md` and `heartbeat/topics/` to `heartbeat/archive/`, then moves those matters to
+schedules. `HEARTBEAT.md` is not changed.
+
+- `schedules.db` gains the platform `heartbeat` and the row `heartbeat-discovery`. The native protocol gains the
+  same platform, and a schedule's `thread` becomes optional. Deploy Core and web together, and reload open web tabs.
+- The transcript of the session `__heartbeat__` holds its whole history. A save deletes the session's earlier rows,
+  which held only the last answer of each wake.
+- To roll back, stop Core, run
+  `sqlite3 "$DATA_DIR/schedules.db" "PRAGMA foreign_keys = ON; DELETE FROM schedules WHERE platform = 'heartbeat'"`,
+  and restore the oldest copy of the notes that the move made. A build that has schedules but not this change cannot
+  read these rows. Follow-ups created after the upgrade are lost, so write down their notes first.
 
 ### Workflow triggers
 

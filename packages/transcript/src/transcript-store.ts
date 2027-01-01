@@ -54,6 +54,7 @@ import type {
   ResourceUnretainedFinalization,
 } from "./resource/store";
 import { mergeProjectedSurfaceMessages } from "./surface-projection-messages";
+import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import { projectBuiltinSurfaceMessageRef } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
@@ -780,6 +781,8 @@ export type TranscriptStore = {
     loadedCatalogIds?: readonly string[];
     promptComposedTs?: number;
     promptMessageIds?: readonly string[];
+    /** Deletes the other rows of the session in the same transaction, because this one has all they had. */
+    replacesSessionHistory?: boolean;
   }): ResultType<void, TranscriptStoreWriteError>;
 
   reconcileNativeTranscriptReferences?(input: {
@@ -867,6 +870,8 @@ export type TranscriptStore = {
     last: MsgRef;
     /** Cursor of the final answer before the run that posted the messages. Absent for the first run. */
     outputStart?: string;
+    /** Takes over the links that this request has. Without it, a linked message keeps its request. */
+    fromRequestId?: string;
   }): void;
 
   getTranscriptBySurfaceMessage(input: {
@@ -1008,6 +1013,12 @@ export type TranscriptStore = {
 
   close(): void;
 };
+
+/** This row has the whole history of the heartbeat, which nothing can rebuild, so retention keeps it. */
+const LATEST_HEARTBEAT_REQUEST = `(
+  SELECT request_id FROM request_transcripts WHERE session_id = '${HEARTBEAT_SESSION_ID}'
+  ORDER BY updated_ts DESC, rowid DESC LIMIT 1
+)`;
 
 export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   private readonly db: Database;
@@ -1175,6 +1186,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     loadedCatalogIds?: readonly string[];
     promptComposedTs?: number;
     promptMessageIds?: readonly string[];
+    /** Deletes the other rows of the session in the same transaction, because this one has all they had. */
+    replacesSessionHistory?: boolean;
   }): ResultType<void, TranscriptStoreWriteError> {
     const now = Date.now();
     const preparedMessages = Result.gen(function* () {
@@ -1311,6 +1324,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             const lineage = this.saveCorePrimaryLineageManifestInTransaction(preparedLineage);
             if (lineage.isErr()) return Result.err(lineage.error);
           }
+          if (input.replacesSessionHistory)
+            this.deleteOtherTranscriptsOfSession(input.sessionId, input.requestId);
           return Result.ok([]);
         };
 
@@ -3365,6 +3380,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     created: readonly MsgRef[];
     last: MsgRef;
     outputStart?: string;
+    fromRequestId?: string;
   }): void {
     const now = Date.now();
     const all = [...input.created];
@@ -3385,7 +3401,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
         INSERT INTO surface_message_to_request (
           platform, channel_id, message_id, request_id, created_ts, output_start
         ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(platform, channel_id, message_id) DO NOTHING;
+        ON CONFLICT(platform, channel_id, message_id) DO UPDATE SET request_id = excluded.request_id
+          WHERE surface_message_to_request.request_id = ?;
         `,
         [
           ref.platform,
@@ -3394,6 +3411,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
           input.requestId,
           now,
           input.outputStart ?? null,
+          input.fromRequestId ?? null,
         ],
       );
     }
@@ -5191,6 +5209,22 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     return Result.ok(decoded.value.value);
   }
 
+  private deleteOtherTranscriptsOfSession(sessionId: string, requestId: string): void {
+    this.db.run(
+      `DELETE FROM request_transcripts
+       WHERE session_id = ? AND request_id != ?
+         AND NOT EXISTS (
+           SELECT 1 FROM core_lineage_request_refs lineage_ref
+           WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM core_lineage_request_alias_refs alias_ref
+           WHERE alias_ref.referenced_request_id = request_transcripts.request_id
+         )`,
+      [sessionId, requestId],
+    );
+  }
+
   private pruneRetention(
     now: number,
     directSessionIds: readonly string[],
@@ -5267,6 +5301,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
       const deleteExpired = this.db.query<unknown, [number, number, string]>(
         `DELETE FROM request_transcripts
          WHERE updated_ts < ?
+           AND request_id IS NOT ${LATEST_HEARTBEAT_REQUEST}
            AND NOT EXISTS (
              SELECT 1 FROM core_lineage_request_refs lineage_ref
              WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
@@ -5299,7 +5334,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
     // Referenced rows cannot be deleted, so counting them would push out every other request.
     const selectVictims = this.db.query<{ request_id: string }, [number]>(
       `SELECT request_id FROM request_transcripts
-       WHERE NOT EXISTS (
+       WHERE request_id IS NOT ${LATEST_HEARTBEAT_REQUEST}
+       AND NOT EXISTS (
          SELECT 1 FROM core_lineage_request_refs lineage_ref
          WHERE lineage_ref.referenced_request_id = request_transcripts.request_id
        ) AND NOT EXISTS (

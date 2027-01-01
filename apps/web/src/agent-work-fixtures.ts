@@ -494,6 +494,21 @@ const otherSteer = steer(
   "Let's include a café with indoor seating too.",
   55_000,
 );
+const scheduledSteer: DisplayMessage = {
+  id: "demo_scheduled_steer",
+  role: "user",
+  metadata: { inputMode: "steer", createdAt: demoTime + 25_000 },
+  parts: [
+    {
+      type: "data-schedule",
+      id: "demo_scheduled_steer",
+      data: {
+        title: "Take the bread out",
+        note: "Tell the user to take the bread out of the oven.",
+      },
+    },
+  ],
+};
 const afterSteer = [
   message("demo_steer_thought", [
     activity(
@@ -940,6 +955,15 @@ export const agentWorkStages: AgentWorkStage[] = [
     label: "Scheduled run",
     description: "A run that a schedule started. The card opens to the note the agent got.",
     frames: [scheduledTurn([work]), scheduledTurn([work, final], "complete")],
+  },
+  {
+    id: "scheduled-steer",
+    label: "Scheduled run · during work",
+    description: "A schedule that came due while the agent worked joins that work.",
+    frames: [
+      turn([work, scheduledSteer, ...afterSteer]),
+      turn([work, scheduledSteer, ...afterSteer, final], "complete"),
+    ],
   },
   {
     id: "steering",

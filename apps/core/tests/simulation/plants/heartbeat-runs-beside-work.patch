@@ -4,24 +4,19 @@ The heartbeat does not wait for requests of users, and the runner does not refus
 `heartbeat-waits-for-an-idle-runner` must notice.
 
 diff --git a/apps/core/src/heartbeat/heartbeat-service.ts b/apps/core/src/heartbeat/heartbeat-service.ts
-index 55da24f4..7b46ecd5 100644
+index 3d0e304..004890f 100644
 --- a/apps/core/src/heartbeat/heartbeat-service.ts
 +++ b/apps/core/src/heartbeat/heartbeat-service.ts
-@@ -329,3 +329,3 @@ export async function startHeartbeatServiceResult(params: {
- 
--      if (activeExternalRequestIds.size > 0) {
-+      if (now() < 0) {
-         logger.info("heartbeat wake suppressed", {
-@@ -340,3 +340,3 @@ export async function startHeartbeatServiceResult(params: {
-       const quietAfterActivityMs = heartbeat.quietAfterActivityMs;
--      if (lastExternalActivityAt > 0 && now() - lastExternalActivityAt < quietAfterActivityMs) {
-+      if (now() < 0 && now() - lastExternalActivityAt < quietAfterActivityMs) {
-         logger.info("heartbeat wake suppressed", {
+@@ -240,3 +240,3 @@ export async function startHeartbeatServiceResult(params: {
+     if (now() < blockedUntil) return true;
+-    if (!isInUse()) return false;
++    if (!isInUse() || now() > 0) return false;
+     blockedUntil = now() + cfg.surface.heartbeat.retryBusyMs;
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner/session-queue.ts b/apps/core/src/surface/bridge/bus-agent-runner/session-queue.ts
-index 76dbb46a..5860687a 100644
+index 3d1f98e..dd720ec 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner/session-queue.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner/session-queue.ts
-@@ -236,3 +236,3 @@ export function shouldCancelRunPolicyRequest(params: {
+@@ -328,3 +328,3 @@ export function shouldCancelRunPolicyRequest(params: {
    if (params.runPolicy === "idle_only_global") {
 -    return shouldCancelIdleOnlyGlobalRequest(params);
 +    return false;

@@ -7,6 +7,7 @@
     "./cron": "./src/cron.ts",
     "./durable-workflow-store": "./src/durable-workflow-store.ts",
     "./schedules/schedule-domain": "./src/schedules/schedule-domain.ts",
+    "./schedules/schedule-prompt": "./src/schedules/schedule-prompt.ts",
     "./schedules/schedule-service": "./src/schedules/schedule-service.ts",
     "./schedules/schedule-store": "./src/schedules/schedule-store.ts",
     "./subagent-delegation": "./src/subagent-delegation.ts",

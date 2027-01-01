@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { Panic, Result, type Result as ResultType } from "better-result";
+import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   buildCoreLineageManifestV2,
   computeCoreLineagePrefixDigestV2,
@@ -879,6 +880,47 @@ describe("SqliteTranscriptStore", () => {
     );
   });
 
+  it("keeps one transcript of a session that holds its whole history in the newest", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    const read = (requestId: string) => store.getRequestTranscript({ requestId }).unwrap();
+    saveTranscript(store, "elsewhere", "chan", assistantReply("other"));
+    for (const requestId of ["wake-1", "wake-2", "held"])
+      saveTranscript(store, requestId, "heartbeat", assistantReply(requestId));
+    linkDiscordOutputs(store, "wake-1", "chan", "sent");
+    const raw = temp.openRaw();
+    raw.run("PRAGMA foreign_keys = OFF");
+    raw.run(
+      "INSERT INTO core_lineage_request_refs VALUES ('elsewhere', 0, 0, 'request', 'held', 'digest')",
+    );
+
+    saveTranscript(store, "handoff", "chan", assistantReply("sent"));
+    const sent = discordRef("chan", "sent");
+    store.linkSurfaceMessagesToRequest({
+      requestId: "handoff",
+      created: [sent],
+      last: sent,
+      fromRequestId: "wake-1",
+    });
+    saveTranscript(store, "wake-3", "heartbeat", assistantReply("wake-3"), {
+      replacesSessionHistory: true,
+    });
+
+    expect([read("wake-1"), read("wake-2")]).toEqual([null, null]);
+    for (const requestId of ["elsewhere", "held", "handoff", "wake-3"])
+      expect(read(requestId)?.requestId).toBe(requestId);
+    expect(store.getTranscriptBySurfaceMessage(sent).unwrap()?.requestId).toBe("handoff");
+
+    // Only the request that has a link can give it away.
+    store.linkSurfaceMessagesToRequest({
+      requestId: "wake-3",
+      created: [sent],
+      last: sent,
+      fromRequestId: "wake-2",
+    });
+    expect(store.getTranscriptBySurfaceMessage(sent).unwrap()?.requestId).toBe("handoff");
+  });
+
   it("emits save and lineage diagnostics only after their transaction outcome is fixed", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore(undefined, (diagnostic) => {
@@ -1154,6 +1196,31 @@ describe("SqliteTranscriptStore", () => {
     ).toEqual([{ request_id: "current" }]);
     expect(raw.query("SELECT message_id FROM surface_message_to_request").all()).toEqual([]);
   });
+
+  it.each(["age", "count"])(
+    "keeps the heartbeat's latest row past the limit of %s",
+    async (limit) => {
+      await using temp = await temporaryTranscripts();
+      const unlimited = { kind: "unlimited" } as const;
+      const store = temp.openStore(undefined, undefined, {
+        retention: {
+          maxAgeMs: limit === "age" ? { kind: "bounded", value: 1_000 } : unlimited,
+          maxRequests: limit === "count" ? { kind: "bounded", value: 1 } : unlimited,
+        },
+      });
+      const raw = temp.openRaw();
+      const age = () => raw.run("UPDATE request_transcripts SET updated_ts = updated_ts - 10000");
+      for (const requestId of ["older-wake", "latest-wake"]) {
+        saveTranscript(store, requestId, HEARTBEAT_SESSION_ID, assistantReply(requestId));
+        age();
+      }
+      saveTranscript(store, "elsewhere", "chan", assistantReply("other"));
+
+      expect(
+        raw.query("SELECT request_id FROM request_transcripts ORDER BY request_id").all(),
+      ).toEqual([{ request_id: "elsewhere" }, { request_id: "latest-wake" }]);
+    },
+  );
 
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
     await using temp = await temporaryTranscripts();

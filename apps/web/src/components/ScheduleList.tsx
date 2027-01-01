@@ -5,7 +5,13 @@ import { ArrowUpRight, ChevronRight, MoreHorizontal, Play, Trash2, X } from "luc
 import type { ScheduleDetail, ScheduleSummary } from "@stanley2058/lilac-client-protocol";
 import { queryNativeRPC, scheduleOptions, useNativeOnline } from "../queries";
 import { momentLabel, timingLabel } from "../schedule-time";
-import { needsAttention, scheduleViewStore, showSchedule, useSchedules } from "../schedules";
+import {
+  needsAttention,
+  schedulePlace,
+  scheduleViewStore,
+  showSchedule,
+  useSchedules,
+} from "../schedules";
 import { useWorkspace } from "../workspace-context";
 import { Markdown } from "./Markdown";
 import { scheduleProblems } from "./ScheduleSidebar";
@@ -64,7 +70,7 @@ function ScheduleMeta({ schedule }: { schedule: ScheduleSummary }) {
   );
 }
 
-function ThreadLink({
+function SchedulePlace({
   schedule,
   className,
   onOpen,
@@ -73,7 +79,9 @@ function ThreadLink({
   className: string;
   onOpen: () => void;
 }) {
-  const title = schedule.thread.title || "Untitled";
+  const title = schedulePlace(schedule);
+  if (!schedule.thread)
+    return <span className={`px-2 text-sm text-muted-foreground ${className}`}>{title}</span>;
   return (
     <Button
       variant="ghost"
@@ -143,7 +151,7 @@ export function ScheduleRow({
             <ScheduleMeta schedule={schedule} />
           </span>
         </CollapsibleTrigger>
-        <ThreadLink
+        <SchedulePlace
           schedule={schedule}
           className="max-w-48 max-workspace:hidden"
           onOpen={onOpenThread}
@@ -187,7 +195,7 @@ export function ScheduleRow({
         <ErrorNotice message={detailError} />
         {detail ? <ScheduleDetails detail={detail} ended={ended} /> : null}
         {!detail && !detailError ? <Skeleton className="h-16 w-full" /> : null}
-        <ThreadLink
+        <SchedulePlace
           schedule={schedule}
           className="-ml-2 max-w-full self-start workspace:hidden"
           onOpen={onOpenThread}

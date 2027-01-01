@@ -2,13 +2,28 @@ import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/nati
 import type { DiscordRequestRouter } from "@stanley2058/lilac-surface-discord/discord-request-router";
 import type { NativeRuntime } from "@stanley2058/lilac-surface-native/runtime";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
-import type { Schedule } from "@stanley2058/lilac-workflow/schedules/schedule-domain";
-import type { SchedulePort } from "@stanley2058/lilac-workflow/schedules/schedule-service";
-import { Result } from "better-result";
+import {
+  isHeartbeatDiscovery,
+  type Schedule,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import type {
+  ScheduleDelivery,
+  SchedulePort,
+} from "@stanley2058/lilac-workflow/schedules/schedule-service";
+import { Result, type Result as ResultType } from "better-result";
 
-/** Starts each run in the conversation that created its schedule. */
+import type { HeartbeatService } from "../heartbeat/heartbeat-service";
+
+function conversationDelivery(
+  delivered: ResultType<"accepted" | "unavailable" | "closed" | "abandon", Error> | undefined,
+): ResultType<ScheduleDelivery, Error> {
+  if (!delivered) return Result.ok("unavailable");
+  return delivered.map((delivery) => (delivery === "abandon" ? "closed" : delivery));
+}
+
+/** Gives each run to the conversation that created its schedule, or to the heartbeat. */
 export function createSchedulePort(surfaces: {
-  readonly isBusy: (sessionId: string) => boolean;
+  readonly runner: () => { readonly isSessionBusy: (sessionId: string) => boolean } | null;
   readonly isBashDisabled: () => boolean;
   readonly safetyMode: (schedule: Schedule) => SessionSafetyMode;
   readonly native: () => Pick<
@@ -16,14 +31,27 @@ export function createSchedulePort(surfaces: {
     "deliverJobWake" | "isThreadClosed" | "canRunCommands"
   > | null;
   readonly discord: () => Pick<DiscordRequestRouter, "publishJobWake"> | null;
+  readonly heartbeat: () => Omit<HeartbeatService, "stopOutcome"> | null;
 }): SchedulePort {
   return {
-    isBusy: surfaces.isBusy,
+    prepare: async () => surfaces.heartbeat()?.prepare(),
+    formatRun: (schedule, run, now) => {
+      if (schedule.platform !== "heartbeat") return undefined;
+      return surfaces.heartbeat()?.formatRun(schedule, run, now);
+    },
+    mustWait: (schedule) => {
+      const runner = surfaces.runner();
+      if (!runner) return true;
+      if (schedule.platform !== "heartbeat") return false;
+      if (isHeartbeatDiscovery(schedule) && runner.isSessionBusy(schedule.sessionId)) return true;
+      return surfaces.heartbeat()?.mustWait(schedule) ?? true;
+    },
     isClosed: ({ platform, sessionId }) =>
       platform === "native" &&
       surfaces.native()?.isThreadClosed(nativeThreadId(sessionId)) === true,
     allowsCheck: (schedule) => {
       if (surfaces.isBashDisabled()) return false;
+      if (schedule.platform === "heartbeat") return true;
       if (surfaces.safetyMode(schedule) === "restricted") return false;
       if (schedule.platform !== "native") return true;
       return (
@@ -33,25 +61,32 @@ export function createSchedulePort(surfaces: {
         }) === true
       );
     },
-    deliver: async ({ schedule, wakeId, text }) => {
-      const delivered =
-        schedule.platform === "native"
-          ? surfaces.native()?.deliverJobWake({
+    deliver: async (run) => {
+      const { schedule, wakeId, text } = run;
+      switch (schedule.platform) {
+        case "heartbeat":
+          return (await surfaces.heartbeat()?.deliver(run)) ?? Result.ok("unavailable");
+        case "native":
+          return conversationDelivery(
+            surfaces.native()?.deliverJobWake({
               wakeId,
               threadId: nativeThreadId(schedule.sessionId),
               userId: schedule.userId,
               text,
               scheduledRun: { title: schedule.title, note: schedule.note },
-            })
-          : await surfaces.discord()?.publishJobWake({
+            }),
+          );
+        case "discord":
+          return conversationDelivery(
+            await surfaces.discord()?.publishJobWake({
               wakeId,
               sessionId: schedule.sessionId,
               origins: [{ messageId: schedule.originMessageId, userId: schedule.userId }],
               promptText: text,
               isScheduled: true,
-            });
-      if (!delivered) return Result.ok("unavailable");
-      return delivered.map((delivery) => (delivery === "abandon" ? "closed" : delivery));
+            }),
+          );
+      }
     },
   };
 }

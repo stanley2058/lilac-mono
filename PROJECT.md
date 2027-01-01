@@ -155,7 +155,7 @@ Each command has a supervisor process, so a lost session ends its unfinished com
 
 ### Schedules
 
-`packages/workflow/src/schedules` owns schedules: the `schedule` tool runs the agent again in the conversation where it created one, with a note that it keeps between runs. Workflow triggers are separate: they start workflow runs. Runs reach a conversation as job wakes (`deliverJobWake`, `publishJobWake`), which `apps/core/src/runtime/schedule-port.ts` connects. `packages/surface-native/src/schedules.ts` decides who sees a schedule in the web app.
+`packages/workflow/src/schedules` owns schedules: the `schedule` tool runs the agent again in the conversation where it created one, or in the heartbeat, with a note that it keeps between runs. Workflow triggers are separate: they start workflow runs. A due run never waits for its conversation: it steers the request that is at work, or starts one. Runs reach a conversation as job wakes (`deliverJobWake`, `publishJobWake`), which `apps/core/src/runtime/schedule-port.ts` connects. `packages/surface-native/src/schedules.ts` decides who sees a schedule in the web app.
 
 ### Context and orchestration
 
@@ -271,7 +271,9 @@ Run `bun run lint:architecture` for the architecture gate.
 
 ## Heartbeat
 
-The idle-only heartbeat runs the editable workflow in `prompts/HEARTBEAT.md` and keeps watches in `prompts/heartbeat/WORK.md`. Those notes are agent-maintained prose, not scheduler or database contracts. Core seeds missing files and never overwrites existing ones. Cross-surface heartbeat access uses the configured native owner's thread access; other users' DMs stay private. Heartbeat posts do not trigger destination runs. See `docs/heartbeat.md`.
+The heartbeat is one background session, `__heartbeat__`, that the user does not see. All its wakes come from `ScheduleService`. Its look for work (`heartbeat-discovery`) follows `surface.heartbeat` and the editable workflow in `prompts/HEARTBEAT.md`, runs only while other sessions are idle, and is in no schedule list. Its follow-ups are schedules that any trusted conversation or the heartbeat itself creates, and they run on time beside other work, or steer a wake that is already running.
+
+Each wake goes on from the transcript of the last one. The newest row holds the whole history, so its save deletes the earlier rows of the session, and a compaction drops what it summarized. Messages that a wake sent belong to separate handoff transcripts, which keep answers to them working. `apps/core/src/heartbeat/heartbeat-wake-text.ts` tells each wake how the heartbeat works, because installed prompt files can be older. Core seeds missing files in `prompts/` and never overwrites existing ones. Cross-surface heartbeat access uses the configured native owner's thread access; other users' DMs stay private. Heartbeat posts do not trigger destination runs. See `docs/heartbeat.md`.
 
 ## Runtime Lifecycle Invariants
 

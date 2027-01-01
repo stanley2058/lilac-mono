@@ -6,15 +6,16 @@ import type { CoreConfig, JSONObject } from "@stanley2058/lilac-utils";
 
 import { isAnthropicModelSpec } from "./anthropic-fallback-media";
 
-const ANTHROPIC_PROMPT_CACHE_CONTROL = {
-  type: "ephemeral",
-  ttl: "5m",
-} as const;
+/** Anthropic rejects a request with a 1h marker behind a 5m one, so a run uses one lifetime for all its markers. */
+export type AnthropicPromptCacheTtl = "5m" | "1h";
 
-export const ANTHROPIC_PROMPT_CACHE_PROVIDER_OPTIONS = {
-  anthropic: { cacheControl: ANTHROPIC_PROMPT_CACHE_CONTROL },
-  openrouter: { cacheControl: ANTHROPIC_PROMPT_CACHE_CONTROL },
-} as const satisfies NonNullable<ModelMessage["providerOptions"]>;
+export function anthropicPromptCacheProviderOptions(ttl: AnthropicPromptCacheTtl) {
+  const cacheControl = { type: "ephemeral", ttl } as const;
+  return {
+    anthropic: { cacheControl },
+    openrouter: { cacheControl },
+  } satisfies NonNullable<ModelMessage["providerOptions"]>;
+}
 
 export function mergeProviderOptions(
   base: ModelMessage["providerOptions"],
@@ -115,6 +116,7 @@ function hasAnthropicMessageCacheControl(message: ModelMessage): boolean {
 
 export function withDefaultAnthropicAutomaticPromptCache(params: {
   provider: string;
+  ttl: AnthropicPromptCacheTtl;
   baseUrl?: string;
   anthropicPromptCache?: boolean;
   providerOptions?: Record<string, JSONObject>;
@@ -140,7 +142,7 @@ export function withDefaultAnthropicAutomaticPromptCache(params: {
 
   return {
     ...providerOptions,
-    anthropic: { ...anthropic, cacheControl: ANTHROPIC_PROMPT_CACHE_CONTROL },
+    anthropic: { ...anthropic, cacheControl: { type: "ephemeral", ttl: params.ttl } },
   };
 }
 

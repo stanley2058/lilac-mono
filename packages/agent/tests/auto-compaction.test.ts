@@ -593,6 +593,12 @@ describe("auto-compaction internals", () => {
     expect(fullOutputWindow.reservedOutputTokens).toBe(100_000);
     expect(fullOutputWindow.safeInputBudget).toBe(400_000);
     expect(fullOutputWindow.inputBudget).toBe(400_000);
+
+    const cappedBudget = (contextLimit: number) =>
+      computeInputCompactionBudget({ contextLimit, outputLimit: 0, thresholdTokens: 200_000 })
+        .inputBudget;
+    expect(cappedBudget(1_000_000)).toBe(200_000);
+    expect(cappedBudget(128_000)).toBe(102_400);
     expect(__autoCompactionInternals.resolveRetainedTailTokenCap(20_000, 20_000)).toBe(5_000);
   });
 

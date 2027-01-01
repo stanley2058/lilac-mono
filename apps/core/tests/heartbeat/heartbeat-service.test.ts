@@ -13,8 +13,18 @@ import {
   type RawBus,
 } from "@stanley2058/lilac-event-bus";
 
-import { computeNextCronAtMs } from "@stanley2058/lilac-workflow/cron";
+import {
+  HEARTBEAT_OWNER,
+  type ScheduleCheck,
+  type ScheduleTiming,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import {
+  ScheduleService,
+  type RunScheduleCheck,
+} from "@stanley2058/lilac-workflow/schedules/schedule-service";
+import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
+import { createSchedulePort } from "../../src/runtime/schedule-port";
 import { getHeartbeatQuietState } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { createInMemoryDeliveryBus } from "../../../../packages/event-bus/tests/helpers/in-memory-delivery-bus";
 import {
@@ -95,45 +105,6 @@ function createHeartbeatRawBus(options: {
   };
 }
 
-function createFakeTimers() {
-  let nextId = 1;
-  const timeouts = new Map<number, { ms: number; fn: () => void }>();
-  const intervals = new Map<number, { ms: number; fn: () => void }>();
-
-  return {
-    timeouts,
-    intervals,
-    timers: {
-      setInterval(fn: () => void, ms: number) {
-        const id = nextId++;
-        intervals.set(id, { ms, fn });
-        return id as unknown as ReturnType<typeof setInterval>;
-      },
-      clearInterval(handle: ReturnType<typeof setInterval>) {
-        intervals.delete(handle as unknown as number);
-      },
-      setTimeout(fn: () => void, ms: number) {
-        const id = nextId++;
-        timeouts.set(id, {
-          ms,
-          fn: () => {
-            timeouts.delete(id);
-            fn();
-          },
-        });
-        return id as unknown as ReturnType<typeof setTimeout>;
-      },
-      clearTimeout(handle: ReturnType<typeof setTimeout>) {
-        timeouts.delete(handle as unknown as number);
-      },
-    },
-  };
-}
-
-function listTimeoutsMs(fakeTimers: ReturnType<typeof createFakeTimers>): number[] {
-  return [...fakeTimers.timeouts.values()].map((entry) => entry.ms).sort((a, b) => a - b);
-}
-
 function createHeartbeatConfig(input?: {
   defaultOutputSession?: string;
   sessionModes?: Record<string, { model?: string }>;
@@ -159,10 +130,20 @@ function createHeartbeatConfig(input?: {
   } as unknown as CoreConfig;
 }
 
+const START = Date.UTC(2026, 2, 11, 10, 0, 0);
+const WAKE_MS = 30 * 60_000;
+
+/** The heartbeat on the schedules that production gives it. */
 async function startHeartbeatWithRequests(
-  params: Partial<Omit<Parameters<typeof startHeartbeatServiceResult>[0], "bus">> = {},
+  params: Partial<Omit<Parameters<typeof startHeartbeatServiceResult>[0], "schedules" | "now">> & {
+    isSessionBusy?: (sessionId: string) => boolean;
+    runCheck?: RunScheduleCheck;
+    reportPanic?: (panic: Panic) => void;
+  } = {},
 ) {
-  const bus = createLilacBus(createInMemoryDeliveryBus());
+  const clock = { now: START };
+  const now = () => clock.now;
+  const bus = params.bus ?? createLilacBus(createInMemoryDeliveryBus());
   const requests: Array<Message<CmdRequestMessageData>> = [];
   const sub = await startResultForTest(
     bus.subscribeTopic(
@@ -181,20 +162,72 @@ async function startHeartbeatWithRequests(
       () => "commit",
     ),
   );
+  const store = new SqliteScheduleStore({ dbPath: ":memory:" });
+  const schedules = new ScheduleService({
+    store,
+    now,
+    runCheck: params.runCheck ?? (async () => ({ exitCode: 0, output: "" })),
+    reportPanic: params.reportPanic,
+  });
   const service = await startHeartbeatService({
-    bus,
     subscriptionId: "hb-test",
     config: createHeartbeatConfig(),
-    now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+    hasUnfinishedRequest: () => Result.ok(false),
+    hasFinishedWake: () => true,
     ...params,
+    bus,
+    schedules,
+    now,
   });
+  const lifecycle = (
+    requestId: string,
+    state: "running" | "resolved",
+    sessionId = "discord-session",
+  ) =>
+    bus.publish(
+      lilacEventTypes.EvtRequestLifecycleChanged,
+      { state, ts: clock.now },
+      { headers: { request_id: requestId, session_id: sessionId, request_client: "discord" } },
+    );
+  schedules.start(
+    createSchedulePort({
+      runner: () => ({ isSessionBusy: params.isSessionBusy ?? (() => false) }),
+      isBashDisabled: () => false,
+      safetyMode: () => "trusted",
+      native: () => null,
+      discord: () => null,
+      heartbeat: () => service,
+    }),
+  );
+  await schedules.tick();
   return {
     bus,
+    clock,
+    lifecycle,
     requests,
-    service,
+    schedules,
+    texts: () => requests.map(({ data }) => String(data.messages[0]?.content)),
+    /** Moves the time and does what is due then. */
+    async pass(ms: number) {
+      clock.now += ms;
+      await schedules.tick();
+    },
+    followUp: (timing: ScheduleTiming, check?: ScheduleCheck) =>
+      schedules
+        .create({
+          owner: HEARTBEAT_OWNER,
+          launchKey: crypto.randomUUID(),
+          title: "Passport",
+          note: "Check the passport office. Send to client=discord, session=ops.",
+          timing,
+          ...(check ? { check } : {}),
+        })
+        .unwrap(),
     stop: async () => {
+      await schedules.stop();
       await service.stop();
       await stopResultForTest(sub.stop());
+      store.close();
     },
   };
 }
@@ -222,6 +255,8 @@ describe("heartbeat service", () => {
     const service = await startHeartbeatService({
       bus,
       subscriptionId: "hb-delivery-policy",
+      schedules: { syncHeartbeatDiscovery: () => Result.ok(undefined) },
+      hasFinishedWake: () => true,
       config: createHeartbeatConfig(),
       now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
     });
@@ -282,325 +317,195 @@ describe("heartbeat service", () => {
     await service.stop();
   });
 
-  it("schedules the next heartbeat wake from the cron expression", async () => {
-    const bus = createLilacBus(createInMemoryDeliveryBus());
-    const fakeTimers = createFakeTimers();
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-test",
-      config: createHeartbeatConfig(),
-      now: () => Date.UTC(2026, 2, 11, 10, 5, 0),
-      timers: fakeTimers.timers,
-    });
-
-    expect(listTimeoutsMs(fakeTimers)).toEqual([25 * 60 * 1000]);
-
-    await service.stop();
-  });
-
-  it.each([true, false])(
-    "waits for a wake that is further away than a timer reaches (enabled: %p)",
-    async (enabled) => {
-      const fakeTimers = createFakeTimers();
-      const config = createHeartbeatConfig();
-      config.surface.heartbeat.enabled = enabled;
-      config.surface.heartbeat.cron = "0 0 1 1 *";
-      let nowMs = Date.UTC(2025, 10, 20);
-      const wakeAtMs = computeNextCronAtMs({ expr: "0 0 1 1 *" }, nowMs);
-      const { requests, service, stop } = await startHeartbeatWithRequests({
-        config,
-        now: () => nowMs,
-        timers: fakeTimers.timers,
-      });
-
-      const delays: number[] = [];
-      while (nowMs < wakeAtMs) {
-        const [wake] = fakeTimers.timeouts.values();
-        if (!wake || wake.ms <= 0) throw new Error("Heartbeat has no timer for its next wake");
-        expect(requests).toEqual([]);
-        delays.push(wake.ms);
-        nowMs += wake.ms;
-        wake.fn();
-      }
-      expect(delays).toHaveLength(2);
-      expect(Math.max(...delays)).toBeLessThanOrEqual(2_147_483_647);
-      expect(nowMs).toBe(wakeAtMs);
-      if (enabled) {
-        await service.tick("interval");
-        expect(requests).toHaveLength(1);
-      }
-      await stop();
-      expect(requests).toHaveLength(enabled ? 1 : 0);
-    },
-  );
-
-  it("does not skip a wake that a late timer passed", async () => {
-    const fakeTimers = createFakeTimers();
-    const config = createHeartbeatConfig();
-    config.surface.heartbeat.cron = "0 0 1 1 *";
-    let nowMs = Date.UTC(2025, 10, 20);
-    const wakeAtMs = computeNextCronAtMs({ expr: "0 0 1 1 *" }, nowMs);
-    const { requests, service, stop } = await startHeartbeatWithRequests({
-      config,
-      now: () => nowMs,
-      timers: fakeTimers.timers,
-    });
-
-    const [wake] = fakeTimers.timeouts.values();
-    nowMs = wakeAtMs + 60_000;
-    wake!.fn();
-    await service.tick("retry");
-    await stop();
-
-    expect(requests.map(({ data }) => data.origin)).toEqual([
-      { kind: "heartbeat", reason: "interval" },
-    ]);
-  });
-
-  it("publishes an internal heartbeat request when idle", async () => {
-    const { requests, service, stop } = await startHeartbeatWithRequests();
-
-    await service.tick("interval");
+  it("wakes at the times of the configured cron expression, one request for each", async () => {
+    const { clock, lifecycle, pass, requests, stop } = await startHeartbeatWithRequests();
+    expect(requests).toHaveLength(0);
+    await pass(WAKE_MS - 1);
+    expect(requests).toHaveLength(0);
+    await pass(1);
 
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.headers?.session_id).toBe("__heartbeat__");
-    expect(requests[0]?.data.runPolicy).toBe("idle_only_global");
-    expect(requests[0]?.data.origin).toEqual({ kind: "heartbeat", reason: "interval" });
-    expect(requests[0]?.data.messages[0]).toEqual({
-      role: "user",
-      content: expect.stringContaining("Last observed activity: none recorded."),
+    const [first] = requests;
+    expect(first?.headers?.session_id).toBe("__heartbeat__");
+    expect(first?.data).toMatchObject({
+      runPolicy: "idle_only_global",
+      origin: { kind: "heartbeat", reason: "interval" },
     });
-    expect(String(requests[0]?.data.messages[0]?.content)).toContain(
-      "Normal assistant output is discarded.",
-    );
-    expect(String(requests[0]?.data.messages[0]?.content)).toContain(
-      "Default proactive output session: none configured; do not guess a destination.",
-    );
-    expect(String(requests[0]?.data.messages[0]?.content)).toContain(
-      "When you are done, reply exactly HEARTBEAT_OK.",
-    );
 
+    await pass(1);
+    expect(requests).toHaveLength(1);
+    await lifecycle(first!.headers!.request_id!, "resolved", "__heartbeat__");
+    await pass(WAKE_MS);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.data.requestDeliveryId).not.toBe(first!.data.requestDeliveryId);
+    expect(clock.now).toBe(START + 2 * WAKE_MS + 1);
     await stop();
   });
 
-  it("releases the outstanding heartbeat request after publish Err and Panic", async () => {
+  it("starts no run while it is off, and keeps the follow-ups for later", async () => {
+    const config = createHeartbeatConfig();
+    config.surface.heartbeat.enabled = false;
+    let checks = 0;
+    const { followUp, pass, requests, schedules, stop, texts } = await startHeartbeatWithRequests({
+      config,
+      runCheck: async () => {
+        checks += 1;
+        return { exitCode: 1, output: "" };
+      },
+    });
+    followUp({ kind: "at", at: START + 60_000 });
+    followUp({ kind: "at", at: START + 60_000 }, { command: "changed", cwd: "/" });
+    await pass(2 * WAKE_MS);
+    expect(requests).toHaveLength(0);
+    expect(checks).toBe(0);
+
+    config.surface.heartbeat.enabled = true;
+    await pass(5_000);
+    await schedules.checksSettled();
+    expect(texts()).toEqual([expect.stringContaining('Scheduled run of "Passport"')]);
+    expect(checks).toBe(1);
+    await stop();
+  });
+
+  it("says what a wake is for and what the heartbeat needs to know", async () => {
+    const { pass, stop, texts } = await startHeartbeatWithRequests({
+      config: createHeartbeatConfig({ defaultOutputSession: "discord/ops" }),
+    });
+    await pass(WAKE_MS);
+    const [text] = texts();
+    for (const part of [
+      "HEARTBEAT.md",
+      "Current time: 2026-03-11T10:30:00.000Z.",
+      "Last activity in other conversations: none seen since Core started.",
+      "Default destination: client=discord, session=ops.",
+      "reply exactly HEARTBEAT_OK",
+    ])
+      expect(text).toContain(part);
+    expect(text).not.toContain("No wake of this session has finished yet");
+    await stop();
+  });
+
+  it("asks the first wake without a history to move the tracked topics to schedules", async () => {
+    const { pass, stop, texts } = await startHeartbeatWithRequests({
+      hasFinishedWake: () => false,
+    });
+    await pass(WAKE_MS);
+    expect(texts()[0]).toContain("No wake of this session has finished yet.");
+    expect(texts()[0]).toContain("Default destination: none is set.");
+    await stop();
+  });
+
+  it("runs a follow-up at its time while other conversations work, but not the look for work", async () => {
+    const { clock, followUp, lifecycle, pass, requests, stop, texts } =
+      await startHeartbeatWithRequests();
+    await lifecycle("req:1", "running");
+    followUp({ kind: "at", at: START + WAKE_MS });
+    await pass(WAKE_MS);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.data.runPolicy).toBeUndefined();
+    expect(texts()[0]).toContain("Check the passport office.");
+    await lifecycle(requests[0]!.headers!.request_id!, "resolved", "__heartbeat__");
+
+    await lifecycle("req:1", "resolved");
+    const endedAt = new Date(clock.now).toISOString();
+    await pass(299_000);
+    expect(requests).toHaveLength(1);
+    await pass(60_000);
+    expect(requests).toHaveLength(2);
+    expect(texts()[1]).toContain(`Last activity in other conversations: ${endedAt}.`);
+    await stop();
+  });
+
+  it("steers the wake that is running at the time of a follow-up, and starts one when none runs", async () => {
+    let hasFinishedWake = false;
+    const { followUp, lifecycle, pass, requests, stop, texts } = await startHeartbeatWithRequests({
+      hasUnfinishedRequest: () => Result.ok(true),
+      hasFinishedWake: () => hasFinishedWake,
+    });
+    await pass(WAKE_MS);
+    const lookForWork = requests[0]!.headers!.request_id!;
+    await lifecycle(lookForWork, "running", "__heartbeat__");
+    followUp({ kind: "at", at: START + WAKE_MS + 60_000 });
+    await pass(60_000);
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.headers?.request_id).toBe(lookForWork);
+    expect(requests[1]?.data.queue).toBe("steer");
+    expect(requests[1]?.data.runPolicy).toBeUndefined();
+    expect(texts()[0]).toContain("No wake of this session has finished yet");
+    expect(texts()[1]).not.toContain("No wake of this session has finished yet");
+
+    hasFinishedWake = true;
+    await lifecycle(lookForWork, "resolved", "__heartbeat__");
+    followUp({ kind: "at", at: START + WAKE_MS + 120_000 });
+    await pass(60_000);
+    expect(requests).toHaveLength(3);
+    expect(requests[2]?.data.queue).toBe("prompt");
+    expect(requests[2]?.headers?.request_id).not.toBe(lookForWork);
+    await stop();
+  });
+
+  it("does not look for work while a wake runs", async () => {
+    let busy = true;
+    const { pass, requests, stop } = await startHeartbeatWithRequests({
+      isSessionBusy: (sessionId) => busy && sessionId === "__heartbeat__",
+    });
+    await pass(WAKE_MS);
+    expect(requests).toHaveLength(0);
+    busy = false;
+    await pass(5_000);
+    expect(requests).toHaveLength(1);
+    await stop();
+  });
+
+  it("sends a wake again after the bus refused it, and reports a Panic", async () => {
     const rawOptions: { publishFailure: Error | null } = {
       publishFailure: new Error("heartbeat transport unavailable"),
     };
-    const bus = createLilacBus(createHeartbeatRawBus(rawOptions));
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-publish-failure",
-      config: createHeartbeatConfig(),
-      now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
+    const panics: Panic[] = [];
+    const { followUp, pass, requests, stop } = await startHeartbeatWithRequests({
+      bus: createLilacBus(createHeartbeatRawBus(rawOptions)),
+      reportPanic: (panic) => panics.push(panic),
     });
-
-    await expect(service.tick("interval")).rejects.toMatchObject({
-      _tag: "EventPublishTransportFailed",
-    });
+    followUp({ kind: "at", at: START + 60_000 });
+    await pass(60_000);
+    expect(requests).toHaveLength(0);
+    expect(panics).toEqual([]);
 
     const panic = new Panic({ message: "heartbeat publish invariant failed" });
     rawOptions.publishFailure = panic;
-    await expect(service.tick("retry")).rejects.toBe(panic);
+    await pass(30_000);
+    expect(panics).toEqual([panic]);
 
     rawOptions.publishFailure = null;
-    await service.tick("retry");
-    const fetched = await bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 10 });
-    expect(fetched.status).toBe("ok");
-    if (fetched.status === "ok") expect(fetched.value.messages).toHaveLength(1);
-
-    await service.stop();
-  });
-
-  it("keeps waking after the request of a timer wake is refused", async () => {
-    const logged = spyOn(Logger.prototype, "error");
-    const rawOptions: { publishFailure: Error | null } = {
-      publishFailure: new Error("heartbeat transport unavailable"),
-    };
-    const bus = createLilacBus(createHeartbeatRawBus(rawOptions));
-    const fakeTimers = createFakeTimers();
-    const fatal: Error[] = [];
-    let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
-    const service = await startHeartbeatService({
-      bus,
-      subscriptionId: "hb-timer-publish-failure",
-      config: createHeartbeatConfig(),
-      now: () => nowMs,
-      timers: fakeTimers.timers,
-      reportFatalError: (error) => fatal.push(error),
-    });
-    const wake = async () => {
-      nowMs += 30 * 60 * 1000;
-      [...fakeTimers.timeouts.values()].find((entry) => entry.ms === 30 * 60 * 1000)?.fn();
-      // Bun fails the running test when nobody handles a rejection.
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    };
-
-    try {
-      await wake();
-      expect(logged.mock.calls.map((call) => call[0])).toContain("heartbeat wake failed");
-      expect(fatal).toEqual([]);
-
-      const panic = new Panic({ message: "heartbeat publish invariant failed" });
-      rawOptions.publishFailure = panic;
-      await wake();
-      expect(fatal).toEqual([panic]);
-
-      rawOptions.publishFailure = null;
-      await wake();
-      const fetched = await bus.fetchTopic("cmd.request", { offset: { type: "begin" }, limit: 10 });
-      expect(fetched.unwrap().messages).toHaveLength(1);
-    } finally {
-      logged.mockRestore();
-      await service.stop();
-    }
-  });
-
-  it("includes configured default output session in the heartbeat prompt", async () => {
-    const { requests, service, stop } = await startHeartbeatWithRequests({
-      config: createHeartbeatConfig({ defaultOutputSession: "discord/ops" }),
-    });
-
-    await service.tick("interval");
-
+    await pass(30_000);
     expect(requests).toHaveLength(1);
-    expect(String(requests[0]?.data.messages[0]?.content)).toContain(
-      "Default proactive output target: client=discord, session=ops.",
-    );
-
     await stop();
   });
 
-  it("uses the canonical heartbeat session model override when configured", async () => {
-    const { requests, service, stop } = await startHeartbeatWithRequests({
-      config: createHeartbeatConfig({
-        sessionModes: {
-          __heartbeat__: {
-            model: "sonnet",
-          },
-          heartbeat: {
-            model: "haiku",
-          },
-        },
-      }),
+  it.each([
+    [{ __heartbeat__: { model: "sonnet" }, heartbeat: { model: "haiku" } }, "sonnet"],
+    [{ heartbeat: { model: "haiku" } }, "haiku"],
+  ])("uses the model that the settings give its session: %j", async (sessionModes, model) => {
+    const { pass, requests, stop } = await startHeartbeatWithRequests({
+      config: createHeartbeatConfig({ sessionModes }),
     });
-
-    await service.tick("interval");
-
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.data.modelOverride).toBe("sonnet");
-
-    await stop();
-  });
-
-  it("uses the heartbeat alias model override when canonical key is absent", async () => {
-    const { requests, service, stop } = await startHeartbeatWithRequests({
-      config: createHeartbeatConfig({
-        sessionModes: {
-          heartbeat: {
-            model: "haiku",
-          },
-        },
-      }),
-    });
-
-    await service.tick("interval");
-
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.data.modelOverride).toBe("haiku");
-
-    await stop();
-  });
-
-  it("suppresses while busy and retries later", async () => {
-    const fakeTimers = createFakeTimers();
-    let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
-
-    const { bus, requests, service, stop } = await startHeartbeatWithRequests({
-      now: () => nowMs,
-      timers: fakeTimers.timers,
-    });
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "running", ts: nowMs },
-      {
-        headers: {
-          request_id: "req:1",
-          session_id: "discord-session",
-          request_client: "discord",
-        },
-      },
-    );
-
-    await service.tick("interval");
-
-    expect(requests).toHaveLength(0);
-    expect(listTimeoutsMs(fakeTimers)).toEqual([60000, 30 * 60 * 1000]);
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: nowMs },
-      {
-        headers: {
-          request_id: "req:1",
-          session_id: "discord-session",
-          request_client: "discord",
-        },
-      },
-    );
-
-    nowMs += 300001;
-    const retry = [...fakeTimers.timeouts.values()].find((entry) => entry.ms === 60000);
-    retry?.fn();
-    await Promise.resolve();
-
-    expect(requests).toHaveLength(1);
-    expect(requests[0]?.data.origin).toEqual({ kind: "heartbeat", reason: "retry" });
-    expect(String(requests[0]?.data.messages[0]?.content)).toContain(
-      "Last observed activity: 2026-03-11T10:00:00.000Z (5m ago).",
-    );
-
+    await pass(WAKE_MS);
+    expect(requests[0]?.data.modelOverride).toBe(model);
     await stop();
   });
 
   it("treats restored active external requests as busy until lifecycle settles", async () => {
-    const fakeTimers = createFakeTimers();
-    let nowMs = Date.UTC(2026, 2, 11, 10, 0, 0);
-
-    const { bus, requests, service, stop } = await startHeartbeatWithRequests({
-      initialExternalState: {
-        activeRequestIds: ["restored:req"],
-      },
-      now: () => nowMs,
-      timers: fakeTimers.timers,
+    const { lifecycle, pass, requests, stop } = await startHeartbeatWithRequests({
+      initialExternalState: { activeRequestIds: ["restored:req"] },
+      hasUnfinishedRequest: () => Result.ok(true),
     });
-
-    await service.tick("interval");
-
+    await pass(WAKE_MS);
     expect(requests).toHaveLength(0);
-    expect(listTimeoutsMs(fakeTimers)).toEqual([60000, 30 * 60 * 1000]);
-
-    await bus.publish(
-      lilacEventTypes.EvtRequestLifecycleChanged,
-      { state: "resolved", ts: nowMs },
-      {
-        headers: {
-          request_id: "restored:req",
-          session_id: "discord-session",
-          request_client: "discord",
-        },
-      },
-    );
-
-    nowMs += 300001;
-    const retry = [...fakeTimers.timeouts.values()].find((entry) => entry.ms === 60000);
-    retry?.fn();
-    await Promise.resolve();
-
+    await lifecycle("restored:req", "resolved");
+    await pass(300_001);
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.data.origin).toEqual({ kind: "heartbeat", reason: "retry" });
-
     await stop();
   });
 
@@ -608,49 +513,23 @@ describe("heartbeat service", () => {
     "does not wait for an ended request of %s whose start Redis delivers late",
     async (sessionId) => {
       const open = new Set(["late"]);
-      const { bus, requests, service, stop } = await startHeartbeatWithRequests({
-        now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
-        timers: createFakeTimers().timers,
+      const { lifecycle, pass, requests, stop } = await startHeartbeatWithRequests({
         hasUnfinishedRequest: (requestId) => Result.ok(open.has(requestId)),
       });
-      await bus.publish(
-        lilacEventTypes.EvtRequestLifecycleChanged,
-        { state: "running", ts: 1 },
-        {
-          headers: { request_id: "late", session_id: sessionId, request_client: "discord" },
-        },
-      );
-      await service.tick("interval");
+      await lifecycle("late", "running", sessionId);
+      await pass(WAKE_MS);
       expect(requests).toHaveLength(0);
 
       open.clear();
-      await service.tick("interval");
+      await pass(60_000);
       expect(requests).toHaveLength(1);
-
       await stop();
     },
   );
 
-  it("coalesces concurrent ticks into a single heartbeat request", async () => {
-    const fakeTimers = createFakeTimers();
-
-    const { requests, service, stop } = await startHeartbeatWithRequests({
-      timers: fakeTimers.timers,
-    });
-
-    const [first, second] = await Promise.all([service.tick("interval"), service.tick("retry")]);
-    void first;
-    void second;
-
-    expect(requests).toHaveLength(1);
-
-    await stop();
-  });
-
-  it("logs each distinct reason that a config reload or a cron failed", async () => {
+  it("follows the configuration, and logs each distinct reason that it is unusable", async () => {
     const warning = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
     const config = createHeartbeatConfig();
-    config.surface.heartbeat.enabled = false;
     config.surface.heartbeat.cron = "61 * * * *";
     const loadConfig = spyOn(utils, "getCoreConfig")
       .mockResolvedValueOnce(config)
@@ -658,14 +537,11 @@ describe("heartbeat service", () => {
       .mockRejectedValueOnce(new Error("Unsupported core config version: 99"))
       .mockRejectedValueOnce(new Error("YAML Parse error: Unexpected token"));
     try {
-      const service = await startHeartbeatService({
-        bus: createLilacBus(createInMemoryDeliveryBus()),
-        subscriptionId: "hb-reload-reasons",
-        now: () => Date.UTC(2026, 2, 11, 10, 0, 0),
-        timers: createFakeTimers().timers,
-      });
-      for (let attempt = 0; attempt < 3; attempt += 1) await service.tick("interval");
-      await service.stop();
+      const { pass, requests, stop } = await startHeartbeatWithRequests({ config: undefined });
+      await pass(1);
+      expect(requests).toHaveLength(0);
+      await pass(WAKE_MS);
+      expect(requests).toHaveLength(1);
 
       const reasonsOf = (message: string) =>
         warning.mock.calls
@@ -675,7 +551,10 @@ describe("heartbeat service", () => {
         "Unsupported core config version: 99",
         "YAML Parse error: Unexpected token",
       ]);
-      expect(reasonsOf("invalid heartbeat cron")[0]).toContain("61");
+      const cronReasons = reasonsOf("heartbeat cron is unusable");
+      expect(cronReasons).toHaveLength(1);
+      expect(cronReasons[0]).toContain("61");
+      await stop();
     } finally {
       loadConfig.mockRestore();
       warning.mockRestore();

@@ -38,6 +38,7 @@ describe("Core agent adapter selection", () => {
         reasoningDisplay: "none" as const,
         systemPrompt: "test",
         sessionId: "test",
+        anthropicPromptCacheTtl: "5m" as const,
       };
       expect(prepareCoreProviderBinding(binding).providerOptionsForAgent).toBeUndefined();
 
@@ -55,7 +56,12 @@ describe("Core agent adapter selection", () => {
     const resolved = resolvedModel("openai", "gpt-5.4");
     const adapter = createCoreAgentAdapter(
       { model: resolved.model, system: "" },
-      { resolved, claude, openai: { ...openai, responsesTransport: "websocket" } },
+      {
+        resolved,
+        anthropicPromptCacheTtl: "5m",
+        claude,
+        openai: { ...openai, responsesTransport: "websocket" },
+      },
     );
 
     expect(adapter).toBeInstanceOf(OpenAIResponsesAgentAdapter);
@@ -65,7 +71,12 @@ describe("Core agent adapter selection", () => {
     const resolved = resolvedModel(provider);
     const adapter = createCoreAgentAdapter(
       { model: resolved.model, system: "" },
-      { resolved, claude, openai: { responsesTransport: "websocket" } },
+      {
+        resolved,
+        anthropicPromptCacheTtl: "5m",
+        claude,
+        openai: { responsesTransport: "websocket" },
+      },
     );
 
     expect(adapter).toBeInstanceOf(AiSdkAgentAdapter);
@@ -75,7 +86,7 @@ describe("Core agent adapter selection", () => {
     const resolved = resolvedModel("codex");
     const adapter = createCoreAgentAdapter(
       { model: resolved.model, system: "" },
-      { resolved, claude },
+      { resolved, anthropicPromptCacheTtl: "5m", claude },
     );
     expect(adapter).toBeInstanceOf(CodexAgentAdapter);
   });
@@ -85,7 +96,12 @@ describe("Core agent adapter selection", () => {
     const overrideModel = new MockLanguageModelV4({ modelId: "test-override" });
     const adapter = createCoreAgentAdapter(
       { model: overrideModel, system: "" },
-      { resolved, claude, openai: { responsesTransport: "websocket" } },
+      {
+        resolved,
+        anthropicPromptCacheTtl: "5m",
+        claude,
+        openai: { responsesTransport: "websocket" },
+      },
     );
 
     expect(adapter).toBeInstanceOf(AiSdkAgentAdapter);
@@ -95,7 +111,12 @@ describe("Core agent adapter selection", () => {
     const resolved = resolvedModel("claude-code", "sonnet");
     const adapter = createCoreAgentAdapter(
       { model: resolved.model, system: "" },
-      { resolved, claude, openai: { responsesTransport: "websocket" } },
+      {
+        resolved,
+        anthropicPromptCacheTtl: "5m",
+        claude,
+        openai: { responsesTransport: "websocket" },
+      },
     );
 
     expect(adapter).toBeInstanceOf(ClaudeCodeAgentAdapter);

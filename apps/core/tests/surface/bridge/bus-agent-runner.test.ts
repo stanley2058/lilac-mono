@@ -1729,6 +1729,53 @@ describe("custom command failures", () => {
   });
 });
 
+it.each([
+  {
+    name: "its own send when a later send failed",
+    calls: [
+      { texts: ["Tests fail"], sends: true },
+      { texts: ["Never arrived"], sends: false },
+    ],
+    finalText: "Tests fail",
+  },
+  {
+    name: "the whole run when one of two sends in a command failed",
+    calls: [{ texts: ["Never arrived", "Tests fail"], sends: true }],
+    finalText: "The run is over.",
+  },
+])("links a sent message to $name", ({ calls, finalText }) => {
+  const store = new TemporaryTranscriptStore();
+  const sent = { platform: "discord", channelId: "channel", messageId: "1234567890" } as const;
+  const wake = { requestId: "heartbeat:sends", sessionId: "__heartbeat__" };
+  const responseMessages = calls.flatMap(({ texts, sends }, index): ModelMessage[] => {
+    const call = { toolCallId: `call-${index}`, toolName: "bash" };
+    const command = texts.map((text) => `tools surface.messages.send --text="${text}"`).join("; ");
+    const value = sends ? JSON.stringify({ ref: sent }) : "The channel is unavailable";
+    return [
+      { role: "assistant", content: [{ type: "tool-call", ...call, input: { command } }] },
+      {
+        role: "tool",
+        content: [{ type: "tool-result", ...call, output: { type: "text", value } }],
+      },
+    ];
+  });
+  try {
+    store.saveRequestTranscript({ ...wake, requestClient: "unknown", messages: [] }).unwrap();
+    store.linkSurfaceMessagesToRequest({ requestId: wake.requestId, created: [sent], last: sent });
+    persistHeartbeatSurfaceHandoffs({
+      logger: createLogger({}),
+      transcriptStore: store,
+      ...wake,
+      requestClient: "unknown",
+      modelLabel: "test",
+      responseMessages: [...responseMessages, { role: "assistant", content: "The run is over." }],
+    });
+    expect(store.getTranscriptBySurfaceMessage(sent).unwrap()?.finalText).toBe(finalText);
+  } finally {
+    store.close();
+  }
+});
+
 it("persists heartbeat handoff before deferred messages have surface references", () => {
   const store = new TemporaryTranscriptStore();
   try {

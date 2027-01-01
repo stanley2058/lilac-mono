@@ -1071,7 +1071,7 @@ it.each([
           buildGeneratedMessage({
             kind: "heartbeat_context",
             id: `${requestId}:heartbeat-context`,
-            content: `Original heartbeat sourceRequestId='${requestId}'`,
+            content: `Original heartbeat this request is requestId='${requestId}'`,
           }),
         ];
         (
@@ -1151,7 +1151,7 @@ it.each([
       if (!resume) expect(JSON.stringify(prompts[0])).toContain("old-signature");
       expect(JSON.stringify(prompts.at(-1))).not.toContain("old-signature");
       expect(JSON.stringify(prompts.at(-1))).toContain("first answer");
-      expect(JSON.stringify(prompts.at(-1))).toContain(`sourceRequestId='${requestId}'`);
+      expect(JSON.stringify(prompts.at(-1))).toContain(`this request is requestId='${requestId}'`);
       expect(JSON.stringify(liveAgent!.state.messages)).not.toContain("old-signature");
       const generated = liveAgent!.state.messages.filter(
         (message) => generatedMessageMetadata(message)?.kind === "heartbeat_context",
@@ -1204,7 +1204,7 @@ it("keeps the custom command result in response-only transcripts with heartbeat 
   });
 
   expect(await lifecycle.terminal).toBe("resolved");
-  expect(JSON.stringify(prompts[0])).toContain(`sourceRequestId='${requestId}'`);
+  expect(JSON.stringify(prompts[0])).toContain(`this request is requestId='${requestId}'`);
   const saved = store.getRequestTranscript({ requestId }).unwrap();
   expect(JSON.stringify(saved?.messages)).toContain("command result");
   expect(JSON.stringify(saved?.messages)).not.toContain("heartbeat_context");

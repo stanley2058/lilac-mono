@@ -88,6 +88,9 @@ function recordingAnswers() {
   return { bus, answers, told: told.promise };
 }
 
+type MissedScheduledRun = Parameters<
+  NonNullable<Parameters<typeof startBusAgentRunner>[0]["resubmitMissedScheduledRun"]>
+>[0];
 type MissedInput = Parameters<
   NonNullable<Parameters<typeof startBusAgentRunner>[0]["resubmitMissedInput"]>
 >[0];
@@ -2050,6 +2053,7 @@ describe("session queue admission", () => {
     const lifecycle = await observeRequestLifecycle(baseBus, requestId);
     const requestClient = "discord";
     const resubmitted: MissedInput[] = [];
+    const resubmittedRuns: MissedScheduledRun[] = [];
     const accepted = new Map<string, ReturnType<typeof acceptedRunnerDelivery>>();
     const terminalized: TerminalizedDelivery[] = [];
     const prompts: string[][] = [];
@@ -2075,6 +2079,10 @@ describe("session queue admission", () => {
       resubmitMissedInput: async (input) => {
         resubmitted.push(input);
         return hooks.resubmit?.(input) ?? "settled";
+      },
+      resubmitMissedScheduledRun: async (input) => {
+        resubmittedRuns.push(input);
+        return "settled";
       },
       issueControlCapability: () => ({ capability: "unconsumed-controls", principal: null }),
       createAgent: scriptedAgent("unconsumed-controls", async ({ prompt }) => {
@@ -2140,6 +2148,7 @@ describe("session queue admission", () => {
       states: lifecycle.states,
       terminalized,
       resubmitted,
+      resubmittedRuns,
       prompts,
       firstStarted,
       releaseFirst,
@@ -2201,6 +2210,38 @@ describe("session queue admission", () => {
         })),
         { requestDeliveryId: queued, kind: "completed", code: undefined },
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it("hands over an unread scheduled run by its text, not by the message it answers", async () => {
+    const harness = await startUnconsumedControlRunner({});
+    try {
+      await harness.publish({ queue: "prompt", text: "first request" });
+      await harness.firstStarted.promise;
+      const scheduled = await harness.publish({
+        queue: "steer",
+        text: "Scheduled run",
+        raw: {
+          ...fromDiscordMessage("origin", "channel"),
+          jobWake: true,
+          participantUserIds: ["user"],
+        },
+      });
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+
+      expect(harness.resubmitted).toEqual([]);
+      expect(harness.resubmittedRuns).toMatchObject([
+        {
+          requestDeliveryId: scheduled,
+          endedRequestId: "discord:unconsumed-controls:request",
+          origins: [{ messageId: "origin", userId: "user" }],
+          promptText: "Scheduled run",
+        },
+      ]);
+      expect(harness.prompts).toEqual([]);
     } finally {
       await harness.close();
     }

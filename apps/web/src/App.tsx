@@ -1136,9 +1136,11 @@ function Workspace(props: AppProps) {
     showSchedule(scheduleId);
     revealMainPanel();
   });
-  const openScheduleThread = useEventCallback(({ platform, thread }: ScheduleSummary) =>
-    platform === "native" ? openWorkflowThread(thread.id) : selectExternal(thread.id),
-  );
+  const openScheduleThread = useEventCallback(({ platform, thread }: ScheduleSummary) => {
+    if (!thread) return;
+    if (platform === "native") openWorkflowThread(thread.id);
+    else selectExternal(thread.id);
+  });
   const showAllSchedules = useEventCallback(() => changeView({ otherThread: undefined }));
   const otherView = external || archived || filtersView ? search.view : undefined;
   const searchLabel = `Search ${filtersView ? search.view : "conversations"}`;

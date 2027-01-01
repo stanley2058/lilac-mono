@@ -6,6 +6,9 @@ import { Result, type Panic, type Result as ResultType } from "better-result";
 
 import {
   applyNoteEdits,
+  HEARTBEAT_DISCOVERY_ID,
+  HEARTBEAT_OWNER,
+  isHeartbeatDiscovery,
   nextRunAfter,
   SCHEDULE_LIMITS,
   ScheduleConflict,
@@ -54,12 +57,17 @@ export type RunScheduleCheck = (
 export type ScheduleDelivery = "accepted" | "unavailable" | "closed";
 
 export type SchedulePort = {
+  /** Runs before each look at what is due. */
+  readonly prepare?: () => Promise<void>;
+  /** The input of a run. By default it is the text for a conversation. */
+  readonly formatRun?: (schedule: Schedule, run: ScheduledRun, now: number) => string | undefined;
   readonly deliver: (input: {
     readonly schedule: Schedule;
     readonly wakeId: string;
     readonly text: string;
   }) => Promise<ResultType<ScheduleDelivery, Error>>;
-  readonly isBusy: (sessionId: string) => boolean;
+  /** Whether a run cannot start yet. A conversation at work is no reason, because it takes the run as input. */
+  readonly mustWait: (schedule: Schedule) => boolean;
   readonly isClosed: (schedule: Schedule) => boolean;
   /** Whether the conversation may still run commands. Its settings can change after the create. */
   readonly allowsCheck: (schedule: Schedule) => boolean;
@@ -256,35 +264,63 @@ export class ScheduleService {
         };
         const inserted = yield* this.#store.insert(
           {
+            ...newSchedule(now),
             ...input.owner,
             ...timing,
             scheduleId: crypto.randomUUID(),
             title: input.title,
             note: yield* validateNote(input.note),
-            noteRevision: 1,
             check: input.check ?? null,
-            state: "active",
-            endReason: null,
             nextRunAt: yield* firstRun(timing, now),
-            runRequestedAt: null,
-            pendingRun: null,
-            lastCheck: null,
-            checkFailures: 0,
-            lastRunAt: null,
-            lastError: null,
-            createdAt: now,
-            updatedAt: now,
           },
           input.launchKey,
         );
         if (inserted.kind === "session-capacity") {
           return Result.err(
             new ScheduleInvalid({
-              message: `This conversation already has ${inserted.limit} schedules. Delete one first.`,
+              message: `There are already ${inserted.limit} schedules here. Delete one first.`,
             }),
           );
         }
         return Result.ok(inserted.schedule);
+      }.bind(this),
+    );
+  }
+
+  /** Gives the heartbeat's look for work the time from the configuration. `null` turns it off. */
+  syncHeartbeatDiscovery(expression: string | null): ResultType<void, ScheduleServiceError> {
+    return Result.gen(
+      function* (this: ScheduleService) {
+        const now = this.#now();
+        const stored = yield* this.#store.get(HEARTBEAT_DISCOVERY_ID);
+        if (expression === null)
+          return stored ? this.#store.delete(stored) : Result.ok<void>(undefined);
+        const timing = {
+          timing: { kind: "cron" as const, expression },
+          timezone: "UTC",
+          expiresAt: null,
+        };
+        if (stored?.timing.kind === "cron" && stored.timing.expression === expression)
+          return Result.ok<void>(undefined);
+        const next = { ...timing, nextRunAt: yield* firstRun(timing, now), updatedAt: now };
+        if (stored) {
+          yield* this.#store.change(HEARTBEAT_DISCOVERY_ID, (current) =>
+            Result.ok({ ...current, ...next }),
+          );
+          return Result.ok<void>(undefined);
+        }
+        yield* this.#store.insert(
+          {
+            ...newSchedule(now),
+            ...HEARTBEAT_OWNER,
+            ...next,
+            scheduleId: HEARTBEAT_DISCOVERY_ID,
+            title: "Heartbeat",
+            note: "Follow HEARTBEAT.md.",
+          },
+          HEARTBEAT_DISCOVERY_ID,
+        );
+        return Result.ok<void>(undefined);
       }.bind(this),
     );
   }
@@ -365,29 +401,36 @@ export class ScheduleService {
       });
   }
 
-  /** `everywhere` adds the schedules that the caller created in other conversations. */
+  /** `everywhere` adds those of the heartbeat, and those that the caller created in other conversations. */
   list(
     caller: ScheduleOwner,
     { everywhere }: { readonly everywhere: boolean },
   ): ResultType<Schedule[], ScheduleServiceError> {
-    return this.#store.listForSession(caller.sessionId).andThen((here) => {
-      if (!everywhere || caller.userId === null) return Result.ok(here);
-      return this.#store
-        .listForUser(caller.platform, caller.userId)
-        .map((own) => [
-          ...here,
-          ...own.filter((schedule) => schedule.sessionId !== caller.sessionId),
-        ]);
-    });
+    return Result.gen(
+      function* (this: ScheduleService) {
+        const listed = yield* this.#store.listForSession(caller.sessionId);
+        if (everywhere && caller.userId !== null)
+          listed.push(...(yield* this.#store.listForUser(caller.platform, caller.userId)));
+        if (everywhere)
+          listed.push(...(yield* this.#store.listForSession(HEARTBEAT_OWNER.sessionId)));
+        const unique = new Map(listed.map((schedule) => [schedule.scheduleId, schedule]));
+        unique.delete(HEARTBEAT_DISCOVERY_ID);
+        return Result.ok([...unique.values()]);
+      }.bind(this),
+    );
   }
 
   /** Every conversation's schedules. The caller decides which ones a person may see. */
   listAll(): ResultType<Schedule[], ScheduleStoreError> {
-    return this.#store.listAll();
+    return this.#store
+      .listAll()
+      .map((schedules) => schedules.filter((schedule) => !isHeartbeatDiscovery(schedule)));
   }
 
   find(scheduleId: string): ResultType<Schedule | null, ScheduleStoreError> {
-    return this.#store.get(scheduleId);
+    return this.#store
+      .get(scheduleId)
+      .map((schedule) => (schedule && isHeartbeatDiscovery(schedule) ? null : schedule));
   }
 
   listActiveSessionIds(platform: SchedulePlatform): ResultType<string[], ScheduleStoreError> {
@@ -461,6 +504,7 @@ export class ScheduleService {
   }
 
   async #tickOnce(): Promise<void> {
+    await this.#port?.prepare?.();
     if (!this.#port || this.#stopping.signal.aborted) return;
     const now = this.#now();
     this.#logFailure(
@@ -496,6 +540,8 @@ export class ScheduleService {
       this.#prepareRun(schedule, { reason: "due", dueAt: nextRunAt });
       return;
     }
+    // A check uses up its due time, so it waits for the time when its run can start.
+    if (this.#port?.mustWait(schedule)) return;
     const running = this.#supervise("check", () => this.#check(schedule, check, nextRunAt)).finally(
       () => this.#checks.delete(scheduleId),
     );
@@ -618,12 +664,15 @@ export class ScheduleService {
     const now = this.#now();
     const retry = this.#retries.get(pendingRun.wakeId);
     if (!port || this.#stopping.signal.aborted) return false;
-    if (port.isBusy(stored.sessionId) || (retry && retry.at > now)) return false;
+    if (port.mustWait(stored) || (retry && retry.at > now)) return false;
     const last = lastRunAfterExpiry(stored, pendingRun, now);
     const run = last?.pendingRun ?? pendingRun;
     const schedule = { ...stored, ...last };
     // The note can change until now, but a repeated delivery must have the same text.
-    const text = run.text ?? formatScheduledRunText(schedule, run, now);
+    const text =
+      run.text ??
+      port.formatRun?.(schedule, run, now) ??
+      formatScheduledRunText(schedule, run, now);
     const marked = this.#store.change(schedule.scheduleId, (current) => {
       if (current.pendingRun?.wakeId !== run.wakeId) return Result.ok(null);
       return Result.ok({ ...current, ...last, pendingRun: { ...run, text } });
@@ -726,7 +775,10 @@ export class ScheduleService {
       .andThen((changed) => this.#owned(caller, scheduleId, changed));
   }
 
-  /** Everyone in a conversation shares its schedules, and a person reaches their own from anywhere. */
+  /**
+   * Everyone in a conversation shares its schedules, and a person reaches their own from anywhere. The
+   * heartbeat works for every conversation that can use schedules.
+   */
   #owned(
     caller: ScheduleOwner,
     scheduleId: string,
@@ -737,7 +789,9 @@ export class ScheduleService {
       caller.userId !== null &&
       schedule?.userId === caller.userId &&
       schedule.platform === caller.platform;
-    if (schedule && (isHere || isOwn)) return Result.ok(schedule);
+    const isHeartbeat = schedule?.platform === "heartbeat";
+    if (schedule && (isHere || isOwn || isHeartbeat) && !isHeartbeatDiscovery(schedule))
+      return Result.ok(schedule);
     return Result.err(new ScheduleNotFound({ message: `No schedule ${scheduleId}` }));
   }
 
@@ -776,6 +830,23 @@ export class ScheduleService {
       });
     }
   }
+}
+
+function newSchedule(now: number) {
+  return {
+    noteRevision: 1,
+    check: null,
+    state: "active",
+    endReason: null,
+    runRequestedAt: null,
+    pendingRun: null,
+    lastCheck: null,
+    checkFailures: 0,
+    lastRunAt: null,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  } as const;
 }
 
 const CHECK_NOT_ALLOWED: ScheduleCheckOutput = {

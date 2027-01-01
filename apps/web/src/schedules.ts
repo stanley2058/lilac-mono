@@ -16,6 +16,12 @@ const sections = [
   { id: "ended", label: "Ended" },
 ] as const;
 
+/** Where a run happens. */
+export function schedulePlace({ thread }: ScheduleSummary): string {
+  if (!thread) return "Heartbeat";
+  return thread.title || "Untitled";
+}
+
 /** A pause already answers a failure. */
 export function needsAttention({ state, problem }: ScheduleSummary): boolean {
   return problem !== undefined && state !== "paused";
@@ -35,9 +41,9 @@ export function scheduleSections(
 ): ScheduleSection[] {
   const query = filter.query?.trim().toLowerCase() ?? "";
   const matching = schedules
-    .filter(({ title, thread }) => {
-      if (filter.threadId && thread.id !== filter.threadId) return false;
-      return `${title}\n${thread.title}`.toLowerCase().includes(query);
+    .filter((schedule) => {
+      if (filter.threadId && schedule.thread?.id !== filter.threadId) return false;
+      return `${schedule.title}\n${schedulePlace(schedule)}`.toLowerCase().includes(query);
     })
     .sort(bySoonest);
   return sections
@@ -68,7 +74,7 @@ export function useSchedules(query: string, threadId: string | undefined) {
     ),
     /** Undefined while the thread has no schedule left to name it. */
     threadTitle: threadId
-      ? items?.find((schedule) => schedule.thread.id === threadId)?.thread.title
+      ? items?.find((schedule) => schedule.thread?.id === threadId)?.thread?.title
       : undefined,
     loaded: items !== undefined,
     error: error?.message,
@@ -94,6 +100,6 @@ export async function archivingEndsSchedules(
 ): Promise<boolean> {
   const { items } = await queries.query(schedulesOptions(client));
   return items.some(
-    ({ thread, state, starting }) => thread.id === threadId && (state !== "ended" || starting),
+    ({ thread, state, starting }) => thread?.id === threadId && (state !== "ended" || starting),
   );
 }

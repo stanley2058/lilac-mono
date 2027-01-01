@@ -36,8 +36,12 @@ function checkOutputLines({ checkOutput }: ScheduledRun): string[] {
   ];
 }
 
-export function formatScheduledRunText(schedule: Schedule, run: ScheduledRun, now: number): string {
-  const isOver = schedule.state === "ended";
+/** What a run knows wherever it happens. */
+export function scheduledRunLines(
+  schedule: Schedule,
+  run: ScheduledRun,
+  now: number,
+): readonly string[] {
   return [
     `Scheduled run of "${schedule.title}" (schedule ID ${schedule.scheduleId}, ${describeTiming(schedule)}).`,
     describeRunReason(schedule, run, now),
@@ -50,9 +54,15 @@ export function formatScheduledRunText(schedule: Schedule, run: ScheduledRun, no
     ...checkOutputLines(run),
     "",
     "The note holds the instructions and your running notes for this schedule. Later runs may see only the note, so before you finish, record in it what they need, with the schedule tool, action 'update'. Replace outdated text instead of adding a log. Keep what the user decided.",
-    ...(isOver
+  ];
+}
+
+export function formatScheduledRunText(schedule: Schedule, run: ScheduledRun, now: number): string {
+  return [
+    ...scheduledRunLines(schedule, run, now),
+    ...(schedule.state === "ended"
       ? []
       : ["When the goal is met or no longer matters, delete the schedule and say so."]),
-    "If the user does not need to know anything, call skip_reply with a brief reason.",
+    "If this arrives while you work on something else, do it now, then finish that work and answer it as usual. Otherwise, if the user does not need to know anything, call skip_reply with a brief reason.",
   ].join("\n");
 }

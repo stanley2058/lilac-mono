@@ -1,6 +1,10 @@
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { NativeRuntime } from "@stanley2058/lilac-surface-native/runtime";
 import {
+  HEARTBEAT_OWNER,
+  type ScheduleOwner,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import {
   ScheduleService,
   type CreateScheduleInput,
 } from "@stanley2058/lilac-workflow/schedules/schedule-service";
@@ -19,15 +23,18 @@ export function startFixtureSchedules() {
     runCheck: async () => ({ exitCode: 6, output: "curl: (6) Could not resolve host" }),
   });
   const create = (
-    threadId: string,
+    threadId: string | null,
     input: Pick<CreateScheduleInput, "title" | "note" | "timing" | "check">,
   ) => {
-    const owner = {
-      platform: "native" as const,
-      sessionId: nativeSessionId(threadId),
-      userId: "owner",
-      originMessageId: null,
-    };
+    const owner: ScheduleOwner =
+      threadId === null
+        ? HEARTBEAT_OWNER
+        : {
+            platform: "native",
+            sessionId: nativeSessionId(threadId),
+            userId: "owner",
+            originMessageId: null,
+          };
     const { scheduleId } = service.create({ owner, launchKey: input.title, ...input }).unwrap();
     return { owner, scheduleId };
   };
@@ -48,6 +55,11 @@ export function startFixtureSchedules() {
         note: "Summarize what merged since the last summary.\n\nLast covered: #482",
         timing: { kind: "cron", expression: "0 9 * * 1-5" },
       });
+      create(null, {
+        title: "Passport renewal",
+        note: "Tell the owner when the passport office lists free times.\n\nSend to client=native, session=dm.",
+        timing: { kind: "every", minutes: 1440 },
+      });
       const paused = create(threads.history, {
         title: "Weekly dependency audit",
         note: "List outdated packages with known vulnerabilities.",
@@ -57,11 +69,12 @@ export function startFixtureSchedules() {
       offset = 0;
       service.start(
         createSchedulePort({
-          isBusy: () => false,
+          runner: () => ({ isSessionBusy: () => false }),
           isBashDisabled: () => false,
           safetyMode: () => "trusted",
           native: () => runtime,
           discord: () => null,
+          heartbeat: () => null,
         }),
       );
       await service.tick();

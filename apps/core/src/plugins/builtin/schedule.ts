@@ -24,8 +24,9 @@ const SCHEDULE_TOOL: CoreLevel1ToolSpec = markDeferred(
       if (runProfile !== "primary" || !runtime.schedules || !requestContext) return false;
       // A restricted session never starts turns on its own.
       if (requestContext.safetyMode === "restricted") return false;
-      if (isHeartbeatSessionId(requestContext.sessionId)) return false;
-      return canSchedule(requestContext.requestClient);
+      return (
+        isHeartbeatSessionId(requestContext.sessionId) || canSchedule(requestContext.requestClient)
+      );
     },
     formatArgs: formatScheduleToolArgs,
     createTool: ({ runtime, cwd }) => {
@@ -34,7 +35,11 @@ const SCHEDULE_TOOL: CoreLevel1ToolSpec = markDeferred(
           Result.err(new ScheduleToolUnavailable({ message: "schedules are unavailable" })),
         );
       }
-      return createScheduleTool({ service: runtime.schedules, cwd });
+      return createScheduleTool({
+        service: runtime.schedules,
+        cwd,
+        isHeartbeatEnabled: runtime.config?.surface.heartbeat.enabled === true,
+      });
     },
   }),
 );

@@ -353,8 +353,9 @@ export type WorkflowRunSummary = z.infer<typeof workflowRunSummarySchema>;
 export const scheduleSummarySchema = z.strictObject({
   id: identitySchema,
   title: z.string().max(256),
-  platform: z.enum(["native", "discord"]),
-  thread: z.strictObject({ id: identitySchema, title: z.string().max(512) }),
+  platform: z.enum(["native", "discord", "heartbeat"]),
+  /** Absent for the heartbeat, which has no thread to open. */
+  thread: z.strictObject({ id: identitySchema, title: z.string().max(512) }).optional(),
   canEdit: z.boolean(),
   state: z.enum(["active", "paused", "ended"]),
   timing: z.discriminatedUnion("kind", [

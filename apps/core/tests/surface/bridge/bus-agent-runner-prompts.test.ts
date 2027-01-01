@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { type CoreConfig } from "@stanley2058/lilac-utils";
 import { type ModelMessage } from "ai";
-import { buildPersistedHeartbeatMessages } from "../../../src/surface/bridge/bus-agent-runner";
 import {
   appendConfiguredAliasPromptBlock,
   appendAdditionalSessionMemoBlock,
@@ -166,8 +165,8 @@ describe("heartbeat overlays", () => {
     });
 
     expect(overlay).toContain("Heartbeat Context");
-    expect(overlay).toContain("sourceSessionId='chan'");
-    expect(overlay).toContain("sourceRequestId='discord:1:2'");
+    expect(overlay).toContain("sessionId='chan'");
+    expect(overlay).toContain("requestId='discord:1:2'");
   });
 
   it("adds heartbeat quiet-hours context for heartbeat session", () => {
@@ -197,14 +196,6 @@ describe("heartbeat overlays", () => {
 
     expect(overlay).toContain("Heartbeat Quiet Hours");
     expect(overlay).toContain("Current local quiet-hours state: inside");
-  });
-});
-
-describe("buildPersistedHeartbeatMessages", () => {
-  it("stores heartbeat summary as a single assistant message", () => {
-    expect(buildPersistedHeartbeatMessages("summary")).toEqual([
-      { role: "assistant", content: "summary" },
-    ]);
   });
 });
 

@@ -817,6 +817,10 @@ export function createNativeExecution(options: {
         return Result.ok(null);
       }
       if (holdsBack) return Result.ok(null);
+      if (candidate.scheduledRun && candidate.mode === "prompt" && thread.activeRunId) {
+        yield* store.joinScheduledRun(candidate.id);
+        candidate = yield* store.getInput(candidate.id);
+      }
       if (
         candidate.mode !== "steer" &&
         thread.activeRunId &&

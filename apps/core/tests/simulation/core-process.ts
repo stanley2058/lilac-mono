@@ -6,11 +6,18 @@ export type CoreProcessModules = {
   readonly health: typeof import("../../src/tool-server/health-state");
   readonly redisPing: typeof import("../../src/runtime/redis-health-ping");
   readonly discordHealth: typeof import("@stanley2058/lilac-surface-discord/discord-runtime-health");
-  readonly heartbeat: typeof import("../../src/heartbeat/heartbeat-service");
+  readonly heartbeat: typeof import("../../src/heartbeat/heartbeat-service") &
+    typeof import("../../src/heartbeat/heartbeat-history");
+  readonly schedules: typeof import("../../src/runtime/schedule-port") &
+    typeof import("../../src/runtime/schedule-check") &
+    typeof import("@stanley2058/lilac-workflow/schedules/schedule-service") &
+    typeof import("@stanley2058/lilac-workflow/schedules/schedule-store");
 };
 
 export async function loadCoreProcess(core: string): Promise<CoreProcessModules> {
   const module = (name: string) => import(path.join(core, "src", `${name}.ts`));
+  const workflow = (name: string) =>
+    import(Bun.resolveSync(`@stanley2058/lilac-workflow/schedules/${name}`, core));
   return {
     handlers: await module("runtime/process-handlers"),
     health: await module("tool-server/health-state"),
@@ -18,6 +25,15 @@ export async function loadCoreProcess(core: string): Promise<CoreProcessModules>
     discordHealth: await import(
       Bun.resolveSync("@stanley2058/lilac-surface-discord/discord-runtime-health", core)
     ),
-    heartbeat: await module("heartbeat/heartbeat-service"),
+    heartbeat: {
+      ...(await module("heartbeat/heartbeat-service")),
+      ...(await module("heartbeat/heartbeat-history")),
+    },
+    schedules: {
+      ...(await module("runtime/schedule-port")),
+      ...(await module("runtime/schedule-check")),
+      ...(await workflow("schedule-service")),
+      ...(await workflow("schedule-store")),
+    },
   };
 }

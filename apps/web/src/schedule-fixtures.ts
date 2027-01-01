@@ -30,6 +30,16 @@ export const scheduleSamples: readonly ScheduleSummary[] = [
   },
   {
     ...base,
+    id: "sample-heartbeat",
+    title: "Passport renewal",
+    platform: "heartbeat",
+    thread: undefined,
+    state: "active",
+    timing: { kind: "every", minutes: 1440 },
+    nextRunAt: now + 20 * HOUR_MS,
+  },
+  {
+    ...base,
     id: "sample-paused",
     title: "Weekly dependency audit",
     state: "paused",

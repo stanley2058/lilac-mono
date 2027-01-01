@@ -4,6 +4,10 @@ import { Result } from "better-result";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import {
+  HEARTBEAT_DISCOVERY_ID,
+  HEARTBEAT_OWNER,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import {
   ScheduleService,
   type CreateScheduleInput,
 } from "@stanley2058/lilac-workflow/schedules/schedule-service";
@@ -20,6 +24,7 @@ let schedules: ScheduleService;
 let service: NativeSchedules;
 let stopFollowing: () => void;
 let checkExitCode: number;
+let checkCount: number;
 let now: number;
 
 beforeEach(() => {
@@ -33,11 +38,15 @@ beforeEach(() => {
     store.upsertUser({ id, providerId: id, displayName: id, role, toolMode: "full" }).unwrap();
   scheduleStore = new SqliteScheduleStore({ dbPath: ":memory:" });
   checkExitCode = 1;
+  checkCount = 0;
   now = START;
   schedules = new ScheduleService({
     store: scheduleStore,
     now: () => now,
-    runCheck: async () => ({ exitCode: checkExitCode, output: "no such host" }),
+    runCheck: async () => {
+      checkCount += 1;
+      return { exitCode: checkExitCode, output: "no such host" };
+    },
   });
   service = createService();
   stopFollowing = service.followActive();
@@ -103,6 +112,30 @@ test("people see the schedules of threads they can read, and only the owner sees
   });
 });
 
+test("only the owner sees and changes the heartbeat's schedules", async () => {
+  const id = schedules
+    .create({
+      owner: HEARTBEAT_OWNER,
+      launchKey: "watch",
+      title: "Passport",
+      note: "Check the office.",
+      timing: { kind: "every", minutes: 60 },
+    })
+    .unwrap().scheduleId;
+  schedules.syncHeartbeatDiscovery("*/30 * * * *").unwrap();
+
+  expect(await listed("alice")).toEqual([]);
+  const { items } = (await service.list("owner")).unwrap();
+  expect(items).toMatchObject([{ id, platform: "heartbeat", canEdit: true }]);
+  expect(items[0]).not.toHaveProperty("thread");
+  (await service.update("owner", { scheduleId: id, enabled: false })).unwrap();
+  expect(schedules.find(id).unwrap()?.state).toBe("paused");
+  for (const scheduleId of [id, HEARTBEAT_DISCOVERY_ID]) {
+    const actor = scheduleId === id ? "alice" : "owner";
+    expect((await service.delete(actor, scheduleId)).isErr()).toBe(true);
+  }
+});
+
 test("a schedule that is hidden or missing fails alike for every call", async () => {
   const hidden = nativeSchedule(thread("bob"), "bob");
   const discord = discordSchedule();
@@ -138,7 +171,7 @@ test("the detail adds the note and the check, and a failed check is a problem", 
     check: { command: "curl example.com", cwd: "/" },
   });
   schedules.start({
-    isBusy: () => false,
+    mustWait: () => false,
     isClosed: () => false,
     allowsCheck: () => true,
     deliver: async () => {
@@ -221,7 +254,7 @@ test("the next run is the expiry when it comes first, and a failed check stays m
     timing: { kind: "at", at: now + 60_000 },
   });
   schedules.start({
-    isBusy: () => true,
+    mustWait: () => checkCount === 2,
     isClosed: () => false,
     allowsCheck: () => true,
     deliver: async () => Result.ok("accepted"),

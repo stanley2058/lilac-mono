@@ -17,6 +17,7 @@ describe("Anthropic automatic prompt caching defaults", () => {
     expect(
       withDefaultAnthropicAutomaticPromptCache({
         provider: "anthropic",
+        ttl: "5m",
         baseUrl,
         providerOptions: { anthropic: { thinking: { type: "adaptive" } } },
       }),
@@ -37,20 +38,31 @@ describe("Anthropic automatic prompt caching defaults", () => {
     { provider: "vercel" },
     { provider: "claude-code" },
   ])("leaves the request options alone for %j", (selection) => {
-    expect(withDefaultAnthropicAutomaticPromptCache(selection)).toBeUndefined();
+    expect(withDefaultAnthropicAutomaticPromptCache({ ttl: "5m", ...selection })).toBeUndefined();
   });
 
   it("preserves an explicit request-level cache setting", () => {
     const providerOptions = { anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } } };
     expect(
-      withDefaultAnthropicAutomaticPromptCache({ provider: "anthropic", providerOptions }),
+      withDefaultAnthropicAutomaticPromptCache({
+        provider: "anthropic",
+        ttl: "5m",
+        providerOptions,
+      }),
     ).toBe(providerOptions);
+  });
+
+  it("uses the lifetime of the run", () => {
+    expect(withDefaultAnthropicAutomaticPromptCache({ provider: "anthropic", ttl: "1h" })).toEqual({
+      anthropic: { cacheControl: { type: "ephemeral", ttl: "1h" } },
+    });
   });
 
   it("defers to an explicit marker on the final user content block", () => {
     expect(
       withDefaultAnthropicAutomaticPromptCache({
         provider: "anthropic",
+        ttl: "5m",
         messages: [
           {
             role: "user",

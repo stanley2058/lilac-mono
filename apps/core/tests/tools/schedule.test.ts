@@ -2,6 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  HEARTBEAT_OWNER,
+  type ScheduleOwner,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
 import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
 
@@ -25,7 +29,7 @@ const requestContext = {
   safetyMode: "trusted",
 } as const;
 
-function fixture() {
+function fixture({ isHeartbeatEnabled = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "lilac-schedule-tool-"));
   const store = new SqliteScheduleStore({ dbPath: path.join(dir, "schedules.db") });
   cleanups.push(() => {
@@ -33,7 +37,7 @@ function fixture() {
     rmSync(dir, { recursive: true, force: true });
   });
   const service = new ScheduleService({ store, runCheck: runScheduleCheck });
-  const tool = createScheduleTool({ service, cwd: dir });
+  const tool = createScheduleTool({ service, cwd: dir, isHeartbeatEnabled });
   let calls = 0;
   const run = async (
     input: Parameters<NonNullable<typeof tool.execute>>[0],
@@ -69,6 +73,9 @@ describe("schedule tool", () => {
     expect(spec.isEnabled(withRequest({ requestClient: "discord" }))).toBe(true);
     expect(spec.isEnabled(withRequest({ requestClient: "github" }))).toBe(false);
     expect(spec.isEnabled(withRequest({ safetyMode: "restricted" }))).toBe(false);
+    expect(
+      spec.isEnabled(withRequest({ requestClient: "unknown", sessionId: "__heartbeat__" })),
+    ).toBe(true);
     expect(spec.isEnabled({ ...context, runProfile: "general" })).toBe(false);
     expect(spec.isEnabled({ ...context, runtime: {} })).toBe(false);
   });
@@ -114,6 +121,43 @@ describe("schedule tool", () => {
     await expect(run({ action: "create", title: "x", note: "x" })).rejects.toThrow("requires one");
   });
 
+  test("gives a schedule to the heartbeat, which knows where it was asked for", async () => {
+    const { run, service } = fixture();
+    const watch = { ...daily, target: "heartbeat" } as const;
+    const { schedule } = await run(watch);
+    expect(schedule.target).toBe("heartbeat");
+    expect((await run({ action: "list" })).schedules).toEqual([]);
+    expect((await run({ action: "list", target: "heartbeat" })).schedules).toMatchObject([
+      { id: schedule.id },
+    ]);
+    expect((await run({ action: "list", all: true })).schedules).toHaveLength(1);
+
+    const heartbeat = {
+      requestId: "heartbeat:1",
+      requestClient: "unknown",
+      sessionId: "__heartbeat__",
+    };
+    expect((await run({ action: "get", id: schedule.id }, heartbeat)).note).toBe(
+      `${daily.note}\n\nAsked for in client=native, session=native:thread, request=request-1.`,
+    );
+    await run({ ...daily, title: "Own" }, heartbeat);
+    expect((await run({ action: "list" }, heartbeat)).schedules).toHaveLength(2);
+    expect(service.listAll().unwrap()).toMatchObject([
+      { platform: "heartbeat", userId: null },
+      { platform: "heartbeat", userId: null },
+    ]);
+
+    // Whoever talks with the user can correct or end it.
+    const elsewhere = { ...requestContext, requestClient: "discord", sessionId: "channel" };
+    await run({ action: "delete", id: schedule.id }, elsewhere);
+    expect((await run({ action: "list" }, heartbeat)).schedules).toHaveLength(1);
+  });
+
+  test("does not give a schedule to a heartbeat that is off", async () => {
+    const { run } = fixture({ isHeartbeatEnabled: false });
+    await expect(run({ ...daily, target: "heartbeat" })).rejects.toThrow("turned off");
+  });
+
   test("another person's conversation cannot reach the schedule", async () => {
     const { run } = fixture();
     const { id } = (await run(daily)).schedule;
@@ -124,7 +168,7 @@ describe("schedule tool", () => {
     ]);
     const stranger = { ...elsewhere, currentTurnUserId: "stranger" };
     await expect(run({ action: "get", id }, stranger)).rejects.toThrow("No schedule");
-    await expect(run({ action: "list" }, {})).rejects.toThrow("authenticated");
+    await expect(run({ action: "list" }, {})).rejects.toThrow("requires a Discord");
   });
 });
 
@@ -153,30 +197,40 @@ describe("schedule checks", () => {
 
   test("need a session that may run commands and an enabled Bash tool", () => {
     const { service } = fixture();
-    const schedule = service
-      .create({
-        owner: {
-          platform: "discord",
-          sessionId: "channel",
-          userId: "owner",
-          originMessageId: null,
-        },
-        launchKey: "launch",
-        title: "Watch",
-        note: "Watch the page.",
-        timing: { kind: "every", minutes: 15 },
-      })
-      .unwrap();
-    const allows = (isBashDisabled: boolean, safetyMode: "trusted" | "restricted") =>
+    const scheduleOf = (owner: ScheduleOwner) =>
+      service
+        .create({
+          owner,
+          launchKey: owner.sessionId,
+          title: "Watch",
+          note: "Watch the page.",
+          timing: { kind: "every", minutes: 15 },
+        })
+        .unwrap();
+    const schedule = scheduleOf({
+      platform: "discord",
+      sessionId: "channel",
+      userId: "owner",
+      originMessageId: null,
+    });
+    const heartbeat = scheduleOf(HEARTBEAT_OWNER);
+    const allows = (
+      isBashDisabled: boolean,
+      safetyMode: "trusted" | "restricted",
+      checked = schedule,
+    ) =>
       createSchedulePort({
-        isBusy: () => false,
+        runner: () => ({ isSessionBusy: () => false }),
         isBashDisabled: () => isBashDisabled,
         safetyMode: () => safetyMode,
         native: () => null,
         discord: () => null,
-      }).allowsCheck(schedule);
+        heartbeat: () => null,
+      }).allowsCheck(checked);
     expect(allows(false, "trusted")).toBe(true);
     expect(allows(true, "trusted")).toBe(false);
     expect(allows(false, "restricted")).toBe(false);
+    expect(allows(false, "restricted", heartbeat)).toBe(true);
+    expect(allows(true, "trusted", heartbeat)).toBe(false);
   });
 });

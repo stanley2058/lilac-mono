@@ -2426,6 +2426,74 @@ export class NativeStore {
     return { ...input, turnId };
   }
 
+  /** Shows a steer in the turn of the run that will read it. */
+  private joinActiveTurn(
+    thread: NativeThreadRecord,
+    input: NativeInputRecord,
+    uploads: readonly NativeUploadRecord[],
+  ): NativeStoreResult<NativeInputRecord> {
+    return Result.gen(function* () {
+      const activeInput = yield* this.getInputByRequestId(thread.activeRunId ?? "");
+      const joined: NativeInputRecord = {
+        ...input,
+        mode: "steer",
+        runId: thread.activeRunId,
+        turnId: activeInput?.turnId,
+        resolvedModelRequest: activeInput?.resolvedModelRequest,
+      };
+      if (!joined.turnId) return Result.ok(joined);
+      const card = joined.scheduledRun && scheduleCardMessage(joined, joined.scheduledRun);
+      yield* this.appendMessage(thread.id, thread.historyGeneration, joined.turnId, {
+        id: joined.messageId,
+        role: "user",
+        metadata: {
+          ...(card ? {} : { authorId: joined.authorId }),
+          createdAt: joined.createdAt,
+          inputId: joined.id,
+          inputMode: "steer",
+        },
+        parts: card?.parts ?? [
+          ...nativeTextParts(joined.text),
+          ...uploads.map((upload) => ({
+            type: "data-resource" as const,
+            id: upload.id,
+            data: {
+              resourceId: upload.id,
+              name: upload.filename,
+              mediaType: upload.mediaType,
+              size: upload.size,
+              state: upload.state,
+            },
+          })),
+        ],
+      });
+      return Result.ok(joined);
+    }, this);
+  }
+
+  /** A scheduled run that waited behind another input joins that input's run, and does not wait for its end. */
+  joinScheduledRun(inputId: string): NativeStoreResult<void> {
+    return nativeStoreTransaction(this.db, () =>
+      Result.gen(function* () {
+        const input = yield* this.getInput(inputId);
+        const thread = yield* this.getThreadRecord(input.threadId);
+        const canJoin =
+          input.scheduledRun &&
+          input.mode === "prompt" &&
+          input.state === "queued" &&
+          !input.turnId &&
+          thread.activeRunId &&
+          !thread.mutationPending &&
+          input.historyGeneration === thread.historyGeneration;
+        if (!canJoin) return Result.ok(undefined);
+        const joined = yield* this.joinActiveTurn(thread, input, []);
+        this.writeRecord(input.id, { kind: "input", value: joined }, thread.id, input.position);
+        this.bump(yield* this.getThreadRecord(thread.id), "input", input.id, []);
+        return Result.ok(undefined);
+      }, this),
+    );
+  }
+
   private acceptInputCommand(
     actorId: string,
     input: NativeInput,
@@ -2536,39 +2604,8 @@ export class NativeStore {
       if (effectiveMode === "prompt" && !earlierFull)
         accepted = this.createInputTurn(thread, accepted, uploads);
       if (effectiveMode === "steer") {
-        const activeInput = yield* this.getInputByRequestId(thread.activeRunId ?? "");
-        accepted = {
-          ...accepted,
-          turnId: activeInput?.turnId,
-          resolvedModelRequest: activeInput?.resolvedModelRequest,
-        };
-        if (accepted.turnId) {
-          yield* this.appendMessage(thread.id, thread.historyGeneration, accepted.turnId, {
-            id: accepted.messageId,
-            role: "user",
-            metadata: {
-              authorId: accepted.authorId,
-              createdAt: accepted.createdAt,
-              inputId: accepted.id,
-              inputMode: "steer",
-            },
-            parts: [
-              ...nativeTextParts(accepted.text),
-              ...uploads.map((upload) => ({
-                type: "data-resource" as const,
-                id: upload.id,
-                data: {
-                  resourceId: upload.id,
-                  name: upload.filename,
-                  mediaType: upload.mediaType,
-                  size: upload.size,
-                  state: upload.state,
-                },
-              })),
-            ],
-          });
-          thread = yield* this.getThreadRecord(thread.id);
-        }
+        accepted = yield* this.joinActiveTurn(thread, accepted, uploads);
+        thread = yield* this.getThreadRecord(thread.id);
       }
       for (const upload of uploads)
         this.writeRecord(
@@ -2763,8 +2800,8 @@ export class NativeStore {
    * Turns a steer whose run ended before reading it into a queued follow-up, so the input is
    * answered instead of dropped. The steer's message leaves the ended turn; the follow-up gets its
    * own turn when it is admitted. Callers pass `"any"` only when the runner certainly never read
-   * the steer. With `"unread"`, a steer that was already admitted moves only when an agent sent it
-   * automatically, as a consumed person's steer must not run twice.
+   * the steer. With `"unread"`, a steer that was already admitted moves only when an agent or a
+   * schedule sent it, as a consumed person's steer must not run twice.
    */
   requeueMissedSteer(
     inputId: string,
@@ -2778,7 +2815,8 @@ export class NativeStore {
           input.mode !== "steer" ||
           (scope === "unread" &&
             input.state === "admitted" &&
-            !input.commandId.startsWith(NATIVE_AUTO_STEER_COMMAND_PREFIX)) ||
+            !input.commandId.startsWith(NATIVE_AUTO_STEER_COMMAND_PREFIX) &&
+            !input.scheduledRun) ||
           (input.state !== "uploading" && input.state !== "queued" && input.state !== "admitted") ||
           input.completedAt !== undefined ||
           input.historyGeneration !== thread.historyGeneration ||

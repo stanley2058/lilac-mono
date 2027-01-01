@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { captureRuntimeError } from "@stanley2058/lilac-utils/runtime-error-format";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -12,6 +13,8 @@ export const SCHEDULE_LIMITS = {
   /** One year. */
   intervalMinutes: 366 * 24 * 60,
   perSession: 20,
+  /** The heartbeat holds what all conversations gave it. */
+  heartbeat: 60,
   keptNoteRevisions: 20,
   checkTimeoutMs: 60_000,
   checkOutputBytes: 16 * 1024,
@@ -22,12 +25,16 @@ export const SCHEDULE_LIMITS = {
   endedRetentionMs: 7 * 24 * 60 * 60 * 1000,
 } as const;
 
-export const schedulePlatformSchema = z.enum(["discord", "native"]);
+/** Only these surfaces can start a turn without a message from a person. */
+const conversationPlatformSchema = z.enum(["discord", "native"]);
+/** The heartbeat belongs to no surface. */
+export const schedulePlatformSchema = z.enum([...conversationPlatformSchema.options, "heartbeat"]);
 export type SchedulePlatform = z.output<typeof schedulePlatformSchema>;
 
-/** Only these surfaces can start a turn without a message from a person. */
-export function canSchedule(requestClient: string): boolean {
-  return schedulePlatformSchema.options.some((platform) => platform === requestClient);
+export function canSchedule(
+  requestClient: string,
+): requestClient is z.output<typeof conversationPlatformSchema> {
+  return conversationPlatformSchema.options.some((platform) => platform === requestClient);
 }
 
 export const scheduleTimingSchema = z.discriminatedUnion("kind", [
@@ -73,6 +80,20 @@ export type ScheduleOwner = {
   readonly userId: string | null;
   readonly originMessageId: string | null;
 };
+
+export const HEARTBEAT_OWNER: ScheduleOwner = {
+  platform: "heartbeat",
+  sessionId: HEARTBEAT_SESSION_ID,
+  userId: null,
+  originMessageId: null,
+};
+
+/** The heartbeat's own look for work. The configuration owns its time, so nobody sees or changes it here. */
+export const HEARTBEAT_DISCOVERY_ID = "heartbeat-discovery";
+
+export function isHeartbeatDiscovery({ scheduleId }: Pick<Schedule, "scheduleId">): boolean {
+  return scheduleId === HEARTBEAT_DISCOVERY_ID;
+}
 
 export type Schedule = ScheduleOwner & {
   readonly scheduleId: string;

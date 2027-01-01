@@ -120,6 +120,7 @@ import {
   ResourceOriginAdapterRegistry,
 } from "@stanley2058/lilac-transcript/resource";
 import { createDiscordEventDeadLetters } from "@stanley2058/lilac-surface-discord/discord-request-router/dead-letters";
+import { hasFinishedHeartbeatWake } from "../heartbeat/heartbeat-history";
 import { startHeartbeatServiceResult } from "../heartbeat/heartbeat-service";
 
 import { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
@@ -1957,6 +1958,8 @@ export async function createCoreRuntime(
                 },
                 resubmitMissedInput: async (input) =>
                   (await pipeline.router?.resubmitMissedInput(input)) ?? "deferred",
+                resubmitMissedScheduledRun: async (input) =>
+                  (await pipeline.router?.resubmitMissedScheduledRun(input)) ?? "deferred",
                 ...(journal ? { agentRunJournal: journal } : {}),
                 subscriptionId: agentRunnerSubscriptionId,
                 reportFatalPanic: reportFatalError,
@@ -2071,6 +2074,8 @@ export async function createCoreRuntime(
                 await startHeartbeatServiceResult({
                   bus: durableBus,
                   subscriptionId: subId(subscriptionPrefix, "heartbeat"),
+                  schedules: pipeline.schedules!,
+                  hasFinishedWake: () => hasFinishedHeartbeatWake(transcriptStore),
                   initialExternalState,
                   hasUnfinishedRequest: (requestId) =>
                     requestDeliveryStore!.hasUnfinishedRequest(requestId),
@@ -2081,7 +2086,7 @@ export async function createCoreRuntime(
               ),
             schedulePort: () =>
               createSchedulePort({
-                isBusy: (sessionId) => pipeline.agentRunner?.isSessionBusy(sessionId) ?? true,
+                runner: () => pipeline.agentRunner ?? null,
                 isBashDisabled: () =>
                   currentCoreConfig.plugins.disabled.includes(LOCAL_TOOLS_PLUGIN_ID),
                 safetyMode: ({ platform, sessionId }) => {
@@ -2098,6 +2103,7 @@ export async function createCoreRuntime(
                 },
                 native: () => pipeline.native,
                 discord: () => pipeline.router,
+                heartbeat: () => pipeline.heartbeat,
               }),
             startThreadWorker: (runner) =>
               startConversationThreadWorker({ runner, getConfig: () => getCoreConfig() }),

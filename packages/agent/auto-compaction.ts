@@ -945,10 +945,14 @@ export function computeInputCompactionBudget(params: {
   contextLimit: number;
   outputLimit: number;
   thresholdFraction?: number;
+  thresholdTokens?: number;
 }): CompactionBudget {
   const contextLimit = Math.max(1, Math.floor(params.contextLimit));
   const boundedThreshold = normalizeThresholdFraction(params.thresholdFraction);
-  const earlyInputBudget = Math.max(1, Math.floor(contextLimit * boundedThreshold));
+  const earlyInputBudget = Math.max(
+    1,
+    Math.floor(Math.min(contextLimit * boundedThreshold, params.thresholdTokens ?? Infinity)),
+  );
 
   const reservedOutputFallback = Math.max(
     DEFAULT_RESERVED_OUTPUT_MIN_TOKENS,
@@ -1160,6 +1164,9 @@ export type AutoCompactionOptions = {
 
   /** Compact at this fraction of the context window, clamped to 0.05-0.95 (default: 0.8). */
   thresholdFraction?: number;
+
+  /** Compact at this many input tokens when that is less than `thresholdFraction` gives. */
+  thresholdTokens?: number;
 
   /**
    * Agentic providers whose usage is cumulative across internal steps must use
@@ -1857,6 +1864,7 @@ export async function attachAutoCompaction(
       contextLimit: currentCapability.contextLimit,
       outputLimit: currentCapability.outputLimit,
       thresholdFraction,
+      thresholdTokens: options.thresholdTokens,
     });
   };
 
@@ -1870,6 +1878,7 @@ export async function attachAutoCompaction(
         contextLimit: params.capability.contextLimit,
         outputLimit: params.capability.outputLimit,
         thresholdFraction,
+        thresholdTokens: options.thresholdTokens,
       });
       if (params.reason !== "overflow" || overflowRecoveryAttempts <= 1) return budget;
 
@@ -2123,6 +2132,7 @@ export async function attachAutoCompaction(
         contextLimit: latestCapability.contextLimit,
         outputLimit: latestCapability.outputLimit,
         thresholdFraction,
+        thresholdTokens: options.thresholdTokens,
       });
       if (
         pendingCompactionReason === "threshold" &&

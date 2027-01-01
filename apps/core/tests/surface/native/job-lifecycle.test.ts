@@ -505,7 +505,7 @@ describe("native scheduled runs", () => {
       const wakeId = crypto.randomUUID();
       const sent = h.prompts.length;
       expect(run(h, wakeId)).toBe("accepted");
-      // The thread now has an active run, so a new wake would be a follow-up.
+      // The thread now has an active run, so a new wake would steer it.
       expect(run(h, wakeId)).toBe("accepted");
       await waitForStore(h.fixture.store, () => h.prompts.length > sent);
       await idle(h);
@@ -593,13 +593,56 @@ describe("native scheduled runs", () => {
     }
   });
 
+  test("a run that is due while the agent works joins that work at once", async () => {
+    const started = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<string>();
+    const h = await harness((call) => {
+      if (call !== 1) return "Both are done.";
+      started.resolve();
+      return answer.promise;
+    });
+    try {
+      await h.client.inputs.submit(nativePrompt(h.thread.id, "write the report"));
+      await started.promise;
+      expect(run(h)).toBe("accepted");
+      await waitForStore(
+        h.fixture.store,
+        () => h.fixture.store.listPendingInputs(h.thread.id).unwrap().at(-1)?.state === "admitted",
+      );
+      answer.resolve("The report is done.");
+      await idle(h);
+
+      expect(h.prompts).toHaveLength(2);
+      expect(h.prompts[1]).toContain("Scheduled run of the restock watch");
+      const messages = await latestMessages(h);
+      expect(messages.map((message) => message.parts[0])).toMatchObject([
+        { type: "text", text: "write the report" },
+        { type: "data-schedule", data: card },
+        { type: "text", text: "The report is done." },
+        { type: "text", text: "Both are done." },
+      ]);
+      expect(messages[1]).toMatchObject({
+        role: "user",
+        metadata: { inputMode: "steer" },
+      });
+      expect(JSON.stringify(messages)).not.toContain("Scheduled run of the restock watch");
+    } finally {
+      answer.resolve("");
+      await h.close();
+    }
+  });
+
   test("a schedule from the tool runs once its check passes, and ends with its thread", async () => {
     const h = await harness((call) => (call === 1 ? "Watching." : "It is back in stock."));
     const dir = mkdtempSync(path.join(tmpdir(), "lilac-native-schedules-"));
     const store = new SqliteScheduleStore({ dbPath: path.join(dir, "schedules.db") });
     let now = Date.now();
     const schedules = new ScheduleService({ store, runCheck: runScheduleCheck, now: () => now });
-    const tool = createScheduleTool({ service: schedules, cwd: dir });
+    const tool = createScheduleTool({
+      service: schedules,
+      cwd: dir,
+      isHeartbeatEnabled: false,
+    });
     const call = (input: Parameters<NonNullable<typeof tool.execute>>[0]) =>
       tool.execute!(input, {
         toolCallId: crypto.randomUUID(),
@@ -628,11 +671,12 @@ describe("native scheduled runs", () => {
       });
       schedules.start(
         createSchedulePort({
-          isBusy: () => false,
+          runner: () => ({ isSessionBusy: () => false }),
           isBashDisabled: () => false,
           safetyMode: () => "trusted",
           native: () => h.fixture.runtime,
           discord: () => null,
+          heartbeat: () => null,
         }),
       );
       const sent = h.prompts.length;

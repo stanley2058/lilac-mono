@@ -1,6 +1,5 @@
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
-import type { BusMessageV2 } from "@stanley2058/lilac-event-bus";
-import { isPanic, resolveHeartbeatPromptPaths, type CoreConfig } from "@stanley2058/lilac-utils";
+import { isPanic, type CoreConfig } from "@stanley2058/lilac-utils";
 import { Result } from "better-result";
 
 import { matchesMagicToken } from "@stanley2058/lilac-utils/magic-token";
@@ -9,8 +8,6 @@ import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters
 export const HEARTBEAT_SESSION_ID = "__heartbeat__";
 export const HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK";
 const HEARTBEAT_SESSION_ALIAS = "heartbeat";
-
-export type HeartbeatWakeReason = "interval" | "retry";
 
 export type HeartbeatQuietState = {
   inside: boolean;
@@ -84,9 +81,10 @@ export function buildOrdinaryHeartbeatOverlay(params: {
 }): string {
   return [
     "## Heartbeat Context",
-    "For replies to proactive updates, resolutions, corrections, or changed commitments, update the record that owns the matter. If that is a schedule, edit its note with the schedule tool. Otherwise use the heartbeat skill to reconcile shared working notes before finishing. Consult those notes when the relevant ongoing matter is missing from context.",
-    "When the user asks for a reminder, a recurring task, or to watch something, use the schedule tool if you have it: it runs on time and in this conversation. Use the heartbeat skill for follow-ups you find yourself, and for watches that report elsewhere.",
-    `For a heartbeat watch, record sourceSessionId='${params.sessionId}' and sourceRequestId='${params.requestId}' with the watch. Capture the concrete current thread when the user says 'keep me posted here'.`,
+    "The heartbeat is your background session. It follows up on its own and sends a message only when something needs the user.",
+    "When the user replies to one of its messages, or resolves, corrects, or changes a matter it follows, update the record of that matter before you finish: its schedule (schedule tool, action 'list' with target 'heartbeat'), or else the heartbeat's notes, as the heartbeat skill says. Look there too when the user refers to ongoing work that is missing from your context.",
+    "For a reminder, a recurring task, or a watch whose result belongs here, use the schedule tool with its default target. When the user wants something watched quietly, or wants to hear elsewhere, use target 'heartbeat' and put the destination in the note.",
+    `This conversation is sessionId='${params.sessionId}', and this request is requestId='${params.requestId}'.`,
   ].join("\n");
 }
 
@@ -116,94 +114,16 @@ export function buildHeartbeatSessionOverlay(params: {
   return lines.join("\n");
 }
 
-export function buildHeartbeatRequestMessages(params: {
-  reason: HeartbeatWakeReason;
-  nowMs: number;
-  lastActivityAt?: number;
-  heartbeat: CoreConfig["surface"]["heartbeat"];
-  dataDir?: string;
-}): BusMessageV2[] {
-  const paths = resolveHeartbeatPromptPaths({ dataDir: params.dataDir });
-  const quietState = getHeartbeatQuietState({
-    nowMs: params.nowMs,
-    quietHours: params.heartbeat.softQuietHours,
-  });
-
-  const lines = [
-    "Run the autonomous heartbeat lane now.",
-    `Wake reason: ${params.reason}`,
-    `Current time: ${new Date(params.nowMs).toISOString()}`,
-    formatLastActivityLine({ nowMs: params.nowMs, lastActivityAt: params.lastActivityAt }),
-    formatDefaultOutputSessionLine(params.heartbeat.defaultOutputSession),
-    "",
-    "Workspace:",
-    `- Workflow: ${paths.heartbeatFilePath}`,
-    `- Working notes: ${paths.workFilePath}`,
-    "",
-    "Read the heartbeat skill, then follow the active HEARTBEAT.md workflow and its linked working notes.",
-    "If the active files still use the legacy inbox protocol, follow the skill's migration reference and preserve unfinished work.",
-    "Check due watches, discover useful follow-ups as the workflow directs, and maintain ongoing notes.",
-    "A watch's explicit output target overrides the default. Keep findings pending if that target is unavailable; do not redirect them.",
-    "- Normal assistant output is discarded.",
-    "- Use tools if you want to tell a human something.",
-    `- Current local quiet-hours state: ${quietState.label}${quietState.localTime ? ` (${quietState.localTime})` : ""}${quietState.timezone ? ` tz=${quietState.timezone}` : ""}.`,
-  ];
-
-  if (quietState.inside) {
-    lines.push("- If inside quiet hours, do not proactively surface low-priority findings.");
-    lines.push("- You may still notify if something is urgent, critical, or time-sensitive.");
-  }
-
-  lines.push(`- When you are done, reply exactly ${HEARTBEAT_OK_TOKEN}.`);
-
-  return [{ role: "user", content: lines.join("\n") }];
-}
-
-function formatLastActivityLine(params: { nowMs: number; lastActivityAt?: number }): string {
-  if (!params.lastActivityAt || params.lastActivityAt <= 0) {
-    return "Last observed activity: none recorded.";
-  }
-
-  const ageMs = Math.max(0, params.nowMs - params.lastActivityAt);
-  return `Last observed activity: ${new Date(params.lastActivityAt).toISOString()} (${formatElapsedMs(ageMs)} ago).`;
-}
-
-function formatDefaultOutputSessionLine(defaultOutputSession: string | undefined): string {
-  if (!defaultOutputSession) {
-    return "Default proactive output session: none configured; do not guess a destination.";
-  }
-
+/** Where a proactive message goes when the matter itself names no destination. */
+export function formatHeartbeatOutputTarget(defaultOutputSession: string | undefined): string {
+  if (!defaultOutputSession)
+    return "Default destination: none is set. Do not guess one. Keep the finding in the note.";
   const slashIndex = defaultOutputSession.indexOf("/");
-  if (slashIndex <= 0 || slashIndex === defaultOutputSession.length - 1) {
-    return `Default proactive output session: ${defaultOutputSession}. Use this for proactive surface messages unless a more specific destination is explicit.`;
-  }
-
-  const client = defaultOutputSession.slice(0, slashIndex);
-  const session = defaultOutputSession.slice(slashIndex + 1);
-  return `Default proactive output target: client=${client}, session=${session}. Use this for proactive surface messages unless a more specific destination is explicit.`;
-}
-
-function formatElapsedMs(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-
-  const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
-  if (minutes < 60) {
-    return remainingSeconds === 0 ? `${minutes}m` : `${minutes}m ${remainingSeconds}s`;
-  }
-
-  const hours = Math.floor(minutes / 60);
-  const remainingMinutes = minutes % 60;
-  if (hours < 24) {
-    return remainingMinutes === 0 ? `${hours}h` : `${hours}h ${remainingMinutes}m`;
-  }
-
-  const days = Math.floor(hours / 24);
-  const remainingHours = hours % 24;
-  return remainingHours === 0 ? `${days}d` : `${days}d ${remainingHours}h`;
+  const isQualified = slashIndex > 0 && slashIndex < defaultOutputSession.length - 1;
+  const target = isQualified
+    ? `client=${defaultOutputSession.slice(0, slashIndex)}, session=${defaultOutputSession.slice(slashIndex + 1)}`
+    : `session=${defaultOutputSession}`;
+  return `Default destination: ${target}. A matter's own destination comes first. If that one is unavailable, keep the finding. Do not send it elsewhere.`;
 }
 
 function parseHourMinute(value: string): number {

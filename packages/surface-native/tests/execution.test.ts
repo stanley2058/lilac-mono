@@ -15,7 +15,10 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { selectNativeRunMessages } from "../src/turn-transcript";
-import { NATIVE_AUTO_STEER_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
+import {
+  NATIVE_AUTO_STEER_COMMAND_PREFIX,
+  NATIVE_JOB_WAKE_COMMAND_PREFIX,
+} from "@stanley2058/lilac-native-store/store";
 import { createNativeThreadControl } from "../src/thread-control";
 import { parseNativeRequestMetadata } from "@stanley2058/lilac-surface-contracts/authenticated-request";
 import {
@@ -857,6 +860,105 @@ describe("native execution admission", () => {
       (await finishFirstRun(f, first)).unwrap();
       expectFollowUpTurn(f, steer.inputId, "Include the totals");
       expect(f.store.getInput(steer.inputId).unwrap().deliveryId).not.toBe(steered.deliveryId);
+    } finally {
+      f.close();
+    }
+  });
+
+  test.each(["queued", "abandoned"])(
+    "a scheduled run that joined work and was not read (%s) gets a hidden turn of its own",
+    async (missed) => {
+      const abandoned = new Set<string>();
+      const f = fixture(undefined, false, (deliveryId) =>
+        Result.ok(abandoned.has(deliveryId) ? "abandoned" : "owned"),
+      );
+      const card = { title: "Restock watch", note: "Watch the shop." };
+      const shownCards = () =>
+        f.surface
+          .listMessages("owner", f.thread.id, { limit: 50 })
+          .unwrap()
+          .flatMap(({ message }) => message.parts.filter((part) => part.type === "data-schedule"));
+      try {
+        f.submit("first");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const first = f.request();
+        const joined = f.store
+          .acceptSurfaceInput(
+            "owner",
+            {
+              threadId: f.thread.id,
+              commandId: `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${crypto.randomUUID()}`,
+              historyGeneration: f.store.getThreadRecord(f.thread.id).unwrap().historyGeneration,
+              text: "Scheduled run",
+              mode: "steer",
+              attachmentIds: [],
+              skillIds: [],
+            },
+            "lilac",
+            undefined,
+            pinnedModel,
+            card,
+          )
+          .unwrap();
+        expect(shownCards()).toMatchObject([{ data: card }]);
+        if (missed === "abandoned") {
+          (await f.execution.kick(f.thread.id)).unwrap();
+          abandoned.add(f.store.getInput(joined.inputId).unwrap().deliveryId);
+        }
+        (await finishFirstRun(f, first)).unwrap();
+
+        const input = f.store.getInput(joined.inputId).unwrap();
+        expect(input).toMatchObject({ mode: "followup", state: "admitted", scheduledRun: card });
+        expect(f.published.at(-1)?.data.queue).toBe("prompt");
+        expect(f.published.at(-1)?.headers.request_id).toBe(input.requestId);
+        expect(shownCards()).toEqual([]);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  test("a scheduled run behind a message that waits for its file joins the run of that message", async () => {
+    const f = fixture(undefined, false, () => Result.ok("owned"));
+    const card = { title: "Oven", note: "Take the bread out." };
+    try {
+      const file = reserveFile(f);
+      const first = f.submit("use this file", "prompt", [file]);
+      const scheduled = f.store
+        .acceptSurfaceInput(
+          "owner",
+          {
+            threadId: f.thread.id,
+            commandId: `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${crypto.randomUUID()}`,
+            historyGeneration: f.store.getThreadRecord(f.thread.id).unwrap().historyGeneration,
+            text: "Scheduled run",
+            mode: "steer",
+            attachmentIds: [],
+            skillIds: [],
+          },
+          "lilac",
+          undefined,
+          pinnedModel,
+          card,
+        )
+        .unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
+      expect(f.published).toEqual([]);
+
+      settleFile(f, file, "ready").unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
+      (await f.execution.kick(f.thread.id)).unwrap();
+
+      const runId = f.store.getInput(first.inputId).unwrap().requestId;
+      expect(publishedInputs(f)).toEqual([first.inputId, scheduled.inputId]);
+      expect(f.published[1]?.data.queue).toBe("steer");
+      expect(f.published[1]?.headers.request_id).toBe(runId);
+      expect(f.store.getInput(scheduled.inputId).unwrap()).toMatchObject({ mode: "steer", runId });
+      const cards = f.surface
+        .listMessages("owner", f.thread.id, { limit: 50 })
+        .unwrap()
+        .flatMap(({ message }) => message.parts.filter((part) => part.type === "data-schedule"));
+      expect(cards).toMatchObject([{ data: card }]);
     } finally {
       f.close();
     }

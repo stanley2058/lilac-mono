@@ -1,12 +1,14 @@
 import { createLogger, formatTaggedErrorForLog } from "@stanley2058/lilac-utils";
+import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
 import {
+  canSchedule,
   describeTiming,
   formatTimeInZone,
+  HEARTBEAT_OWNER,
   nextRunTime,
   SCHEDULE_LIMITS,
   ScheduleInvalid,
-  schedulePlatformSchema,
   systemTimeZone,
   type Schedule,
   type ScheduleOwner,
@@ -30,6 +32,12 @@ const instantSchema = z.iso.datetime({ offset: true });
 
 const scheduleToolInputSchema = z.strictObject({
   action: z.enum(["create", "list", "get", "update", "run_now", "delete"]),
+  target: z
+    .enum(["conversation", "heartbeat"])
+    .optional()
+    .describe(
+      "create and list: this conversation (default), or your heartbeat, the background session that the user does not see. In the heartbeat itself it is always the heartbeat.",
+    ),
   id: z.string().min(1).optional().describe("Schedule ID. Required except for create and list."),
   title: z.string().trim().min(1).max(SCHEDULE_LIMITS.titleLength).optional(),
   note: z
@@ -74,7 +82,7 @@ const scheduleToolInputSchema = z.strictObject({
   all: z
     .boolean()
     .optional()
-    .describe("list: include the user's schedules in other conversations."),
+    .describe("list: include the heartbeat's schedules and the user's in other conversations."),
 });
 type ScheduleToolInput = z.output<typeof scheduleToolInputSchema>;
 
@@ -82,16 +90,63 @@ const scheduleRequestContextSchema = z.object({
   requestId: z.string().min(1),
   requestDeliveryId: z.string().min(1).optional(),
   sessionId: z.string().min(1),
-  requestClient: schedulePlatformSchema,
+  requestClient: z.string().min(1),
   currentTurnUserId: z.string().min(1).optional(),
   currentTurnMessageRef: z.object({ messageId: z.string().min(1) }).optional(),
 });
 
+function unsupportedRequest(): ScheduleToolUnavailable {
+  return new ScheduleToolUnavailable({
+    message: "schedule requires a Discord, native, or heartbeat request",
+  });
+}
+
+type ScheduleRequest = z.output<typeof scheduleRequestContextSchema>;
+
+/** Whose schedules a call creates or lists, and what the heartbeat must know about where it came from. */
+function resolveCaller(
+  request: ScheduleRequest,
+  { action, target }: ScheduleToolInput,
+  isHeartbeatEnabled: boolean,
+): ResultType<
+  { caller: ScheduleOwner; noteOrigin: string },
+  ScheduleInvalid | ScheduleToolUnavailable
+> {
+  if (isHeartbeatSessionId(request.sessionId))
+    return Result.ok({ caller: HEARTBEAT_OWNER, noteOrigin: "" });
+  const { requestClient, sessionId, requestId } = request;
+  if (!canSchedule(requestClient)) return Result.err(unsupportedRequest());
+  if (target === "heartbeat") {
+    if (action === "create" && !isHeartbeatEnabled) {
+      return Result.err(
+        new ScheduleInvalid({
+          message:
+            "The heartbeat is turned off (surface.heartbeat.enabled). Schedule it in this conversation instead.",
+        }),
+      );
+    }
+    return Result.ok({
+      caller: HEARTBEAT_OWNER,
+      noteOrigin: `\n\nAsked for in client=${requestClient}, session=${sessionId}, request=${requestId}.`,
+    });
+  }
+  return Result.ok({
+    caller: {
+      platform: requestClient,
+      sessionId,
+      userId: request.currentTurnUserId ?? null,
+      originMessageId: request.currentTurnMessageRef?.messageId ?? null,
+    },
+    noteOrigin: "",
+  });
+}
+
 const DESCRIPTION = [
-  "Run yourself again in this conversation at a set time, on a repeating schedule, or when a check passes. Use it for reminders, recurring tasks, and 'watch X until Y'. For a wait of minutes on local work, use a background Bash job instead.",
+  "Run yourself again at a set time, on a repeating schedule, or when a check passes. Use it for reminders, recurring tasks, and 'watch X until Y'. For a wait of minutes on local work, use a background Bash job instead.",
   "create needs title, note, and exactly one of cron, everyMinutes, or at. everyMinutes first runs after one interval.",
   "note: each run gets it, and may get nothing else, so write self-contained instructions: the goal, what to do each run, when to tell the user, and when to stop. During later runs keep it current with update and edits: replace outdated text, record state such as the last seen value, and keep what the user decided. An edit applies from the next run.",
   "check: a Bash command that runs instead of you, so nothing-new costs no model turn. Exit 0 starts the run and passes its output to it, 1 means not yet, any other code is an error, and you are told after several in a row. It has 60 seconds and no Lilac `tools` command. Fetch first and test second, or an outage looks like 'not yet': `page=$(curl -fsS https://example.com) || exit 2; grep -q 'In stock' <<<\"$page\"`. Try the command in Bash before you schedule it. Omit check when the page needs a browser, a login, or judgment.",
+  "target: a run in this conversation is a turn here that the user sees, which suits reminders and tasks whose result belongs here. A run in the heartbeat is silent, and it sends a message only when the note says that something needs the user. Use it to keep an eye on something quietly. It does not know this conversation, so its note also needs the client and session to send to.",
   "Give a watch an expiresAt unless the user wants it to run forever. When the goal is met, delete the schedule.",
   "Tell the user the next run time that this tool returns, with its zone.",
 ].join("\n");
@@ -150,6 +205,7 @@ function projectSchedule(schedule: Schedule) {
     title: schedule.title,
     state: schedule.state,
     timing: describeTiming(schedule),
+    ...(schedule.platform === "heartbeat" ? { target: "heartbeat" } : {}),
     noteRevision: schedule.noteRevision,
     ...(schedule.endReason ? { endReason: schedule.endReason } : {}),
     ...(nextRun === null ? {} : { nextRun: time(nextRun) }),
@@ -178,7 +234,12 @@ export function formatScheduleToolArgs(input: unknown): string {
 function runScheduleAction(
   service: ScheduleService,
   args: ScheduleToolInput,
-  call: { readonly caller: ScheduleOwner; readonly launchKey: string; readonly cwd: string },
+  call: {
+    readonly caller: ScheduleOwner;
+    readonly noteOrigin: string;
+    readonly launchKey: string;
+    readonly cwd: string;
+  },
 ): ResultType<Record<string, unknown>, AnyTaggedError> {
   const { caller, cwd } = call;
   const { action } = args;
@@ -189,7 +250,7 @@ function runScheduleAction(
           owner: caller,
           launchKey: call.launchKey,
           title: yield* required(action, "title", args.title),
-          note: yield* required(action, "note", args.note),
+          note: `${yield* required(action, "note", args.note)}${call.noteOrigin}`,
           timing: yield* required(
             action,
             "one of cron, everyMinutes, or at",
@@ -207,7 +268,7 @@ function runScheduleAction(
           now: formatTimeInZone(Date.now(), systemTimeZone()),
           schedules: schedules.map((schedule) => ({
             ...projectSchedule(schedule),
-            ...(schedule.sessionId === caller.sessionId
+            ...(schedule.platform === "heartbeat" || schedule.sessionId === caller.sessionId
               ? {}
               : { otherConversation: schedule.sessionId }),
           })),
@@ -250,7 +311,7 @@ function runScheduleAction(
         const schedule = yield* service.requestRun(caller, id);
         return Result.ok({
           schedule: projectSchedule(schedule),
-          message: "It runs once its conversation is idle, without its check.",
+          message: "It runs in a few seconds, without its check.",
         });
       }
       case "delete": {
@@ -270,6 +331,7 @@ export function createScheduleTool(input: {
   readonly service: ScheduleService;
   /** Where check commands run. */
   readonly cwd: string;
+  readonly isHeartbeatEnabled: boolean;
 }) {
   return tool({
     description: DESCRIPTION,
@@ -277,13 +339,7 @@ export function createScheduleTool(input: {
     execute: async (args, { context, toolCallId }) => {
       const decoded = scheduleRequestContextSchema.safeParse(context);
       if (!decoded.success) {
-        return adaptToolResultToHost(
-          Result.err(
-            new ScheduleToolUnavailable({
-              message: "schedule requires an authenticated Discord or native request",
-            }),
-          ),
-        );
+        return adaptToolResultToHost(Result.err(unsupportedRequest()));
       }
       const request = decoded.data;
       const fields = {
@@ -295,18 +351,17 @@ export function createScheduleTool(input: {
       };
       logger.info("schedule", fields);
       return adaptToolResultToHost(
-        runScheduleAction(input.service, args, {
-          caller: {
-            platform: request.requestClient,
-            sessionId: request.sessionId,
-            userId: request.currentTurnUserId ?? null,
-            originMessageId: request.currentTurnMessageRef?.messageId ?? null,
-          },
-          launchKey: `${request.requestDeliveryId ?? request.requestId}:${toolCallId}`,
-          cwd: input.cwd,
-        }).tapError((error) => {
-          logger.warn("schedule failed", { ...fields, ...formatTaggedErrorForLog(error) });
-        }),
+        resolveCaller(request, args, input.isHeartbeatEnabled)
+          .andThen((caller) =>
+            runScheduleAction(input.service, args, {
+              ...caller,
+              launchKey: `${request.requestDeliveryId ?? request.requestId}:${toolCallId}`,
+              cwd: input.cwd,
+            }),
+          )
+          .tapError((error) => {
+            logger.warn("schedule failed", { ...fields, ...formatTaggedErrorForLog(error) });
+          }),
       );
     },
   });

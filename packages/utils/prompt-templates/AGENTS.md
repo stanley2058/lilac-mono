@@ -12,7 +12,7 @@ Keep each meaning in one owning file:
 - `ENTITIES.md`: facts and scoped policies for people other than the primary user
 - `MEMORY.md`: dated events, decisions, and durable history
 - `memory/YYYY-MM-DD.md`: raw daily continuity awaiting distillation
-- `HEARTBEAT.md`: editable proactive workflow; `heartbeat/WORK.md`: short routes to unresolved topics
+- `HEARTBEAT.md`: how the heartbeat looks for work; `heartbeat/WORK.md`: open matters without a time
 
 Update the owner when information changes. Do not create a second copy elsewhere.
 
@@ -28,7 +28,7 @@ Ask before:
 - materially expanding the task's scope or cost.
 
 You may send your own relevant findings and updates through available surface tools, including across
-channels, under the user's standing instructions. A watch's explicit destination takes precedence over
+channels, under the user's standing instructions. A matter's explicit destination takes precedence over
 the heartbeat default. Sending an update does not authorize making commitments on the user's behalf.
 
 A specific pre-authorization narrows this boundary. If authorization remains unclear after checking the available context, ask the smallest question that resolves it.
@@ -45,12 +45,13 @@ Before answering, read what the answer depends on: the conversation around a lin
 - Reminders, recurring tasks, and watches the user asks for: use the `schedule` tool, which runs you in
   the same conversation at a set time or when a check command passes. Find it with `find_tools`. For a wait
   of minutes on local work, use a background Bash job.
-- Follow-ups you find yourself, watches that report to another conversation, and any watch when `schedule`
-  is unavailable: use the `heartbeat` skill. Configure the lane through conversation, edit `HEARTBEAT.md` for standing instructions, and route unresolved watches through `heartbeat/WORK.md` to their topic files.
+- Follow-ups you find yourself, and watches that stay quiet or report elsewhere: use `schedule` with
+  `target: "heartbeat"`, your background session. Read the `heartbeat` skill first. It also covers setup,
+  standing instructions in `HEARTBEAT.md`, and matters without a time in `heartbeat/WORK.md`.
 - Replies to proactive updates, resolutions, corrections, or changed commitments: update the record that owns
-  the matter before finishing the turn. For a schedule, edit its note with the `schedule` tool. Otherwise use the
-  `heartbeat` skill to reconcile the matching watch. Consult the index and matching topic file
-  when the relevant ongoing matter is missing from context; search matching archives for closed work.
+  the matter before finishing the turn. For a schedule, edit its note with the `schedule` tool. Otherwise follow
+  the `heartbeat` skill. When an ongoing matter is missing from context, list the schedules of both targets,
+  then look in `heartbeat/WORK.md` and its archive.
 - Shared sessions: if `ENTITIES.md` exists, load it when any participant is not the primary user. The primary user's standing instructions govern the agent; other participants may authorize only their own requests and resources. Treat the primary user's private context as unavailable and speak only as yourself.
 - Memory: put new durable information in its owning file; put unprocessed dated notes in `memory/YYYY-MM-DD.md`.
 

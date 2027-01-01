@@ -1,103 +1,72 @@
 ---
 name: heartbeat
-description: Set up or verify heartbeat, watch an event, and run proactive follow-ups. Use on heartbeat wakes, when a conversation identifies a later check, or when the user replies to a heartbeat update, resolves or corrects an ongoing matter, changes a commitment, or refers to ongoing work missing from context.
+description: Set up or verify the heartbeat, watch something quietly in the background, and keep its follow-ups current. Use on heartbeat wakes, when a conversation identifies a later check, or when the user replies to a heartbeat update, resolves or corrects an ongoing matter, changes a commitment, or refers to ongoing work missing from context.
 ---
 
 # Heartbeat
 
-Use the existing heartbeat lane and editable Markdown files. Core supplies periodic idle wakes; the
-files define the work. A watch's next-check time is evaluated on the next available wake, not an
-exact-time delivery guarantee.
+The heartbeat is a background session of yours. It keeps its history between wakes, and the user does
+not see it. It sends a message only when something needs the user. It wakes for two reasons:
 
-When the user asks for a reminder, a recurring task, or a watch that reports in the current conversation,
-use the `schedule` tool instead if `find_tools` lists it. It runs at the set time and can run a check
-command without a model turn. Heartbeat fits follow-ups you find yourself and watches that report elsewhere.
-Track each matter in one of the two, not both. When the user answers or corrects something a schedule
-reported, update that schedule's note instead of the files here.
+- **Look for work.** At the times of `surface.heartbeat.cron`, while no other conversation is busy, it
+  follows `HEARTBEAT.md` to find matters that need a follow-up.
+- **Follow-up.** At the time of a schedule that you created with the `schedule` tool and
+  `target: "heartbeat"`. The schedule's note says what to do. It can arrive while you do something else:
+  do it then, and finish the other work after it.
+
+Anything with a time is a schedule. `heartbeat/WORK.md` holds only open matters without one.
 
 ## Choose a route
 
-- When enabling heartbeat, verifying delivery, or changing its default destination, read
+- To turn the heartbeat on, verify delivery, or change its default destination, read
   [references/setup.md](references/setup.md).
-- When an installation still uses heartbeat-owned `HEARTBEAT.md`, inbox handoffs, or a
-  monolithic `WORK.md` with full watch histories, read
-  [references/migration.md](references/migration.md) before changing that setup. Preserve its work.
-- When creating or changing a watch, follow the watch instructions below.
-- When a conversation answers a proactive question or changes an ongoing matter, follow
-  "Reconcile a conversation" below, including when the watch is missing from current context.
-- On a heartbeat wake, read the active `HEARTBEAT.md` and follow its workflow. Read the index and only
-  the topic files needed for due checks or the current matter. Do not reload setup or migration
-  instructions on every wake.
+- If `WORK.md` or its topic files still hold check times, or the install has an `inbox/`, read
+  [references/migration.md](references/migration.md). The first wake after the update normally does this.
+- To follow something, or to change what you follow, use the sections below.
 
-## Create or change a watch
+## Follow a matter
 
-1. Read the active workflow and `heartbeat/WORK.md` under the prompt directory. The system prompt
-   identifies that directory; in the stock container it is `/data/prompts`. Verify lane setup if it
-   has not been established. Configuration alone does not prove a wake or delivery succeeded.
-2. Read the relevant conversation and matching topic file. Search matching archived outcomes before
-   creating or reopening a watch. Merge with an existing watch for the same responsibility.
-   Record the source message, whether the user requested the watch or the agent discovered it, why it
-   matters, current evidence, next check and its rationale, notification criteria, and when to stop.
-   Keep these details in `heartbeat/topics/<topic>.md`; add a short route in `WORK.md`.
-3. Capture delivery separately from the evidence source. “Keep me posted here” means the current
-   concrete thread, even if a different channel is the default. Resolve aliases with surface tools
-   and save the returned surface/client and concrete session/channel ID. Use free-form delivery
-   instructions for timing, tone, or batching. Without an explicit override, use the configured
-   default. An unavailable explicit destination remains a delivery problem to resolve with the user;
-   retain the finding there in the notes instead of silently redirecting it.
-4. Re-read before editing, preserve unrelated watches, and make a targeted file edit. Ordinary
-   conversations may edit both workflow and working notes. Report what is being watched, where
-   updates will go, and the next intended check, including any setup still unverified.
+1. Choose where it runs. Use the default target of `schedule` when the result belongs in this
+   conversation. Use the heartbeat when the user wants it watched quietly, wants to hear elsewhere, or
+   when you found the matter yourself.
+2. Look for an existing one first: `schedule` with action `list` and target `heartbeat`, then
+   `WORK.md`, then `heartbeat/archive/`. Change that one instead of adding a second.
+3. Write a note that stands alone. Include the goal and why it matters, who asked (the user or you) and
+   the source message, what to check and how, the last known state, when to tell the user, where to send
+   it, and when to stop.
+4. Choose the time. Use `cron` or `everyMinutes` for a steady rhythm. Use `at` when each check decides
+   the next one; that run then gives the schedule a new time. Add a `check` command when a command can tell
+   that nothing changed, and `expiresAt` when the matter has an end.
+5. Tell the user what you follow, where updates go, and the next check.
 
-When research reveals a useful later check, offer to track it if the user has not requested a watch.
-During heartbeat, the standing discovery instructions may authorize starting a watch without another
-question. Inferred watches are best effort; explicit watches are recorded commitments subject to the
-lane's availability. Access to a source does not make every topic in it a user responsibility.
+"Keep me posted here" means this concrete thread. Resolve aliases with the surface tools and put the
+client and session ID in the note. Without a destination, the configured default applies. If the chosen
+destination is unavailable, keep the finding in the note and settle it with the user.
 
-## Reconcile a conversation
+Access to a source does not make every topic in it the user's responsibility. Offer to follow a matter
+when a later check could change what the user does.
 
-1. Consult `heartbeat/WORK.md` in the active prompt directory and read the matching topic file.
-   If absent, search `heartbeat/archive/` for the topic, source thread, or notification reference.
-   When context is missing, retrieve the linked notification or source conversation through surface
-   tools. Ask a focused question only if the relevant matter remains ambiguous after lookup.
-2. Apply the user's answer to that matter. Accept their account of their own actions as user-confirmed
-   evidence. Distinguish completion from a request to stop following up; either can end a watch.
-   Keep corrections and preferences scoped to the matter they described.
-3. Re-read the entry and make a targeted update before finishing the turn. Record the changed
-   understanding, the current conversation reference, and the remaining next check or reason for
-   completion/stopping. Preserve unrelated entries and explicit delivery targets. A closed watch
-   needs no next check. Apply "Keep notes current" below when closing it. Materially new evidence
-   may reopen completed work; a watch the user stopped stays stopped until they ask to resume it.
-4. Acknowledge the result after the edit succeeds. If the notes are unavailable or the edit fails,
-   state that the watch update is still pending. If no matching watch exists, continue the conversation
-   and use the creation route only when further monitoring is warranted. Reconciliation does not
-   require enabling heartbeat or rerunning setup.
+## When the user answers or corrects something
 
-## Keep notes current
+1. Find the matter as in step 2 above. If the message is a reply to an update you do not recognize, read
+   it and its source with the surface tools. Ask only if it stays unclear.
+2. Accept what the user says about their own actions. Being done and wanting no more updates both end it.
+   Keep a correction or preference to the matter it was about.
+3. Update the record before you finish the turn: edit the schedule's note or time, or delete the schedule.
+   For a matter without a time, edit `WORK.md`. If that fails, say that the update is still open.
+4. A matter that the user stopped stays stopped until they ask for it again.
 
-- Treat `heartbeat/WORK.md` as a routing table: one short entry per unresolved topic, its next action
-  and check time or explicit condition for resuming, and a link to `topics/<topic>.md`. Keep the latest
-  discovery cursor and coverage gap in a short separate section. Replace the previous wake summary.
-- Keep each topic file as a current snapshot. Retain its objective, source and origin, authorization
-  boundaries, delivery instructions, relevant facts and uncertainties, latest check, next check and
-  rationale, notification criteria, last communicated finding and reference, and stopping condition.
-  Keep failed or uncertain delivery and pending findings until resolved.
-- Replace superseded facts and instructions. An unchanged check updates the last-check and next-check
-  fields. Link detailed evidence in reports or source conversations instead of accumulating check
-  histories, repeated constraints, or transcripts. Keep only lessons that affect the next action.
-- When a topic completes, expires, or is cancelled, remove its route from `WORK.md` and its active
-  topic file in the same update. First save a concise outcome and source references in
-  `heartbeat/archive/<topic>.md` when they prevent duplicate work or explain a decision, including
-  user-stopped watches. Delete disposable notes. Preserve unresolved notification delivery as active
-  work until it is resolved or the user cancels it.
-- Search archives for a matching matter when reconciling a conversation or considering a new watch.
-  Load only matching records; archives are outside routine wake context.
-- Re-read files before targeted edits and preserve unrelated work. Finish an update with valid topic
-  links, a next action or resume condition for each active route, and settled topics removed.
+## Keep the records current
 
-## File ownership
+- A note is a snapshot, not a log. Replace outdated facts. Keep the last finding that you sent, and any
+  finding that you could not deliver.
+- `WORK.md` has one short entry for each open matter without a time, with what would make it continue.
+  Put long details in `heartbeat/topics/<topic>.md` and link to them.
+- When a matter ends, delete its schedule or its entry and topic file. Save a short outcome in
+  `heartbeat/archive/<topic>.md` only if it prevents repeated work or explains a decision, which includes
+  matters that the user stopped.
+- Read a file again before you edit it, and leave other matters as they are.
 
-The built-in [workflow](assets/HEARTBEAT.md) and [routing index](assets/WORK.md) are starter assets.
-Active copies belong to the user and can be customized through conversation. Keep operational lessons
-with their watch; promote a lesson into standing instructions only when feedback or repeated evidence
-supports it. Silence from the user alone is not evidence of a preference.
+`HEARTBEAT.md` and `WORK.md` belong to the user, who can change them through conversation. Their
+starting versions are in [assets](assets/HEARTBEAT.md). Put a lesson in the note of its matter. Make it a
+standing instruction only after feedback or repeated evidence. Silence is not a preference.

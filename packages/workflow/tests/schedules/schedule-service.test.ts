@@ -7,6 +7,8 @@ import { Result } from "better-result";
 
 import {
   formatTimeInZone,
+  HEARTBEAT_DISCOVERY_ID,
+  HEARTBEAT_OWNER,
   nextRunTime,
   SCHEDULE_LIMITS,
   systemTimeZone,
@@ -35,7 +37,8 @@ describe("schedule service", () => {
   let dir: string;
   let store: SqliteScheduleStore;
   let now: number;
-  let busy: boolean;
+  let mustWait: boolean;
+  let mustWaitAfterCheck: boolean;
   let closed: boolean;
   let delivery: ScheduleDelivery | Error;
   let allowsCheck: boolean;
@@ -53,11 +56,12 @@ describe("schedule service", () => {
         runCheck ??
         (async (check) => {
           checks.push(check.command);
+          mustWait = mustWaitAfterCheck;
           return checkResult;
         }),
     });
     opened.start({
-      isBusy: () => busy,
+      mustWait: () => mustWait,
       isClosed: () => closed,
       allowsCheck: () => allowsCheck,
       deliver: async ({ schedule, wakeId, text }) => {
@@ -72,7 +76,8 @@ describe("schedule service", () => {
     dir = mkdtempSync(path.join(tmpdir(), "lilac-schedules-"));
     store = new SqliteScheduleStore({ dbPath: path.join(dir, "schedules.db") });
     now = START;
-    busy = false;
+    mustWait = false;
+    mustWaitAfterCheck = false;
     closed = false;
     delivery = "accepted";
     allowsCheck = true;
@@ -216,18 +221,32 @@ describe("schedule service", () => {
     expect(read(scheduleId)).toMatchObject({ state: "ended", endReason: "expired" });
   });
 
-  it("keeps the result of a check while the conversation is busy", async () => {
+  it("keeps the result of a check while its run must wait", async () => {
     create({ check: { command: "changed", cwd: "/work" } });
     checkResult = { exitCode: 0, output: "page changed" };
-    busy = true;
+    mustWaitAfterCheck = true;
     await tick(15 * MINUTE);
     await tick(15 * MINUTE);
     expect(checks).toHaveLength(1);
     expect(delivered).toEqual([]);
-    busy = false;
+    mustWait = false;
     await service.tick();
     expect(delivered).toHaveLength(1);
     expect(delivered[0]?.text).toContain("page changed");
+  });
+
+  it("keeps the due time of a check whose run could not start", async () => {
+    const { scheduleId } = create({
+      timing: { kind: "at", at: START + MINUTE },
+      check: { command: "changed", cwd: "/work" },
+    });
+    mustWait = true;
+    await tick(MINUTE);
+    expect(checks).toEqual([]);
+    expect(read(scheduleId)).toMatchObject({ state: "active", nextRunAt: START + MINUTE });
+    mustWait = false;
+    await tick();
+    expect(checks).toEqual(["changed"]);
   });
 
   it("runs one check at a time and does not hold up other schedules", async () => {
@@ -298,7 +317,7 @@ describe("schedule service", () => {
     const stuck = Promise.withResolvers<void>();
     const lost = Promise.withResolvers<Result<ScheduleDelivery, Error>>();
     crashing.start({
-      isBusy: () => false,
+      mustWait: () => false,
       isClosed: () => false,
       allowsCheck: () => true,
       deliver: ({ wakeId, text }) => {
@@ -399,10 +418,10 @@ describe("schedule service", () => {
       expiresAt: START + 20 * MINUTE,
     });
     checkResult = { exitCode: 0, output: "page changed" };
-    busy = true;
+    mustWaitAfterCheck = true;
     await tick(15 * MINUTE);
     await tick(10 * MINUTE);
-    busy = false;
+    mustWait = false;
     await tick();
     await tick();
     expect(delivered).toHaveLength(1);
@@ -441,10 +460,10 @@ describe("schedule service", () => {
     service.requestRun(owner, paused.scheduleId).unwrap();
     service.update(owner, paused.scheduleId, { enabled: false }).unwrap();
     create({ timing: { kind: "at", at: START + MINUTE } });
-    busy = true;
+    mustWait = true;
     await tick(MINUTE);
     service.endSession(owner.sessionId);
-    busy = false;
+    mustWait = false;
     await tick();
     expect(delivered).toEqual([]);
   });
@@ -553,7 +572,7 @@ describe("schedule service", () => {
     now += HOUR;
     expect(create(once).scheduleId).toBe(first.scheduleId);
     for (let count = 1; count < SCHEDULE_LIMITS.perSession; count++) create();
-    expect(() => create()).toThrow("already has 20 schedules");
+    expect(() => create()).toThrow("already 20 schedules");
   });
 
   it("is reachable from its conversation and by its creator only", () => {
@@ -566,6 +585,45 @@ describe("schedule service", () => {
     expect(get({ ...elsewhere, platform: "discord" })).toBe(false);
     expect(service.list(elsewhere, { everywhere: false }).unwrap()).toEqual([]);
     expect(service.list(elsewhere, { everywhere: true }).unwrap()).toHaveLength(1);
+  });
+
+  it("lets every conversation reach the heartbeat's schedules, which have a larger limit", () => {
+    const { scheduleId } = create({ owner: HEARTBEAT_OWNER });
+    const stranger = { ...owner, sessionId: "discord:other", userId: "stranger" };
+    expect(service.get(stranger, scheduleId).unwrap().title).toBe("Watch the site");
+    expect(service.list(stranger, { everywhere: false }).unwrap()).toEqual([]);
+    expect(service.list(stranger, { everywhere: true }).unwrap()).toHaveLength(1);
+    for (let count = 1; count < SCHEDULE_LIMITS.heartbeat; count += 1)
+      create({ owner: HEARTBEAT_OWNER });
+    service.syncHeartbeatDiscovery("0 * * * *").unwrap();
+    expect(() => create({ owner: HEARTBEAT_OWNER })).toThrow("already 60 schedules");
+    service.delete(stranger, scheduleId).unwrap();
+  });
+
+  it("keeps the heartbeat's look for work at the configured time and out of every list", async () => {
+    const stored = () => store.get(HEARTBEAT_DISCOVERY_ID).unwrap();
+    service.syncHeartbeatDiscovery("*/30 * * * *").unwrap();
+    expect(stored()).toMatchObject({ platform: "heartbeat", nextRunAt: START + 30 * MINUTE });
+    await tick(10 * MINUTE);
+    service.syncHeartbeatDiscovery("*/30 * * * *").unwrap();
+    expect(stored()?.nextRunAt).toBe(START + 30 * MINUTE);
+    service.syncHeartbeatDiscovery("0 * * * *").unwrap();
+    expect(stored()?.nextRunAt).toBe(START + HOUR);
+    expect(service.syncHeartbeatDiscovery("nonsense").isErr()).toBe(true);
+    expect(stored()?.nextRunAt).toBe(START + HOUR);
+
+    for (const caller of [owner, HEARTBEAT_OWNER]) {
+      expect(service.list(caller, { everywhere: true }).unwrap()).toEqual([]);
+      expect(message(service.delete(caller, HEARTBEAT_DISCOVERY_ID))).toContain("No schedule");
+    }
+    expect(service.listAll().unwrap()).toEqual([]);
+    expect(service.find(HEARTBEAT_DISCOVERY_ID).unwrap()).toBeNull();
+
+    await tick(HOUR);
+    expect(delivered.map(({ scheduleId }) => scheduleId)).toEqual([HEARTBEAT_DISCOVERY_ID]);
+    service.syncHeartbeatDiscovery(null).unwrap();
+    expect(stored()).toBeNull();
+    service.syncHeartbeatDiscovery(null).unwrap();
   });
 
   it("keeps running other schedules when a stored one is damaged", async () => {

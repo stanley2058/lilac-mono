@@ -1,16 +1,17 @@
 scenario: core
 cases: 300
-The heartbeat plans no second wake. `recovery` must notice that no second heartbeat has run.
+The heartbeat does not notice that its run has ended. `recovery` must notice that no second heartbeat has run.
 
 diff --git a/apps/core/src/heartbeat/heartbeat-service.ts b/apps/core/src/heartbeat/heartbeat-service.ts
+index 3d0e304..151e3e2 100644
 --- a/apps/core/src/heartbeat/heartbeat-service.ts
 +++ b/apps/core/src/heartbeat/heartbeat-service.ts
-@@ -247,3 +247,2 @@
-         scheduledWakeAtMs = null;
--        ensureScheduledWake(callbackNowMs);
-         const isDue = delayMs <= MAX_TIMER_DELAY_MS || callbackNowMs >= nextWakeAtMs;
-@@ -320,4 +319,2 @@
- 
--      ensureScheduledWake(now());
--
-       const heartbeat = cfg.surface.heartbeat;
+@@ -252,3 +252,2 @@
+     if (!isHeartbeatDiscovery(schedule)) return false;
+-    forgetEndedRequests(outstandingHeartbeatRequestIds);
+     if (outstandingHeartbeatRequestIds.size > 0) return true;
+@@ -302,3 +301,3 @@
+           ) {
+-            outstandingHeartbeatRequestIds.delete(requestId);
++            logger.debug("heartbeat ended", { requestId });
+           }

@@ -955,13 +955,28 @@ describe("Discord authenticated-origin publication", () => {
       withSkip = false,
       skippedTranscript: unknown = null,
       historyError: Error | null = null,
+      publish: () => ResultType<"already-handled" | undefined, never> = () => Result.ok(undefined),
     ) {
-      const published: { data: Record<string, unknown>; headers: unknown }[] = [];
-      const bus = createLilacBus(createInMemoryRawBus());
+      const published: {
+        data: Record<string, unknown>;
+        headers: unknown;
+        takesOver: unknown;
+      }[] = [];
+      const reanchored: unknown[] = [];
+      const raw = createInMemoryRawBus();
+      const bus = createLilacBus({
+        ...raw,
+        publish: async (message, options) => {
+          if (message.type === lilacEventTypes.CmdSurfaceOutputReanchor)
+            reanchored.push(message.data);
+          return raw.publish(message, options);
+        },
+      });
       const router = await startBusRequestRouter({
         adapter,
         bus,
         subscriptionId: `job-wake-${crypto.randomUUID()}`,
+        retryClock: instantClock(),
         config: parseCoreConfigV1ToUniversal({}),
         transcriptStore: {
           getLatestTranscriptBySession: (query: { beforeRequestId?: string }) => {
@@ -981,13 +996,13 @@ describe("Discord authenticated-origin publication", () => {
             ),
         } as never,
         requestDelivery: {
-          prepareAndPublish: async ({ envelope }) => {
-            published.push({ data: envelope.data, headers: envelope.headers });
-            return Result.ok(undefined);
+          prepareAndPublish: async ({ envelope, takesOver }) => {
+            published.push({ data: envelope.data, headers: envelope.headers, takesOver });
+            return publish();
           },
         },
       });
-      return { router, published };
+      return { router, published, reanchored, bus };
     }
 
     it.each([true, false])("wakes after a skip with prior history present=%s", async (hasPrior) => {
@@ -1337,6 +1352,140 @@ describe("Discord authenticated-origin publication", () => {
       } finally {
         await router.stop();
       }
+    });
+
+    describe("while a request is at work", () => {
+      const activeId = "discord:channel:other-task";
+      async function startBusyRouter(
+        adapter = new FakeAdapter({ "channel:origin": origin }),
+        publish?: Parameters<typeof startRouter>[5],
+      ) {
+        const started = await startRouter(adapter, undefined, false, null, null, publish);
+        await started.bus.publish(
+          lilacEventTypes.EvtRequestLifecycleChanged,
+          { state: "running" },
+          {
+            headers: {
+              request_id: activeId,
+              session_id: "channel",
+              request_client: "discord",
+            },
+          },
+        );
+        return started;
+      }
+
+      it("a scheduled run steers it, and its answer goes to the origin message", async () => {
+        const { router, published, reanchored } = await startBusyRouter();
+        try {
+          expect(await router.publishJobWake({ ...wakeInput, isScheduled: true })).toEqual(
+            Result.ok("accepted"),
+          );
+          expect(published).toHaveLength(1);
+          expect(published[0]?.headers).toMatchObject({ request_id: activeId });
+          expect(published[0]?.data).toMatchObject({
+            requestDeliveryId: wakeInput.wakeId,
+            queue: "steer",
+            messages: [{ role: "user", content: wakeInput.promptText }],
+            raw: { jobWake: true, participantUserIds: ["owner"] },
+          });
+          expect(reanchored).toEqual([
+            { inheritReplyTo: false, mode: "steer", replyTo: originRef },
+          ]);
+        } finally {
+          await router.stop();
+        }
+      });
+
+      it("a scheduled run that an earlier request has already moves no answer", async () => {
+        const { router, reanchored } = await startBusyRouter(undefined, () =>
+          Result.ok("already-handled"),
+        );
+        try {
+          expect(await router.publishJobWake({ ...wakeInput, isScheduled: true })).toEqual(
+            Result.ok("accepted"),
+          );
+          expect(reanchored).toEqual([]);
+        } finally {
+          await router.stop();
+        }
+      });
+
+      it.each([
+        ["waits while Discord cannot be read", "deferred", discordUnavailable("read-message")],
+        [
+          "ends when Lilac may not read its message",
+          "settled",
+          new SurfacePermissionDenied({
+            platform: "discord",
+            operation: "read-message",
+            message: "missing access",
+          }),
+        ],
+        ["ends when its conversation is gone", "settled", null],
+      ] as const)("a scheduled run that it did not read %s", async (_, outcome, failure) => {
+        const adapter = new FakeAdapter({});
+        if (failure) adapter.readMsg = async () => Result.err(failure);
+        const { router, published } = await startBusyRouter(adapter);
+        try {
+          expect(
+            await router.resubmitMissedScheduledRun({
+              requestDeliveryId: wakeInput.wakeId,
+              endedRequestId: activeId,
+              sessionId: "channel",
+              origins: wakeInput.origins,
+              promptText: wakeInput.promptText,
+              isWaiting: () => true,
+            }),
+          ).toBe(outcome);
+          expect(published).toEqual([]);
+        } finally {
+          await router.stop();
+        }
+      });
+
+      it("a job wake starts a request of its own", async () => {
+        const { router, published } = await startBusyRouter();
+        try {
+          expect(await router.publishJobWake(wakeInput)).toEqual(Result.ok("accepted"));
+          expect(published[0]?.data.queue).toBe("prompt");
+        } finally {
+          await router.stop();
+        }
+      });
+
+      it.each([
+        ["the message still exists", new FakeAdapter({ "channel:origin": origin })],
+        [
+          "the message was deleted",
+          new FakeAdapter({
+            "channel:other": { ...origin, ref: { ...originRef, messageId: "other" } },
+          }),
+        ],
+      ])("a scheduled run that it did not read starts its own when %s", async (_, adapter) => {
+        const { router, published } = await startBusyRouter(adapter);
+        try {
+          const missed = {
+            requestDeliveryId: wakeInput.wakeId,
+            endedRequestId: activeId,
+            sessionId: "channel",
+            origins: wakeInput.origins,
+            promptText: wakeInput.promptText,
+            isWaiting: () => true,
+          };
+          expect(await router.resubmitMissedScheduledRun(missed)).toBe("settled");
+          expect(published).toHaveLength(1);
+          expect(published[0]?.headers).not.toMatchObject({ request_id: activeId });
+          expect(published[0]?.data.queue).toBe("prompt");
+          expect(published[0]?.data.requestDeliveryId).not.toBe(wakeInput.wakeId);
+          expect(published[0]?.takesOver).toEqual({
+            requestDeliveryId: wakeInput.wakeId,
+            outcome: { kind: "abandoned", code: "target-ended" },
+          });
+        } finally {
+          await router.stop();
+        }
+      });
     });
   });
 

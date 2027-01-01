@@ -13,6 +13,7 @@ import { Result, TaggedError, type Result as ResultType } from "better-result";
 import { z } from "zod";
 
 import {
+  HEARTBEAT_DISCOVERY_ID,
   SCHEDULE_LIMITS,
   scheduleCheckResultSchema,
   scheduleCheckSchema,
@@ -236,17 +237,18 @@ export class SqliteScheduleStore {
               "insert.count",
               () =>
                 this.#database
-                  .query<{ count: number }, [string]>(
-                    "SELECT COUNT(*) AS count FROM schedules WHERE session_id = ? AND state != 'ended'",
+                  .query<{ count: number }, [string, string]>(
+                    `SELECT COUNT(*) AS count FROM schedules
+                     WHERE session_id = ? AND state != 'ended' AND schedule_id != ?`,
                   )
-                  .get(schedule.sessionId)?.count ?? 0,
+                  .get(schedule.sessionId, HEARTBEAT_DISCOVERY_ID)?.count ?? 0,
             );
-            if (open >= SCHEDULE_LIMITS.perSession) {
-              return Result.ok<InsertScheduleResult>({
-                kind: "session-capacity",
-                limit: SCHEDULE_LIMITS.perSession,
-              });
-            }
+            const limit =
+              schedule.platform === "heartbeat"
+                ? SCHEDULE_LIMITS.heartbeat
+                : SCHEDULE_LIMITS.perSession;
+            if (open >= limit && schedule.scheduleId !== HEARTBEAT_DISCOVERY_ID)
+              return Result.ok<InsertScheduleResult>({ kind: "session-capacity", limit });
             yield* captureStoreOperation("insert.write", () => {
               this.#database
                 .query(

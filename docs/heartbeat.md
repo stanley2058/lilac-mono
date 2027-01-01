@@ -1,85 +1,67 @@
 # Proactive heartbeat
 
-Use the built-in `heartbeat` skill to configure the lane through conversation. The runtime supplies
-periodic idle wakes; editable Markdown defines responsibilities, discovery, next checks, and outreach.
-Native is optional. There is no watch database or setup UI. For reminders, recurring tasks, and watches that
-the user asks for in a conversation, the agent uses the `schedule` tool, which runs on time.
+The heartbeat is a background session of the agent. It looks for matters that need a follow-up, checks them
+later, and sends a message only when something needs you. It keeps its history between wakes. Native is
+optional.
 
-## Deployment and setup
+It wakes for two reasons:
 
-Deploy the updated Core. Existing `core-config.yaml` remains compatible. Missing workflow and working
-notes are seeded, but existing files and old inbox notes are preserved. Managed prompt templates follow
-the normal update/merge process; customized `AGENTS.md` may still contain old instructions.
+- **To look for work**, at the times of `surface.heartbeat.cron`. It waits while another conversation is active, and for
+  `quietAfterActivityMs` after the last activity. It follows `HEARTBEAT.md`.
+- **For a follow-up**, at the time of one of its schedules, also while other conversations are active. If the
+  heartbeat is at work itself, the follow-up joins that run. An optional check command can decide that a run is not needed.
 
-In a trusted conversation, say:
+A schedule in a conversation is a turn that you see there. A schedule of the heartbeat is silent until it has
+something to say. The agent chooses between them from your words: "remind me tomorrow" belongs in the
+conversation, and "keep an eye on this" belongs to the heartbeat. Say which one you want if it chooses wrongly.
 
-> Use the heartbeat skill to set up proactive follow-ups. Migrate any old heartbeat notes, preserve my
-> existing instructions, and verify the setup.
+## Setup
 
-If no default exists, the agent asks where heartbeat output should go. Choose any supported destination
-it can access, such as a Discord channel, a thread, or your native DM. The agent resolves the concrete
-ID, validates and reloads the existing configuration, and reconciles the active workflow. It should
-report configuration, actual execution, and delivery verification separately. Setup is incomplete when
-an expected stage has not been observed.
+The heartbeat is off by default. In a trusted conversation, say:
 
-Active files under `DATA_DIR/prompts`:
+> Use the heartbeat skill to set up proactive follow-ups, and verify the setup.
 
-- `HEARTBEAT.md`: standing workflow and communication preferences.
-- `heartbeat/WORK.md`: short routes to unresolved topics, next actions or resume conditions, and the
-  latest discovery cursor and coverage gap.
-- `heartbeat/topics/<topic>.md`: current watch state, evidence links, authorization and delivery
-  instructions, last communicated finding, next check, and stopping condition.
-- `heartbeat/archive/<topic>.md`: concise closed outcomes and source references when useful for
-  preventing duplicate work or explaining a decision. Read matching records on demand.
+If no default destination exists, the agent asks where messages should go: a Discord channel, a thread, or your
+native DM. It then edits the configuration and reports separately what is configured, what ran, and what
+arrived.
 
-Conversation and heartbeat can both make targeted edits. Replace superseded state and unchanged-check
-timestamps instead of appending history. Remove settled topics from the active index. Existing
-monolithic notes need a conversational migration using the skill's migration reference; deployment
-preserves them and customized workflows.
+## Where things are
 
-The `heartbeat` skill's migration reference preserves unfinished work and explicit destinations. Old
-inbox/archive files stay available until conversion is verified. They are no longer the routine handoff
-mechanism after migration.
+- The web app shows the heartbeat's schedules in the **Scheduled** view, for the owner only. You can read,
+  pause, run, and delete them there. The look for work is not listed, because the configuration owns it.
+- Ask in any trusted conversation what the heartbeat follows, or to change or stop it. A reply to one of its
+  messages works too.
+- `DATA_DIR/prompts/HEARTBEAT.md` has your standing instructions for the look for work.
+- `DATA_DIR/prompts/heartbeat/WORK.md` has open matters without a time, with details in `topics/` and ended
+  matters in `archive/`.
 
-## Test after deployment
+## Upgrade from Markdown watches
 
-1. **Default delivery.** Ask for a temporary heartbeat watch due now that sends one uniquely labeled
-   setup message to the default destination and stops after success. Let the conversation become idle.
-   Check the received message, its recorded reference, and the archived outcome. If you temporarily
-   shorten the cron interval, restore it after verification.
-2. **Thread override.** In another thread, ask: “Watch this test event and keep me posted here. On the
-   next heartbeat, send one test update and finish.” Confirm the linked topic file records that concrete thread.
-   The update should appear there, not in the default channel. On native, receiving it should not start
-   another agent run. Reply in the thread to continue the conversation.
-3. **Explicit watch.** Ask the agent to monitor a changing source you control. Change the source,
-   verify a meaningful update, then leave it unchanged across another due check. The notes should
-   advance without repeating the same notification. Cancel the watch through conversation.
-4. **Discovery.** Discuss an unresolved matter with a later decision point, without explicitly asking
-   for monitoring. After a discovery pass, inspect the notes. If selected, the watch should cite that
-   conversation, explain its relevance, and use the default destination unless you previously specified
-   an override. Selection is a judgment call, so absence alone is not a scheduler failure.
-5. **Unavailable destination.** Remove access to a temporary watch target. A due finding should remain
-   pending with a delivery problem in the notes, rather than being silently posted to another channel.
+Older versions kept check times in `WORK.md`. If it has matters with a time, the first wake after the upgrade
+copies those files to `heartbeat/archive/` and moves each of these matters to a schedule. A wake that fails leaves
+the move to the next one. Your `HEARTBEAT.md` stays as it is. To start the move yourself, ask the agent to use the migration reference of the heartbeat skill. See
+[MIGRATIONS.md](../MIGRATIONS.md#heartbeat) for a rollback.
 
-## Expected experience and limits
+## Test it
 
-“Keep me posted here” captures the current thread. A watch without an override follows the configured
-default. The evidence source and delivery target are separate. The agent can discover follow-ups,
-continue checking them, and surface changed evidence or useful decisions. It records what it already
-reported and what remains unresolved. You can edit responsibilities, cadence, and preferences through
-conversation; the skill handles files and the existing config.
+1. **Follow-up.** Ask: "In two minutes, let the heartbeat send one test message to the default destination."
+   It arrives while you keep talking here.
+2. **Thread.** In another thread, ask the agent to watch something quietly and report there. The message arrives in
+   that thread. On native it does not start another run. Reply to continue.
+3. **Quiet check.** Let it watch a source that you control. Change the source, then leave it unchanged. You get one
+   message.
+4. **Look for work.** Discuss an open matter with a later decision, and do not ask for a follow-up. After an idle
+   period, look in the Scheduled view. The choice is a judgment of the model, so nothing there is not a failure.
 
-Heartbeat defaults to disabled with a 30-minute cron cadence. Setup enables it after establishing the
-destination. Active external requests defer heartbeat, as does the default five-minute quiet period
-after activity. Due times in notes are evaluated on the next available wake; this is not an exact-time
-reminder service. Continuous activity can delay work. Soft quiet hours are model instructions, not a
-hard transport block.
+## Limits
 
-Recent activity discovery lists agent writes and then reads relevant conversations; it is not a complete
-feed of all user activity. Autonomous watch selection and notification quality depend on the model,
-workflow, accessible evidence, and available execution time. No model behavior is proven merely by
-passing runtime tests. Logs and transcripts distinguish a scheduled run from a configuration edit, and
-message reads or user confirmation establish actual delivery.
+- Soft quiet hours are instructions for the model, not a block.
+- The look for work reads what agents wrote and the messages around it. It does not see all activity.
+- The history is compacted at 200,000 tokens, or earlier if the model's limit is lower. Older parts remain only as a
+  summary, so facts that must last belong in a schedule's note or a file.
+- Wakes less than an hour apart can use the prompt cache of Claude models. A longer cadence reads the whole history
+  again each time.
+- A heartbeat that is off keeps its schedules. Overdue ones run when you turn it on.
 
 Heartbeat can delegate with the configured subagent permission profiles. Children retain heartbeat's Level 2
 callable allowlist and principal-less authority, with the selected profile's restrictions applied as

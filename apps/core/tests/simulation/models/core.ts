@@ -254,6 +254,8 @@ export async function startSimulatedCore(input: {
         answers: base.parts.requestDelivery.store.answers,
         resubmitMissedInput: async (missed) =>
           (await pipeline.router?.resubmitMissedInput(missed)) ?? "deferred",
+        resubmitMissedScheduledRun: async (missed) =>
+          (await pipeline.router?.resubmitMissedScheduledRun(missed)) ?? "deferred",
         ...(recovered ? { agentRunJournal: recovered } : {}),
         transcriptStore: transcripts,
         durableWorkflowStore: workflows,

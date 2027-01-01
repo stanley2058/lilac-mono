@@ -62,7 +62,13 @@ import {
   type DisplayPart,
 } from "@stanley2058/lilac-client-protocol";
 import { rewindRestrictionReason, rewindTooltipText } from "../rewind-policy";
-import { aroundTurnGap, isTurnLeadIn, splitTurnLeadIn, unloadedPlace } from "../turn-gap";
+import {
+  aroundTurnGap,
+  hasScheduleCard,
+  isTurnLeadIn,
+  splitTurnLeadIn,
+  unloadedPlace,
+} from "../turn-gap";
 import { IconButton, attempt } from "./ui";
 import { WorkVerb, useSettledWorkVerb } from "./WorkVerb";
 import { ResourceAttachment } from "./ResourceAttachment";
@@ -745,7 +751,9 @@ function renderTurnMessages({
   const rows: ReactNode[] = [];
   for (const [index, message] of messages.entries()) {
     const showAvatar =
-      (message.role === "user" && !sameMessageAuthor(messages[index - 1], message)) ||
+      (message.role === "user" &&
+        !hasScheduleCard(message) &&
+        !sameMessageAuthor(messages[index - 1], message)) ||
       (message.role === "assistant" &&
         (nextAssistantAvatar || (index > 0 && !sameMessageAuthor(messages[index - 1], message))));
     if (message.role === "user") nextAssistantAvatar = true;

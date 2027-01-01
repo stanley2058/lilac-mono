@@ -1,4 +1,4 @@
-import type { AssistantContent, ModelMessage, ToolContent } from "ai";
+import type { AssistantContent, ModelMessage, ToolContent, ToolResultPart } from "ai";
 import { Result } from "better-result";
 import { z } from "zod";
 
@@ -36,6 +36,11 @@ export type HeartbeatHandoffTranscript = {
   finalText?: string;
 };
 
+export type HeartbeatSendHandoff = HeartbeatHandoffTranscript & {
+  /** What the tool call returned. A call that sent a message returns its ID. */
+  readonly toolResult: string;
+};
+
 export function buildHeartbeatHandoffTranscript(
   messages: readonly ModelMessage[],
 ): HeartbeatHandoffTranscript | null {
@@ -50,11 +55,14 @@ export function buildHeartbeatHandoffTranscript(
 
 export function extractHeartbeatSurfaceSendHandoffs(
   messages: readonly ModelMessage[],
-): HeartbeatHandoffTranscript[] {
+): HeartbeatSendHandoff[] {
   const pendingTexts = new Map<string, string[]>();
-  const out: HeartbeatHandoffTranscript[] = [];
+  const out: HeartbeatSendHandoff[] = [];
 
-  const consumeResult = (toolCallId: string, messageIndex: number) => {
+  const consumeResult = (
+    { toolCallId, output }: Pick<ToolResultPart, "toolCallId" | "output">,
+    messageIndex: number,
+  ) => {
     const sendTexts = pendingTexts.get(toolCallId) ?? [];
     if (sendTexts.length === 0) return;
 
@@ -63,7 +71,8 @@ export function extractHeartbeatSurfaceSendHandoffs(
         messages.slice(0, messageIndex + 1),
         sendText,
       );
-      if (handoff) out.push(handoff);
+      if (handoff)
+        out.push({ ...handoff, toolResult: safeStringify(projectHeartbeatToolInput(output)) });
     }
     pendingTexts.delete(toolCallId);
   };
@@ -74,7 +83,7 @@ export function extractHeartbeatSurfaceSendHandoffs(
     if (message.role === "assistant" && Array.isArray(message.content)) {
       for (const part of message.content) {
         if (part.type === "tool-result") {
-          consumeResult(part.toolCallId, messageIndex);
+          consumeResult(part, messageIndex);
           continue;
         }
         if (part.type !== "tool-call") continue;
@@ -97,10 +106,9 @@ export function extractHeartbeatSurfaceSendHandoffs(
     for (const part of message.content) {
       if (part?.type !== "tool-result") continue;
 
-      const toolCallId = part.toolCallId;
-      if (!toolCallId) continue;
+      if (!part.toolCallId) continue;
 
-      consumeResult(toolCallId, messageIndex);
+      consumeResult(part, messageIndex);
     }
   }
 

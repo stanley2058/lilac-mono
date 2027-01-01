@@ -13,7 +13,7 @@ import type {
 import { Result } from "better-result";
 import { externalThreadId } from "./search-external";
 
-type Access = { readonly thread: ScheduleSummary["thread"]; readonly canEdit: boolean };
+type Access = { readonly thread?: ScheduleSummary["thread"]; readonly canEdit: boolean };
 
 const NOT_FOUND = "Schedule not found";
 
@@ -45,7 +45,7 @@ function summarize(schedule: Schedule, { thread, canEdit }: Access): ScheduleSum
     id: schedule.scheduleId,
     title: schedule.title,
     platform: schedule.platform,
-    thread,
+    ...(thread ? { thread } : {}),
     canEdit,
     state: schedule.state,
     timing: schedule.timing,
@@ -182,7 +182,7 @@ export class NativeSchedules {
     }, this);
   }
 
-  /** Discord schedules belong to the owner, who is also the only one that can read those threads. */
+  /** Those of Discord and the heartbeat belong to the owner, the only one that can read those threads. */
   private async accessFor(actorId: string, schedules: readonly Schedule[]) {
     return Result.gen(async function* (this: NativeSchedules) {
       const user = yield* this.options.native.getUser(actorId);
@@ -197,6 +197,7 @@ export class NativeSchedules {
           return native.get(sessionId);
         }
         if (!owner) return undefined;
+        if (platform === "heartbeat") return { canEdit: true };
         const title = titles?.get(sessionId) ?? sessionId;
         return { thread: { id: externalThreadId(platform, sessionId), title }, canEdit: true };
       });

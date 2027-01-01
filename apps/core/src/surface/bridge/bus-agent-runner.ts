@@ -188,7 +188,9 @@ import {
   heartbeatDeferredHandoffRequestId,
   extractHeartbeatSurfaceSendHandoffs,
   HEARTBEAT_HANDOFF_SESSION_ID,
+  type HeartbeatSendHandoff,
 } from "@stanley2058/lilac-transcript/heartbeat-handoff";
+import { isHeartbeatHistory } from "../../heartbeat/heartbeat-history";
 import {
   COMPACTION_CHECKPOINT_FORMAT_VERSION,
   TranscriptStoreSqliteDriverFailure,
@@ -272,6 +274,7 @@ import {
   controlsDispatchOf,
   parseCustomCommandFromRaw,
   parseDiscordInputRefFromRaw,
+  getParticipantUserIdsFromRaw,
   isJobWakeRequestRaw,
   parseRequestControlFromRaw,
   parseRequestModelOverrideFromRaw,
@@ -769,8 +772,26 @@ export function planDeferredSubagentBoundary(input: {
   };
 }
 
-function buildHeartbeatHandoffRequestId(requestId: string, index: number): string {
-  return `${requestId}:heartbeat-handoff:${index + 1}`;
+function buildHeartbeatHandoffRequestId(requestId: string, messageId: string): string {
+  return `${requestId}:heartbeat-handoff:${messageId}`;
+}
+
+/**
+ * Undefined when nothing tells which send posted the message. One tool call can send several
+ * messages, and its result tells them apart only when none of them failed.
+ */
+function handoffOfSentMessage(
+  sends: readonly HeartbeatSendHandoff[],
+  sentMessages: readonly MsgRef[],
+  index: number,
+): HeartbeatSendHandoff | undefined {
+  const resultNames = (send: HeartbeatSendHandoff, { messageId }: MsgRef) =>
+    send.toolResult.includes(messageId);
+  const message = sentMessages[index]!;
+  const named = sends.filter((send) => resultNames(send, message));
+  if (named.length === 0) return sends.length === sentMessages.length ? sends[index] : undefined;
+  const posted = sentMessages.filter((other) => resultNames(named[0]!, other));
+  return named.length === posted.length ? named[posted.indexOf(message)] : undefined;
 }
 
 export function persistHeartbeatSurfaceHandoffs(params: {
@@ -825,10 +846,9 @@ export function persistHeartbeatSurfaceHandoffs(params: {
     });
   }
 
-  for (let i = 0; i < refs.length; i += 1) {
-    const ref = refs[i]!;
-    const handoff = extracted[i] ?? fallback;
-    const handoffRequestId = buildHeartbeatHandoffRequestId(params.requestId, i);
+  for (const [index, ref] of refs.entries()) {
+    const handoff = handoffOfSentMessage(extracted, refs, index) ?? fallback;
+    const handoffRequestId = buildHeartbeatHandoffRequestId(params.requestId, ref.messageId);
 
     const storedHandoff = projectStoredMessagesV1(handoff.messages);
     if (storedHandoff.isErr()) {
@@ -863,6 +883,7 @@ export function persistHeartbeatSurfaceHandoffs(params: {
       requestId: handoffRequestId,
       created: [ref],
       last: ref,
+      fromRequestId: params.requestId,
     });
   }
 }
@@ -890,11 +911,8 @@ const LIVE_PARENT_RECONCILE_MS = 1_000;
 const STORAGE_RETRY_LIMIT_MS = 15_000;
 const NATIVE_REJECTION = { kind: "cancelled", code: "native-admission-rejected" } as const;
 const SUBAGENT_RESULT_MATERIALIZATION_ATTEMPTS = 3;
+const HEARTBEAT_COMPACTION_TOKENS = 200_000;
 const WORKFLOW_REQUEST_CLAIM_HEARTBEAT_MS = 10_000;
-
-export function buildPersistedHeartbeatMessages(finalText: string): StoredMessageV1[] {
-  return [{ role: "assistant", content: finalText }];
-}
 
 function toolCallIdsFromMessages(messages: readonly ModelMessage[]): Set<string> {
   const ids = new Set<string>();
@@ -1318,6 +1336,7 @@ export async function startBusAgentRunner(params: {
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
+  resubmitMissedScheduledRun?: DiscordRequestRouter["resubmitMissedScheduledRun"];
   /** The time between two attempts of a write or read that a store refused. */
   retryClock?: RetryClock;
   createNativeOutput?: (input: {
@@ -2667,7 +2686,8 @@ export async function startBusAgentRunner(params: {
                 const queueDepthBefore = state.queue.length;
                 const shouldAbsorbBufferedPrompts =
                   (entry.queue === "steer" || entry.queue === "interrupt") &&
-                  !isCancelControlEntry(entry);
+                  !isCancelControlEntry(entry) &&
+                  !isJobWakeRequestRaw(entry.raw);
 
                 const bufferedPrompts = shouldAbsorbBufferedPrompts
                   ? collectBufferedPromptEntriesForActiveRequest({
@@ -3300,6 +3320,35 @@ export async function startBusAgentRunner(params: {
   ): Promise<DiscordMissedInputOutcome> {
     if (await cancelRecoveredMissedInput(state, entry)) return "settled";
     const { requestDeliveryId } = entry;
+    const isWaiting = () => state.queue.includes(entry) && !reservedQueueEntries.has(entry);
+    if (requestDeliveryId && isJobWakeRequestRaw(entry.raw)) {
+      const [userId = null] = getParticipantUserIdsFromRaw(entry.raw);
+      const resubmitted = await captureBusAgentRunnerOperation(
+        "missed scheduled run resubmission",
+        () =>
+          params.resubmitMissedScheduledRun?.({
+            requestDeliveryId,
+            endedRequestId,
+            sessionId: entry.sessionId,
+            origins: [{ messageId: messageRef?.messageId ?? null, userId }],
+            promptText: entry.storedMessages
+              .flatMap(({ content }) => (typeof content === "string" ? [content] : []))
+              .join("\n\n"),
+            isWaiting,
+          }),
+      );
+      resubmitted.tapError((error) =>
+        logger.error(
+          "missed scheduled run could not be sent again",
+          formatBridgeTaggedErrorForLog(error, {
+            requestId: entry.requestId,
+            sessionId: entry.sessionId,
+            requestDeliveryId,
+          }),
+        ),
+      );
+      return resubmitted.unwrapOr(undefined) ?? "deferred";
+    }
     if (!requestDeliveryId || !messageRef) {
       logger.error("dropping an input that no message or delivery identifies", {
         requestId: entry.requestId,
@@ -3332,7 +3381,7 @@ export async function startBusAgentRunner(params: {
           entry.modelOverride ?? parseRequestModelOverrideFromRaw(entry.raw) ?? undefined,
         openRequestId: (containing ?? waitingRequests[0])?.requestId,
         absorbedMessageRefs: entry.absorbedMessageRefs,
-        isWaiting: () => state.queue.includes(entry) && !reservedQueueEntries.has(entry),
+        isWaiting,
       }),
     );
     if (resubmitted.isErr()) {
@@ -3589,6 +3638,9 @@ export async function startBusAgentRunner(params: {
 
     const subagentMeta = parseSubagentMetaFromRaw(next.raw);
     const runProfile = subagentMeta.profile;
+    const isHeartbeatRun = runProfile === "primary" && isHeartbeatSessionId(next.sessionId);
+    /** The latest stored row of such a session has all of its history, and no surface can rebuild it. */
+    const ownsSessionHistory = runProfile !== "primary" || isHeartbeatRun;
     if (next.recovery && runProfile === "primary" && next.requestClient === "discord") {
       // A heartbeat run replaces its context message on restart, which is part of its input.
       next.corePrimaryLineage = isHeartbeatSessionId(sessionId)
@@ -4283,16 +4335,14 @@ export async function startBusAgentRunner(params: {
       if (!text || messages.length === 0) return [...messages];
       return [...messages, { role: "assistant", content: text }];
     };
-    const selectUnfinishedRunMessages = (finalText: string) => {
-      if (isHeartbeatSessionId(headers.session_id))
-        return buildPersistedHeartbeatMessages(finalText);
+    const selectUnfinishedRunMessages = () => {
       const { messages, response } = readUnfinishedRun();
       const isNative = next.requestClient === "native";
       const known: readonly ModelMessage[] =
         isNative && messages.length === 0 ? next.messages : messages;
       // The steps that a compaction summarized stand only in its summary.
       const needsAll =
-        runProfile !== "primary" ||
+        ownsSessionHistory ||
         completedCompactionCount > 0 ||
         (isNative && recoveredAnthropicThinking);
       if (needsAll) return withInterruptedText(known, response);
@@ -4301,9 +4351,39 @@ export async function startBusAgentRunner(params: {
         : response;
       return withInterruptedText(own, response);
     };
+    /** The next save of a heartbeat deletes this run with the links of its messages, so the links move first. */
+    const saveHeartbeatHandoffs = async (
+      responseMessages: readonly ModelMessage[],
+    ): Promise<void> => {
+      const { transcriptStore } = params;
+      if (!transcriptStore || !isHeartbeatRun) return;
+      const persisted = await captureBusAgentRunnerOperation(
+        "heartbeat handoff transcript persistence",
+        () =>
+          persistHeartbeatSurfaceHandoffs({
+            logger,
+            transcriptStore,
+            requestId: headers.request_id,
+            requestClient: headers.request_client,
+            sessionId: headers.session_id,
+            modelLabel: resolvedModelLabel,
+            responseMessages,
+          }),
+      );
+      persisted.tapError((error) =>
+        logger.error(
+          "failed to persist heartbeat handoff transcripts",
+          formatBridgeTaggedErrorForLog(error, {
+            requestId: headers.request_id,
+            sessionId: headers.session_id,
+          }),
+        ),
+      );
+    };
     const saveUnfinishedRun = async (finalText: string): Promise<void> => {
       const { transcriptStore } = params;
       if (!transcriptStore) return;
+      await saveHeartbeatHandoffs(readUnfinishedRun().response);
       const persisted = await captureBusAgentRunnerOperation(
         "unfinished run transcript persistence",
         async () => {
@@ -4311,9 +4391,12 @@ export async function startBusAgentRunner(params: {
           const stored = transcriptStore.getRequestTranscript?.({ requestId: headers.request_id });
           if (readUnfinishedRun().response.length === 0 && stored?.unwrapOr(null)?.messages.length)
             return Result.ok(undefined);
+          const unfinished = selectUnfinishedRunMessages();
+          // A wake that ended before it read its history must not replace it.
+          if (isHeartbeatRun && unfinished.length === 0) return Result.ok(undefined);
           const persistedMessages = await projectTranscriptMessagesForPersistence({
             identityProjection: storedMessageIdentity,
-            providerMessages: selectUnfinishedRunMessages(finalText),
+            providerMessages: unfinished,
             blobStore: params.blobStore,
             transcriptStore,
           });
@@ -4332,6 +4415,7 @@ export async function startBusAgentRunner(params: {
             modelLabel: resolvedModelLabel,
             loadedCatalogIds: toolAuthority.snapshot(),
             promptComposedTs: next.promptComposedTs,
+            replacesSessionHistory: isHeartbeatRun,
             ...(runProfile === "primary"
               ? {
                   providerState: resolveCorePrimaryTranscriptProviderState({
@@ -4941,13 +5025,18 @@ export async function startBusAgentRunner(params: {
           let seededSessionMessages: ModelMessage[] = [];
           let seededStoredMessages: StoredMessageV1[] = [];
           let seededSessionTranscript: TranscriptSnapshot | null = null;
-          const seededToolState: { loadedCatalogIds: string[] } = { loadedCatalogIds: [] };
+          const seededState: {
+            loadedCatalogIds: string[];
+            providerState?: HistoryProviderState;
+          } = { loadedCatalogIds: [] };
           const applyDecodedTranscript = (
             decoded: ResultType<TranscriptSnapshot | null, TranscriptStoreReadError>,
           ): void => {
             if (decoded.isErr()) {
+              if (isHeartbeatRun && TranscriptStoreSqliteDriverFailure.is(decoded.error))
+                return signalBusAgentRunnerHostFailure(decoded.error);
               logger.warn(
-                "failed to decode subagent continuation transcript",
+                "failed to decode session continuation transcript",
                 formatBridgeTaggedErrorForLog(decoded.error, {
                   requestId: next.requestId,
                   sessionId: next.sessionId,
@@ -4957,6 +5046,7 @@ export async function startBusAgentRunner(params: {
             }
             const latest = decoded.value;
             if (!latest || latest.messages.length === 0) return;
+            if (isHeartbeatRun && !isHeartbeatHistory(latest)) return;
             const repaired = repairLoadedHistory({
               messages: latest.messages,
               logger,
@@ -4965,9 +5055,10 @@ export async function startBusAgentRunner(params: {
             });
             seededStoredMessages = repaired?.messages ?? [...latest.messages];
             seededSessionTranscript = { ...latest, messages: seededStoredMessages };
-            seededToolState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
+            seededState.loadedCatalogIds = [...(latest.loadedCatalogIds ?? [])];
+            seededState.providerState = latest.providerState ?? undefined;
             logger.info(
-              "subagent continuation seeded from transcript",
+              "session continuation seeded from transcript",
               formatBridgeLogContext({
                 requestId: next.requestId,
                 sessionId: next.sessionId,
@@ -4976,9 +5067,9 @@ export async function startBusAgentRunner(params: {
               }),
             );
           };
-          if (!next.recovery && runProfile !== "primary" && params.transcriptStore) {
+          if (!next.recovery && ownsSessionHistory && params.transcriptStore) {
             const loadedTranscript = await captureBusAgentRunnerOperation(
-              "subagent continuation transcript load",
+              "session continuation transcript load",
               () =>
                 stableNamedContinuation
                   ? params.transcriptStore?.getLatestCompleteNamedTranscript?.({
@@ -4988,12 +5079,14 @@ export async function startBusAgentRunner(params: {
                     })
                   : params.transcriptStore?.getLatestTranscriptBySession?.({
                       sessionId: next.sessionId,
-                      excludeRequestId: next.requestId,
+                      // A follow-up that its wake did not read runs under the ID of that wake,
+                      // whose row is then the only one.
+                      ...(isHeartbeatRun ? {} : { excludeRequestId: next.requestId }),
                     }),
             );
             if (loadedTranscript.isErr()) {
               logger.warn(
-                "failed to load subagent continuation transcript",
+                "failed to load session continuation transcript",
                 formatBridgeTaggedErrorForLog(loadedTranscript.error, {
                   requestId: next.requestId,
                   sessionId: next.sessionId,
@@ -5014,20 +5107,22 @@ export async function startBusAgentRunner(params: {
                 },
                 err: (error) => {
                   logger.warn(
-                    "failed to materialize subagent continuation transcript",
+                    "failed to materialize session continuation transcript",
                     formatBridgeTaggedErrorForLog(error, {
                       requestId: next.requestId,
                       sessionId: next.sessionId,
                     }),
                   );
                   seededSessionTranscript = null;
+                  if (isHeartbeatRun && !isTemporaryMaterializationFailure(error))
+                    seededStoredMessages = [];
                 },
               });
             }
           }
 
-          if (runProfile !== "primary" && !next.recovery) {
-            toolAuthority.select(seededToolState.loadedCatalogIds);
+          if (ownsSessionHistory && !next.recovery) {
+            toolAuthority.select(seededState.loadedCatalogIds);
           }
 
           const fallbackSurfaceForDelegation = trustedFallbackSurface;
@@ -5063,6 +5158,7 @@ export async function startBusAgentRunner(params: {
             });
             const {
               anthropicPromptCachingEnabled,
+              anthropicPromptCacheTtl,
               providerOptionsForAgent,
               agentSystem,
               experimentalDownload,
@@ -5074,6 +5170,7 @@ export async function startBusAgentRunner(params: {
                 cfg.agent.reasoningDisplay,
               systemPrompt: buildSystemPrompt(resolved),
               sessionId,
+              anthropicPromptCacheTtl: isHeartbeatRun ? "1h" : "5m",
               blobStore: params.blobStore,
             });
             const resourceProviderTarget = resolveStoredResourceProviderTarget({
@@ -5171,6 +5268,7 @@ export async function startBusAgentRunner(params: {
                 costEstimateReason: bindingCostEstimateReason,
                 editingToolMode,
                 anthropicPromptCachingEnabled,
+                anthropicPromptCacheTtl,
                 providerOptionsForAgent,
                 agentSystem: toolset.mcpDiagnostics
                   ? `${agentSystem}\n\n${toolset.mcpDiagnostics}`
@@ -5523,7 +5621,9 @@ export async function startBusAgentRunner(params: {
             transcriptStore: params.transcriptStore,
             sourceMessages: seededSessionMessages,
             sourceTranscript: seededSessionTranscript,
-            sourceProviderState: next.nativeHistoryProviderState,
+            sourceProviderState: isHeartbeatRun
+              ? seededState.providerState
+              : next.nativeHistoryProviderState,
             getCurrentTurnMessages: () => initialMessages,
             onReplayFallback: (error) =>
               logger.warn(
@@ -5724,6 +5824,7 @@ export async function startBusAgentRunner(params: {
             attachAutoCompaction(agent, {
               model: activeBinding.resolved.spec,
               ...agentComposition.compaction,
+              ...(isHeartbeatRun ? { thresholdTokens: HEARTBEAT_COMPACTION_TOKENS } : {}),
               compactOnStart:
                 next.requestClient === "native" &&
                 parseNativeRequestMetadata(next.raw)?.compact === true,
@@ -7378,6 +7479,11 @@ export async function startBusAgentRunner(params: {
             finalText = "";
           }
 
+          const responseMessages = runStats.finalMessages
+            ? runStats.finalMessages.slice(responseStartIndex)
+            : [];
+          await saveHeartbeatHandoffs(responseMessages);
+
           const transcriptStore = params.transcriptStore;
           const skippedDiscordWake = Boolean(
             skippedReply && next.requestClient === "discord" && isJobWakeRequestRaw(next.raw),
@@ -7395,25 +7501,22 @@ export async function startBusAgentRunner(params: {
             (skippedDiscordWake ||
               shouldSaveDiscordSkipTranscript ||
               !shouldSkipSurfaceReply ||
-              runProfile !== "primary" ||
+              ownsSessionHistory ||
               next.requestClient === "native")
           ) {
             const persistedTranscript = await captureBusAgentRunnerOperation(
               "successful transcript persistence",
               async () => {
                 const finalMessagesForPersistence = runStats.finalMessages ?? agent.state.messages;
+                // Retention deletes old checkpoints, which a surface can replace.
                 const checkpointMeta = resolveCompactionCheckpointMeta({
-                  isPrimary: runProfile === "primary",
+                  isPrimary: !ownsSessionHistory,
                   isCancelled,
                   shouldSkipSurfaceReply,
                   completedCompactionCount,
                 });
                 const isCompactionCheckpoint = checkpointMeta !== undefined;
                 const persistenceCandidates = (() => {
-                  if (isHeartbeatSessionId(headers.session_id)) {
-                    return buildPersistedHeartbeatMessages(finalText);
-                  }
-
                   // The next wake finds the history before this one in the earlier rows. A summary is in none of
                   // them, so without it each wake would compact the same history again.
                   if (skippedDiscordWake && completedCompactionCount > 0)
@@ -7422,11 +7525,11 @@ export async function startBusAgentRunner(params: {
                     const lineage = state.activeRun?.corePrimaryLineage ?? next.corePrimaryLineage;
                     return finalMessagesForPersistence.slice(lineage?.currentCanonicalStart ?? 0);
                   }
-                  if (isCancelled) return selectUnfinishedRunMessages(finalText);
+                  if (isCancelled) return selectUnfinishedRunMessages();
                   return selectPersistedTranscriptMessages({
                     finalMessages: finalMessagesForPersistence,
                     responseStartIndex,
-                    isPrimary: runProfile === "primary",
+                    isPrimary: !ownsSessionHistory,
                     didCompact: isCompactionCheckpoint,
                     didRepairHistory: recoveredAnthropicThinking,
                     ...(next.requestClient === "native"
@@ -7487,6 +7590,7 @@ export async function startBusAgentRunner(params: {
                   contextMeta: checkpointMeta,
                   loadedCatalogIds: toolAuthority.snapshot(),
                   promptComposedTs: next.promptComposedTs,
+                  replacesSessionHistory: isHeartbeatRun,
                   ...(providerState && !coreNamedClaudeRuntime && !canPublishCorePrimaryClaude
                     ? { providerState }
                     : {}),
@@ -7651,35 +7755,6 @@ export async function startBusAgentRunner(params: {
           const speed = runSpeed.measure(runStats.totalUsage?.outputTokens);
           const ttftMs = speed.ttftMs;
           const tps = runStats.lastTurnFinishReason === "stop" ? speed.tokensPerSecond : null;
-
-          const responseMessages = runStats.finalMessages
-            ? runStats.finalMessages.slice(responseStartIndex)
-            : [];
-
-          if (transcriptStore && isHeartbeatSessionId(headers.session_id)) {
-            const persistedHandoffs = await captureBusAgentRunnerOperation(
-              "heartbeat handoff transcript persistence",
-              () =>
-                persistHeartbeatSurfaceHandoffs({
-                  logger,
-                  transcriptStore,
-                  requestId: headers.request_id,
-                  requestClient: headers.request_client,
-                  sessionId: headers.session_id,
-                  modelLabel: resolvedModelLabel,
-                  responseMessages,
-                }),
-            );
-            if (persistedHandoffs.isErr()) {
-              logger.error(
-                "failed to persist heartbeat handoff transcripts",
-                formatBridgeTaggedErrorForLog(persistedHandoffs.error, {
-                  requestId: headers.request_id,
-                  sessionId: headers.session_id,
-                }),
-              );
-            }
-          }
 
           const icLine = buildInputCompositionLine({
             system: systemPromptToText(agent.state.system),
@@ -7920,36 +7995,10 @@ export async function startBusAgentRunner(params: {
           summarizeCallWarnings(streamWarnings),
         );
 
-        const failureTranscriptStore = params.transcriptStore;
         await saveUnfinishedRun(`Error: ${msg}`);
 
         failureDetail = msg;
 
-        if (failureTranscriptStore && isHeartbeatSessionId(headers.session_id)) {
-          const persistedFailureHandoffs = await captureBusAgentRunnerOperation(
-            "failed run heartbeat handoff persistence",
-            () => {
-              persistHeartbeatSurfaceHandoffs({
-                logger,
-                transcriptStore: failureTranscriptStore,
-                requestId: headers.request_id,
-                requestClient: headers.request_client,
-                sessionId: headers.session_id,
-                modelLabel: resolvedModelLabel,
-                responseMessages: readUnfinishedRun().response,
-              });
-            },
-          );
-          if (persistedFailureHandoffs.isErr()) {
-            logger.error(
-              "failed to persist heartbeat handoff transcripts after error",
-              formatBridgeTaggedErrorForLog(persistedFailureHandoffs.error, {
-                requestId: headers.request_id,
-                sessionId: headers.session_id,
-              }),
-            );
-          }
-        }
         const announced = await captureBusAgentRunnerOperation("failed run lifecycle", () =>
           publishCurrentLifecycle({
             state: "failed",

@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Result } from "better-result";
 import { lilacEventTypes, type CmdRequestMessageData } from "@stanley2058/lilac-event-bus";
+import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { parseCoreConfigV3ToUniversal } from "@stanley2058/lilac-utils";
+import {
+  HEARTBEAT_DISCOVERY_ID,
+  type Schedule,
+} from "@stanley2058/lilac-workflow/schedules/schedule-domain";
+import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
+import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
 import { startHeartbeatServiceResult } from "../../src/heartbeat/heartbeat-service";
 import {
   createRealCoreBusFixture,
@@ -12,6 +19,20 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
+
+function discoverySchedule(): Schedule {
+  const store = new SqliteScheduleStore({ dbPath: ":memory:" });
+  const schedules = new ScheduleService({
+    store,
+    runCheck: async () => ({ exitCode: 0, output: "" }),
+  });
+  schedules.syncHeartbeatDiscovery("*/30 * * * *").unwrap();
+  const discovery = store.get(HEARTBEAT_DISCOVERY_ID).unwrap()!;
+  store.close();
+  return discovery;
+}
+const discovery = discoverySchedule();
+const wakeId = (name: string) => deriveRequestDeliveryId("schedule-run", name);
 
 describe("heartbeat through the production Redis bus", () => {
   it("publishes durable idle requests and consumes lifecycle events to suppress and resume them", async () => {
@@ -40,6 +61,8 @@ describe("heartbeat through the production Redis bus", () => {
       await startHeartbeatServiceResult({
         bus: fixture.bus,
         subscriptionId: "heartbeat",
+        schedules: { syncHeartbeatDiscovery: () => Result.ok(undefined) },
+        hasFinishedWake: () => true,
         hasUnfinishedRequest: () => Result.ok(true),
         config,
         now: () => now,
@@ -73,22 +96,23 @@ describe("heartbeat through the production Redis bus", () => {
       ).unwrap().messages;
     try {
       await lifecycle("external", "discord-channel", "running");
-      await service.tick("interval");
-      expect(await requests()).toHaveLength(0);
+      expect(service.mustWait(discovery)).toBe(true);
       await lifecycle("external", "discord-channel", "resolved");
-      now += 10;
-      await service.tick("retry");
+      now += config.surface.heartbeat.retryBusyMs;
+      expect(service.mustWait(discovery)).toBe(false);
+      (
+        await service.deliver({ schedule: discovery, wakeId: wakeId("first"), text: "Wake" })
+      ).unwrap();
       await withBusDeadline(arrivals[0]!.promise, "first heartbeat request");
       expect(received[0]).toMatchObject({
         queue: "prompt",
         runPolicy: "idle_only_global",
-        origin: { kind: "heartbeat", reason: "retry" },
+        origin: { kind: "heartbeat", reason: "interval" },
       });
       expect(
         fixture.store.load(received[0]!.requestDeliveryId).unwrap().publication?.streamId,
       ).toBeString();
-      await service.tick("interval");
-      expect(await requests()).toHaveLength(1);
+      expect(service.mustWait(discovery)).toBe(true);
       const first = (await requests())[0]!;
       expect(first.msg.headers).toMatchObject({
         session_id: "__heartbeat__",
@@ -96,7 +120,10 @@ describe("heartbeat through the production Redis bus", () => {
       });
       await lifecycle(first.msg.headers!.request_id!, "__heartbeat__", "resolved");
       now += 10;
-      await service.tick("interval");
+      expect(service.mustWait(discovery)).toBe(false);
+      (
+        await service.deliver({ schedule: discovery, wakeId: wakeId("second"), text: "Wake" })
+      ).unwrap();
       await withBusDeadline(arrivals[1]!.promise, "heartbeat after completion");
       expect(received[1]!.requestDeliveryId).not.toBe(received[0]!.requestDeliveryId);
       expect(await requests()).toHaveLength(2);
@@ -117,6 +144,8 @@ describe("heartbeat through the production Redis bus", () => {
       await startHeartbeatServiceResult({
         bus: fixture.bus,
         subscriptionId: "heartbeat",
+        schedules: { syncHeartbeatDiscovery: () => Result.ok(undefined) },
+        hasFinishedWake: () => true,
         hasUnfinishedRequest: () => Result.ok(true),
         config: parseCoreConfigV3ToUniversal({
           configVersion: 3,
@@ -128,8 +157,13 @@ describe("heartbeat through the production Redis bus", () => {
       })
     ).unwrap();
     try {
-      await service.tick("interval");
-      await service.tick("interval");
+      const sent = await service.deliver({
+        schedule: discovery,
+        wakeId: wakeId("first"),
+        text: "Wake",
+      });
+      expect(sent.unwrap()).toBe("accepted");
+      expect(service.mustWait(discovery)).toBe(true);
       expect(publish).toHaveBeenCalledTimes(1);
     } finally {
       publish.mockRestore();

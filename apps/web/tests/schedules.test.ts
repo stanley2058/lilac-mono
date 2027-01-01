@@ -79,4 +79,7 @@ test("sections put failing schedules first and hide empty ones", () => {
   expect(ids({ threadId: "b" })).toEqual([["attention", "failing"]]);
   expect(ids({ query: "kitchen" }).flat()).not.toContain("failing");
   expect(ids({ query: "LATER" })).toEqual([["active", "later"]]);
+  const watch = schedule("watch", { platform: "heartbeat", thread: undefined });
+  expect(scheduleSections([...all, watch], { query: "heartbeat" })[0]?.schedules).toEqual([watch]);
+  expect(scheduleSections([watch], { threadId: "a" })).toEqual([]);
 });

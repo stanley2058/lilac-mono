@@ -330,6 +330,40 @@ test("a scheduled run opens with its card, above the agent's work", () => {
   expect(markup.match(/About /g)).toHaveLength(1);
 });
 
+test("a scheduled run that joins the agent's work keeps its place, without a participant avatar", () => {
+  const card: DisplayMessage = {
+    id: "card",
+    role: "user",
+    metadata: { createdAt: t0 + 2_000, inputMode: "steer" },
+    parts: [{ type: "data-schedule", id: "card", data: { title: "Oven", note: "Bread out." } }],
+  };
+  const slot: ReadyTurnSlot = {
+    kind: "ready",
+    slotId: "joined-turn",
+    turnId: "joined-turn",
+    position: 0,
+    state: "complete",
+    messages: [
+      commentaryMsg("c1", "Checking the weather.", 1_000),
+      card,
+      finalMsg("f1", "Take the bread out.", 3_000),
+    ],
+  };
+  const markup = renderToStaticMarkup(
+    <MessageServicesContext
+      value={{ canEdit: false, resourceUrl: (id) => id, onAction: () => {}, onReaction: () => {} }}
+    >
+      <Turn slot={slot} animateArrivals={false} onRewind={() => {}} onLoadMore={() => {}} />
+    </MessageServicesContext>,
+  );
+  const places = ['data-ui="work-summary"', "Oven", "Take the bread out."].map((text) =>
+    markup.indexOf(text),
+  );
+  expect(places).not.toContain(-1);
+  expect(places).toEqual(places.toSorted((left, right) => left - right));
+  expect(markup).not.toContain("About Participant");
+});
+
 describe("a message whose file never arrived", () => {
   const slot: ReadyTurnSlot = {
     kind: "ready",

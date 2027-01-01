@@ -10,7 +10,6 @@ export const OPERATIONAL_RESULT_APIS: Readonly<Record<string, readonly string[]>
   ],
   "apps/core/src/heartbeat/heartbeat-service.ts": [
     "reloadHeartbeatCoreConfig",
-    "computeHeartbeatCronAtMs",
     "startHeartbeatServiceResult.startHeartbeatLifecycleResult",
     "startHeartbeatServiceResult.stopHeartbeatLifecycleResult",
   ],
