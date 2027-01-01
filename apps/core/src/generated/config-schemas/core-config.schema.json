@@ -1146,7 +1146,7 @@
                             "markdownDescription": "Estimated output-audio cost in USD per million tokens."
                           },
                           "context_over_200k": {
-                            "description": "Pricing overrides for the over-200k context tier. Affects cost estimation only; does not change limit.context.",
+                            "description": "Pricing overrides for the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier. Affects cost estimation only; does not change limit.context.",
                             "type": "object",
                             "properties": {
                               "input": {
@@ -1176,7 +1176,7 @@
                             },
                             "required": ["input", "output"],
                             "additionalProperties": false,
-                            "markdownDescription": "Pricing overrides for the over-200k context tier. Affects cost estimation only; does not change limit.context."
+                            "markdownDescription": "Pricing overrides for the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier. Affects cost estimation only; does not change limit.context."
                           }
                         },
                         "additionalProperties": false,
@@ -1192,6 +1192,13 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991,
                             "markdownDescription": "Model context-window size in tokens. Must be positive."
+                          },
+                          "default": {
+                            "description": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none.",
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "markdownDescription": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none."
                           },
                           "output": {
                             "description": "Maximum output tokens. Must be a non-negative integer.",
@@ -4416,7 +4423,7 @@
                             "markdownDescription": "Estimated output-audio cost in USD per million tokens."
                           },
                           "context_over_200k": {
-                            "description": "Partial pricing overrides merged onto the over-200k context tier.",
+                            "description": "Partial pricing overrides merged onto the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier.",
                             "type": "object",
                             "properties": {
                               "input": {
@@ -4445,7 +4452,7 @@
                               }
                             },
                             "additionalProperties": false,
-                            "markdownDescription": "Partial pricing overrides merged onto the over-200k context tier."
+                            "markdownDescription": "Partial pricing overrides merged onto the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier."
                           }
                         },
                         "additionalProperties": false,
@@ -4461,6 +4468,13 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991,
                             "markdownDescription": "Model context-window size in tokens. Must be positive."
+                          },
+                          "default": {
+                            "description": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none.",
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "markdownDescription": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none."
                           },
                           "output": {
                             "description": "Maximum output tokens. Must be a non-negative integer.",
@@ -7189,7 +7203,7 @@
                             "markdownDescription": "Estimated output-audio cost in USD per million tokens."
                           },
                           "context_over_200k": {
-                            "description": "Partial pricing overrides merged onto the over-200k context tier.",
+                            "description": "Partial pricing overrides merged onto the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier.",
                             "type": "object",
                             "properties": {
                               "input": {
@@ -7218,7 +7232,7 @@
                               }
                             },
                             "additionalProperties": false,
-                            "markdownDescription": "Partial pricing overrides merged onto the over-200k context tier."
+                            "markdownDescription": "Partial pricing overrides merged onto the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier."
                           }
                         },
                         "additionalProperties": false,
@@ -7234,6 +7248,13 @@
                             "exclusiveMinimum": 0,
                             "maximum": 9007199254740991,
                             "markdownDescription": "Model context-window size in tokens. Must be positive."
+                          },
+                          "default": {
+                            "description": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none.",
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "markdownDescription": "Context size in tokens that Lilac compacts for when it is smaller than context. Set it to the context size to use the full window. Omit to use Lilac's default for the model, or the full window when it has none."
                           },
                           "output": {
                             "description": "Maximum output tokens. Must be a non-negative integer.",

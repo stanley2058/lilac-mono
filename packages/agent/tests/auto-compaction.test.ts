@@ -599,6 +599,14 @@ describe("auto-compaction internals", () => {
         .inputBudget;
     expect(cappedBudget(1_000_000)).toBe(200_000);
     expect(cappedBudget(128_000)).toBe(102_400);
+
+    const earlyWindow = computeInputCompactionBudget({
+      contextLimit: 1_050_000,
+      defaultContext: 272_000,
+      outputLimit: 128_000,
+    });
+    expect(earlyWindow.inputBudget).toBe(217_600);
+    expect(earlyWindow.safeInputBudget).toBe(840_000);
     expect(__autoCompactionInternals.resolveRetainedTailTokenCap(20_000, 20_000)).toBe(5_000);
   });
 
@@ -1284,6 +1292,27 @@ describe("auto-compaction internals", () => {
     expect(agent.state.messages[0]?.content).toContain("<context-compaction>");
     expect(agent.state.messages.at(-2)?.content).toBe("later request");
     expect(agent.state.messages.at(-1)?.role).toBe("assistant");
+  });
+
+  it("compacts for the model's default context window", async () => {
+    const agent = new AiSdkPiAgent({
+      system: "test",
+      model: fakeModel(),
+      modelSpecifier: "custom/private-model",
+    });
+    const resolved = await __autoCompactionInternals.resolveContextLimit({
+      agent,
+      options: {
+        model: "custom/private-model",
+        modelCapability: new ModelCapability({
+          catalog: emptyCatalog,
+          overrides: {
+            "custom/private-model": { limit: { context: 1_000_000, default: 200_000 } },
+          },
+        }),
+      },
+    });
+    expect(resolved).toMatchObject({ contextLimit: 1_000_000, defaultContext: 200_000 });
   });
 
   it("uses explicit context and output limits without fetching model capabilities", async () => {

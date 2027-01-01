@@ -7,7 +7,8 @@ import type {
   ModelsDevProviderInfo,
   ModelsDevModel,
 } from "./model-catalog-schema";
-import { bundledCodexAstra, modelCatalogCache } from "./model-catalog-cache";
+import { modelCatalogCache } from "./model-catalog-cache";
+import { catalogSection, catalogUpstream } from "./model-catalog-curation";
 import { claudeAliasTarget } from "./model-catalog-family";
 export type { ModelCost, ModelLimits } from "./model-catalog-schema";
 
@@ -34,11 +35,12 @@ export type ModelCapabilityInfo = {
 
 export type ModelCapabilityOverride = {
   inherit?: ModelSpecifier;
-  cost?: Omit<Partial<ModelCost>, "context_over_200k"> & {
+  cost?: Omit<Partial<ModelCost>, "context_over_200k" | "tiers"> & {
     context_over_200k?: Partial<NonNullable<ModelCost["context_over_200k"]>>;
   };
   limit?: {
     context?: number;
+    default?: number;
     output?: number;
   };
   attachment?: boolean;
@@ -105,6 +107,31 @@ export function parseModelSpecifierResult(
   });
 }
 
+type ContextTierPrice = NonNullable<ModelCost["context_over_200k"]>;
+
+/** Ascending. models.dev repeats its first tier as `context_over_200k`, whatever its real threshold. */
+function contextPriceTiers(cost: ModelCost): Array<ContextTierPrice & { above: number }> {
+  const tiers = (cost.tiers ?? []).filter((entry) => entry.tier.type === "context");
+  if (tiers.length === 0)
+    return cost.context_over_200k ? [{ ...cost.context_over_200k, above: 200_000 }] : [];
+  return tiers
+    .map(({ tier, ...prices }) => ({ ...prices, above: tier.size }))
+    .toSorted((a, b) => a.above - b.above);
+}
+
+/** A `context_over_200k` override reprices the first tier and keeps that tier's own threshold. */
+function patchedTiers(
+  base: ModelCost | undefined,
+  patch: ContextTierPrice | undefined,
+): ModelCost["tiers"] {
+  if (!base?.tiers || !patch) return base?.tiers;
+  const [first, ...rest] = contextPriceTiers(base);
+  return [{ ...patch, above: first?.above ?? 200_000 }, ...rest].map(({ above, ...prices }) => ({
+    ...prices,
+    tier: { type: "context", size: above },
+  }));
+}
+
 export class ModelCapability {
   private readonly overrides: ModelCapabilityOverrides;
   private readonly providerAliases: Record<string, string>;
@@ -163,16 +190,11 @@ export class ModelCapability {
 
   private lookupWithFallback(params: {
     catalog: ModelCatalog;
-    spec: ModelSpecifier;
     provider: string;
     model: string;
   }): RegistryLookupResult | null {
     const providerEntry = params.catalog.provider(params.provider);
-    const directModelEntry =
-      this.lookupModelEntry(params.catalog, params.provider, params.model) ??
-      (params.spec === "codex/gpt-6.3-astra" && params.provider === "openai"
-        ? bundledCodexAstra()
-        : undefined);
+    const directModelEntry = this.lookupModelEntry(params.catalog, params.provider, params.model);
     if (providerEntry && directModelEntry) {
       return {
         providerEntry,
@@ -212,7 +234,7 @@ export class ModelCapability {
   }): ModelCost | undefined {
     const cost = params.modelEntry.cost;
     if (!cost) return undefined;
-    if (cost.context_over_200k) return cost;
+    if (contextPriceTiers(cost).length > 0) return cost;
 
     const normalizedProvider = this.normalizeProvider(params.provider);
     if (normalizedProvider !== "openrouter" && normalizedProvider !== "vercel") {
@@ -224,21 +246,22 @@ export class ModelCapability {
 
     const nestedProvider = this.normalizeProvider(nested.provider);
     const nestedModelEntry = this.lookupModelEntry(params.catalog, nestedProvider, nested.model);
-    const nestedTier = nestedModelEntry?.cost?.context_over_200k;
-    if (!nestedTier) return cost;
+    const nestedCost = nestedModelEntry?.cost;
+    if (!nestedCost || contextPriceTiers(nestedCost).length === 0) return cost;
+    // A reseller with its own base price does not follow the vendor's tiers.
+    if (nestedCost.input !== cost.input || nestedCost.output !== cost.output) return cost;
 
     return {
       ...cost,
-      context_over_200k: nestedTier,
+      context_over_200k: nestedCost.context_over_200k,
+      tiers: nestedCost.tiers,
     };
   }
 
   private resolveCostForUsage(cost: ModelCost, usage: LanguageModelUsage): ModelCost {
-    const tieredCost = cost.context_over_200k;
+    const inputContextTokens = this.resolveInputContextTokensForUsage(usage);
+    const tieredCost = contextPriceTiers(cost).findLast((tier) => inputContextTokens > tier.above);
     if (!tieredCost) return cost;
-
-    const effectiveInputContextTokens = this.resolveInputContextTokensForUsage(usage);
-    if (effectiveInputContextTokens <= 200_000) return cost;
 
     return {
       ...cost,
@@ -284,6 +307,7 @@ export class ModelCapability {
             cache_write: cost.context_over_200k.cache_write,
           }
         : undefined,
+      tiers: cost.tiers?.map((tier) => ({ ...tier, tier: { ...tier.tier } })),
     };
   }
 
@@ -318,7 +342,10 @@ export class ModelCapability {
 
     const mergedTier = this.mergeContextOver200kCostPatchResult({
       spec: params.spec,
-      base: params.baseCost?.context_over_200k,
+      base:
+        params.baseCost && params.patch.context_over_200k
+          ? contextPriceTiers(params.baseCost)[0]
+          : params.baseCost?.context_over_200k,
       patch: params.patch.context_over_200k,
     });
     if (mergedTier.isErr()) return Result.err(mergedTier.error);
@@ -331,6 +358,7 @@ export class ModelCapability {
       input_audio: params.patch.input_audio ?? params.baseCost?.input_audio,
       output_audio: params.patch.output_audio ?? params.baseCost?.output_audio,
       context_over_200k: mergedTier.value,
+      tiers: patchedTiers(params.baseCost, params.patch.context_over_200k && mergedTier.value),
     });
   }
 
@@ -404,9 +432,11 @@ export class ModelCapability {
 
     const catalog = this.catalog ?? (await modelCatalogCache.read());
     const lookedUp = this.lookupWithFallback({
-      spec,
       catalog,
-      provider,
+      provider:
+        provider === catalogUpstream(parsedSpec.provider)
+          ? catalogSection(catalog, parsedSpec.provider)
+          : provider,
       model:
         parsedSpec.provider === "claude-code"
           ? (claudeAliasTarget(catalog, parsedSpec.model) ?? parsedSpec.model)
@@ -496,6 +526,8 @@ export class ModelCapability {
       );
     }
 
+    const defaultContext = override.limit?.default ?? base?.limit.default;
+
     const mergedCost = this.mergeCostPatchResult({
       spec,
       baseCost: base?.cost,
@@ -522,6 +554,7 @@ export class ModelCapability {
       limit: {
         context: mergedContext,
         output: override.limit?.output ?? base?.limit.output ?? 0,
+        ...(defaultContext === undefined ? {} : { default: defaultContext }),
       },
       modalities: mergedModalities.value,
     });

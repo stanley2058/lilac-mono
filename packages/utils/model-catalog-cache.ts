@@ -3,6 +3,13 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { findWorkspaceRoot } from "./find-root";
 import { createLogger } from "./logging";
+import { curatedCatalog } from "./model-catalog-curated";
+import {
+  catalogUpstream,
+  curateModelCatalog,
+  specModel,
+  specProvider,
+} from "./model-catalog-curation";
 import {
   decodeModelsDevModel,
   decodeModelsDevProviderInfo,
@@ -18,8 +25,8 @@ const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 const RETRY_INTERVAL_MS = 15 * 60 * 1000;
 const BUSY_TIMEOUT_MS = 10_000;
 // The store is a rebuildable cache: a different version discards it and reseeds from the snapshot.
-// Bump this when a change to the catalog schemas could make stored rows fail to decode.
-const STORE_VERSION = 1;
+// Bump this when a change to the catalog schemas makes stored rows undecodable or incomplete.
+const STORE_VERSION = 2;
 
 const logger = createLogger({ module: "utils:model-catalog-cache" });
 
@@ -130,10 +137,19 @@ function bundledSnapshot(): ModelsDevRegistry {
   );
 }
 
-// An existing cache can predate Astra until the next successful models.dev refresh.
-let bundledAstra: ModelsDevModel | undefined;
-export function bundledCodexAstra(): ModelsDevModel | undefined {
-  return (bundledAstra ??= bundledSnapshot().openai?.models["gpt-6.3-astra"]);
+// A store filled before this release can lack its curated models until the next models.dev refresh.
+let bundledCurated: Map<string, ModelsDevModel> | undefined;
+function bundledCuratedModel(provider: string, id: string): ModelsDevModel | undefined {
+  if (!bundledCurated) {
+    const snapshot = bundledSnapshot();
+    bundledCurated = new Map(
+      Object.keys(curatedCatalog.models).flatMap((spec) => {
+        const model = snapshot[catalogUpstream(specProvider(spec))]?.models[specModel(spec)];
+        return model ? [[`${catalogUpstream(specProvider(spec))}/${model.id}`, model]] : [];
+      }),
+    );
+  }
+  return bundledCurated.get(`${provider}/${id}`);
 }
 
 export class ModelCatalogCache {
@@ -156,6 +172,8 @@ export class ModelCatalogCache {
       cachePath?: string;
       fetch?: (input: string, init?: RequestInit) => Promise<Response>;
       now?: () => number;
+      /** Layers curated values over every catalog this cache returns. */
+      curate?: (source: ModelCatalog) => ModelCatalog;
     } = {},
   ) {}
 
@@ -215,7 +233,8 @@ export class ModelCatalogCache {
       });
       db = openStore(":memory:", seed);
     }
-    this.store = { db, catalog: new SqliteModelCatalog(db) };
+    const catalog = new SqliteModelCatalog(db);
+    this.store = { db, catalog: this.options.curate?.(catalog) ?? catalog };
     return this.store;
   }
 
@@ -268,7 +287,9 @@ export class ModelCatalogCache {
   }
 }
 
-export const modelCatalogCache = new ModelCatalogCache();
+export const modelCatalogCache = new ModelCatalogCache({
+  curate: (source) => curateModelCatalog(source, curatedCatalog, bundledCuratedModel),
+});
 
 function signalCatalogDefect(error: Error): never {
   throw error;

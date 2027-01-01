@@ -372,7 +372,9 @@ const modelCapabilityOverrideSchemaV2 = z
           .unwrap()
           .partial()
           .optional()
-          .describe("Partial pricing overrides merged onto the over-200k context tier."),
+          .describe(
+            "Partial pricing overrides merged onto the first long-context tier. They apply above that tier's own threshold, or above 200k when the model has no tier.",
+          ),
       })
       .optional()
       .describe(

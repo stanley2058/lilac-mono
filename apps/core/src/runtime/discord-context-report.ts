@@ -265,10 +265,13 @@ export function createDiscordContextReportProvider(params: {
         ok: (value) => (value.limit.context > 0 ? value.limit : null),
         err: () => null,
       });
-      const contextLimit = modelLimits?.context ?? null;
+      const contextLimit = modelLimits
+        ? Math.min(modelLimits.context, modelLimits.default ?? Infinity)
+        : null;
       const compactionTrigger = modelLimits
         ? computeInputCompactionBudget({
             contextLimit: modelLimits.context,
+            defaultContext: modelLimits.default,
             outputLimit: modelLimits.output,
           }).inputBudget
         : null;

@@ -63,18 +63,6 @@ function makeUsage(params: {
 }
 
 describe("ModelCapability", () => {
-  it("uses the bundled Codex Astra capability when the catalog predates its release", async () => {
-    const mc = new ModelCapability({
-      catalog: createCatalog({
-        openai: { id: "openai", name: "OpenAI", npm: "@ai-sdk/openai", models: {} },
-      }),
-    });
-    const info = await mc.resolve("codex/gpt-6.3-astra");
-    expect(info.attachment).toBe(true);
-    expect(info.modalities?.input).toContain("audio");
-    await expect(mc.resolve("openai/gpt-6.3-astra")).rejects.toThrow("Unknown model");
-  });
-
   it("resolves codex/openai when an unrelated model has no family", async () => {
     const registry = {
       ...openAiRegistry(),
@@ -653,6 +641,48 @@ describe("ModelCapability", () => {
     );
 
     expect(costUsd).toBeCloseTo(0.935, 8);
+  });
+
+  it("switches prices at each context tier's own threshold", () => {
+    const mc = new ModelCapability();
+    const price = (inputTokens: number) =>
+      mc.estimateCostUsd(
+        {
+          cost: {
+            input: 1,
+            output: 1,
+            context_over_200k: { input: 2, output: 1 },
+            tiers: [
+              { input: 4, output: 1, tier: { type: "context", size: 500_000 } },
+              { input: 2, output: 1, tier: { type: "context", size: 272_000 } },
+            ],
+          },
+        },
+        makeUsage({ inputTokens, outputTokens: 0 }),
+      );
+    expect(price(272_000)).toBeCloseTo(0.272, 8);
+    expect(price(300_000)).toBeCloseTo(0.6, 8);
+    expect(price(600_000)).toBeCloseTo(2.4, 8);
+  });
+
+  it("applies a context_over_200k override at the tier's real threshold", async () => {
+    const mc = new ModelCapability({
+      catalog: createCatalog(
+        openAiRegistry({
+          cost: {
+            input: 1,
+            output: 1,
+            tiers: [{ input: 2, output: 1, tier: { type: "context", size: 272_000 } }],
+          },
+        }),
+      ),
+      overrides: { "openai/gpt-4o": { cost: { context_over_200k: { input: 3 } } } },
+    });
+    const info = await mc.resolve("openai/gpt-4o");
+    const price = (inputTokens: number) =>
+      mc.estimateCostUsd(info, makeUsage({ inputTokens, outputTokens: 0 }));
+    expect(price(250_000)).toBeCloseTo(0.25, 8);
+    expect(price(300_000)).toBeCloseTo(0.9, 8);
   });
 
   it("falls back to inputTokens threshold when noCacheTokens is unavailable", () => {

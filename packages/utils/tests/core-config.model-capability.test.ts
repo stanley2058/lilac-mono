@@ -146,6 +146,12 @@ describe("coreConfigInputSchemaV1 models.capability", () => {
     expect(parsed.models.capability.overrides).toEqual(overrides);
   });
 
+  it("keeps a default context override from a v1 config", () => {
+    const overrides = { "codex/gpt-6-astra": { limit: { context: 1_050_000, default: 500_000 } } };
+    const parsed = coreConfigInputSchemaV1.parse({ models: { capability: { overrides } } });
+    expect(parsed.models.capability.overrides).toEqual(overrides);
+  });
+
   it("rejects direct override without limit.context", () => {
     expect(() =>
       coreConfigInputSchemaV1.parse({

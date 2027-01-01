@@ -16,6 +16,17 @@ const modelCostSchema = z.object({
       cache_write: z.number().optional(),
     })
     .optional(),
+  tiers: z
+    .array(
+      z.object({
+        input: z.number(),
+        output: z.number(),
+        cache_read: z.number().optional(),
+        cache_write: z.number().optional(),
+        tier: z.object({ type: z.string(), size: z.number() }),
+      }),
+    )
+    .optional(),
 });
 const modelLimitsSchema = z.object({ context: z.number(), output: z.number() });
 const modelsDevModelSchema = z.object({
@@ -54,10 +65,17 @@ const modelsDevRegistrySchema = z.record(z.string(), modelsDevProviderSchema);
 
 /** Prices are in USD per 1M tokens. */
 export type ModelCost = z.output<typeof modelCostSchema>;
-export type ModelLimits = z.output<typeof modelLimitsSchema>;
+export type ModelLimits = z.output<typeof modelLimitsSchema> & {
+  /** Window Lilac compacts for when it is smaller than `context`. models.dev has no such value. */
+  default?: number;
+};
 export type ModelsDevRegistry = z.output<typeof modelsDevRegistrySchema>;
 export type ModelsDevProviderInfo = z.output<typeof modelsDevProviderInfoSchema>;
-export type ModelsDevModel = z.output<typeof modelsDevModelSchema>;
+export type ModelsDevModel = Omit<z.output<typeof modelsDevModelSchema>, "limit"> & {
+  limit: ModelLimits;
+  /** Set by the curated listing. Without it, release dates decide. */
+  legacy?: boolean;
+};
 
 export type ModelCatalog = {
   providerIds(): string[];

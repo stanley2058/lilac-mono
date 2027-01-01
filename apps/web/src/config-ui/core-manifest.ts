@@ -247,6 +247,11 @@ export const coreManifest: Manifest<P> = {
                   help: "Maximum context size in tokens. Must be a positive number.",
                 },
                 {
+                  path: "limit.default",
+                  label: "Default context",
+                  help: "Context size in tokens that Lilac compacts for when it is smaller than Context window. Set both to the same value to use the full window. Leave blank to use the default for the model.",
+                },
+                {
                   path: "limit.output",
                   label: "Output limit",
                   help: "Maximum tokens the model can generate per reply. Accepts `0` or any positive whole number.",

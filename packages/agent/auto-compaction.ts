@@ -877,6 +877,7 @@ type ResolvedContextWindow =
       known: true;
       spec: ModelSpecifier;
       contextLimit: number;
+      defaultContext?: number;
       outputLimit: number;
     }
   | {
@@ -943,15 +944,18 @@ function reconcilePendingCompactionReason(params: {
 
 export function computeInputCompactionBudget(params: {
   contextLimit: number;
+  /** Compact as if the window were this size. Output still uses the room up to `contextLimit`. */
+  defaultContext?: number;
   outputLimit: number;
   thresholdFraction?: number;
   thresholdTokens?: number;
 }): CompactionBudget {
   const contextLimit = Math.max(1, Math.floor(params.contextLimit));
   const boundedThreshold = normalizeThresholdFraction(params.thresholdFraction);
+  const compactedWindow = Math.min(contextLimit, params.defaultContext ?? Infinity);
   const earlyInputBudget = Math.max(
     1,
-    Math.floor(Math.min(contextLimit * boundedThreshold, params.thresholdTokens ?? Infinity)),
+    Math.floor(Math.min(compactedWindow * boundedThreshold, params.thresholdTokens ?? Infinity)),
   );
 
   const reservedOutputFallback = Math.max(
@@ -1162,7 +1166,7 @@ export type AutoCompactionOptions = {
   /** Tail token ceiling; also capped at 25% of the post-compaction input budget (default: 20k). */
   keepRecentTokens?: number;
 
-  /** Compact at this fraction of the context window, clamped to 0.05-0.95 (default: 0.8). */
+  /** Compact at this fraction of the default context window, clamped to 0.05-0.95 (default: 0.8). */
   thresholdFraction?: number;
 
   /** Compact at this many input tokens when that is less than `thresholdFraction` gives. */
@@ -1459,6 +1463,7 @@ async function resolveContextLimit(params: {
     known: true,
     spec,
     contextLimit: limit.context,
+    defaultContext: limit.default,
     outputLimit: limit.output ?? 0,
   };
 }
@@ -1862,6 +1867,7 @@ export async function attachAutoCompaction(
     if (!currentCapability.known) return null;
     return computeInputCompactionBudget({
       contextLimit: currentCapability.contextLimit,
+      defaultContext: currentCapability.defaultContext,
       outputLimit: currentCapability.outputLimit,
       thresholdFraction,
       thresholdTokens: options.thresholdTokens,
@@ -1876,6 +1882,7 @@ export async function attachAutoCompaction(
     if (params.capability.known) {
       const budget = computeInputCompactionBudget({
         contextLimit: params.capability.contextLimit,
+        defaultContext: params.capability.defaultContext,
         outputLimit: params.capability.outputLimit,
         thresholdFraction,
         thresholdTokens: options.thresholdTokens,
@@ -2130,6 +2137,7 @@ export async function attachAutoCompaction(
     if (latestCapability.known) {
       const latestBudget = computeInputCompactionBudget({
         contextLimit: latestCapability.contextLimit,
+        defaultContext: latestCapability.defaultContext,
         outputLimit: latestCapability.outputLimit,
         thresholdFraction,
         thresholdTokens: options.thresholdTokens,

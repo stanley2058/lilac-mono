@@ -381,6 +381,25 @@ test("a store from another version is rebuilt from the snapshot", async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+test("a store that predates price tiers is rebuilt with them", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-tiers-"));
+  const cachePath = path.join(dir, "catalog.sqlite");
+  new ModelCatalogCache({ snapshot: registry, cachePath }).current();
+  const previous = new Database(cachePath);
+  previous.run("PRAGMA user_version = 1");
+  previous.close();
+
+  const [sonnet] = Object.values(registry.anthropic!.models);
+  const tiers = [{ input: 6, output: 20, tier: { type: "context", size: 100_000 } }];
+  const tiered = { ...sonnet!, cost: { input: 3, output: 15, tiers } };
+  const snapshot = {
+    anthropic: { ...registry.anthropic!, models: { [tiered.id]: tiered } },
+  };
+  const catalog = new ModelCatalogCache({ snapshot, cachePath }).current();
+  expect(catalog.model("anthropic", tiered.id)?.cost?.tiers).toEqual(tiers);
+  await rm(dir, { recursive: true, force: true });
+});
+
 test("an unusable store path falls back to an in-memory catalog", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "lilac-catalog-fallback-"));
   const blocker = path.join(dir, "not-a-directory");

@@ -6,6 +6,7 @@ import { MODEL_REASONING_EFFORTS } from "./core-config/types";
 import { CATALOG_PROVIDERS, type CatalogProvider } from "./catalog-providers";
 import { env } from "./env";
 import { modelCatalogCache } from "./model-catalog-cache";
+import { catalogSection } from "./model-catalog-curation";
 import { claudeAliasTarget, modelFamily, newestModels } from "./model-catalog-family";
 import type { ModelCatalog, ModelsDevModel } from "./model-catalog-schema";
 import { modelRuleDefaults } from "./model-rules";
@@ -129,9 +130,8 @@ function catalogMetadata(
   const slash = spec.indexOf("/");
   const provider = spec.slice(0, slash);
   const model = spec.slice(slash + 1);
-  const upstream = { codex: "openai", "claude-code": "anthropic" }[provider] ?? provider;
   const target = provider === "claude-code" ? (claudeAliasTarget(catalog, model) ?? model) : model;
-  return catalog.model(upstream, target);
+  return catalog.model(catalogSection(catalog, provider), target);
 }
 
 export function projectModelCatalog(
@@ -157,8 +157,7 @@ export function projectModelCatalog(
   const models = new Map<string, CatalogModel>();
   const enabled = configuredCatalogProviders(config);
   for (const provider of enabled) {
-    const upstream = { codex: "openai", "claude-code": "anthropic" }[provider] ?? provider;
-    const entries = catalog.models(upstream).filter(textModel);
+    const entries = catalog.models(catalogSection(catalog, provider)).filter(textModel);
     const latest = newestModels(entries);
     const vendors = newestByVendor(entries);
     for (const entry of entries) {
@@ -177,7 +176,9 @@ export function projectModelCatalog(
         model: entry.id,
         family,
         legacy:
-          defaults.legacy ?? previousGeneration(entry, newest, vendors.get(modelVendor(entry))),
+          defaults.legacy ??
+          entry.legacy ??
+          previousGeneration(entry, newest, vendors.get(modelVendor(entry))),
         reasoning: MODEL_REASONING_EFFORTS.filter(
           (effort) => effort === "provider-default" || supported.includes(effort),
         ),

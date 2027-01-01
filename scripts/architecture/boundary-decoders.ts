@@ -106,6 +106,7 @@ export const BOUNDARY_DECODERS: Readonly<
     ],
     "packages/utils/openai-decision-model.ts": ["decodeOpenAIDecisionRequestBody"],
     "packages/utils/openai-responses-websocket-fetch.ts": ["decodeResponsesRequestBody"],
+    "packages/utils/scripts/model-listings.ts": ["decodeListing"],
     "packages/utils/server-compaction-request.ts": [
       "isServerCompactionTrigger",
       "decodeServerCompactionPayload",

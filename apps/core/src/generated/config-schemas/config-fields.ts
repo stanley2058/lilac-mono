@@ -306,6 +306,7 @@ export const CORE_CONFIG_FIELD_PATTERNS = [
   "models.capability.overrides.*.cost.context_over_200k.cache_write",
   "models.capability.overrides.*.limit",
   "models.capability.overrides.*.limit.context",
+  "models.capability.overrides.*.limit.default",
   "models.capability.overrides.*.limit.output",
   "models.capability.overrides.*.attachment",
   "models.capability.overrides.*.modalities",
