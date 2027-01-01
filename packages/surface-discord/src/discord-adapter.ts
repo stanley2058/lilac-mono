@@ -108,7 +108,11 @@ import {
   type DbDiscordMessageRelation,
 } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import { splitByDiscordWindowOldestToNewest } from "@stanley2058/lilac-discord-store/merge-window";
-import { DiscordOutputStream, sendDiscordStyledMessage } from "./output/discord-output-stream";
+import {
+  buildOutputAllowedMentions,
+  DiscordOutputStream,
+  sendDiscordStyledMessage,
+} from "./output/discord-output-stream";
 import { EarlierMessages, idBefore } from "./output/earlier-messages";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
@@ -1607,6 +1611,11 @@ export class DiscordAdapter
     const markdownTableRender = resolveMarkdownTableRenderOptions(cfg);
     const markdownMathRender = resolveMarkdownMathRenderOptions(cfg);
 
+    const outputNotification = resolveOutputNotificationEnabled({
+      configured: cfg?.surface.discord.outputNotification,
+      silent: opts?.silent,
+    });
+
     const { actions = [] } = content;
     const cardKey = opts?.cardKey;
     if (actions.length > 0 || cardKey !== undefined) {
@@ -1656,10 +1665,17 @@ export class DiscordAdapter
             opts?.replyTo?.platform === "discord"
               ? { messageReference: opts.replyTo.messageId }
               : undefined,
-          allowedMentions: {
-            parse: [],
-            repliedUser: opts?.notifyReply === true && opts.silent !== true,
-          },
+          allowedMentions: isPlain
+            ? buildOutputAllowedMentions({
+                notificationsEnabled: outputNotification,
+                previewMode: false,
+                isReply: true,
+                isFinalLane: true,
+              })
+            : {
+                parse: [],
+                repliedUser: opts?.notifyReply === true && opts.silent !== true,
+              },
         }),
       );
       return sent.map((message) => asDiscordMsgRef(discordRef.channelId, message.id));
@@ -1673,10 +1689,7 @@ export class DiscordAdapter
       rewriteText: this.entityMapper?.rewriteOutgoingText,
       markdownTableRender,
       markdownMathRender,
-      outputNotification: resolveOutputNotificationEnabled({
-        configured: cfg?.surface.discord.outputNotification,
-        silent: opts?.silent,
-      }),
+      outputNotification,
     });
   }
 

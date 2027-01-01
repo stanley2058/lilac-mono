@@ -1143,6 +1143,44 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     expect(sends[0]).not.toHaveProperty("embeds");
   });
 
+  it.each([
+    { configured: undefined, silent: undefined, pings: true },
+    { configured: false, silent: undefined, pings: false },
+    { configured: undefined, silent: true, pings: false },
+  ])(
+    "pings as often for a plain reply with a key as for one without, configured=$configured silent=$silent",
+    async ({ configured, silent, pings }) => {
+      const sends: Array<{ allowedMentions?: unknown }> = [];
+      const adapter = createTestDiscordAdapter();
+      const cfg = testConfigWithStatusMessage();
+      cfg.surface.discord.outputNotification = configured;
+      const channel = {
+        isTextBased: () => true,
+        send: async (payload: { allowedMentions?: unknown }) => {
+          sends.push(payload);
+          return { id: "sent-1", channelId: "c1", attachments: new Collection() };
+        },
+      };
+      Object.assign(adapter, {
+        cfg,
+        reloadCoreConfigIfNeeded: async () => undefined,
+        client: { channels: { fetch: async () => channel } },
+      });
+      const replyTo = { platform: "discord", channelId: "c1", messageId: "m1" } as const;
+      for (const cardKey of ["key", undefined]) {
+        const sent = await adapter.sendMsg(
+          { platform: "discord", channelId: "c1" },
+          { text: "Send it again.", style: "plain" },
+          { replyTo, silent, cardKey },
+        );
+        expect(sent.isOk()).toBe(true);
+      }
+
+      const expected = { parse: pings ? ["users"] : [], repliedUser: pings };
+      expect(sends.map(({ allowedMentions }) => allowedMentions)).toEqual([expected, expected]);
+    },
+  );
+
   describe("a card that it has posted", () => {
     const postedAfter = Date.UTC(2026, 0, 1);
     const card = (name: string, afterMs: number, { authorId = "bot", hasButtons = true } = {}) => ({

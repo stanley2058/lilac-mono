@@ -472,6 +472,10 @@ class FakeAdapter extends SurfaceAdapterStub {
   }
 
   readonly sent: Array<{ text?: string; replyTo?: string }> = [];
+  /** What the chat shows. A key that it knows brings no second message. */
+  readonly posted: Array<{ text?: string; replyTo?: string; key?: string }> = [];
+  /** The chat posts the next message, and its answer does not arrive. */
+  loseNextSendAnswer = false;
   readonly #noticeSent = Promise.withResolvers<void>();
   readonly noticeSent = this.#noticeSent.promise;
 
@@ -481,7 +485,15 @@ class FakeAdapter extends SurfaceAdapterStub {
     opts?: SendOpts,
   ): Promise<SurfaceOperationResult<MsgRef>> {
     this.sent.push({ text: content.text, replyTo: opts?.replyTo?.messageId });
+    const key = opts?.cardKey;
+    if (key === undefined || !this.posted.some((message) => message.key === key)) {
+      this.posted.push({ text: content.text, replyTo: opts?.replyTo?.messageId, key });
+    }
     this.#noticeSent.resolve();
+    if (this.loseNextSendAnswer) {
+      this.loseNextSendAnswer = false;
+      return Result.err(discordUnavailable("send-message"));
+    }
     return Result.ok({ platform: "discord", channelId: "unused", messageId: "unused" } as const);
   }
 
@@ -791,11 +803,36 @@ describe("Discord context text command", () => {
     expect(sendMsg).toHaveBeenCalledWith(message.session, report, {
       replyTo: message.ref,
       silent: true,
+      cardKey: expect.any(String),
     });
 
     sendMsg.mockRestore();
     await stop();
   });
+
+  it.each([{ isLost: false }, { isLost: true }])(
+    "shows one report when the command is delivered again, lost answer=$isLost",
+    async ({ isLost }) => {
+      const commands = ["first", "second"].map((id) =>
+        discordMessage("channel", id, { text: "!context" }),
+      );
+      const adapter = new FakeAdapter(messagesByRef(commands));
+      const { publishMessage, stop } = await startRouting({
+        messages: commands,
+        adapter,
+        contextReport: async () => Result.ok(report),
+      });
+
+      adapter.loseNextSendAnswer = isLost;
+      for (const id of ["first", "first", "second"]) {
+        await publishMessage(id, { botUserId: "bot" });
+      }
+
+      expect(adapter.sent).toHaveLength(3);
+      expect(adapter.posted.map(({ replyTo }) => replyTo)).toEqual(["first", "second"]);
+      await stop();
+    },
+  );
 
   it("queues the command as a follow-up when the session has an active request", async () => {
     let reportCount = 0;
@@ -2536,6 +2573,43 @@ describe("startBusRequestRouter", () => {
     expect(raw.deliveryActions.at(-1)?.action.disposition).toBe("retry");
     await stop();
   });
+
+  it.each([{ isLost: false }, { isLost: true }])(
+    "asks once to send a message again when it is delivered twice, lost answer=$isLost",
+    async ({ isLost }) => {
+      const messages = ["m1", "m2"].map((id) =>
+        discordMessage("chan", id, {
+          text: "<@bot> hello",
+          raw: { reference: { messageId: "m0", channelId: "chan" } },
+        }),
+      );
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      spyOn(adapter, "readMsg").mockResolvedValue(
+        Result.err(
+          new SurfacePermissionDenied({
+            platform: "discord",
+            operation: "read-message",
+            message: "forbidden",
+          }),
+        ),
+      );
+      const { raw, publishMessage, stop } = await startRouting({
+        messages,
+        adapter,
+        config: routingConfig({ defaultMode: "mention" }),
+      });
+
+      adapter.loseNextSendAnswer = isLost;
+      await publishMessage("m1", { mentionsBot: true });
+      expect(raw.deliveryActions.at(-1)?.action.disposition === "retry").toBe(isLost);
+      await publishMessage("m1", { mentionsBot: true });
+      await publishMessage("m2", { mentionsBot: true });
+
+      expect(adapter.sent).toHaveLength(3);
+      expect(adapter.posted.map(({ replyTo }) => replyTo)).toEqual(["m1", "m2"]);
+      await stop();
+    },
+  );
 
   it("logs suppression TaggedErrors through the redacted bridge projection", async () => {
     const bus = createLilacBus(createInMemoryRawBus());

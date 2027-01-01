@@ -1063,7 +1063,11 @@ export async function startDiscordRequestRouter(
         text: input.text,
         ...(input.accentColor === undefined ? {} : { accentColor: input.accentColor }),
       },
-      { replyTo: input.ingressMessage.ref, silent: true },
+      {
+        replyTo: input.ingressMessage.ref,
+        silent: true,
+        cardKey: JSON.stringify(["context-report", input.ingressMessage.ref.messageId]),
+      },
     );
     if (sent.isErr()) {
       logger.warn("context report reply failed", {
@@ -1980,7 +1984,7 @@ export async function startDiscordRequestRouter(
     const sent = await adapter.sendMsg(
       { platform: "discord", channelId: msgRef.channelId },
       { text: UNANSWERED_NOTICE, style: "plain" },
-      { replyTo: msgRef },
+      { replyTo: msgRef, cardKey: JSON.stringify(["unanswered", msgRef.messageId]) },
     );
     if (sent.isErr()) {
       logger.warn(
