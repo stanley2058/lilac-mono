@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 
-import type { SurfaceOperationError } from "@stanley2058/lilac-surface-contracts/adapter";
+import {
+  isCardKeyForgotten,
+  type SurfaceOperationError,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
   SurfaceQuestionInteractionUpdate,
   SurfaceQuestionInteractionUpdater,
@@ -25,8 +28,6 @@ const MAX_RETRY_MS = 60_000;
 const SLOW_WRITE_MS = 10_000;
 /** A surface can carry out a write that its client has given up, and so put an older state back. */
 const RECHECK_AFTER_MS = 2 * 60_000;
-/** For as long as this, a surface surely returns the message that it has posted for a card before. */
-const FINDS_CARD_MS = 5 * 60_000;
 
 type Card = {
   prompt: SurfaceQuestionPrompt | null;
@@ -234,7 +235,7 @@ export class QuestionCards {
     if (card.messageIds.size > 0 || state === "pending" || state === "answered")
       return Result.ok(undefined);
     const sessionRef = { platform, channelId: sessionId };
-    const isForgotten = Date.now() - call.createdAt > FINDS_CARD_MS;
+    const isForgotten = isCardKeyForgotten(call.createdAt, Date.now());
     const unread: QuestionStoreFailed[] = [];
     const found: ResultType<MsgRef | null, SurfaceOperationError> = isForgotten
       ? ((await port.findCard?.({
@@ -249,7 +250,12 @@ export class QuestionCards {
               },
             }),
         })) ?? Result.ok(null))
-      : await port.presentEnd({ sessionRef, questionCallId, state });
+      : await port.presentEnd({
+          sessionRef,
+          questionCallId,
+          state,
+          presentedAt: call.createdAt,
+        });
     return found.andThen((ref) => {
       if (ref) card.messageIds.add(ref.messageId);
       // One of the messages can be the card, so Core must not take it for lost.

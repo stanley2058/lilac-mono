@@ -7,6 +7,7 @@ import {
   Client,
   Collection,
   ComponentType,
+  DefaultRestOptions,
   DMChannel,
   GatewayIntentBits,
   HTTPError,
@@ -54,7 +55,7 @@ import {
   type SurfaceOperationError,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
-import type { ContentOpts } from "@stanley2058/lilac-surface-contracts/types";
+import type { ContentOpts, SendOpts } from "@stanley2058/lilac-surface-contracts/types";
 import { toBusDiscordCommandInvokedData } from "../src/discord-command-projection";
 import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import {
@@ -1180,6 +1181,58 @@ describe("DiscordAdapter.sendMsg content validation", () => {
       expect(sends.map(({ allowedMentions }) => allowedMentions)).toEqual([expected, expected]);
     },
   );
+
+  describe("the requests of discord.js for a card", () => {
+    const START = Date.UTC(2026, 0, 1);
+
+    /** Each request stays without an answer until discord.js gives it up, `waitMs` after it has sent it. */
+    async function sendUnanswered(opts: SendOpts, waitMs: number) {
+      let now = START;
+      using _now = spyOn(Date, "now").mockImplementation(() => now);
+      using requests = spyOn(DefaultRestOptions, "makeRequest").mockImplementation(async () => {
+        now += waitMs;
+        throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+      });
+      const cfg = testConfigWithStatusMessage();
+      const adapter = createTestDiscordAdapter({ config: cfg });
+      const internals = adapter as unknown as {
+        cfg: CoreConfig;
+        client: unknown;
+        createGatewayClient(cfg: CoreConfig, signal: AbortSignal): Client;
+      };
+      const client = internals.createGatewayClient(cfg, new AbortController().signal);
+      client.rest.setToken("token");
+      const send = (body: unknown) => client.rest.post("/channels/1/messages", { body });
+      internals.cfg = cfg;
+      internals.client = { channels: { fetch: async () => ({ send }) } };
+      const sent = await adapter.sendMsg(
+        { platform: "discord", channelId: "1" },
+        { text: "Card" },
+        opts,
+      );
+      await client.destroy();
+      return {
+        requests: requests.mock.calls.length,
+        failure: sent.match({ ok: () => null, err: ({ _tag }) => _tag }),
+      };
+    }
+
+    it.each([
+      { title: "all while Discord knows its key", opts: {}, waitMs: 15_000, requests: 4 },
+      { title: "none after Discord can have forgotten it", opts: {}, waitMs: 200_000, requests: 2 },
+      {
+        title: "none when an earlier start has sent it too long ago",
+        opts: { cardKeySince: START - 300_001 },
+        waitMs: 15_000,
+        requests: 0,
+      },
+    ])("go out $title", async ({ opts, waitMs, requests }) => {
+      expect(await sendUnanswered({ cardKey: "card", ...opts }, waitMs)).toEqual({
+        requests,
+        failure: "SurfaceUnavailable",
+      });
+    });
+  });
 
   describe("a card that it has posted", () => {
     const postedAfter = Date.UTC(2026, 0, 1);

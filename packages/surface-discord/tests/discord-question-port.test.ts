@@ -87,8 +87,13 @@ describe("Discord question port", () => {
       sessionRef: { platform: "discord", channelId: "channel" },
       questionCallId: "question-1",
       state: "interrupted",
+      presentedAt: 1_000,
     });
-    expect(sends[1]?.opts).toEqual({ silent: true, cardKey: '["question-card","question-1"]' });
+    expect(sends[1]?.opts).toEqual({
+      silent: true,
+      cardKey: '["question-card","question-1"]',
+      cardKeySince: 1_000,
+    });
     expect(sends[1]?.content).toMatchObject({ text: "**Question interrupted**", actions: [] });
   });
 

@@ -154,6 +154,7 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   readonly contents: ContentOpts[] = [];
   readonly messages = new Map<string, SurfaceMessage>();
   readonly cardKeys: Array<string | undefined> = [];
+  readonly cardKeysSince: Array<number | undefined> = [];
   readonly sent: ContentOpts[] = [];
   sends = 0;
   edits = 0;
@@ -167,6 +168,7 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   }
   override async sendMsg(session: SessionRef, content: ContentOpts, opts?: SendOpts) {
     this.cardKeys.push(opts?.cardKey);
+    this.cardKeysSince.push(opts?.cardKeySince);
     this.sent.push(content);
     if (this.sendFailure) return Result.err(this.sendFailure);
     if (this.partialNextSend) {
@@ -1333,6 +1335,60 @@ describe("WorkflowProgressProjector", () => {
         sends: 1,
       });
       await next.stop();
+    });
+
+    it("is sent only for as long as the surface knows its key, counted from its record or from the last search", async () => {
+      const { clock, fixture, adapter, next } = await postUnheard();
+      await using _ = fixture;
+      expect(adapter.cardKeysSince).toEqual([20]);
+      adapter.sendFailure = unavailable("send-message");
+      clock.now = LATER - 1;
+      await expect(next.ensureInitialCard("run-1")).rejects.toThrow();
+      expect(adapter.cardKeysSince).toEqual([20, 20]);
+
+      clock.now += 300_000;
+      await expect(next.ensureInitialCard("run-1")).rejects.toThrow();
+      expect(adapter.cardKeysSince).toEqual([20, 20, clock.now]);
+      await next.stop();
+    });
+
+    it.each([
+      {
+        when: "the clock has been set back since",
+        failure: unavailable("send-message"),
+        now: 30_000_000,
+        later: 20_000_000,
+      },
+      {
+        when: "the last attempt has failed for a reason of its own",
+        failure: new SurfacePermissionDenied({
+          platform: "discord",
+          operation: "send-message",
+          message: "Missing Access",
+        }),
+        now: 20,
+        later: LATER,
+      },
+    ])("is looked for when $when", async ({ failure, now, later }) => {
+      const { clock, fixture, store, adapter, projector } = createUnheard();
+      await using _ = fixture;
+      clock.now = now;
+      createInvocation(store);
+      adapter.sendFailure = failure;
+      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("could not be created");
+      adapter.sendFailure = null;
+      const binding = store.getSurfaceBinding("run-1").unwrap()!;
+      store.upsertSurfaceBinding({ ...binding, nextAttemptAt: 0 });
+      const actionIds = adapter.sent.at(-1)!.actions!.map(({ actionId }) => actionId);
+      adapter.posted.push({ messageId: "unheard", text: "anything", actionIds, isDated: false });
+
+      clock.now = later;
+      await projector.ensureInitialCard("run-1");
+      expect({ searches: adapter.searches, sends: adapter.sends }).toEqual({
+        searches: 1,
+        sends: 0,
+      });
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef?.messageId).toBe("unheard");
     });
 
     it("waits when the surface cannot say whether it is there", async () => {

@@ -223,6 +223,17 @@ export type StartTypingOpts = {
   onStarted?: () => void;
 };
 
+/** For as long as this, a surface surely returns the message that it has posted for a card key before. */
+const CARD_KEY_LIFETIME_MS = 5 * 60_000;
+
+/**
+ * From then on nobody may send the card again before they have looked for it, because it could come twice. A clock that
+ * has been set back does not tell how long ago it was.
+ */
+export function isCardKeyForgotten(since: number, now: number): boolean {
+  return now < since || now - since > CARD_KEY_LIFETIME_MS;
+}
+
 /** A message that this account has posted. */
 export type PostedCard = {
   readonly messageId: string;

@@ -13,6 +13,7 @@ import {
   type CacheType,
   type Channel,
   Client,
+  DefaultRestOptions,
   EmbedBuilder,
   type Guild,
   type GuildMember,
@@ -27,6 +28,7 @@ import {
   PermissionFlagsBits,
   Partials,
   type Presence,
+  type RESTOptions,
   type Interaction,
   type Message,
   type MessageReaction,
@@ -75,6 +77,7 @@ import type {
 } from "@stanley2058/lilac-surface-contracts/types";
 import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 import {
+  isCardKeyForgotten,
   SurfaceInvalidInput,
   SurfaceMessageNotFound,
   SurfacePermissionDenied,
@@ -832,6 +835,8 @@ export class DiscordAdapter
   private heardBeforeSession = 0;
   /** The same for each guild that Discord cannot serve. Its messages do not come later. */
   private readonly heardBeforeOutage = new Map<string, number>();
+  /** Of the card that is being sent. */
+  private readonly cardKeySince = new AsyncLocalStorage<number>();
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -952,6 +957,16 @@ export class DiscordAdapter
       .mapError(discordLoginFailure);
   }
 
+  /** discord.js calls this for each attempt. It waits before some, and repeats one that it has not heard back from. */
+  private readonly makeRequest: RESTOptions["makeRequest"] = async (url, init) => {
+    const since = this.cardKeySince.getStore();
+    if (since !== undefined && isCardKeyForgotten(since, Date.now())) {
+      const message = "Discord may have forgotten an earlier attempt to send this card";
+      return adaptToolResultToHost(Result.err(new DiscordAdapterUnavailable({ message })));
+    }
+    return await DefaultRestOptions.makeRequest(url, init);
+  };
+
   private createGatewayClient(cfg: CoreConfig, signal: AbortSignal): Client {
     const intents = [
       GatewayIntentBits.Guilds,
@@ -980,7 +995,10 @@ export class DiscordAdapter
       // unless it may fall back to a plain message, and the output would be lost.
       failIfNotExists: false,
       // discord.js also discovers the gateway URL through this REST origin.
-      ...(env.discord.apiBaseUrl ? { rest: { api: env.discord.apiBaseUrl } } : {}),
+      rest: {
+        ...(env.discord.apiBaseUrl ? { api: env.discord.apiBaseUrl } : {}),
+        makeRequest: this.makeRequest,
+      },
       ws: { buildStrategy: (manager) => new DiscordGatewayStrategy(manager, client, signal) },
     });
 
@@ -1654,11 +1672,9 @@ export class DiscordAdapter
       const embed = new EmbedBuilder().setDescription(text || "*<empty_string>*");
       if (content.accentColor !== undefined) embed.setColor(content.accentColor);
       const isPlain = content.style === "plain" && actions.length === 0;
-      const sent = await captureDiscordOperation("send-message", async () =>
+      const send = (once: { readonly nonce?: string; readonly enforceNonce?: true }) =>
         channel.send({
-          ...(cardKey === undefined
-            ? {}
-            : { nonce: discordNonceOf(cardKey), enforceNonce: true as const }),
+          ...once,
           ...(isPlain ? { content: text } : { embeds: [embed] }),
           components: components.value,
           files: content.attachments?.map((attachment) => ({
@@ -1680,7 +1696,13 @@ export class DiscordAdapter
                 parse: [],
                 repliedUser: opts?.notifyReply === true && opts.silent !== true,
               },
-        }),
+        });
+      const sent = await captureDiscordOperation("send-message", async () =>
+        cardKey === undefined
+          ? send({})
+          : this.cardKeySince.run(opts?.cardKeySince ?? Date.now(), () =>
+              send({ nonce: discordNonceOf(cardKey), enforceNonce: true }),
+            ),
       );
       return sent.map((message) => asDiscordMsgRef(discordRef.channelId, message.id));
     }

@@ -1,0 +1,57 @@
+{
+  "simulator": 3,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 3,
+    "workflow": "agent",
+    "shutdown": "stop",
+    "redis": "outages",
+    "chat": "outages",
+    "model": "steady",
+    "output": "default",
+    "extra": "cards",
+    "talk": "none",
+    "gate": "on",
+    "stops": "anytime",
+    "users": "anytime",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "jumps",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole"
+  },
+  "decisions": {
+    "skew:redis": 2000,
+    "sqlite:core#1!workflow.db CREATE workflow_trigger_runs": "ioerr/0",
+    "cpu:core#2@core#2<gateway/1.ready arrives": 900,
+    "net:core#2>redis/19.xgroup-create(evt.request)": "refused",
+    "cpu:core#2@core#2>redis/4.xread(evt.adapter)~2 answered": 7,
+    "cpu:core#2@core#2>redis.remove-idle-consumer(evt.adapter)~2 answered": 900,
+    "stop:core@core#3>redis/6.claim-recoverable(evt.workflow) executed": 61000,
+    "cpu:core#3@core#3>redis.quit answered": 60,
+    "net:core#4>redis.maintain-subscription(evt.request:subscription-owner:uuid:uuid)": "reply-lost",
+    "cpu:core#4@core#4>redis.quit answered": 1,
+    "cpu:core#5@core#5<discord/set-commands.response arrives": 1,
+    "jump:core@core#5>redis/6.claim-recoverable(evt.workflow) executed": 3600000,
+    "cpu:core#5@core#5>redis.maintain-subscription(evt.workflow:subscription-owner:uuid:uuid)~3 answered": 900,
+    "net:core#5>redis/6.commit(evt.workflow 1798765275028-0)": "reply-lost",
+    "pause:core@core#5>redis/8.begin-fresh(evt.workflow 1798765275028-1) executed": 61000,
+    "presses:1": "Pause",
+    "pause:core@core#5>redis/8.begin-invocation(evt.workflow 1798765275028-1) executed": 300000,
+    "cpu:core#5@core#5/timeout(15000)~11": 1,
+    "pause:core@core#5>redis.maintain-subscription(evt.adapter:subscription-owner:uuid:uuid)~3 answered": 300000
+  },
+  "observed": {
+    "revision": "963fdcd1a2ecc405745622993a5c81fa0c6cad17",
+    "violation": {
+      "invariant": "run-has-one-card",
+      "operation": "several",
+      "detail": "The run has reply-1 reply-2"
+    },
+    "traceHash": "f1bb9f93651e826"
+  }
+}

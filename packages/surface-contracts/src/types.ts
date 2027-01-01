@@ -187,4 +187,9 @@ export type SendOpts = {
    * the key.
    */
   cardKey?: string;
+  /**
+   * When the surface can first have got the key, by the clock of Core. Without it, this is the first send. The surface
+   * fails the send, also one of its own retries, as soon as it may have forgotten the key.
+   */
+  cardKeySince?: number;
 };

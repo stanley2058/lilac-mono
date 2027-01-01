@@ -6,7 +6,8 @@ The invariant run-has-one-card must notice.
 diff --git a/packages/workflow/src/workflow-progress-projector.ts b/packages/workflow/src/workflow-progress-projector.ts
 --- a/packages/workflow/src/workflow-progress-projector.ts
 +++ b/packages/workflow/src/workflow-progress-projector.ts
-@@ -898,2 +898,2 @@
--    if (!port.findCard || !isUnheard || now - createdAt <= CARD_KEY_LIFETIME_MS)
-+    if (now >= createdAt || !port.findCard || !isUnheard)
-       return Result.ok(null);
+@@ -905,3 +905,3 @@
+   ): Promise<ResultType<MsgRef | null, WorkflowProgressSurfaceCallFailed>> {
+-    if (!port.findCard) return Result.ok(null);
++    if (port.findCard ?? true) return Result.ok(null);
+     const { store } = this.input;

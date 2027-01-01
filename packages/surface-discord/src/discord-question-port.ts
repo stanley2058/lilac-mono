@@ -150,8 +150,11 @@ export function createDiscordQuestionPort(input: {
       await input.adapter.editMsg(messageRef, discordQuestionInteractionContent(update)),
     finish: async ({ messageRef, state }) =>
       await input.adapter.editMsg(messageRef, terminalContent(state)),
-    presentEnd: async ({ sessionRef, questionCallId, state }) =>
-      await send(sessionRef, questionCallId, terminalContent(state), { silent: true }),
+    presentEnd: async ({ sessionRef, questionCallId, state, presentedAt }) =>
+      await send(sessionRef, questionCallId, terminalContent(state), {
+        silent: true,
+        cardKeySince: presentedAt,
+      }),
     findCard: async ({ sessionRef, postedAfter, hasToken }) => {
       const found = await input.adapter.findCard?.(sessionRef, {
         postedAfter,
