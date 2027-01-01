@@ -541,7 +541,10 @@ describe("CoreResourceService", () => {
         expected: "any",
       })
     ).unwrap();
-    expect(failure(await consumeVerifiedResourceRead(read))._tag).toBe("ResourceIntegrityFailure");
+    expect(failure(await consumeVerifiedResourceRead(read))).toMatchObject({
+      _tag: "ResourceCacheUnavailable",
+      retryable: true,
+    });
 
     await closeFixture(resources.service, resources.blobStore);
   });

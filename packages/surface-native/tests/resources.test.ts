@@ -7,7 +7,11 @@ import { authFailure } from "../src/auth";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
-import { BlobResolveTimeout, createMemoryBlobStore } from "@stanley2058/lilac-blob-storage";
+import {
+  BlobReadSourceFailure,
+  BlobResolveTimeout,
+  createMemoryBlobStore,
+} from "@stanley2058/lilac-blob-storage";
 import {
   ResourceCacheUnavailable,
   ResourceNotFound,
@@ -498,6 +502,33 @@ describe("native resources", () => {
     expect(await get()).toBe(404);
     failing.mockRestore();
     expect(await get()).toBe(200);
+  });
+
+  test("a file answers 503 when its storage breaks off a read, and then has its bytes again", async () => {
+    const f = await fixture();
+    const ready = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
+    const get = () =>
+      f.service.handle(new Request(`http://lilac/api/resources/${ready.id}`), "alice");
+    const { blob } = f.service.authorize("alice", ready.resourceUri!).unwrap().cache!;
+    let pulls = 0;
+    spyOn(f.blobs, "open").mockResolvedValueOnce(
+      Result.ok({
+        ref: blob,
+        stream: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulls++ === 0) return controller.enqueue(f.bytes.slice(0, 5));
+            controller.error(new Error("The storage reset the connection"));
+          },
+        }),
+        completion: Promise.resolve(
+          Result.err(new BlobReadSourceFailure({ message: "The storage reset the connection" })),
+        ),
+      }),
+    );
+    expect((await get())?.status).toBe(503);
+    const again = await get();
+    expect(again?.status).toBe(200);
+    expect(await again?.text()).toBe("hello world");
   });
 
   test("native ownership cannot reparent resources and release permits existing maintenance", async () => {

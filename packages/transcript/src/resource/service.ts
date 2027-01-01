@@ -7,6 +7,7 @@ import {
   BlobObjectAbsent,
   BlobObjectExpired,
   BlobReadCancelled,
+  BlobReadSourceFailure,
   BlobUploadFailed,
   type BlobRead,
   type BlobReadError,
@@ -278,6 +279,7 @@ function mapBlobReadTerminalError(error: BlobReadTerminalError): ResourceAccessE
       message: "Resource read was cancelled",
     });
   }
+  if (error instanceof BlobReadSourceFailure) return storeAccessFailure("bytes");
   return new ResourceIntegrityFailure({
     message: "Resource bytes failed terminal verification",
   });
