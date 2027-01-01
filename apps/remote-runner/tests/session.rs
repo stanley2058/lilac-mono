@@ -765,6 +765,20 @@ fn reports_a_failed_write_as_a_write() {
 }
 
 #[test]
+fn a_supervisor_that_gets_no_command_ends_without_a_crash_when_nobody_reads_stderr() {
+    let (stderr_reader, stderr) = std::io::pipe().unwrap();
+    drop(stderr_reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_lilac-remote"))
+        .arg("supervise")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "{status}");
+}
+
+#[test]
 fn a_supervisor_whose_input_ends_reports_the_exit_after_the_cleanup() {
     // The shell itself ends at once, and one child ignores the signal.
     assert_exit_follows_cleanup(&format!(

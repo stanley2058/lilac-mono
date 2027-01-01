@@ -30,7 +30,7 @@ use nix::unistd::{Pid, setsid};
 use serde::{Deserialize, Serialize};
 
 use crate::errors::errno_name;
-use crate::panics::AbortOnPanic;
+use crate::panics::{AbortOnPanic, warn};
 
 const KILL_GRACE: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -86,7 +86,7 @@ pub fn run() -> ExitCode {
     // SAFETY: the runner starts this process with the socket as fd 0, and nothing else owns it.
     let mut control = UnixStream::from(unsafe { OwnedFd::from_raw_fd(0) });
     let Some(spec) = read_spec(&mut control) else {
-        eprintln!("lilac-remote: supervise needs a command spec");
+        warn("supervise needs a command spec");
         return ExitCode::FAILURE;
     };
     #[cfg(target_os = "linux")]
