@@ -315,6 +315,13 @@ function isCursorBefore(cursor: Cursor, other: Cursor): boolean {
   return time < otherTime || (time === otherTime && sequence < otherSequence);
 }
 
+class SurfaceErrorTag extends Error {
+  constructor(readonly errorTag: SurfaceOperationError["_tag"]) {
+    super("The surface refused the operation");
+    this.name = errorTag;
+  }
+}
+
 /** Keeps only the tag, because the message of a surface error can hold provider text. */
 function relaySurfaceOperationFailure(
   operation: BusToAdapterEffect,
@@ -322,7 +329,7 @@ function relaySurfaceOperationFailure(
 ): BusToAdapterEffectFailed {
   return new BusToAdapterEffectFailed({
     operation,
-    cause: { errorTag: error._tag },
+    cause: new SurfaceErrorTag(error._tag),
     message: `Surface relay operation '${operation}' failed (${error._tag})`,
   });
 }

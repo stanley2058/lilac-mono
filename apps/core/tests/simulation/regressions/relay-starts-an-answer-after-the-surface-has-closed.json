@@ -1,0 +1,47 @@
+{
+  "simulator": 2,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 1,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "anytime",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "restarts",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "talk:talk-1": "guest-plain",
+    "gap:talk-1": 10,
+    "sqlite:core#1!workflow.db INSERT workflow_schema_migrations~16": "full/60000",
+    "stop:core@core starts (39)": 29400,
+    "reply:core#40>redis.maintain-subscription(evt.surface:subscription-owner:uuid:uuid)": 4800,
+    "reply:core#40>redis.confirm(queued:discord:channel-1:message-1)": 29999,
+    "stop:core@core#40/interval(250)~56": 1000,
+    "redis-restart:core#40>redis.del(1)~8 executed": "keeps all"
+  },
+  "observed": {
+    "revision": "d4cdb6c71ef7046981c348f6d1391866a608b879",
+    "violation": {
+      "invariant": "stop-does-all-its-steps",
+      "operation": "Surface relay operation 'start-output' failed (SurfaceUnavailable)",
+      "detail": "core#40 exits with 1 3600 ms after it was asked to stop, before it has stopped: Surface relay operation 'start-output' failed (SurfaceUnavailable)"
+    },
+    "traceHash": "9aac0e04a10479f2"
+  }
+}

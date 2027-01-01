@@ -1,8 +1,16 @@
-import { Panic, TaggedError } from "better-result";
+import { Panic, Result, TaggedError } from "better-result";
 import { describe, expect, it, spyOn } from "bun:test";
 import { createLogger } from "@stanley2058/lilac-utils";
 
+import { BlobStoreClosed } from "@stanley2058/lilac-blob-storage";
+import { EventPublishTransportFailed } from "@stanley2058/lilac-event-bus";
+import {
+  SurfaceInvalidInput,
+  SurfaceUnavailable,
+} from "@stanley2058/lilac-surface-contracts/adapter";
+
 import { createProcessHandlers } from "../../src/runtime/process-handlers";
+import { adaptSurfaceOperationToRelay } from "../../src/surface/bridge/subscribe-from-bus";
 import { safeRuntimeErrorText } from "@stanley2058/lilac-utils/runtime-error-format";
 
 function createLoggerStub() {
@@ -199,6 +207,105 @@ describe("createProcessHandlers", () => {
     resolveStop();
     await shutdown;
   });
+
+  /** What the relay throws when the surface refuses to start an output. */
+  function relayFailure(error: SurfaceUnavailable | SurfaceInvalidInput): Error {
+    const thrown = Result.try({
+      try: () => adaptSurfaceOperationToRelay("start-output", Result.err(error)),
+      catch: (cause) => cause as Error,
+    });
+    return thrown.match({ ok: () => new Error("The relay threw nothing"), err: (cause) => cause });
+  }
+
+  const surface = { platform: "discord", operation: "start-output" } as const;
+  const closedParts: [string, Error][] = [
+    [
+      "a surface",
+      relayFailure(new SurfaceUnavailable({ ...surface, message: "Discord is not connected" })),
+    ],
+    [
+      "a surface, and so the cleanup",
+      new Panic({
+        message: "Relay startup cleanup left atomicity unknown",
+        cause: relayFailure(new SurfaceUnavailable({ ...surface, message: "not connected" })),
+      }),
+    ],
+    [
+      "Redis",
+      new EventPublishTransportFailed({
+        eventType: "evt.request.reply",
+        message: "Failed to publish",
+        cause: new Error("Connection is closed."),
+      }),
+    ],
+    [
+      "a database",
+      new Panic({
+        message: "generator body threw",
+        cause: new RangeError("Cannot use a closed database"),
+      }),
+    ],
+    ["the blob store", new BlobStoreClosed({ message: "Blob store is closed" })],
+  ];
+  const defects: [string, Error][] = [
+    ["a defect", new Panic({ message: "generator body threw", cause: new TypeError("no id") })],
+    [
+      "an input that the surface does not take",
+      relayFailure(
+        new SurfaceInvalidInput({ ...surface, field: "sessionRef", message: "no channel" }),
+      ),
+    ],
+  ];
+
+  function startHandlers() {
+    const exitCalls: number[] = [];
+    const entered = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    const handlers = createProcessHandlers({
+      logger: createLoggerStub(),
+      stop: async () => {
+        entered.resolve();
+        await stopped.promise;
+      },
+      ...createExitCodeHooks(),
+      exit: ((code: number) => void exitCalls.push(code)) as (code: number) => never,
+    });
+    return { handlers, exitCalls, entered: entered.promise, finishStop: () => stopped.resolve() };
+  }
+
+  it.each(closedParts)(
+    "goes on with a stop when work ends because of closing %s",
+    async (_, error) => {
+      const { handlers, exitCalls, entered, finishStop } = startHandlers();
+      const shutdown = handlers.handleSignal("SIGTERM");
+      await entered;
+      handlers.reportFatalError(error);
+      expect(exitCalls).toEqual([]);
+      finishStop();
+      await shutdown;
+      expect(exitCalls).toEqual([0]);
+    },
+  );
+
+  it.each(defects)("exits at once when %s shows during a stop", async (_, error) => {
+    const { handlers, exitCalls, entered, finishStop } = startHandlers();
+    const shutdown = handlers.handleSignal("SIGTERM");
+    await entered;
+    handlers.reportFatalError(error);
+    expect(exitCalls).toEqual([1]);
+    finishStop();
+    await shutdown;
+  });
+
+  it.each(closedParts)(
+    "stops when nobody asked for it and work fails because of %s",
+    async (_, error) => {
+      const { handlers, entered, finishStop } = startHandlers();
+      handlers.reportFatalError(error);
+      await entered;
+      finishStop();
+    },
+  );
 
   it("logs why the shutdown failed", async () => {
     const logger = createLoggerStub();

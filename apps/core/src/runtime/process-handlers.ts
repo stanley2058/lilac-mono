@@ -9,6 +9,8 @@ import {
   safeRuntimeErrorText,
 } from "@stanley2058/lilac-utils/runtime-error-format";
 
+import { isClosedPartError } from "./closed-part-error";
+
 export type ProcessSignal = "SIGINT" | "SIGTERM";
 
 type ProcessExitFn = (code: number) => never;
@@ -49,6 +51,12 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
 
   function logFailure(message: string, error: Error, context: { trigger?: string } = {}): void {
     params.logger.error(message, { ...context, ...formatRuntimeErrorForLog(error, message) });
+  }
+
+  function logWorkEndedByStop(error: Error): void {
+    params.logger.warn("Work ended during shutdown, because what it uses is closed", {
+      ...formatRuntimeErrorForLog(error, "Opaque closed part error"),
+    });
   }
 
   function clearForceExitTimer() {
@@ -160,6 +168,11 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
       await handleSignal(signal);
     },
     reportFatalError(error: Error) {
+      // A stop closes one part after another, and the next start repeats the work that still needed one of them.
+      if (shuttingDown && !fatalShutdownStarted && isClosedPartError(error)) {
+        logWorkEndedByStop(error);
+        return;
+      }
       void handleFatal("fatalReporter", error);
     },
     handleUncaughtException(error: Error) {
