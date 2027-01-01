@@ -2614,6 +2614,57 @@ describe("bridgeBusToAdapter", () => {
         await bridge.stop();
       });
 
+      it.each(["before", "while"])(
+        "attaches a file to an answer that a user cancels %s it waits for its file",
+        async (when) => {
+          const waiting = Promise.withResolvers<void>();
+          const isLate = when === "while";
+          const { blobStore } = await refusingStorage(isLate ? 2 : 1);
+          const retryClock = {
+            now: () => 0,
+            sleep: () => {
+              waiting.resolve();
+              return new Promise(() => {});
+            },
+          };
+          const requestId = `discord:chan:cancel_${when}_file`;
+          const answer = await startStoredAnswer(requestId, { blobStore, retryClock });
+          const { adapter, answers, bridge, bus, run, publishOutput } = answer;
+          if (!isLate) await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Half" });
+          await publishOutput(EvtAgentOutputResponseBinary, await storedFile());
+          const written = isLate
+            ? publishOutput(EvtAgentOutputResponseText, { run, finalText: "Done." })
+            : Promise.resolve();
+          if (isLate) await waiting.promise;
+          answers.cancel(requestId).unwrap();
+          answer.setDelivery(requestId, "terminal", "cancelled");
+
+          jest.useFakeTimers();
+          await bus.publish(lilacEventTypes.CmdRequestMessage, interruptRequest({ cancel: true }), {
+            headers: discordHeaders(requestId),
+          });
+          await written;
+          expect(adapter.streams.map(({ aborted }) => aborted)).toEqual(["cancel"]);
+          expect(answer.settledRun()).toBe(0);
+
+          const continued = Promise.withResolvers<void>();
+          const startOutput = adapter.startOutput.bind(adapter);
+          using _started = spyOn(adapter, "startOutput").mockImplementation(async (...input) => {
+            const started = await startOutput(...input);
+            adapter.stream!.onEnd = continued.resolve;
+            return started;
+          });
+          jest.advanceTimersByTime(60_000);
+          jest.useRealTimers();
+          await continued.promise;
+          await bridge.stop();
+
+          expect(adapter.streams.map(({ aborted }) => aborted)).toEqual(["cancel", "cancel"]);
+          expect(adapter.stream!.parts.map(({ type }) => type)).toContain("attachment.add");
+          expect(answer.settledRun()).toBe(1);
+        },
+      );
+
       it("names the file of a run that decides not to answer", async () => {
         const answer = await startStoredAnswer("discord:chan:silent_lost_file");
         const { adapter, bridge, run, publishOutput } = answer;

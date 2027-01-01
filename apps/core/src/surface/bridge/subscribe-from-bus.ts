@@ -1960,6 +1960,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         operation: "abort-output",
         effect: async () => {
           await abortOut("cancel");
+          // A cancel does not wait for the storage, so a later relay attaches these files.
+          if (unreadFiles.length > 0) messages.recheckIn(0);
         },
         logger,
         logLevel: "error",
@@ -2096,15 +2098,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
     /** Resolves to false if the answer has ended while it waited for the storage. */
     const addUnreadFiles = async (): Promise<ResultType<boolean, OutReqPushFailed>> => {
-      const unread = unreadFiles;
-      unreadFiles = [];
-      for (const file of unread) {
+      for (const file of unreadFiles) {
         const read = await retryTemporary(
           fileRetries,
           () => readFile(file),
           (error) => (isTemporaryMaterializationFailure(error) ? 0 : null),
         );
         if (stopped || cancelled) return Result.ok(false);
+        unreadFiles = unreadFiles.filter((unread) => unread !== file);
         const part = recordFile(file, read);
         if (!part) continue;
         const pushed = await pushOutputPart(part);
