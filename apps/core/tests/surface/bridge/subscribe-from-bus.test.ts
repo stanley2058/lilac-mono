@@ -1497,6 +1497,38 @@ describe("bridgeBusToAdapter", () => {
         expect(answer.settledRun()).toBe(1);
       });
 
+      it.each([
+        { came: "after the run completed", outcome: "completed", stored: true, end: undefined },
+        {
+          came: "after it, with no stored text",
+          outcome: "completed",
+          stored: false,
+          end: "failed",
+        },
+        { came: "before the run completed", outcome: "cancelled", stored: true, end: "cancel" },
+      ])("the next Core ends it after a cancel that came $came", async (row) => {
+        const requestId = `discord:chan:lost_end_${row.end}`;
+        const transcriptStore = row.stored ? storedAnswer(2) : undefined;
+        const answer = await startStoredAnswer(requestId, { transcriptStore });
+        await answer.bridge.stop();
+        answer.setDelivery(requestId, "terminal", row.outcome);
+        answer.answers.cancel(requestId).unwrap();
+
+        const settled = Promise.withResolvers<void>();
+        const settle = answer.answers.settle.bind(answer.answers);
+        using _settled = spyOn(answer.answers, "settle").mockImplementation((input) => {
+          settled.resolve();
+          return settle(input);
+        });
+        const { restarted, restartedBridge } = await answer.restartEnded(row.outcome);
+        await settled.promise;
+        await restartedBridge.stop();
+
+        expect(finishedAnswers(restarted)).toEqual(row.end ? [] : ["Above. Below."]);
+        expect(restarted.stream!.aborted).toBe(row.end);
+        expect(answer.settledRun()).toBe(1);
+      });
+
       describe("and the run has failed", () => {
         const end = "Error: The model is\n\noverloaded.";
         /** The next Core finds these messages of the answer, and nothing else than the stored end of the run. */

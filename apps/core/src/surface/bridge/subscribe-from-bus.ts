@@ -2887,9 +2887,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   }
 
   /** The final text that the run has stored. Only a run that completed has all of its answer in it. */
-  function findStoredEnd({ requestId, cancelled, startedAt }: StoredAnswer): string | undefined {
+  function findStoredEnd(answer: StoredAnswer): string | undefined {
+    const { requestId, cancelled, completed, startedAt } = answer;
     const read = params.transcriptStore?.getRequestTranscript?.({ requestId });
-    if (cancelled || !read) return undefined;
+    if ((cancelled && !completed) || !read) return undefined;
     const transcript = adaptToolResultToHost(
       read.tryRecover((error) =>
         TranscriptStoreSqliteDriverFailure.is(error) ? Result.err(error) : Result.ok(null),
@@ -2938,7 +2939,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return;
     }
     if (!answer?.ended) return scheduleContinuation(requestId, attempt + 1);
-    const { sessionId, run, firstRun, cancelled } = answer;
+    const { sessionId, run, firstRun, cancelled, completed } = answer;
     using _starting = markStarting(requestId);
     const continued = await captureBusToAdapterEffect("continue-answer", async () => {
       const found = adaptToolResultToHost(
@@ -2947,6 +2948,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       const known = completeOutput(answer, { ...found, files: new Map() });
       const output = known ? endOfReadOutput(known) : found;
       const isEndKnown = output.finalRun >= run;
+      const hasLostEnd = !isEndKnown || known?.mayLackFiles;
       const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
       const relayInput: RelayInput = {
         requestId,
@@ -2963,7 +2965,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         run,
         firstRun,
         ended: {
-          cancelled,
+          // A cancel after the run had completed must not replace the text that only the surface has now.
+          cancelled: cancelled && !(completed && hasLostEnd),
           endsAfter: isEndKnown ? undefined : output.last,
           storedEnd: isEndKnown ? undefined : findStoredEnd(answer),
           attempt,
