@@ -146,6 +146,25 @@ describe("WebNativeCache", () => {
     expect(await memory.threads(scope)).toEqual(["resident"]);
   });
 
+  test("names a thread that has only a draft", async () => {
+    const factory = new IDBFactory();
+    const first = cache(factory);
+    await first.saveDraft(scope, "drafted", { text: "Offline", skillIds: [] });
+    await first.saveDraft(scope, questionDraftKey("asked", "message", 0), {
+      text: "Answer",
+      skillIds: [],
+    });
+    await first.saveDraft({ ...scope, principalId: "other" }, "of-another", {
+      text: "Theirs",
+      skillIds: [],
+    });
+    first.close();
+    expect([...(await cache(factory).threads(scope))].sort()).toEqual(["asked", "drafted"]);
+    const memory = cache(null);
+    await memory.saveDraft(scope, "unstored", { text: "Only here", skillIds: [] });
+    expect(await memory.threads(scope)).toEqual(["unstored"]);
+  });
+
   test("removing a thread drops its writes that have not started", async () => {
     const factory = new IDBFactory();
     const first = cache(factory);

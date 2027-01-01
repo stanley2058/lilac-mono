@@ -456,6 +456,14 @@ describe("private text", () => {
     });
   }
 
+  test("the send alone names its conversation, so that a page asks whether it still exists", async () => {
+    const first = tabs.open();
+    await first.cache.createSend(scope, "thread", storedSend(entry(), []));
+    expect(await first.cache.threads(scope)).toEqual(["thread"]);
+    first.close();
+    expect(await tabs.open().cache.threads(scope)).toEqual(["thread"]);
+  });
+
   test("a send that was never stored is not stored after another tab removed its conversation", async () => {
     const first = tabs.open();
     const failing = failWrites();

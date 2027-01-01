@@ -1,4 +1,4 @@
-import { questionDraftPrefix } from "./question-reply";
+import { draftThreadId, questionDraftPrefix } from "./question-reply";
 import { Result } from "better-result";
 import { z } from "zod";
 import { uploadReferenceSchema } from "./attachment-reference";
@@ -809,18 +809,40 @@ export class WebNativeCache implements NativeCache {
       );
   }
 
+  /**
+   * A conversation can have a draft or a send here without a copy: the user wrote it offline, or the
+   * copy made room for others.
+   */
   async threads(scope: CacheScope): Promise<readonly string[]> {
+    const scopeKey = cacheScopeKey(scope);
+    const drafted = (keys: readonly string[]) =>
+      keys.flatMap((key) => localDraftId(key, scopeKey) ?? []).map(draftThreadId);
     const stored = await this.run(async (db) => {
-      const tx = db.transaction("threads", "readonly");
+      const tx = db.transaction(["threads", "drafts"], "readonly");
+      const drafts = tx.objectStore("drafts");
       const rows = await idbRequest(
         tx.objectStore("threads").index("scope").getAll(anyProjection(scope)),
       );
-      return Array.isArray(rows)
-        ? rows.flatMap((row) => decodeThreadUsage(row)?.threadId ?? [])
-        : [];
+      const keys = await idbRequest(drafts.index("scope").getAllKeys(scopeKey));
+      const sends = await this.scopeSends(drafts, scope);
+      return [
+        ...(Array.isArray(rows)
+          ? rows.flatMap((row) => decodeThreadUsage(row)?.threadId ?? [])
+          : []),
+        ...drafted(Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : []),
+        ...sends.map((row) => row.threadId),
+      ];
     });
-    const resident = await this.memory.threads(scope);
-    return [...new Set([...resident, ...("value" in stored ? stored.value : [])])];
+    return [
+      ...new Set([
+        ...(await this.memory.threads(scope)),
+        ...("value" in stored ? stored.value : []),
+        ...drafted([...this.drafts.keys()]),
+        ...[...this.sends.values()]
+          .filter((row) => row.scopeKey === scopeKey)
+          .map((row) => row.threadId),
+      ]),
+    ];
   }
 
   async purge(scope: CacheScope): Promise<void> {

@@ -30,6 +30,10 @@ export function questionReplyTarget(question: NativeQuestion): QuestionReplyTarg
 export function questionDraftPrefix(threadId: string) {
   return `${threadId}:question:`;
 }
+/** The conversation of a draft, which is either its own or that of one of its questions. */
+export function draftThreadId(draftId: string): string {
+  return draftId.split(":question:", 1)[0]!;
+}
 export function questionDraftKey(threadId: string, messageId: string, ordinal: number) {
   return `${questionDraftPrefix(threadId)}${messageId}:${ordinal}`;
 }
