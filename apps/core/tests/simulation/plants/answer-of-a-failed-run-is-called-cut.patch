@@ -1,0 +1,17 @@
+scenario: core
+cases: 1500
+Redis has lost the output of a run that failed, and the relay says that the answer is cut although the chat shows its
+end. The invariant work-settles-in-one-life must notice.
+
+diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+--- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
++++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
+@@ -2013,7 +2013,7 @@
+         shown += read.value?.text ?? "";
+       }
+       // A message that still streams has an indicator behind its text.
+-      return withoutWhitespace(shown).endsWith(end) ? "whole" : "cut";
++      return "cut";
+     };
+ 
+     /** Stops the output without a note that something is lost. */

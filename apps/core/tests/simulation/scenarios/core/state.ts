@@ -293,6 +293,12 @@ export class CoreState {
       .some(({ session }) => this.chat.named(session) === channel);
   }
 
+  /** Whether Core still has what a run of the request said. It keeps that for a month. */
+  hasTranscriptOf(requestId: string): boolean {
+    const sql = `SELECT 1 FROM request_transcripts WHERE request_id = ?`;
+    return this.#transcripts.read(sql, this.chat.withIds(requestId)).length > 0;
+  }
+
   isDeleted(message: string): boolean {
     return this.chat.server.find(message) === undefined;
   }
