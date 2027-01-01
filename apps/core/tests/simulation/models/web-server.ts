@@ -97,6 +97,11 @@ export class SimulatedWebServer {
     return this.#live !== undefined;
   }
 
+  /** Until when the server does not notice that a connection is gone. */
+  get pausedUntil(): number {
+    return this.#live?.generation.pausedUntil ?? 0;
+  }
+
   isUnplugged(process: string): boolean {
     return this.#offline.has(process);
   }

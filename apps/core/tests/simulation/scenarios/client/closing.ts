@@ -226,6 +226,7 @@ export class Closing {
     if (client?.connectionState !== "online") return [`${name} is not online${suffix}`];
     const waiting = session.page?.unconfirmed.at(0);
     if (waiting) return [`${name} waits for a message`];
+    if (this.scene.files?.isWaiting(session)) return [`${name} waits for a file`];
     if (threadId === undefined) return this.#wrongFor(session);
     if (history.threads.get(threadId)?.deleted) return [`${name} shows a deleted conversation`];
     const { generation, revision } = history.latest(threadId);

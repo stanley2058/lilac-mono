@@ -13,8 +13,11 @@ const SIZES = [90, 900, 9_000];
 /** The answers with which a server says that it cannot tell now. */
 const UNAUTHORIZED = 401;
 const FIRST_SERVER_ERROR = 500;
-/** A page that is online tries a file again on its own within this time, or never. */
-const PATIENCE_MS = 60_000;
+/**
+ * A page that is online tries a file again on its own within this time, or never. Core gives an upload whose
+ * connection is gone up after a minute, and the page waits for a minute at most between two tries.
+ */
+const PATIENCE_MS = 2 * 60_000;
 
 type ShownFile = {
   readonly name: string;
@@ -175,24 +178,36 @@ export class FileChecks {
     return simulation.wallNow - upload.createdAt >= STAGING_MS;
   }
 
-  /** A file in a field of this page that has to be uploaded again. */
-  failed({ page }: ClientSession): FailedFile | undefined {
+  #failures({ page }: ClientSession): FailedFile[] {
     const { history } = this.scene;
-    for (const threadId of page?.files.fields.keys() ?? []) {
-      if (history.threads.get(threadId)?.deleted) continue;
-      const file = page!.files.of(threadId).find(({ state }) => state === "failed");
-      if (file && !this.#isTriedAgain(file)) return { threadId, file };
-    }
-    return undefined;
+    return [...(page?.files.fields.keys() ?? [])]
+      .filter((threadId) => !history.threads.get(threadId)?.deleted)
+      .flatMap((threadId) => {
+        const file = page!.files.of(threadId).find(({ state }) => state === "failed");
+        return file ? [{ threadId, file }] : [];
+      });
   }
 
-  /** Whether the page may still try this file on its own, when Core was not done with an earlier try. */
+  /** A file in a field of this page that has to be uploaded again. */
+  failed(session: ClientSession): FailedFile | undefined {
+    return this.#failures(session).find(({ file }) => !this.#isTriedAgain(file));
+  }
+
+  /** Whether Core was not done with an earlier try of a file, so that the page has to try it on its own. */
+  isWaiting(session: ClientSession): boolean {
+    return this.#failures(session).some(({ file }) => this.#isActive(file));
+  }
+
+  #isActive({ error }: Attachment): boolean {
+    return error === this.scene.native.web.http.UPLOAD_ALREADY_ACTIVE_ERROR;
+  }
+
   #isTriedAgain(file: Attachment): boolean {
-    const { native, simulation } = this.scene;
-    if (file.error !== native.web.http.UPLOAD_ALREADY_ACTIVE_ERROR) return false;
+    const { simulation, web } = this.scene;
+    if (!this.#isActive(file)) return false;
     const since = this.#waiting.get(file.key) ?? simulation.now;
     this.#waiting.set(file.key, since);
-    if (simulation.now - since < PATIENCE_MS) return true;
+    if (simulation.now - Math.max(since, web.pausedUntil) < PATIENCE_MS) return true;
     return simulation.violation({
       invariant: "a-page-tries-a-file-again",
       operation: "field",
