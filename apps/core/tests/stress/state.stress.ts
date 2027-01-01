@@ -1,7 +1,12 @@
 import path from "node:path";
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
-import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
+import {
+  CITATION_INPUT_LIMIT,
+  expandAssistantCitations,
+  referenceHref,
+  serializeCitation,
+} from "@stanley2058/lilac-client-protocol";
 import { previousRelease } from "../e2e/harness/previous-release";
 import { FakeDiscord } from "../e2e/harness/fake-discord";
 import { BOUNDS, Lane, reportTo, withLane, type Finding, type StressCase } from "./harness/audit";
@@ -250,16 +255,21 @@ test("an accepted message that cannot be published", async () => {
       }
     };
     await lane.ask(thread, `${tag} first`, 10_000);
-    await lane.stop(report);
-    // Without the history of its thread, Core refuses each later message there.
-    edit(
-      "agent-transcripts.db",
-      "DELETE FROM request_transcripts WHERE session_id=?",
-      nativeSessionId(thread),
-    );
-    await lane.start(report);
-    if (lane.dead) return;
-    await lane.ask(thread, `${tag} second`, 10_000).catch(({ message }: Error) => {
+    // Core accepts a message whose quotes just fit, and only then adds the conversation it links to.
+    const quote = serializeCitation({
+      version: 1,
+      threadId: thread,
+      messageId: "quoted",
+      text: "A quote.",
+      start: 0,
+      end: 8,
+      prefix: "",
+      suffix: "",
+    });
+    const link = `[first](${referenceHref({ surface: "native", sessionId: thread })})`;
+    const second = `${tag} second ${link} ${quote} `;
+    const room = CITATION_INPUT_LIMIT - expandAssistantCitations(second).length;
+    await lane.ask(thread, second + "x".repeat(room), 10_000).catch(({ message }: Error) => {
       report("STUCK", message);
     });
     await lane.stop(report);
