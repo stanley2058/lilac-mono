@@ -1,0 +1,49 @@
+{
+  "simulator": 2,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 2,
+    "mode": "mention",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "outages",
+    "model": "steady",
+    "output": "inline",
+    "extra": "tools",
+    "talk": "none",
+    "gate": "on",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "regret:message-1": "stop",
+    "act:message-2": "reply-mention",
+    "wants:message-2": 2,
+    "act:message-3": "stop",
+    "gap:message-3": 3000,
+    "time:core#1>model-1": 70000,
+    "tool:channel-1/message-2/tool-1": "changes-unread",
+    "tool:channel-1/message-2/tool-2": "leaves-a-service",
+    "time:core#1>model-3": 8000,
+    "act:message-4": "reply-mention"
+  },
+  "observed": {
+    "revision": "fb3e7f261fed20872fd25f33336a690e69cdc446",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "conversation",
+      "detail": "channel-1/message-4 is a reply to the answer to channel-1/message-2, which its prompt does not have: channel-1/message-4"
+    },
+    "traceHash": "a7aa03f469e6b407"
+  }
+}

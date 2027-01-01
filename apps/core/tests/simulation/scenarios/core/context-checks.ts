@@ -148,12 +148,19 @@ export function contextChecks(state: CoreState): Check {
   const callsOf = (requestId: string): readonly ModelCall[] =>
     model.calls.filter(({ deliveryId }) => state.requests.get(deliveryId)?.requestId === requestId);
 
+  const isOfRun = ({ name }: { readonly name: string }, requestId: string | undefined): boolean =>
+    [...state.requests.values()].some(
+      (request) => request.requestId === requestId && request.inputs.includes(name),
+    );
+
   /** A reply comes with the answer that it is about, and with what led to that. */
   const requireConversation = (call: ModelCall): void => {
     const newest = call.inputs.at(-1);
     const message = [...state.messages.values()].find(({ name }) => name === newest);
     const answer = chat.answers.find(({ id }) => id === message?.replyTo);
     if (!message || !answer?.requestId) return;
+    // A wake goes on from the last run alone. A reply that joined that run is in it, but what asked for the run is not.
+    if (!isOfRun(message, firstOf(call)?.requestId)) return;
     // A later call of the run can have a summary instead, which has no text that names no message.
     const readSoFar = model.calls
       .slice(0, checked)
