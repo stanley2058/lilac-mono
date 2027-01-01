@@ -76,6 +76,16 @@ describe("createDiscordEntityMapper.normalizeIncomingText", () => {
     expect(mapper.normalizeIncomingText("hi <@999>")).toBe("hi @lilac");
   });
 
+  it("names the bot itself as configured, whatever the store has", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const self = () => ({ userId: "999", userName: "Lilac Bot" });
+    const mapper = createDiscordEntityMapper({ cfg: buildCfg(), store, self });
+
+    expect(mapper.normalizeIncomingText("hi <@999>")).toBe("hi @Lilac_Bot");
+    store.upsertUserName({ userId: "999", username: "other", updatedTs: 1 });
+    expect(mapper.normalizeIncomingText("hi <@999>, <@998>")).toBe("hi @Lilac_Bot, @user_998");
+  });
+
   it("prefers configured aliases over store display names", () => {
     const base = buildCfg();
     const existingUsers = base.entity?.users ?? {};

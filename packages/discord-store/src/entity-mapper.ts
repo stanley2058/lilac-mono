@@ -113,6 +113,8 @@ function buildDiscordEntityConfig(cfg: CoreConfig): DiscordEntityConfig {
 export function createDiscordEntityMapper(deps: {
   cfg: CoreConfig;
   store: DiscordSurfaceStore;
+  /** The bot itself. Directives are found behind its configured name, which the store may not have. */
+  self?: () => { readonly userId: string; readonly userName: string } | null;
 }): EntityMapper {
   const cfgIndex = buildDiscordEntityConfig(deps.cfg);
 
@@ -132,6 +134,9 @@ export function createDiscordEntityMapper(deps: {
   function resolveCanonicalUsernameByUserId(userId: string): string | null {
     const cfgUser = cfgIndex.userById.get(userId);
     if (cfgUser) return cfgUser.canonical;
+
+    const self = deps.self?.();
+    if (self?.userId === userId) return sanitizeToken(self.userName);
 
     const row = deps.store.getUserName(userId);
     const raw = row?.username ?? row?.global_name ?? row?.display_name;

@@ -4,7 +4,10 @@ import { env, parseCoreConfigV1ToUniversal } from "@stanley2058/lilac-utils";
 import { Client, GatewayCloseCodes } from "discord.js";
 import { z } from "zod";
 
+import { DiscordSurfaceStore } from "@stanley2058/lilac-discord-store/discord-surface-store";
 import { DiscordAdapter } from "../src/discord-adapter";
+import { parseLeadingModelOverride } from "../src/discord-request-router/common";
+import type { AdapterEvent } from "@stanley2058/lilac-surface-contracts/events";
 
 const TOKEN_ENV = "LILAC_TEST_DISCORD_GATEWAY_TOKEN";
 const gatewayPayload = z.object({ op: z.number() });
@@ -14,6 +17,8 @@ function startGateway(options: {
   rejectedUpgrades?: number;
   closeOnIdentify?: number;
   onDiscovery?: () => Promise<void>;
+  botUser?: string;
+  directMessage?: string;
 }) {
   const seen = { discoveries: 0, upgrades: 0, identifies: 0 };
   const server = Bun.serve({
@@ -51,7 +56,12 @@ function startGateway(options: {
           socket.close(options.closeOnIdentify);
           return;
         }
-        const user = { id: "1", username: "lilac", discriminator: "0", avatar: null };
+        const user = {
+          id: "1",
+          username: options.botUser ?? "lilac",
+          discriminator: "0",
+          avatar: null,
+        };
         const d = {
           v: 10,
           user,
@@ -61,6 +71,22 @@ function startGateway(options: {
           application: { id: "1", flags: 0 },
         };
         socket.send(JSON.stringify({ op: 0, t: "READY", s: 1, d }));
+        if (options.directMessage === undefined) return;
+        const received = {
+          id: "3",
+          channel_id: "2",
+          channel_type: 1,
+          author: { id: "4", username: "user", discriminator: "0", avatar: null },
+          content: options.directMessage,
+          timestamp: "2026-01-01T00:00:00.000Z",
+          edited_timestamp: null,
+          type: 0,
+          mentions: [user],
+          mention_roles: [],
+          attachments: [],
+          embeds: [],
+        };
+        socket.send(JSON.stringify({ op: 0, t: "MESSAGE_CREATE", s: 2, d: received }));
       },
     },
   });
@@ -69,7 +95,14 @@ function startGateway(options: {
 
 function createAdapter(): { adapter: DiscordAdapter; logged: string[] } {
   const config = parseCoreConfigV1ToUniversal({
-    surface: { discord: { botName: "lilac", tokenEnv: TOKEN_ENV, dbPath: ":memory:" } },
+    surface: {
+      discord: {
+        botName: "lilac",
+        tokenEnv: TOKEN_ENV,
+        dbPath: ":memory:",
+        allowedChannelIds: ["2"],
+      },
+    },
   });
   const adapter = new DiscordAdapter({
     config: { ...config, agent: { ...config.agent, systemPrompt: "(test)" } },
@@ -151,6 +184,31 @@ describe("Discord gateway login", () => {
       await expect(adapter.connect()).rejects.toThrow("DisallowedIntents");
       expect(seen).toEqual({ discoveries: 1, upgrades: 1, identifies: 1 });
     } finally {
+      await adapter.disconnect();
+      await server.stop(true);
+    }
+  });
+
+  it.each([
+    ["Discord has another name for the bot", "Lilac Dev", false],
+    ["the store cannot read the name of the bot", "lilac", true],
+  ])("finds the model that a message asks for when %s", async (_, botUser, isUnreadable) => {
+    const { server } = startGateway({ botUser, directMessage: "<@1> !m:openai/other hi" });
+    Object.assign(env.discord, { apiBaseUrl: `http://127.0.0.1:${server.port}/api` });
+    const names = spyOn(DiscordSurfaceStore.prototype, "getUserName");
+    if (isUnreadable) names.mockReturnValue(null);
+    const { adapter } = createAdapter();
+    const received = Promise.withResolvers<AdapterEvent>();
+    await adapter.subscribe((event) => received.resolve(event));
+    try {
+      await adapter.connect();
+
+      const event = await received.promise;
+      const text = event.type === "adapter.message.created" ? event.message.text : undefined;
+      expect(text).toBe("@lilac !m:openai/other hi");
+      expect(parseLeadingModelOverride({ text: text!, botNames: ["lilac"] })).toBe("openai/other");
+    } finally {
+      names.mockRestore();
       await adapter.disconnect();
       await server.stop(true);
     }

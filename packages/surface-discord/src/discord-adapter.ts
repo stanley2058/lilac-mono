@@ -880,7 +880,11 @@ export class DiscordAdapter
     this.logger.info("connecting, older Discord messages stay unread", {
       since: this.connectStartedAt,
     });
-    this.entityMapper = createDiscordEntityMapper({ cfg, store: this.store });
+    this.entityMapper = createDiscordEntityMapper({
+      cfg,
+      store: this.store,
+      self: () => this.self,
+    });
 
     this.logger.debug("discord store initialized", { dbPath });
 
