@@ -72,6 +72,25 @@ function setup(options: WebSessionOptions = {}) {
   return { controller, cache, opened };
 }
 
+/** Its purges begin at once, and end when the test lets them. */
+function slowToPurge(factory: IDBFactory) {
+  const purging = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  class SlowCache extends WebNativeCache {
+    override async purge(identity: CacheScope): Promise<void> {
+      const purged = super.purge(identity);
+      purging.resolve();
+      await release.promise;
+      await purged;
+    }
+  }
+  return {
+    cache: new SlowCache({ indexedDB: factory, draftWriteDelayMs: 0 }),
+    purging,
+    release,
+  };
+}
+
 describe("WebSessionController", () => {
   test("cold deep link reads deployment policy before opening a socket", async () => {
     const response = Promise.withResolvers<BootstrapReply>();
@@ -314,17 +333,7 @@ describe("WebSessionController", () => {
   test("a page whose session ended removes nothing that a newer session stores during its purge", async () => {
     const factory = new IDBFactory();
     const open = () => new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
-    const purging = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    class SlowCache extends WebNativeCache {
-      override async purge(identity: CacheScope): Promise<void> {
-        const purged = super.purge(identity);
-        purging.resolve();
-        await release.promise;
-        await purged;
-      }
-    }
-    const first = new SlowCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+    const { cache: first, purging, release } = slowToPurge(factory);
     let hasSession = true;
     const { controller } = setup({
       cache: first,
@@ -354,6 +363,27 @@ describe("WebSessionController", () => {
     const third = open();
     cleanup.push(() => third.close());
     expect((await third.readDraft(scope, "selected")).text).toBe("new draft");
+  });
+
+  test("a sign-out removes what another page stores during its purge before it is gone", async () => {
+    const factory = new IDBFactory();
+    const { cache, purging, release } = slowToPurge(factory);
+    const { controller } = setup({ cache });
+    await controller.start();
+    // Nothing that the page still stores delays its purges.
+    await cache.readLatestBootstrap();
+    const other = new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+    cleanup.push(() => other.close());
+    const signedOut = controller.logout();
+    await purging.promise;
+    await other.readDraft(scope, "selected");
+    await other.saveDraft(scope, "selected", { text: "last text", skillIds: [] });
+    release.resolve();
+    await signedOut;
+
+    const next = new WebNativeCache({ indexedDB: factory });
+    cleanup.push(() => next.close());
+    expect((await next.readDraft(scope, "selected")).text).toBe("");
   });
 
   test("a sign-out whose page is gone can be repeated here", async () => {
