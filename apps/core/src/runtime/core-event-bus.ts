@@ -7,6 +7,7 @@ import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   createLilacBus,
   createRedisStreamsBus,
+  EventDeadLetterNotReady,
   RedisEventDeadLetter,
   type CreateLilacBusOptions,
   type EventDeadLetterRecord,
@@ -121,7 +122,10 @@ function adaptCoreDeadLetterSettlementToHost(settled: ResultType<void, Error>): 
   settled.match({
     ok: () => () => undefined,
     err: (error) => () => {
-      throw error;
+      throw new EventDeadLetterNotReady({
+        cause: error,
+        message: `What the dead letter ends could not be settled: ${error.message}`,
+      });
     },
   })();
 }

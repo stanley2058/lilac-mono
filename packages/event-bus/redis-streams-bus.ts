@@ -30,6 +30,7 @@ import {
   createManagedEventDeadLetterRecord,
   createTailEventDeadLetterRecord,
   EventDeadLetterAcceptFailed,
+  EventDeadLetterNotReady,
   type EventDeadLetterAcceptance,
   type EventDeadLetterReason,
   type EventTransportEvidence,
@@ -42,6 +43,7 @@ import {
 } from "./redis-connection-pool";
 import {
   MANAGED_REDIS_HEARTBEAT_MS,
+  MANAGED_REDIS_LEASE_MS,
   managedRedisPhysicalGroup,
   panic as signalEventBusPanic,
   RedisManagedDelivery,
@@ -51,8 +53,8 @@ import {
   type ManagedTerminalMaterial,
 } from "./redis-managed-delivery";
 import { REMOVE_IDLE_CONSUMER_SCRIPT } from "./redis-managed-delivery/lua";
-import { isRedisUnavailable } from "./event-bus-failure";
-import { waitToRepeat } from "./repeat-while-unavailable";
+import { isEventBusUnavailable, isRedisUnavailable } from "./event-bus-failure";
+import { repeatWhileUnavailable, waitToRepeat } from "./repeat-while-unavailable";
 import type {
   Cursor,
   FetchOptions,
@@ -1854,18 +1856,20 @@ export class RedisStreamsBus implements RawBus {
             );
           } else {
             const deadLetter = dependencies.deadLetter;
+            const record = createTailEventDeadLetterRecord({
+              topic,
+              cursor: id,
+              reason: action.reason,
+              evidence: entry.evidence,
+            });
             const acceptDeadLetter = async () =>
-              checkedDeadLetterAcceptance(
-                await deadLetter.accept(
-                  createTailEventDeadLetterRecord({
-                    topic,
-                    cursor: id,
-                    reason: action.reason,
-                    evidence: entry.evidence,
-                  }),
-                ),
-              );
-            const deadLettered = await settlePromiseResult(acceptDeadLetter);
+              checkedDeadLetterAcceptance(await deadLetter.accept(record));
+            const deadLettered = await settlePromiseResult(() =>
+              repeatWhileUnavailable(acceptDeadLetter, {
+                signal: abortController.signal,
+                ended: () => this.redis.status === "end",
+              }),
+            );
             if (deadLettered.kind !== "value") {
               await reportFatal(redisStreamsFailureCause(deadLettered), id, "dead-letter");
               throw redisStreamsFailureCause(deadLettered);
@@ -1875,7 +1879,10 @@ export class RedisStreamsBus implements RawBus {
 
           return accepted.match<EntryHandlingResult>({
             ok: () => ({ status: "advance" }),
-            err: () => {
+            err: (error) => {
+              if (abortController.signal.aborted && isEventBusUnavailable(error)) {
+                return { status: "advance" };
+              }
               dependencies.logger?.error("event_bus.dead_letter_failed", {
                 topic,
                 cursor: id,
@@ -2210,6 +2217,17 @@ export class RedisStreamsBus implements RawBus {
           throw completed.panic;
         }
         if (completed.kind === "failure") {
+          const cause = completed.restoreCause();
+          if (EventDeadLetterNotReady.is(cause)) {
+            this.logger.warn("event_bus.dead_letter_delayed", {
+              topic,
+              cursor: entry.id,
+              ...formatTaggedErrorForLog(cause),
+            });
+            // The entry comes back when its lease ends. An ordered reader would get its own lease back at once.
+            if (ordered) await waitForOldestEntry(MANAGED_REDIS_LEASE_MS);
+            return { status: "advance" };
+          }
           dependencies.logger?.error("event_bus.dead_letter_failed", {
             topic,
             cursor: entry.id,
@@ -2218,7 +2236,7 @@ export class RedisStreamsBus implements RawBus {
           return {
             status: "transport-error",
             error: new EventDeliveryTransportFailed({
-              cause: completed.restoreCause(),
+              cause,
               operation: "ack",
               message: "Redis managed dead-letter preparation failed",
             }),

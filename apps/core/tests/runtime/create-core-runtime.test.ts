@@ -8,6 +8,7 @@ import { Panic, Result, type Result as ResultType } from "better-result";
 import {
   createAttemptsExhaustedDeadLetterReason,
   createManagedEventDeadLetterRecord,
+  EventDeadLetterNotReady,
   EventDeliveryStopFailed,
   EventDeliveryTransportFailed,
   managedRedisPhysicalGroup,
@@ -1462,7 +1463,10 @@ describe("Core runtime event delivery", () => {
           wire: { kind: "bounded-complete", fields: [] },
         },
       });
-      await expect(deadLetter.prepare(record)).rejects.toThrow("runner stopped");
+      const refused = await deadLetter.prepare(record).catch((error: unknown) => error);
+      // The bus keeps its subscription for this one, and gives it the entry again.
+      if (!EventDeadLetterNotReady.is(refused)) throw new Error("Expected the entry to stay");
+      expect(refused.cause).toEqual(new Error("runner stopped"));
       expect(settled).toEqual(["1-0"]);
       expect(time).not.toHaveBeenCalled();
     } finally {

@@ -7,6 +7,12 @@ import { settlePromiseResult } from "@stanley2058/lilac-utils";
 import { panic as signalEventBusPanic } from "./redis-managed-delivery";
 import type { RedisMessageDecodeIssue, RedisWireValueEvidence, Topic } from "./types";
 
+/** A dead letter cannot be stored yet, because something besides Redis is away. Its entry has to stay. */
+export class EventDeadLetterNotReady extends TaggedError("EventDeadLetterNotReady")<{
+  readonly cause: unknown;
+  readonly message: string;
+}> {}
+
 export const EVENT_DEAD_LETTER_VERSION = 3 as const;
 export const EVENT_DEAD_LETTER_MAX_ATTEMPTS = 5 as const;
 

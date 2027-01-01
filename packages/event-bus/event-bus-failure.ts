@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { EventDeadLetterNotReady, type EventDeadLetterAcceptFailed } from "./event-dead-letter";
 import type {
   EventDeliveryDoneError,
   EventDeliveryStartFailed,
@@ -11,6 +12,7 @@ import type {
 } from "./event-delivery";
 
 export type EventBusFailure =
+  | EventDeadLetterAcceptFailed
   | EventDeliveryDoneError
   | EventDeliveryStartFailed
   | EventDeliveryStopFailed
@@ -48,7 +50,8 @@ const redisErrorSchema = z.object({
 /** Whether the same operation can still succeed later without a change to what it asks for. */
 export function isEventBusUnavailable(error: EventBusFailure): boolean {
   if (error._tag === "EventPublishTransportFailed" && error.pending) return true;
-  return "cause" in error && isRedisUnavailable(error.cause);
+  if (!("cause" in error)) return false;
+  return EventDeadLetterNotReady.is(error.cause) || isRedisUnavailable(error.cause);
 }
 
 /** The same question about what ioredis rejects a command with. */
