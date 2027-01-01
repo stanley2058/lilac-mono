@@ -23,20 +23,18 @@ export type JobCheck = Check & { unfinished(): readonly string[]; close(): void 
 const ENDED_EARLY = "[Output capture ended early";
 
 /**
- * Whether the prompt has the news only where a run had it whose answer the history does not keep. It then can be the
- * last thing in the prompt again, although Core has not told of it again.
+ * Whether the prompt has the news only from the history, where a run had it whose answer the history does not keep. It
+ * then can look new again, although Core has not told of it again.
  */
-export function isLeftUnanswered<News extends Pick<JobNews, "jobId" | "follows" | "call">>(
+export function isLeftUnanswered<News extends Pick<JobNews, "jobId" | "isHistory" | "call">>(
   news: News,
   all: readonly News[],
   isWithoutAnswer: (call: News["call"]) => boolean,
 ): boolean {
+  if (!news.isHistory) return false;
   return all.some(
     (other) =>
-      other.call !== news.call &&
-      other.jobId === news.jobId &&
-      other.follows === news.follows &&
-      isWithoutAnswer(other.call),
+      other.call !== news.call && other.jobId === news.jobId && isWithoutAnswer(other.call),
   );
 }
 
@@ -135,10 +133,12 @@ export function jobChecks(
         (other.call.answer === NO_REPLY || other.call.answer === ""),
     );
 
-  /** The history keeps no answer of a run that a user cancelled, and no `skip_reply` of a wake. */
-  const isWithoutAnswer = (call: JobNews["call"]): boolean =>
-    (call.complete && jobs.skips.has(call)) ||
-    requests.get(call.deliveryId)?.outcome?.kind === "cancelled";
+  /** The history keeps no answer of a run that a user cancelled or whose model failed, and no `skip_reply` of a wake. */
+  const isWithoutAnswer = (call: JobNews["call"]): boolean => {
+    if (call.complete && jobs.skips.has(call)) return true;
+    const end = requests.get(call.deliveryId)?.outcome?.kind;
+    return end === "cancelled" || (end === "failed" && !call.complete);
+  };
 
   const requireNoRepetition = (news: JobNews): void => {
     const { call, name, jobId, isFresh } = news;

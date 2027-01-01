@@ -1,0 +1,44 @@
+{
+  "simulator": 3,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 5,
+    "workflow": "reply",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "outages",
+    "output": "default",
+    "extra": "jobs",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "anytime",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole"
+  },
+  "decisions": {
+    "wants:message-1": 2,
+    "uses:channel-1/message-1/tool-1/1": "service",
+    "job:runs(job-1)": 150000,
+    "reply:core#1>model.request": 30001,
+    "pause:core@core#1>redis/21.claim-recoverable(evt.workflow)~87 executed": 300000,
+    "net:core#1>model.request~4": "refused"
+  },
+  "observed": {
+    "revision": "cb42f4eeb2a27f80ad1e767a3fcde12f4d83495e",
+    "violation": {
+      "invariant": "job-news-comes-once",
+      "operation": "after it was taken",
+      "detail": "A model hears of the end of job-1 again, which Core has marked as told"
+    },
+    "traceHash": "a19d2d7781dade20"
+  }
+}

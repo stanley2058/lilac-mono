@@ -67,11 +67,11 @@ export type JobNews = {
   readonly outputTail: string;
   /** The model has not answered since it is there. */
   readonly isFresh: boolean;
-  /** The message before it, which tells an old place in the history from a new one. */
-  readonly follows: string;
+  /** Somebody has written after it, so the history has it: Core adds what is new at the end. */
+  readonly isHistory: boolean;
 };
 
-type StoredEvent = Omit<JobNews, "call" | "name" | "isFresh" | "follows"> & {
+type StoredEvent = Omit<JobNews, "call" | "name" | "isFresh" | "isHistory"> & {
   readonly label: string;
 };
 
@@ -98,6 +98,13 @@ function isAlive({ endedAt }: ChildProcess): boolean {
 export function eventsIn(text: string): readonly StoredEvent[] {
   if (!text.startsWith('{"type":"tool_output","tool":"job"')) return [];
   return [JSON.parse(text) as StoredEvent];
+}
+
+/** Whether a person or a wake has written the message, and not Core to report something. */
+function isWritten({ role, content }: Prompt[number]): boolean {
+  if (role !== "user") return false;
+  const [first] = content;
+  return first?.type !== "text" || !first.text.startsWith("<LILAC_GENERATED:");
 }
 
 /** Background jobs: the service of production, and a model that starts, stops and hears of them. */
@@ -164,17 +171,18 @@ export class SimulatedJobs implements ModelExtension, Disposable {
 
   act(call: ModelCall, prompt: Prompt, usual: UsualAct): Act {
     const answeredAt = prompt.findLastIndex(({ role }) => role === "assistant");
+    const writtenAt = prompt.findLastIndex(isWritten);
     const fresh = new Set<string>();
     let wake: string | undefined;
     for (const [index, message] of prompt.entries()) {
       if (message.role !== "user") continue;
       const isFresh = index > answeredAt;
-      const follows = JSON.stringify(prompt[index - 1]);
+      const isHistory = index < writtenAt;
       for (const part of message.content) {
         if (part.type !== "text") continue;
         if (isFresh) wake ??= WAKE.exec(part.text)?.[0];
         for (const event of eventsIn(part.text)) {
-          this.news.push({ call, name: event.label, isFresh, follows, ...event });
+          this.news.push({ call, name: event.label, isFresh, isHistory, ...event });
           if (isFresh) fresh.add(event.label);
         }
       }
