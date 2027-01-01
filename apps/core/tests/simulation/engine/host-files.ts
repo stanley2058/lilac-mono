@@ -64,6 +64,7 @@ function execute(
 ): Promise<unknown> {
   const outcome = Promise.withResolvers<unknown>();
   outstanding += 1;
+  generation.simulation.changed();
   const finish = (settle: () => void) => {
     outstanding -= 1;
     whenDone();

@@ -14,6 +14,7 @@ import { hasUnreadOutput } from "../../models/native-output";
 import { SimulatedRedis } from "../../models/redis";
 import { redisOutages } from "../../models/redis-client";
 import { RedisFaults } from "../../models/redis-faults";
+import { watchDatabase } from "../../models/sqlite-rows";
 import { SimulatedWebServer } from "../../models/web-server";
 import {
   DATABASES,
@@ -83,6 +84,7 @@ export const native: Scenario = {
     const reader = new Database(path.join(directory, DATABASES.native), { readonly: true });
     const history = new AuthoritativeHistory(reader, [...seed.threads]);
     history.observe();
+    watchDatabase(simulation, reader);
     const web = new SimulatedWebServer(simulation);
     const redis = new SimulatedRedis(simulation);
     const redisFaults = new RedisFaults(

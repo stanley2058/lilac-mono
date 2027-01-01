@@ -1,8 +1,8 @@
-import { Database } from "bun:sqlite";
 import type { SimulatedBlobs } from "../../models/blob-store";
 import type { ClientSession } from "../../models/native-client";
 import { fileName } from "../../models/native-files";
 import type { StoredUpload } from "../../models/native-history";
+import type { StoredRows } from "../../models/sqlite-rows";
 import type { WebDraft } from "../../native-production";
 import type { Attachment, UploadReference } from "../../web-production";
 import { viewOf, type Scene } from "./scene";
@@ -47,7 +47,7 @@ export class FileChecks {
     private readonly isReliable: boolean,
     private readonly blobs: SimulatedBlobs,
     /** The database with what the agent read */
-    private readonly transcripts: string,
+    private readonly transcripts: StoredRows,
   ) {}
 
   /** Each file has bytes of its own, which begin with its name. */
@@ -236,10 +236,9 @@ export class FileChecks {
 
   /** Production keeps a transcript for weeks, also that of a deleted conversation. Its files stay as long. */
   #isInTranscript(name: string): boolean {
-    using database = new Database(this.transcripts, { readonly: true });
     const query =
       "SELECT 1 FROM core_transcript_resource_refs JOIN core_resources USING (resource_id) WHERE filename=?";
-    return database.query(query).get(name) !== null;
+    return this.transcripts.read(query, name).length > 0;
   }
 
   /** The user can send the file of a removed message again, so each message with it counts. */

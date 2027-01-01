@@ -4,6 +4,7 @@ import { readdir } from "node:fs/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type Redis from "ioredis";
 import { readCase } from "./engine/case-file";
 import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { explore } from "./engine/explore";
@@ -11,7 +12,9 @@ import { running } from "./engine/globals";
 import { SimulatedProcess } from "./engine/process";
 import { runCase, type Scenario, type World } from "./engine/run-case";
 import { Generation, Simulation } from "./engine/simulation";
-import { StoredRows } from "./models/sqlite-rows";
+import { SimulatedRedis } from "./models/redis";
+import { createSimulatedRedisClient } from "./models/redis-client";
+import { StoredRows, watchDatabase } from "./models/sqlite-rows";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
 
@@ -417,6 +420,99 @@ describe("simulated lifetimes", () => {
     expect(result).toMatchObject({ outcome: { kind: "passed" }, events: 2, virtualMs: DAY_MS });
     expect(seen[2]! - seen[0]!).toBe(DAY_MS);
     expect(seen[3]! - seen[1]!).toBe(DAY_MS);
+  });
+});
+
+describe("the checks after a poll of Redis that finds nothing", () => {
+  /** Core polls a stream and does `act` between two polls. Returns after which events the checks ran. */
+  async function checkedAfter(
+    act: (redis: Redis, directory: string) => unknown,
+    change: (simulation: Simulation, directory: string) => Partial<World> = () => ({}),
+  ): Promise<readonly string[]> {
+    const checked: string[] = [];
+    let isDone = false;
+    const result = await run(
+      scenarioOf((simulation, directory) => {
+        const server = new SimulatedRedis(simulation);
+        const process = new SimulatedProcess(simulation, "core", (generation) =>
+          generation.task("poll", async () => {
+            const label = (id: string) => id;
+            const options = { generation, server, label, resend: false } as const;
+            const redis = createSimulatedRedisClient(options);
+            const poll = () => redis.xread("COUNT", 1, "STREAMS", "events", "0");
+            await poll();
+            await poll();
+            await act(redis, directory);
+            await poll();
+            isDone = true;
+          }),
+        );
+        process.startAfter(0);
+        return {
+          processes: [process],
+          check: () => void checked.push(simulation.event!.replace(/^core#1>redis\S*?\./u, "")),
+          outstanding: () => (isDone ? [] : ["polls"]),
+          ...change(simulation, directory),
+        };
+      }),
+    );
+    expect(result.outcome).toEqual({ kind: "passed" });
+    return checked;
+  }
+
+  test("do not run again at the same instant", async () => {
+    expect(await checkedAfter(() => {})).toEqual(["core starts (1)"]);
+  });
+
+  test("run when time has passed", async () => {
+    // test-wait-justification: the simulator's own clock, which takes no real time
+    const checked = await checkedAfter(() => Bun.sleep(5));
+    expect(checked).toEqual(["core starts (1)", "core#1/sleep(5)"]);
+  });
+
+  test("run when something has changed", async () => {
+    const checked = await checkedAfter((redis) => redis.xadd("events", "*", "text", "new"));
+    expect(checked).toEqual([
+      "core starts (1)",
+      "xread(events)~2 answered",
+      "xadd(events) executed",
+      "xadd(events) answered",
+      "xread(events)~3 executed",
+      "xread(events)~3 answered",
+    ]);
+  });
+
+  test("run when Core has written a row after its poll", async () => {
+    const checked = await checkedAfter(
+      (_, directory) => {
+        using database = new Database(path.join(directory, "rows.db"));
+        database.run("INSERT INTO rows VALUES ('new')");
+      },
+      (simulation, directory) => {
+        const file = path.join(directory, "rows.db");
+        const database = new Database(file);
+        database.run("CREATE TABLE rows (text TEXT)");
+        watchDatabase(simulation, database);
+        return { close: () => database.close() };
+      },
+    );
+    expect(checked).toEqual(["core starts (1)", "xread(events)~2 answered"]);
+  });
+
+  test("run when the case expects more than before", async () => {
+    let isProbing = false;
+    let hasSeen = false;
+    await checkedAfter(
+      async (redis) => {
+        while (!hasSeen) await redis.xread("COUNT", 1, "STREAMS", "events", "0");
+      },
+      () => ({
+        probe: () => void (isProbing = true),
+        check: () => void (hasSeen = isProbing),
+        outstanding: () => (isProbing && !hasSeen ? ["the probe"] : []),
+      }),
+    );
+    expect(hasSeen).toBe(true);
   });
 });
 

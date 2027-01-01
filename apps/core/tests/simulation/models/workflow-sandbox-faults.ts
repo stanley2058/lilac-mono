@@ -43,11 +43,19 @@ export class SandboxFaults {
       throw new Error(`${name} did not start`);
     }
     this.#living.set(name, generation);
+    this.simulation.changed();
     return { name, fault };
+  }
+
+  /** It ends without a result. */
+  dies(name: string): void {
+    this.deaths.push(name);
+    this.simulation.changed();
   }
 
   ended(name: string): void {
     this.#living.delete(name);
+    this.simulation.changed();
   }
 }
 

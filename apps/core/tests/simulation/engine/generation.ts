@@ -68,6 +68,8 @@ export type ExchangeOptions = {
   readonly resend?: boolean | "always";
   /** Tells the service that the connection is gone on which the command waits. */
   readonly lost?: () => void;
+  /** For a poll, whether an answer says that there is nothing. Such a poll changes nothing that a check can see. */
+  readonly isEmpty?: (value: unknown) => boolean;
 };
 
 /** All connections to one service are gone, from one moment to another. */
@@ -424,7 +426,10 @@ export class Generation {
     this.requireLive(operation);
     if (this.fading) return { answer: new Promise(() => {}), abandon() {}, forget() {} };
     const { simulation } = this;
-    const { describe = JSON.stringify, resend = false } = options;
+    const { describe = JSON.stringify, resend = false, isEmpty } = options;
+    if (!isEmpty) simulation.changed();
+    const isIdle = (result: Answer<T>): boolean =>
+      "value" in result && isEmpty?.(result.value) === true;
     const id = simulation.uniqueId(`${this.id}>${link}.${operation}`);
     const fate = simulation.choose(`net:${id}`, fatesOf(resend));
     if (fate !== "ok") simulation.disturb(0, link);
@@ -459,6 +464,7 @@ export class Generation {
         id: `${reply} answered`,
         ...this.#arrival(`${link}<`, reply, delay),
         owner: this,
+        isIdle: isIdle(result),
         run: () => {
           if (over === connection) settle(result);
         },
@@ -485,6 +491,8 @@ export class Generation {
         id: `${sent} executed`,
         ...this.#arrival(`${link}>`, sent, delay),
         owner: undefined,
+        // Its line with the result is a change if it finds something.
+        isIdle: isEmpty !== undefined,
         run: () => {
           if (over !== connection || (outage && !(open && this.#alive))) {
             simulation.note(`${sent} never arrived`);
@@ -500,6 +508,7 @@ export class Generation {
           serve((result) => {
             simulation.note(
               `${sent} ${"error" in result ? `failed: ${result.error.message}` : `= ${describe(result.value)}`}`,
+              isIdle(result),
             );
             if (over === connection) received(result);
           });
@@ -533,6 +542,7 @@ export class Generation {
   deliver(link: string, direction: ">" | "<", message: string, receive: () => void): void {
     if (this.fading) return;
     const { simulation } = this;
+    simulation.changed();
     const id = simulation.uniqueId(`${this.id}${direction}${link}.${message}`);
     const key = direction === ">" ? "send" : "reply";
     const delay = Number(simulation.choose(`${key}:${id}`, DELAYS));
@@ -551,6 +561,7 @@ export class Generation {
   hangUp(link: string, notice: () => void, closed: () => void = () => {}): void {
     if (this.fading) return;
     const { simulation } = this;
+    simulation.changed();
     const previous = this.isCutOff(serviceOf(link)) ? undefined : this.channels.get(`${link}>`);
     const at = Math.max(previous?.at ?? 0, this.time);
     const id = simulation.uniqueId(`${this.id}>${link} closed`);

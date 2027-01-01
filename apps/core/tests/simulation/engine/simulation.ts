@@ -43,6 +43,8 @@ type SimulationEvent = {
   readonly channel?: string;
   /** A timer of the process, which the host of the process runs. Everything else reaches it from outside. */
   readonly isTimer?: boolean;
+  /** A step of a poll that has found nothing. No check can see it. */
+  readonly isIdle?: boolean;
   /** What a process is late with goes before what comes only then. */
   late?: Lateness;
   readonly run: () => void;
@@ -98,6 +100,12 @@ export class Simulation {
   /** Whether the code of a process may be running. */
   inEvent = false;
   #view: object | undefined;
+  /** Counts what a check can see. */
+  #changes = 0;
+  /** Whether a store can have changed since `moment` last asked them. */
+  #canHaveChanged = true;
+  #lookedAt = Number.NEGATIVE_INFINITY;
+  readonly #stores: Array<() => boolean> = [];
   /** A life ended inside the event that runs. */
   #cut = false;
   /** How far the wall clock of a host is off. */
@@ -190,6 +198,28 @@ export class Simulation {
   /** Code of a life runs or its resources close, also when a check acts for a user. Both can change a database. */
   lifeActs(): void {
     this.#view = undefined;
+    this.#canHaveChanged = true;
+  }
+
+  /** `hasChanged` tells whether a store has changed since it was asked the last time. */
+  watch(hasChanged: () => boolean): void {
+    this.#stores.push(hasChanged);
+  }
+
+  /** Something that a check can read is different now. */
+  changed(): void {
+    this.#changes += 1;
+  }
+
+  /** The same number until time passes or something changes that a check can read. */
+  get moment(): number {
+    if (!this.#canHaveChanged) return this.#changes;
+    this.#canHaveChanged = false;
+    // Each store counts from the last time it was asked, so none may be left out.
+    const changed = this.#stores.filter((hasChanged) => hasChanged());
+    if (changed.length > 0 || this.now !== this.#lookedAt) this.changed();
+    this.#lookedAt = this.now;
+    return this.#changes;
   }
 
   /** The rest of the event belongs to a life that is over. */
@@ -224,6 +254,7 @@ export class Simulation {
 
   /** A fault begins now and lasts for `ms`. Name the connection when it holds up nothing else. */
   disturb(ms: number, connection = ""): void {
+    this.changed();
     const until = this.now + ms;
     this.disturbedUntil = Math.max(this.disturbedUntil, until);
     this.#disturbed.set(connection, Math.max(this.#disturbed.get(connection) ?? until, until));
@@ -241,8 +272,10 @@ export class Simulation {
     return count === 1 ? base : `${base}~${count}`;
   }
 
-  note(line: string): void {
+  /** Whatever happens leaves a line, and only that of an idle poll is no change. */
+  note(line: string, isIdle = false): void {
     this.trace.push(`${this.now} ${line}`);
+    if (!isIdle) this.changed();
   }
 
   schedule(
@@ -320,13 +353,14 @@ export class Simulation {
     this.now = event.at;
     this.#executed += 1;
     this.#cut = false;
+    this.#canHaveChanged = true;
     this.event = event.id;
     this.timersUntil = event.isTimer ? (event.late?.timersUntil ?? event.at) : undefined;
     if (event.owner && !event.owner.alive) {
-      this.note(`${event.id} dropped, its instance has ended`);
+      this.note(`${event.id} dropped, its instance has ended`, true);
       return event.id;
     }
-    this.note(event.id);
+    this.note(event.id, event.isIdle);
     this.inEvent = true;
     this.#run(event);
     await this.settle(generations);

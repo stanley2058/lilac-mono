@@ -164,10 +164,28 @@ export async function runCase(input: {
 }
 
 async function drive(simulation: Simulation, world: World, scenario: Scenario): Promise<void> {
+  let checkedAt: number | undefined;
+  let waiting: { readonly moment: number; readonly for: readonly string[] } | undefined;
+  /** At the same moment, a check and the question what is outstanding would find the same again. */
+  const check = (): void => {
+    // A check can change something itself, and then it is due again.
+    const { moment } = simulation;
+    if (checkedAt === moment) return;
+    checkedAt = moment;
+    world.check();
+    // The world often learns what has happened only from its checks.
+    waiting = undefined;
+  };
+  const outstanding = (): readonly string[] =>
+    simulation.observe(() => {
+      const { moment } = simulation;
+      if (waiting?.moment !== moment) waiting = { moment, for: world.outstanding() };
+      return waiting.for;
+    });
   const advance = async (): Promise<boolean> => {
     const event = await simulation.step(generations(world));
     if (event === undefined) return false;
-    simulation.observe(() => world.check());
+    simulation.observe(check);
     for (const process of world.processes) {
       process.crashAround(event);
       process.disturbAround(event);
@@ -175,23 +193,28 @@ async function drive(simulation: Simulation, world: World, scenario: Scenario): 
     for (const service of world.services ?? []) service.disturbAround(event);
     return true;
   };
-  const outstanding = () => simulation.observe(() => world.outstanding());
   while (!world.submitted || outstanding().length > 0) {
     if (!(await advance())) break;
     if (simulation.now > scenario.limits.virtualMs / 2) break;
     if (simulation.executed > scenario.limits.events / 2) break;
   }
+  const settled = async (): Promise<void> => {
+    // The world expects more from now on, and no line says so.
+    simulation.changed();
+    await recover(simulation, world, scenario, outstanding, advance);
+  };
   simulation.stopFaults();
   world.afterFaults();
-  await recover(simulation, world, scenario, advance);
+  await settled();
   world.probe();
-  await recover(simulation, world, scenario, advance);
+  await settled();
 }
 
 async function recover(
   simulation: Simulation,
   world: World,
   scenario: Scenario,
+  outstanding: () => readonly string[],
   advance: () => Promise<boolean>,
 ): Promise<void> {
   // A pause or a downtime that was chosen just before the faults stopped still runs its full length.
@@ -201,13 +224,13 @@ async function recover(
   );
   const deadline = recovering + scenario.recoveryMs;
   for (;;) {
-    const outstanding = simulation.observe(() => world.outstanding());
-    if (outstanding.length === 0) return;
+    const left = outstanding();
+    if (left.length === 0) return;
     if (simulation.now <= deadline && (await advance())) continue;
     simulation.violation({
       invariant: "recovery",
-      operation: outstanding[0]!.replace(/\d+/gu, "N"),
-      detail: `Not settled ${scenario.recoveryMs} ms after the faults stopped: ${outstanding.join("; ")}`,
+      operation: left[0]!.replace(/\d+/gu, "N"),
+      detail: `Not settled ${scenario.recoveryMs} ms after the faults stopped: ${left.join("; ")}`,
     });
   }
 }

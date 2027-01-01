@@ -83,6 +83,10 @@ test("the revision and the entries stay the same until something changes", () =>
   expect(entries()).toHaveLength(2);
   send("XTRIM", STREAM, "MINID", "=", "2-1");
   expect(entries()?.map(({ id }) => id)).toEqual(["2-1"]);
+  expect(changes(() => send("SET", "key", "1"))).toBe(true);
+  expect(changes(() => send("SET", "key", "1"))).toBe(false);
+  expect(changes(() => send("SET", "key", "2"))).toBe(true);
+  expect(changes(() => send("SET", "key", "2", "PX", "50"))).toBe(true);
   send("SET", "key", "1", "PX", "50");
   expect(changes(() => pass(50))).toBe(false);
   expect(changes(() => pass(1))).toBe(true);

@@ -24,6 +24,9 @@ export const RETRIES_MS = 10_500;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu;
 const LONG_TEXT = 200;
 
+const isNothing = (value: unknown): boolean => value === null;
+const isNothingToClaim = (value: unknown): boolean => Array.isArray(value) && value[0] === "none";
+
 /**
  * The network to Redis is gone for a time. After the shorter one of the two that outlast the retries, the watchdog
  * of Core has not yet failed for the third time.
@@ -154,6 +157,7 @@ class SimulatedRedisClient {
     operation: string,
     commands: readonly RedisCommand[],
     describe: (value: unknown) => string = (value) => JSON.stringify(value, masked),
+    isEmpty?: (value: unknown) => boolean,
   ): Promise<readonly RedisAnswer[]> {
     if (this.#forgets) return new Promise(() => {});
     if (this.#ended) throw new Error("Connection is closed.");
@@ -175,6 +179,12 @@ class SimulatedRedisClient {
           );
           return texts.join(", ");
         },
+        isEmpty:
+          isEmpty &&
+          ((answers) =>
+            (answers as readonly RedisAnswer[]).every(
+              (answer) => "value" in answer && isEmpty(toClient(answer.value)),
+            )),
       },
     );
     this.#unanswered.add(exchange);
@@ -190,8 +200,10 @@ class SimulatedRedisClient {
     name: string,
     args: readonly (string | number)[] = [],
     describe?: (value: unknown) => string,
+    isEmpty?: (value: unknown) => boolean,
   ): Promise<unknown> {
-    const [answer] = await this.#exchange(operation, [[name, ...args.map(String)]], describe);
+    const command = [name, ...args.map(String)] as const;
+    const [answer] = await this.#exchange(operation, [command], describe, isEmpty);
     if ("error" in answer!) throw clientError(answer.error);
     return toClient(answer!.value);
   }
@@ -199,7 +211,7 @@ class SimulatedRedisClient {
   async #blocking(operation: string, name: string, args: readonly string[]): Promise<unknown> {
     this.#blocked += 1;
     try {
-      return await this.#send(operation, name, args);
+      return await this.#send(operation, name, args, undefined, isNothing);
     } finally {
       this.#blocked -= 1;
     }
@@ -230,7 +242,8 @@ class SimulatedRedisClient {
       ? `${name}(${this.options.label(requestDeliveryId)})`
       : `${name}(${this.#topic(args[0]!)}${entryOf(name, args)})`;
     const describe = name === "claim" ? (value: unknown) => String(value === 1) : undefined;
-    return this.#send(operation, command, sent, describe);
+    const isEmpty = name === "claim-recoverable" ? isNothingToClaim : undefined;
+    return this.#send(operation, command, sent, describe, isEmpty);
   }
 
   #topic(key: string): string {
@@ -248,7 +261,7 @@ class SimulatedRedisClient {
   xread(...args: readonly string[]): Promise<unknown> {
     const operation = `xread(${this.#topic(args.at(-2)!)})`;
     if (args.includes("BLOCK")) return this.#blocking(operation, "XREAD", args);
-    return this.#send(operation, "XREAD", args);
+    return this.#send(operation, "XREAD", args, undefined, isNothing);
   }
 
   xreadgroup(...args: readonly string[]): Promise<unknown> {

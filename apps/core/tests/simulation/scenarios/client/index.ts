@@ -28,6 +28,7 @@ import { DeliveryLedger } from "../../models/native-ledger";
 import { followCredentials } from "../../models/native-sign-in";
 import { hasUnreadOutput } from "../../models/native-output";
 import { SimulatedRedis } from "../../models/redis";
+import { StoredRows, watchDatabase } from "../../models/sqlite-rows";
 import { SimulatedWebServer, SOCKET_BUFFER } from "../../models/web-server";
 import {
   DATABASES,
@@ -193,6 +194,7 @@ export const client: Scenario = {
     const reader = new Database(path.join(directory, DATABASES.native), { readonly: true });
     const history = new AuthoritativeHistory(reader, [...seed.threads]);
     history.observe();
+    watchDatabase(simulation, reader);
     const web = new SimulatedWebServer(
       simulation,
       parameters.sockets === "tight" ? TIGHT_BUFFER : SOCKET_BUFFER,
@@ -204,9 +206,10 @@ export const client: Scenario = {
     const locks = new BrowserLocks(simulation);
     const scene = new Scene(simulation, native, history, ledger, web, retentionMs);
     const isReliable = parameters.storage !== "failing";
+    const transcriptFile = path.join(directory, DATABASES.transcripts);
+    const transcripts = new StoredRows(simulation, transcriptFile, "request_transcripts");
     if (parameters.files === "some") {
-      const transcriptFile = path.join(directory, DATABASES.transcripts);
-      scene.files = new FileChecks(scene, isReliable, blobs, transcriptFile);
+      scene.files = new FileChecks(scene, isReliable, blobs, transcripts);
       history.hasFiles = true;
     }
     const databaseFile = path.join(directory, DATABASES.native);
@@ -415,6 +418,7 @@ export const client: Scenario = {
         credentials[Symbol.dispose]();
         signOuts?.close();
         sharing?.close();
+        transcripts.close();
         profile.close();
         reader.close();
       },

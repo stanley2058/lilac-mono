@@ -462,6 +462,8 @@ class DeliveryWorld implements World {
   probe(): void {
     this.#probes += 1;
     this.#probedAt = this.#simulation.now;
+    // `outstanding` also does this, and waits for the new message from then on.
+    this.#simulation.changed();
     this.#submit(this.#total + this.#probes);
   }
 

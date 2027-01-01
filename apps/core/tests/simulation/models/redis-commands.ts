@@ -113,6 +113,11 @@ export class RedisKeyspace {
     return this.#revision;
   }
 
+  /** Like `revision`, but it leaves out what has expired since. That would remove it, as any look at a key does. */
+  get lastChange(): object {
+    return this.#revision;
+  }
+
   /** The keys that have not expired, in the order of their names. */
   keys(): string[] {
     return [...this.#keys.keys()].filter((key) => this.#record(key)).toSorted();
@@ -197,8 +202,19 @@ export class RedisKeyspace {
   run(command: string, args: readonly string[]): RedisReply {
     const work = this.#commands[command];
     if (!work) throw new RedisUnsupported(`the command ${command}`);
-    if (redisWrite(command, args)) this.#revision = {};
+    if (redisWrite(command, args) && !this.#repeats(command, args)) this.#revision = {};
     return work(args);
+  }
+
+  /** Each poll for lost work of the bus sets its cursor again, mostly to the text that it has. */
+  #repeats(command: string, [key, text, ...options]: readonly string[]): boolean {
+    if (command !== "SET" || options.length > 0) return false;
+    const record = this.#record(key!);
+    return (
+      record?.value.type === "string" &&
+      record.value.text === text &&
+      record.expiresAt === undefined
+    );
   }
 
   readonly #commands: Readonly<Record<string, (args: readonly string[]) => RedisReply>> = {

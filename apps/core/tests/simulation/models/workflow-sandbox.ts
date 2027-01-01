@@ -50,7 +50,7 @@ export async function loadWorkflowSandbox(child: string, faults?: SandboxFaults)
     /** Its first call is the last thing that it writes, or half of that. */
     const die = (text: string): void => {
       dying = true;
-      faults?.deaths.push(name);
+      faults?.dies(name);
       stdout.write(fault === "tears" ? text.slice(0, text.length / 2) : text);
       generation.after(`${name} dies`, DEATH_MS, () => exit(KILLED));
     };

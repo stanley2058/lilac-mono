@@ -157,6 +157,9 @@ export class SimulatedRedis implements RedisServer {
   constructor(private readonly simulation: Simulation) {
     simulation.skewClock("redis");
     this.#keyspace = new RedisKeyspace(() => this.wallNow());
+    let change: object | undefined;
+    // A clock that is ahead for a moment must not cost the case a key, only because somebody asks for changes.
+    simulation.watch(() => change !== (change = this.#keyspace.lastChange));
   }
 
   get keyspace(): RedisKeyspace {
@@ -450,6 +453,7 @@ export class SimulatedRedis implements RedisServer {
       id: this.simulation.uniqueId(`${connection.name} waited ${read.timeoutMs} ms`),
       at: this.simulation.now + read.timeoutMs,
       owner: undefined,
+      isIdle: true,
       run: () => {
         if (this.#waiting.includes(waiting)) waiting.finish({ value: null });
       },
