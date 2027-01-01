@@ -17,6 +17,8 @@ import {
   SurfaceUnavailable,
 } from "@stanley2058/lilac-surface-contracts/adapter";
 import type {
+  FindCardOptions,
+  SurfaceOperationError,
   SurfaceOperationResult,
   SurfaceOutputPart,
   SurfaceOutputPartDisposition,
@@ -183,6 +185,19 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   public typingStops = 0;
   public deletedMsgs: MsgRef[] = [];
   public sentTexts: Array<string | undefined> = [];
+  /** What the chat shows of the sent messages. It outlives Core when another adapter takes it over. */
+  public posted: Array<{
+    readonly messageId: string;
+    readonly text: string;
+    key?: string;
+    isUnseen?: boolean;
+  }> = [];
+  /** Why the chat takes no message. */
+  public sendFailure: SurfaceOperationError | null = null;
+  /** Why the chat does not let anyone search it. */
+  public searchFailure: SurfaceOperationError | null = null;
+  /** The chat posts the next message, and its answer does not arrive. */
+  public loseNextSendAnswer = false;
   public terminalPartTypes = new Set<SurfaceOutputPart["type"]>();
   public failNextStart = false;
   public postsWholeText = false;
@@ -256,14 +271,35 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async sendMsg(
     sessionRef: SessionRef,
     content: ContentOpts,
-    _opts?: SendOpts,
+    opts?: SendOpts,
   ): Promise<SurfaceOperationResult<MsgRef>> {
     this.sentTexts.push(content.text);
-    return Result.ok({
-      platform: sessionRef.platform,
-      channelId: sessionRef.channelId,
-      messageId: `m_sent_${this.sentTexts.length}`,
-    } as MsgRef);
+    if (this.sendFailure) return Result.err(this.sendFailure);
+    const key = opts?.cardKey;
+    let message = this.posted.find((posted) => key !== undefined && posted.key === key);
+    if (!message) {
+      const messageId = `m_sent_${this.posted.length + 1}`;
+      message = { messageId, text: content.text ?? "", key };
+      this.posted.push(message);
+    }
+    if (this.loseNextSendAnswer) {
+      this.loseNextSendAnswer = false;
+      return Result.err(
+        new SurfaceUnavailable({
+          platform: sessionRef.platform,
+          operation: "send-message",
+          message: "the answer was lost",
+        }),
+      );
+    }
+    return Result.ok({ ...sessionRef, messageId: message.messageId } as MsgRef);
+  }
+  async findCard(sessionRef: SessionRef, { isCard }: FindCardOptions) {
+    if (this.searchFailure) return Result.err(this.searchFailure);
+    const found = this.posted.findLast(
+      (message) => !message.isUnseen && isCard({ ...message, actionIds: [] }),
+    );
+    return Result.ok(found ? ({ ...sessionRef, messageId: found.messageId } as MsgRef) : null);
   }
   async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
     throw new Error("not implemented");
@@ -1113,9 +1149,8 @@ describe("bridgeBusToAdapter", () => {
         setDelivery,
         endRequest: () => setDelivery(requestId, "terminal", "completed"),
         /** Starts the bridge of a Core that comes after the request has ended. */
-        restartEnded: async (outcome = "completed") => {
+        restartEnded: async (outcome = "completed", restarted = new FakeAdapter()) => {
           setDelivery(requestId, "terminal", outcome);
-          const restarted = new FakeAdapter();
           restarted.postsWholeText = postsWholeText;
           return { restarted, restartedBridge: await relay.startBridge(restarted) };
         },
@@ -1438,6 +1473,111 @@ describe("bridgeBusToAdapter", () => {
 
         expectEnd(restarted, stored);
         expect(answer.settledRun()).toBe(1);
+      });
+
+      describe("and the chat has the notice of it, which Core has not heard", () => {
+        const loseNotice = async (requestId: string) => {
+          const answer = await startStoredAnswer(requestId);
+          const { adapter, bridge, run } = answer;
+          adapter.stream!.nextPushFailure = new Error("forced push failure");
+          adapter.loseNextSendAnswer = true;
+          await answer.publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+          await bridge.stop();
+          expect(adapter.posted).toHaveLength(1);
+          return answer;
+        };
+        const settledAgain = (answer: Awaited<ReturnType<typeof startStoredAnswer>>) => {
+          const settled = Promise.withResolvers<void>();
+          const settle = answer.answers.settle.bind(answer.answers);
+          const spy = spyOn(answer.answers, "settle").mockImplementation((input) => {
+            settled.resolve();
+            return settle(input);
+          });
+          return { untilSettled: settled.promise, [Symbol.dispose]: () => spy.mockRestore() };
+        };
+        /** Starts the next Core on the same chat, and returns it when the answer is settled. */
+        const restartOn = async (
+          answer: Awaited<ReturnType<typeof startStoredAnswer>>,
+          searchFailure: SurfaceOperationError | null = null,
+        ) => {
+          using settling = settledAgain(answer);
+          const next = new FakeAdapter();
+          next.posted = answer.adapter.posted;
+          next.searchFailure = searchFailure;
+          const { restartedBridge } = await answer.restartEnded("completed", next);
+          await settling.untilSettled;
+          await restartedBridge.stop();
+          return next;
+        };
+        const noticesOf = ({ posted }: FakeAdapter) => posted.map(({ messageId }) => messageId);
+
+        it.each([
+          { chat: "has forgotten its key", change: { key: undefined } },
+          { chat: "shows it only later", change: { isUnseen: true } },
+        ])("the next Core posts no second one when the chat $chat", async ({ chat, change }) => {
+          const answer = await loseNotice(`discord:chan:unheard_${chat.replaceAll(" ", "_")}`);
+          Object.assign(answer.adapter.posted[0]!, change);
+
+          const restarted = await restartOn(answer);
+          expect(restarted.stream!.aborted).toBe("failed");
+          expect(noticesOf(restarted)).toEqual(["m_sent_1"]);
+        });
+
+        it("the next Core does not take the one of another request for it", async () => {
+          const answer = await loseNotice("discord:chan:unheard_notice_of_two");
+          const notice = answer.adapter.posted[0]!;
+          answer.adapter.posted = [{ ...notice, messageId: "m_other", key: "other" }];
+          const other = "discord:chan:other_notice";
+          const run = {
+            platform: "discord",
+            requestDeliveryId: "one",
+            recovers: false,
+            resumes: false,
+          };
+          answer.answers.beginRun({ requestId: other, sessionId, now: 1, ...run }).unwrap();
+          const record = { key: "other", part: "failure", createdAt: 1, messageId: "m_other" };
+          answer.answers.saveMessage(other, record).unwrap();
+
+          expect(noticesOf(await restartOn(answer))).toEqual(["m_other", "m_sent_2"]);
+        });
+
+        it("the next Core goes on when it may not search the chat", async () => {
+          const answer = await loseNotice("discord:chan:unheard_notice_hidden");
+          const refused = new SurfacePermissionDenied({
+            platform: "discord",
+            operation: "list-messages",
+            message: "Missing Access",
+          });
+          expect(noticesOf(await restartOn(answer, refused))).toEqual(["m_sent_1"]);
+        });
+
+        it("no record of it stays when the chat refuses it", async () => {
+          const requestId = "discord:chan:refused_notice";
+          const { adapter, answers, bridge, run, publishOutput } =
+            await startStoredAnswer(requestId);
+          adapter.sendFailure = new SurfacePermissionDenied({
+            platform: "discord",
+            operation: "send-message",
+            message: "Missing Access",
+          });
+          adapter.stream!.nextPushFailure = new Error("forced push failure");
+          await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Above." });
+          await bridge.stop();
+
+          expect(adapter.sentTexts).toHaveLength(1);
+          expect(answers.get(requestId).unwrap()?.messages).toEqual([]);
+        });
+
+        it("the next Core can still post the answer, and then needs none", async () => {
+          const answer = await loseNotice("discord:chan:unneeded_notice");
+          answer.adapter.posted = [];
+          await answer.publishUnread("Above. Below.");
+
+          const restarted = await restartOn(answer);
+          expect(finishedAnswers(restarted)).toEqual(["Above. Below."]);
+          expect(noticesOf(restarted)).toEqual([]);
+          expect(answer.settledRun()).toBe(1);
+        });
       });
 
       it("the next Core waits until it can read the store", async () => {

@@ -42,6 +42,7 @@ import {
   resolveDiscordSurfaceEditTargetResult,
   resolveEffectiveSessionModelOverride,
 } from "../src/discord-session-model";
+import { AnswerMessages } from "@stanley2058/lilac-surface-contracts/answer-messages";
 import {
   SurfaceMessageNotFound,
   SurfacePermissionDenied,
@@ -1115,6 +1116,33 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     expect(unnamed).not.toHaveProperty("nonce");
   });
 
+  it("sends a plain text with its key as the nonce, which the output repeats", async () => {
+    const sends: unknown[] = [];
+    const adapter = createTestDiscordAdapter();
+    (adapter as unknown as { client: unknown }).client = {
+      channels: {
+        fetch: async () => ({
+          send: async (payload: unknown) => {
+            sends.push(payload);
+            return { id: "sent-1" };
+          },
+        }),
+      },
+    };
+    const { key } = new AnswerMessages().claim("failure");
+    const sent = await adapter.sendMsg(
+      { platform: "discord", channelId: "c1" },
+      { text: "It failed.", style: "plain" },
+      { cardKey: key },
+    );
+
+    expect(sent.isOk()).toBe(true);
+    expect(sends).toEqual([
+      expect.objectContaining({ content: "It failed.", nonce: key, enforceNonce: true }),
+    ]);
+    expect(sends[0]).not.toHaveProperty("embeds");
+  });
+
   describe("a card that it has posted", () => {
     const postedAfter = Date.UTC(2026, 0, 1);
     const card = (name: string, afterMs: number, { authorId = "bot", hasButtons = true } = {}) => ({
@@ -1166,6 +1194,11 @@ describe("DiscordAdapter.sendMsg content validation", () => {
       expect(await find("later", messages)).toBeDefined();
       expect(await find("old", messages)).toBeUndefined();
       expect(await find("of-a-user", messages)).toBeUndefined();
+    });
+
+    it("is found by its text when it is plain", async () => {
+      const plain = { ...card("", 1_000, { hasButtons: false }), embeds: [], content: "wanted" };
+      expect(await find("wanted", [plain])).toBe(plain.id);
     });
 
     it("is found by its buttons also when the clock of Core was far ahead", async () => {

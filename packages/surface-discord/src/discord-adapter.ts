@@ -1640,12 +1640,13 @@ export class DiscordAdapter
       if (oversized) return Result.err(oversized);
       const embed = new EmbedBuilder().setDescription(text || "*<empty_string>*");
       if (content.accentColor !== undefined) embed.setColor(content.accentColor);
+      const isPlain = content.style === "plain" && actions.length === 0;
       const sent = await captureDiscordOperation("send-message", async () =>
         channel.send({
           ...(cardKey === undefined
             ? {}
             : { nonce: discordNonceOf(cardKey), enforceNonce: true as const }),
-          embeds: [embed],
+          ...(isPlain ? { content: text } : { embeds: [embed] }),
           components: components.value,
           files: content.attachments?.map((attachment) => ({
             attachment: Buffer.from(attachment.bytes),
@@ -1893,7 +1894,7 @@ export class DiscordAdapter
             message.author.id === client.user?.id &&
             isCard({
               messageId: message.id,
-              text: message.embeds[0]?.description ?? "",
+              text: message.embeds[0]?.description ?? message.content,
               actionIds,
             })
           );

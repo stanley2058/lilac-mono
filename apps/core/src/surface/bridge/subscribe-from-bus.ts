@@ -218,6 +218,7 @@ type BusToAdapterEffect =
   | "publish-output-created"
   | "push-output"
   | "reanchor-output"
+  | "find-failure-notice"
   | "send-failure-notice"
   | "start-output"
   | "start-typing"
@@ -1425,6 +1426,29 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return owner != null && owner !== requestId;
     };
 
+    /** An earlier attempt can have posted the notice without hearing of it, and the output discards what has no message. */
+    const findUnheardNotice = async (): Promise<void> => {
+      const unheard = messages.find(FAILURE_PART);
+      if (!unheard || unheard.ref) return;
+      const searched = await adapter.findCard?.(sessionRef, {
+        postedAfter: unheard.createdAt,
+        isCard: ({ messageId, text }) =>
+          text === FAILED_OUTPUT_NOTICE &&
+          !isOfOtherRequest({ ...sessionRef, messageId } as MsgRef),
+      });
+      const found = searched?.tryRecover((error) =>
+        surfaceRetryAfterMs(error) === null ? Result.ok(null) : Result.err(error),
+      );
+      const ref = found && adaptSurfaceOperationToRelay("find-failure-notice", found);
+      if (ref) messages.created(unheard.key, ref);
+    };
+
+    /** The answer is there, so nothing has to say that it is not. */
+    const forgetUnheardNotice = async (): Promise<void> => {
+      const notice = messages.find(FAILURE_PART);
+      if (notice && !notice.ref) messages.removed(notice.key);
+    };
+
     const buildStartOpts = (
       overrideReplyTo: MsgRef | undefined,
       token: number,
@@ -1449,6 +1473,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return startOpts;
     };
 
+    await findUnheardNotice();
     streamToken += 1;
     let out = adaptSurfaceOperationToRelay(
       "start-output",
@@ -1981,17 +2006,20 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           runBusToAdapterBestEffort({
             operation: "send-failure-notice",
             effect: async () => {
-              if (messages.find(FAILURE_PART)) return;
-              const notice = await adapter.sendMsg(sessionRef, {
-                text: FAILED_OUTPUT_NOTICE,
-                style: "plain",
-              });
+              if (messages.find(FAILURE_PART)?.ref) return;
+              const { key } = messages.claim(FAILURE_PART);
+              const notice = await adapter.sendMsg(
+                sessionRef,
+                { text: FAILED_OUTPUT_NOTICE, style: "plain" },
+                { cardKey: key },
+              );
               if (notice.isErr()) {
                 isRefused = surfaceRetryAfterMs(notice.error) === null;
+                if (isRefused) messages.removed(key);
                 messages.recheckIn(0);
               }
               const ref = adaptSurfaceOperationToRelay("send-failure-notice", notice);
-              messages.adopt(FAILURE_PART, ref);
+              messages.created(key, ref);
               publishCreatedForToken(streamToken)(ref);
             },
             logger,
@@ -2461,6 +2489,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 await superviseBusToAdapterCleanup([
                   () => unlinkDiscardedFinishedOutputRefs(res),
                   async () => void linkOutputRefs(res.created, res.last),
+                  forgetUnheardNotice,
                   endAnswer,
                   clearIngressAcknowledgement,
                 ]);
