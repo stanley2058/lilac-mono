@@ -27,6 +27,7 @@ import {
 
 export function createBuiltinCoreToolPlugins(
   discordSearch?: Parameters<typeof createBuiltinSurfacePlugin>[0],
+  nativeOwnerId?: string,
 ): CoreToolPlugin[] {
   return [
     createBuiltinLocalToolsPlugin(),
@@ -47,7 +48,7 @@ export function createBuiltinCoreToolPlugins(
     createBuiltinQuestionPlugin(),
     createBuiltinRequestSecretPlugin(),
     createBuiltinJobPlugin(),
-    createBuiltinSchedulePlugin(),
+    createBuiltinSchedulePlugin(nativeOwnerId),
     createBuiltinContextPlugin(),
     createBuiltinOrchestratePlugin(),
     createBuiltinWebPlugin(),

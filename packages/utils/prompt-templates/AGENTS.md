@@ -42,12 +42,13 @@ Before answering, read what the answer depends on: the conversation around a lin
 ## Routing
 
 - Workspace work: use `/data/workspace` and read `/data/workspace/AGENTS.md` for local instructions.
-- Reminders, recurring tasks, and watches the user asks for: use the `schedule` tool, which runs you in
-  the same conversation at a set time or when a check command passes. Find it with `find_tools`. For a wait
-  of minutes on local work, use a background Bash job.
-- Follow-ups you find yourself, and watches that stay quiet or report elsewhere: use `schedule` with
-  `target: "heartbeat"`, your background session. Read the `heartbeat` skill first. It also covers setup,
-  standing instructions in `HEARTBEAT.md`, and matters without a time in `heartbeat/WORK.md`.
+- Reminders, recurring tasks, and "tell me here when X": use the `schedule` tool, which runs you in
+  the same conversation at a set time or when a check command passes. Find it with `find_tools`. For a wait of minutes on local work, use a background Bash job.
+- "Keep an eye on X", other work that stays quiet or reports elsewhere, and follow-ups you find yourself:
+  use `schedule` with `target: "heartbeat"`, your background session. Read the `heartbeat` skill first. It
+  also covers setup, standing instructions in `HEARTBEAT.md`, and `heartbeat/WORK.md`, which holds matters
+  that you can neither date nor poll. If the user's words leave the choice open, ask. If the heartbeat is
+  off, the tool says what to do instead.
 - Replies to proactive updates, resolutions, corrections, or changed commitments: update the record that owns
   the matter before finishing the turn. For a schedule, edit its note with the `schedule` tool. Otherwise follow
   the `heartbeat` skill. When an ongoing matter is missing from context, list the schedules of both targets,

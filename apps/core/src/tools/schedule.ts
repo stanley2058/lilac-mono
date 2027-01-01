@@ -13,6 +13,7 @@ import {
   type Schedule,
   type ScheduleOwner,
   type ScheduleTiming,
+  type ScheduleUser,
 } from "@stanley2058/lilac-workflow/schedules/schedule-domain";
 import type {
   ScheduleService,
@@ -82,7 +83,9 @@ const scheduleToolInputSchema = z.strictObject({
   all: z
     .boolean()
     .optional()
-    .describe("list: include the heartbeat's schedules and the user's in other conversations."),
+    .describe(
+      "list: this conversation, the heartbeat, and the user's other conversations together. Leave out target.",
+    ),
 });
 type ScheduleToolInput = z.output<typeof scheduleToolInputSchema>;
 
@@ -121,7 +124,7 @@ function resolveCaller(
       return Result.err(
         new ScheduleInvalid({
           message:
-            "The heartbeat is turned off (surface.heartbeat.enabled). Schedule it in this conversation instead.",
+            "The heartbeat is turned off (surface.heartbeat.enabled). Ask the user whether to turn it on or to run this in the conversation.",
         }),
       );
     }
@@ -141,15 +144,44 @@ function resolveCaller(
   });
 }
 
-const DESCRIPTION = [
-  "Run yourself again at a set time, on a repeating schedule, or when a check passes. Use it for reminders, recurring tasks, and 'watch X until Y'. For a wait of minutes on local work, use a background Bash job instead.",
+const BASICS = [
   "create needs title, note, and exactly one of cron, everyMinutes, or at. everyMinutes first runs after one interval.",
   "note: each run gets it, and may get nothing else, so write self-contained instructions: the goal, what to do each run, when to tell the user, and when to stop. During later runs keep it current with update and edits: replace outdated text, record state such as the last seen value, and keep what the user decided. An edit applies from the next run.",
   "check: a Bash command that runs instead of you, so nothing-new costs no model turn. Exit 0 starts the run and passes its output to it, 1 means not yet, any other code is an error, and you are told after several in a row. It has 60 seconds and no Lilac `tools` command. Fetch first and test second, or an outage looks like 'not yet': `page=$(curl -fsS https://example.com) || exit 2; grep -q 'In stock' <<<\"$page\"`. Try the command in Bash before you schedule it. Omit check when the page needs a browser, a login, or judgment.",
-  "target: a run in this conversation is a turn here that the user sees, which suits reminders and tasks whose result belongs here. A run in the heartbeat is silent, and it sends a message only when the note says that something needs the user. Use it to keep an eye on something quietly. It does not know this conversation, so its note also needs the client and session to send to.",
-  "Give a watch an expiresAt unless the user wants it to run forever. When the goal is met, delete the schedule.",
-  "Tell the user the next run time that this tool returns, with its zone.",
-].join("\n");
+  "Give a watch an expiresAt unless the user wants it to run forever.",
+];
+
+const HEARTBEAT_ON = [
+  "target: 'conversation' is for reminders, recurring tasks, and 'tell me here when X': each run is a turn here that the user sees. 'heartbeat' is for 'keep an eye on X', also when its updates come here, and for whatever else should stay quiet or report elsewhere: its runs are silent, and it sends a message only when the note says that something needs the user. It does not know this conversation, so its note also needs the client and session to send to. If the user's words leave the choice open, ask them.",
+  "A matter that you can neither date nor poll, such as 'once I have chosen a vendor', is not a schedule. Keep it in the heartbeat's WORK.md, as the heartbeat skill says.",
+];
+const HEARTBEAT_OFF = [
+  "target: the heartbeat is turned off, so leave target out. This comes before what AGENTS.md and the heartbeat skill say about it. New schedules run in this conversation, where the user sees each run. If the user wants something quiet, such as 'keep an eye on X', ask whether to run it here or to turn the heartbeat on with the heartbeat skill. The heartbeat's own schedules wait until it is on, so they cover nothing now. If one matches, tell the user.",
+  "A matter that you can neither date nor poll, such as 'once I have chosen a vendor', is not a schedule. It belongs in the heartbeat's WORK.md, which nothing reads until the heartbeat is on, so tell the user.",
+];
+
+/** Each reader gets only the rules that apply to it. The wake text has those for the heartbeat's existing schedules. */
+function describeTool(input: {
+  readonly isHeartbeatRun: boolean;
+  readonly isHeartbeatEnabled: boolean;
+}): string {
+  if (input.isHeartbeatRun) {
+    return [
+      "Wake yourself again in this heartbeat session at a set time, on a repeating schedule, or when a check passes.",
+      "Before create, use list with all: true, and follow what the wake message says about schedules that exist.",
+      ...BASICS,
+      "When the goal is met, delete the schedule, as the wake message says.",
+    ].join("\n");
+  }
+  return [
+    "Run yourself again at a set time, on a repeating schedule, or when a check passes. Use it for reminders, recurring tasks, and 'watch X until Y'. For a wait of minutes on local work, use a background Bash job instead.",
+    ...(input.isHeartbeatEnabled ? HEARTBEAT_ON : HEARTBEAT_OFF),
+    "Before create, use list with all: true and no target. A schedule covers a matter when it has the same purpose and destination, is for the same person, runs where this one should, and does all that this one needs. A similar title is not enough, so read its note with get when in doubt. Update an active one that covers the matter instead of creating another. If it is paused, ask whether to resume it. An ended one covers nothing. update cannot move a schedule between the conversation and the heartbeat. To move one, create the new one with all that the old note still needs, pause it if the old one is paused, and delete the old one only when it shows no runPending.",
+    ...BASICS,
+    "When the goal is met, delete the schedule.",
+    "When you answer a user's request to create or change a schedule, tell them the next run time that this tool returns, with its zone.",
+  ].join("\n");
+}
 
 function instant(value: string): number {
   return new Date(value).getTime();
@@ -207,6 +239,7 @@ function projectSchedule(schedule: Schedule) {
     timing: describeTiming(schedule),
     ...(schedule.platform === "heartbeat" ? { target: "heartbeat" } : {}),
     noteRevision: schedule.noteRevision,
+    ...(schedule.pendingRun || schedule.runRequestedAt !== null ? { runPending: true } : {}),
     ...(schedule.endReason ? { endReason: schedule.endReason } : {}),
     ...(nextRun === null ? {} : { nextRun: time(nextRun) }),
     ...(schedule.expiresAt === null ? {} : { expires: time(schedule.expiresAt) }),
@@ -231,6 +264,43 @@ export function formatScheduleToolArgs(input: unknown): string {
   return [decoded.data.action, decoded.data.title ?? decoded.data.id].filter(Boolean).join(" ");
 }
 
+/** Whose conversation schedules the heartbeat lists. */
+async function findOwnerAccounts({
+  id,
+  linkedDiscordIds,
+}: HeartbeatOwnerLookup): Promise<readonly ScheduleUser[]> {
+  if (id === undefined) return [];
+  const linked = (await linkedDiscordIds(id)).unwrapOr([]);
+  return [
+    { platform: "native", userId: id },
+    ...linked.map((userId) => ({ platform: "discord" as const, userId })),
+  ];
+}
+
+const UNLISTED_DISCORD =
+  "Schedules in Discord conversations are not listed, because no Discord account of the user could be resolved. Before you create a schedule for a matter from Discord, read its conversation for a sign of one.";
+
+function listSchedules(
+  service: ScheduleService,
+  caller: ScheduleOwner,
+  input: { readonly everywhere: boolean; readonly users?: readonly ScheduleUser[] },
+): ResultType<Record<string, unknown>, AnyTaggedError> {
+  return Result.gen(function* () {
+    const schedules = yield* service.list(caller, input);
+    const lacksDiscord = input.users?.every(({ platform }) => platform !== "discord") ?? false;
+    return Result.ok({
+      now: formatTimeInZone(Date.now(), systemTimeZone()),
+      schedules: schedules.map((schedule) => ({
+        ...projectSchedule(schedule),
+        ...(schedule.platform === "heartbeat" || schedule.sessionId === caller.sessionId
+          ? {}
+          : { otherConversation: schedule.sessionId }),
+      })),
+      ...(lacksDiscord ? { incomplete: UNLISTED_DISCORD } : {}),
+    });
+  });
+}
+
 function runScheduleAction(
   service: ScheduleService,
   args: ScheduleToolInput,
@@ -239,6 +309,7 @@ function runScheduleAction(
     readonly noteOrigin: string;
     readonly launchKey: string;
     readonly cwd: string;
+    readonly users?: readonly ScheduleUser[];
   },
 ): ResultType<Record<string, unknown>, AnyTaggedError> {
   const { caller, cwd } = call;
@@ -262,18 +333,8 @@ function runScheduleAction(
         });
         return Result.ok({ schedule: projectSchedule(schedule) });
       }
-      case "list": {
-        const schedules = yield* service.list(caller, { everywhere: args.all === true });
-        return Result.ok({
-          now: formatTimeInZone(Date.now(), systemTimeZone()),
-          schedules: schedules.map((schedule) => ({
-            ...projectSchedule(schedule),
-            ...(schedule.platform === "heartbeat" || schedule.sessionId === caller.sessionId
-              ? {}
-              : { otherConversation: schedule.sessionId }),
-          })),
-        });
-      }
+      case "list":
+        return listSchedules(service, caller, { everywhere: args.all === true, users: call.users });
       case "get": {
         const id = yield* required(action, "id", args.id);
         const schedule = yield* service.get(caller, id);
@@ -327,14 +388,24 @@ function runScheduleAction(
   });
 }
 
+/** The heartbeat acts for the native owner, who has Discord accounts only through links. */
+export type HeartbeatOwnerLookup = {
+  readonly id: string | undefined;
+  readonly linkedDiscordIds: (
+    userId: string,
+  ) => Promise<ResultType<readonly string[], AnyTaggedError>>;
+};
+
 export function createScheduleTool(input: {
   readonly service: ScheduleService;
   /** Where check commands run. */
   readonly cwd: string;
   readonly isHeartbeatEnabled: boolean;
+  readonly isHeartbeatRun: boolean;
+  readonly heartbeatOwner: HeartbeatOwnerLookup;
 }) {
   return tool({
-    description: DESCRIPTION,
+    description: describeTool(input),
     inputSchema: scheduleToolInputSchema,
     execute: async (args, { context, toolCallId }) => {
       const decoded = scheduleRequestContextSchema.safeParse(context);
@@ -350,6 +421,9 @@ export function createScheduleTool(input: {
         toolCallId,
       };
       logger.info("schedule", fields);
+      const listsForOwner =
+        isHeartbeatSessionId(request.sessionId) && args.action === "list" && args.all === true;
+      const users = listsForOwner ? await findOwnerAccounts(input.heartbeatOwner) : undefined;
       return adaptToolResultToHost(
         resolveCaller(request, args, input.isHeartbeatEnabled)
           .andThen((caller) =>
@@ -357,6 +431,7 @@ export function createScheduleTool(input: {
               ...caller,
               launchKey: `${request.requestDeliveryId ?? request.requestId}:${toolCallId}`,
               cwd: input.cwd,
+              users,
             }),
           )
           .tapError((error) => {

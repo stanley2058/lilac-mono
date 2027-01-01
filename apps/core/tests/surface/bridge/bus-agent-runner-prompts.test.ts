@@ -167,6 +167,10 @@ describe("heartbeat overlays", () => {
     expect(overlay).toContain("Heartbeat Context");
     expect(overlay).toContain("sessionId='chan'");
     expect(overlay).toContain("requestId='discord:1:2'");
+    expect(overlay).toContain(
+      "target 'heartbeat', with the destination in the note: 'keep an eye on X'",
+    );
+    expect(overlay).toContain("all: true");
   });
 
   it("adds heartbeat quiet-hours context for heartbeat session", () => {

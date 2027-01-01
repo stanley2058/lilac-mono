@@ -81,6 +81,11 @@ export type ScheduleOwner = {
   readonly originMessageId: string | null;
 };
 
+export type ScheduleUser = {
+  readonly platform: SchedulePlatform;
+  readonly userId: string;
+};
+
 export const HEARTBEAT_OWNER: ScheduleOwner = {
   platform: "heartbeat",
   sessionId: HEARTBEAT_SESSION_ID,

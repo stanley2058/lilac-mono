@@ -82,8 +82,12 @@ export function buildOrdinaryHeartbeatOverlay(params: {
   return [
     "## Heartbeat Context",
     "The heartbeat is your background session. It follows up on its own and sends a message only when something needs the user.",
-    "When the user replies to one of its messages, or resolves, corrects, or changes a matter it follows, update the record of that matter before you finish: its schedule (schedule tool, action 'list' with target 'heartbeat'), or else the heartbeat's notes, as the heartbeat skill says. Look there too when the user refers to ongoing work that is missing from your context.",
-    "For a reminder, a recurring task, or a watch whose result belongs here, use the schedule tool with its default target. When the user wants something watched quietly, or wants to hear elsewhere, use target 'heartbeat' and put the destination in the note.",
+    "When the user replies to one of its messages, or resolves, corrects, or changes a matter it follows, update the record of that matter before you finish: its schedule (schedule tool, action 'list' with all: true), or else the heartbeat's notes, as the heartbeat skill says. Look there too when the user refers to ongoing work that is missing from your context.",
+    "Where later work goes. This replaces older rules in AGENTS.md:",
+    "- The schedule tool, default target: reminders, recurring tasks, and 'tell me here when X'.",
+    "- The schedule tool, target 'heartbeat', with the destination in the note: 'keep an eye on X', also when its updates come here, whatever else should stay quiet or report elsewhere, and follow-ups that you found yourself.",
+    "- heartbeat/WORK.md, as the heartbeat skill says: a matter that you can neither date nor poll, such as 'once I have chosen a vendor'. If a command or a look at a page can tell, it is a schedule.",
+    "If the user's words leave the choice open, ask them. Before you create a schedule, look for one that covers the matter, as the tool says.",
     `This conversation is sessionId='${params.sessionId}', and this request is requestId='${params.requestId}'.`,
   ].join("\n");
 }

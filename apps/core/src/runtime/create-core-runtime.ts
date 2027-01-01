@@ -1870,6 +1870,7 @@ export async function createCoreRuntime(
 
                 const manager = createCoreToolPluginManager({
                   discordSearch: discordSearchService ?? undefined,
+                  nativeOwnerId: initialCoreConfig.surface.native.auth.ownerId,
                   runtime: {
                     bus: durableBus,
                     blobStore: activeBlobStore,

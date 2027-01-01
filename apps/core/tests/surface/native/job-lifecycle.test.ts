@@ -642,6 +642,11 @@ describe("native scheduled runs", () => {
       service: schedules,
       cwd: dir,
       isHeartbeatEnabled: false,
+      isHeartbeatRun: false,
+      heartbeatOwner: {
+        id: h.thread.starterId,
+        linkedDiscordIds: async () => Result.ok([]),
+      },
     });
     const call = (input: Parameters<NonNullable<typeof tool.execute>>[0]) =>
       tool.execute!(input, {

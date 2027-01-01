@@ -375,6 +375,7 @@ describe("heartbeat service", () => {
     const [text] = texts();
     for (const part of [
       "HEARTBEAT.md",
+      "First tidy your active schedules.",
       "Current time: 2026-03-11T10:30:00.000Z.",
       "Last activity in other conversations: none seen since Core started.",
       "Default destination: client=discord, session=ops.",

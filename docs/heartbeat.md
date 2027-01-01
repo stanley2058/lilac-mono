@@ -7,13 +7,19 @@ optional.
 It wakes for two reasons:
 
 - **To look for work**, at the times of `surface.heartbeat.cron`. It waits while another conversation is active, and for
-  `quietAfterActivityMs` after the last activity. It follows `HEARTBEAT.md`.
+  `quietAfterActivityMs` after the last activity. It tidies its schedules, then follows `HEARTBEAT.md`.
 - **For a follow-up**, at the time of one of its schedules, also while other conversations are active. If the
   heartbeat is at work itself, the follow-up joins that run. An optional check command can decide that a run is not needed.
 
 A schedule in a conversation is a turn that you see there. A schedule of the heartbeat is silent until it has
 something to say. The agent chooses between them from your words: "remind me tomorrow" belongs in the
-conversation, and "keep an eye on this" belongs to the heartbeat. Say which one you want if it chooses wrongly.
+conversation, and "keep an eye on this" belongs to the heartbeat, which can report to the same conversation. It asks
+when your words leave the choice open.
+
+Before it creates a schedule, the agent looks for one that covers the same matter. At each look for work, the
+heartbeat merges its duplicates, and deletes a follow-up that it started itself when a schedule in a conversation has
+the same purpose. It keeps one that still has something to send. For this it can list the schedules of the native owner, and those of the owner's linked Discord
+accounts. It cannot read their notes or change them, and it does not see the schedules of other people.
 
 ## Setup
 
@@ -50,12 +56,14 @@ the move to the next one. Your `HEARTBEAT.md` stays as it is. To start the move 
    that thread. On native it does not start another run. Reply to continue.
 3. **Quiet check.** Let it watch a source that you control. Change the source, then leave it unchanged. You get one
    message.
-4. **Look for work.** Discuss an open matter with a later decision, and do not ask for a follow-up. After an idle
+4. **Look for work.** Discuss an open matter with a date, and do not ask for a follow-up. After an idle
    period, look in the Scheduled view. The choice is a judgment of the model, so nothing there is not a failure.
 
 ## Limits
 
 - Soft quiet hours are instructions for the model, not a block.
+- Without a linked Discord account, the heartbeat does not see schedules in Discord conversations, so it can follow a
+  matter twice. The list tells it so, and it then reads the conversation first.
 - The look for work reads what agents wrote and the messages around it. It does not see all activity.
 - The history is compacted at 200,000 tokens, or earlier if the model's limit is lower. Older parts remain only as a
   summary, so facts that must last belong in a schedule's note or a file.

@@ -15,38 +15,47 @@ import {
   type CoreToolPlugin,
 } from "../types";
 
-const SCHEDULE_TOOL: CoreLevel1ToolSpec = markDeferred(
-  "run yourself later: reminders, recurring tasks, and watching something until it changes",
-  markBoundedBuiltinOutput({
-    name: "schedule",
-    supportsBatch: false,
-    isEnabled: ({ runtime, requestContext, runProfile }) => {
-      if (runProfile !== "primary" || !runtime.schedules || !requestContext) return false;
-      // A restricted session never starts turns on its own.
-      if (requestContext.safetyMode === "restricted") return false;
-      return (
-        isHeartbeatSessionId(requestContext.sessionId) || canSchedule(requestContext.requestClient)
-      );
-    },
-    formatArgs: formatScheduleToolArgs,
-    createTool: ({ runtime, cwd }) => {
-      if (!runtime.schedules) {
-        return adaptToolResultToHost(
-          Result.err(new ScheduleToolUnavailable({ message: "schedules are unavailable" })),
+const scheduleTool = (nativeOwnerId: string | undefined): CoreLevel1ToolSpec =>
+  markDeferred(
+    "run yourself later: reminders, recurring tasks, and watching something until it changes",
+    markBoundedBuiltinOutput({
+      name: "schedule",
+      supportsBatch: false,
+      isEnabled: ({ runtime, requestContext, runProfile }) => {
+        if (runProfile !== "primary" || !runtime.schedules || !requestContext) return false;
+        // A restricted session never starts turns on its own.
+        if (requestContext.safetyMode === "restricted") return false;
+        return (
+          isHeartbeatSessionId(requestContext.sessionId) ||
+          canSchedule(requestContext.requestClient)
         );
-      }
-      return createScheduleTool({
-        service: runtime.schedules,
-        cwd,
-        isHeartbeatEnabled: runtime.config?.surface.heartbeat.enabled === true,
-      });
-    },
-  }),
-);
+      },
+      formatArgs: formatScheduleToolArgs,
+      createTool: ({ runtime, cwd, requestContext }) => {
+        const { schedules, nativeSearch } = runtime;
+        if (!schedules || !requestContext) {
+          return adaptToolResultToHost(
+            Result.err(new ScheduleToolUnavailable({ message: "schedules are unavailable" })),
+          );
+        }
+        return createScheduleTool({
+          service: schedules,
+          cwd,
+          isHeartbeatEnabled: runtime.config?.surface.heartbeat.enabled === true,
+          isHeartbeatRun: isHeartbeatSessionId(requestContext.sessionId),
+          heartbeatOwner: {
+            id: nativeOwnerId,
+            linkedDiscordIds: async (userId) =>
+              nativeSearch ? nativeSearch.linkedDiscordIds(userId) : Result.ok([]),
+          },
+        });
+      },
+    }),
+  );
 
-export function createBuiltinSchedulePlugin(): CoreToolPlugin {
+export function createBuiltinSchedulePlugin(nativeOwnerId?: string): CoreToolPlugin {
   return {
     meta: { id: "builtin-schedule", name: "Built-in Schedule" },
-    create: () => ({ level1: [SCHEDULE_TOOL], level2: [] }),
+    create: () => ({ level1: [scheduleTool(nativeOwnerId)], level2: [] }),
   };
 }

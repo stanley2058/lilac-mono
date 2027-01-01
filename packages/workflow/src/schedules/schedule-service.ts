@@ -22,6 +22,7 @@ import {
   type ScheduleCheckResult,
   type ScheduledRun,
   type ScheduleOwner,
+  type ScheduleUser,
   type SchedulePlatform,
   type ScheduleRunReason,
   type ScheduleTiming,
@@ -401,16 +402,24 @@ export class ScheduleService {
       });
   }
 
-  /** `everywhere` adds those of the heartbeat, and those that the caller created in other conversations. */
+  /**
+   * `everywhere` adds those of the heartbeat, and those that the caller created in other conversations.
+   * The heartbeat is no user, so it names in `users` whose schedules it adds. It can list them only.
+   */
   list(
     caller: ScheduleOwner,
-    { everywhere }: { readonly everywhere: boolean },
+    {
+      everywhere,
+      users = [],
+    }: { readonly everywhere: boolean; readonly users?: readonly ScheduleUser[] },
   ): ResultType<Schedule[], ScheduleServiceError> {
     return Result.gen(
       function* (this: ScheduleService) {
         const listed = yield* this.#store.listForSession(caller.sessionId);
         if (everywhere && caller.userId !== null)
           listed.push(...(yield* this.#store.listForUser(caller.platform, caller.userId)));
+        for (const user of everywhere ? users : [])
+          listed.push(...(yield* this.#store.listForUser(user.platform, user.userId)));
         if (everywhere)
           listed.push(...(yield* this.#store.listForSession(HEARTBEAT_OWNER.sessionId)));
         const unique = new Map(listed.map((schedule) => [schedule.scheduleId, schedule]));

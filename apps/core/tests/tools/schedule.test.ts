@@ -8,6 +8,7 @@ import {
 } from "@stanley2058/lilac-workflow/schedules/schedule-domain";
 import { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import { SqliteScheduleStore } from "@stanley2058/lilac-workflow/schedules/schedule-store";
+import { Result } from "better-result";
 
 import { createBuiltinSchedulePlugin } from "../../src/plugins/builtin/schedule";
 import { deferredToolSummary } from "../../src/plugins/types";
@@ -29,7 +30,17 @@ const requestContext = {
   safetyMode: "trusted",
 } as const;
 
-function fixture({ isHeartbeatEnabled = true } = {}) {
+const heartbeatContext = {
+  requestId: "heartbeat:1",
+  requestClient: "unknown",
+  sessionId: "__heartbeat__",
+} as const;
+
+function fixture({
+  isHeartbeatEnabled = true,
+  isHeartbeatRun = false,
+  linkedDiscordIds = [] as readonly string[],
+} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "lilac-schedule-tool-"));
   const store = new SqliteScheduleStore({ dbPath: path.join(dir, "schedules.db") });
   cleanups.push(() => {
@@ -37,14 +48,23 @@ function fixture({ isHeartbeatEnabled = true } = {}) {
     rmSync(dir, { recursive: true, force: true });
   });
   const service = new ScheduleService({ store, runCheck: runScheduleCheck });
-  const tool = createScheduleTool({ service, cwd: dir, isHeartbeatEnabled });
+  const tool = createScheduleTool({
+    service,
+    cwd: dir,
+    isHeartbeatEnabled,
+    isHeartbeatRun,
+    heartbeatOwner: {
+      id: "owner",
+      linkedDiscordIds: async (userId) => Result.ok(userId === "owner" ? linkedDiscordIds : []),
+    },
+  });
   let calls = 0;
   const run = async (
     input: Parameters<NonNullable<typeof tool.execute>>[0],
     context: Record<string, unknown> = requestContext,
     toolCallId = `call-${++calls}`,
   ) => (await tool.execute!(input, { toolCallId, messages: [], context })) as any;
-  return { dir, service, run };
+  return { dir, service, run, description: tool.description };
 }
 
 const daily = {
@@ -132,16 +152,11 @@ describe("schedule tool", () => {
     ]);
     expect((await run({ action: "list", all: true })).schedules).toHaveLength(1);
 
-    const heartbeat = {
-      requestId: "heartbeat:1",
-      requestClient: "unknown",
-      sessionId: "__heartbeat__",
-    };
-    expect((await run({ action: "get", id: schedule.id }, heartbeat)).note).toBe(
+    expect((await run({ action: "get", id: schedule.id }, heartbeatContext)).note).toBe(
       `${daily.note}\n\nAsked for in client=native, session=native:thread, request=request-1.`,
     );
-    await run({ ...daily, title: "Own" }, heartbeat);
-    expect((await run({ action: "list" }, heartbeat)).schedules).toHaveLength(2);
+    await run({ ...daily, title: "Own" }, heartbeatContext);
+    expect((await run({ action: "list" }, heartbeatContext)).schedules).toHaveLength(2);
     expect(service.listAll().unwrap()).toMatchObject([
       { platform: "heartbeat", userId: null },
       { platform: "heartbeat", userId: null },
@@ -150,7 +165,92 @@ describe("schedule tool", () => {
     // Whoever talks with the user can correct or end it.
     const elsewhere = { ...requestContext, requestClient: "discord", sessionId: "channel" };
     await run({ action: "delete", id: schedule.id }, elsewhere);
-    expect((await run({ action: "list" }, heartbeat)).schedules).toHaveLength(1);
+    expect((await run({ action: "list" }, heartbeatContext)).schedules).toHaveLength(1);
+  });
+
+  test("shows the heartbeat what the owner's conversations already follow, without control", async () => {
+    const { run } = fixture({ linkedDiscordIds: ["d-owner"] });
+    const discord = { ...requestContext, requestClient: "discord" };
+    const inDiscord = { ...discord, sessionId: "channel", currentTurnUserId: "d-owner" };
+    const { id } = (await run({ ...daily, title: "Native" })).schedule;
+    await run({ ...daily, title: "Discord" }, inDiscord);
+    await run({ action: "update", id, enabled: false });
+    await run({ ...daily, title: "Other" }, { ...inDiscord, currentTurnUserId: "d-other" });
+    await run({ ...daily, title: "Guest" }, { ...requestContext, currentTurnUserId: "guest" });
+
+    const listed = await run({ action: "list", all: true }, heartbeatContext);
+    expect(listed.schedules).toMatchObject([
+      { title: "Native", state: "paused", otherConversation: "native:thread" },
+      { title: "Discord", otherConversation: "channel" },
+    ]);
+    expect(listed).not.toHaveProperty("incomplete");
+    expect((await run({ action: "list" }, heartbeatContext)).schedules).toEqual([]);
+    await expect(run({ action: "get", id }, heartbeatContext)).rejects.toThrow("No schedule");
+    await expect(run({ action: "delete", id }, heartbeatContext)).rejects.toThrow("No schedule");
+  });
+
+  test("tells the heartbeat that Discord is missing, whatever others have scheduled there", async () => {
+    const { run } = fixture();
+    const list = () => run({ action: "list", all: true }, heartbeatContext);
+    const incomplete = expect.stringContaining("are not listed");
+    expect(await list()).toMatchObject({ schedules: [], incomplete });
+    await run(daily, { ...requestContext, requestClient: "discord", sessionId: "channel" });
+    expect(await list()).toMatchObject({ schedules: [], incomplete });
+    expect(await run({ action: "list", all: true })).not.toHaveProperty("incomplete");
+  });
+
+  test("offers the heartbeat only while it is on", () => {
+    expect(fixture().description).toContain("'heartbeat' is for 'keep an eye on X'");
+    const { description } = fixture({ isHeartbeatEnabled: false });
+    expect(description).toContain("the heartbeat is turned off");
+    expect(description).not.toContain("'heartbeat' is for");
+  });
+
+  test("gives the heartbeat no rules that are for conversations", () => {
+    const { description } = fixture({ isHeartbeatRun: true });
+    for (const rule of ["ask them", "target", "next run time"])
+      expect(description).not.toContain(rule);
+    expect(description).toContain("follow what the wake message says");
+  });
+
+  test("lists for the owner that the installation started with, not a changed setting", async () => {
+    const { run, service, dir } = fixture();
+    await run({ ...daily, title: "Owner's" });
+    await run({ ...daily, title: "Guest's" }, { ...requestContext, currentTurnUserId: "guest" });
+    const changed = {
+      surface: { heartbeat: { enabled: true }, native: { auth: { ownerId: "guest" } } },
+    };
+    const instance = await createBuiltinSchedulePlugin("owner").create({} as never);
+    const spec = instance.level1![0]!;
+    const tool = spec.createTool({
+      cwd: dir,
+      runtime: { schedules: service, config: changed },
+      requestContext: heartbeatContext,
+    } as unknown as Parameters<typeof spec.createTool>[0]) as ReturnType<typeof createScheduleTool>;
+    const listed = (await tool.execute!(
+      { action: "list", all: true },
+      { toolCallId: "list", messages: [], context: heartbeatContext },
+    )) as any;
+    expect(listed).toMatchObject({ schedules: [{ title: "Owner's" }] });
+    expect(listed.schedules).toHaveLength(1);
+  });
+
+  test("shows a run that waits for its delivery, which a deletion would lose", async () => {
+    const { run, service } = fixture();
+    const { id } = (await run({ ...daily, target: "heartbeat" })).schedule;
+    const entries = async () =>
+      (await run({ action: "list", all: true }, heartbeatContext)).schedules;
+    await run({ action: "run_now", id });
+    expect(await entries()).toMatchObject([{ id, runPending: true }]);
+    service.start({
+      deliver: async () => Result.err(new Error("busy")),
+      mustWait: () => false,
+      isClosed: () => false,
+      allowsCheck: () => true,
+    });
+    await service.tick();
+    await service.stop();
+    expect(await entries()).toMatchObject([{ id, runPending: true }]);
   });
 
   test("does not give a schedule to a heartbeat that is off", async () => {
