@@ -18,7 +18,7 @@ import { parseSshCwdTarget } from "@stanley2058/lilac-execution/ssh/ssh-cwd";
 import { remoteReadFileBytes } from "@stanley2058/lilac-execution/fs/remote-fs";
 import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import type { NativeThreadRecord, NativeUser } from "@stanley2058/lilac-native-store/codec";
-import { NATIVE_TEXT_PREVIEW_BYTES, textPreview } from "./resource-preview";
+import { NATIVE_TEXT_PREVIEW_BYTES, previewErrorStatus, textPreview } from "./resource-preview";
 import { nativeFailure, type NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
 import { isCostlyMarkdown } from "./markdown-cost";
 
@@ -389,7 +389,7 @@ export class NativeLiveFileService {
         Response.json(
           { error: "File is missing or unavailable" },
           {
-            status: error._tag === "NativeStoreFailure" && error.code === "forbidden" ? 403 : 404,
+            status: fileErrorStatus(error),
             headers: { "Cache-Control": "no-store" },
           },
         ),
@@ -447,18 +447,7 @@ function publishedFilesystemPath(url: string): string | null {
   return decoded.unwrapOr(null);
 }
 
-function previewErrorStatus(error: NativeFileError): number {
-  if (error._tag !== "NativeStoreFailure") return 503;
-  switch (error.code) {
-    case "forbidden":
-      return 403;
-    case "invalid":
-      return 422;
-    case "not-found":
-      return 404;
-    case "sqlite":
-    case "conflict":
-    case "stale":
-      return 503;
-  }
+function fileErrorStatus(error: NativeFileError): number {
+  if (error._tag === "NativeStoreFailure" && error.code === "invalid") return 404;
+  return previewErrorStatus(error);
 }

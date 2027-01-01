@@ -1,12 +1,13 @@
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtemp, mkdir, open, readFile, symlink, writeFile, rm } from "node:fs/promises";
 import { join, relative as relativePath } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { FileSystem } from "@stanley2058/lilac-fs";
 import { Result } from "better-result";
+import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "../src/resources-live";
 
@@ -116,6 +117,22 @@ test("published paths read latest bytes, reject unpublished IDs, and honor files
   expect((await service.read("owner", denied.id)).status).toBe("error");
   await rm(file);
   expect((await service.read("owner", reference.id)).status).toBe("error");
+});
+
+test("a published file answers 503 while its record cannot be read, and 404 when it is gone", async () => {
+  const { root, native, thread, service } = await liveFixture();
+  const file = join(root, "notes.txt");
+  await writeFile(file, "text");
+  const { id } = native.registerPublishedPath("owner", thread.id, file, root).unwrap();
+  const get = async () =>
+    (await service.handle(new Request(`http://native/api/files/${id}`), "owner"))?.status;
+  spyOn(native, "readPublishedPath").mockReturnValueOnce(
+    Result.err(nativeFailure("sqlite", "The database is busy")),
+  );
+  expect(await get()).toBe(503);
+  expect(await get()).toBe(200);
+  await rm(file);
+  expect(await get()).toBe(404);
 });
 
 test("assistant file links publish stable authorized live previews without rewriting web URLs or code", async () => {

@@ -1,11 +1,20 @@
 import type { NativeClerkAuthenticator } from "./auth-clerk";
 import type { NativeAuthError } from "./auth";
 import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-store/identity";
-import { readPreviewPrefix, textPreview } from "./resource-preview";
+import { previewErrorStatus, readPreviewPrefix, textPreview } from "./resource-preview";
 import { isHeic } from "@stanley2058/lilac-transcript/resource/heic";
 import { classifyResourcePrefix } from "@stanley2058/lilac-transcript/resource/resource-mime";
 import type { PersistedDataError } from "@stanley2058/lilac-utils";
-import { materializeBlobRead, type BlobStore } from "@stanley2058/lilac-blob-storage";
+import {
+  BlobAdapterFailure,
+  BlobReadSourceFailure,
+  BlobResolveTimeout,
+  materializeBlobRead,
+  type BlobReadError,
+  type BlobReadTerminalError,
+  type BlobResolveError,
+  type BlobStore,
+} from "@stanley2058/lilac-blob-storage";
 import type { ExternalFile } from "./search-external";
 import { Result, TaggedError, type Result as ResultType } from "better-result";
 
@@ -19,6 +28,7 @@ import {
 } from "@stanley2058/lilac-transcript/resource/contracts";
 import {
   ResourceNotFound,
+  type ResourceAccessError,
   type ResourceStoreFailure,
 } from "@stanley2058/lilac-transcript/resource/errors";
 import {
@@ -491,7 +501,7 @@ export class NativeResourceService {
         ...(signal ? { signal } : {}),
       })
     ).mapError((error) =>
-      "retryable" in error && error.retryable
+      isTemporaryAccessFailure(error)
         ? nativeFailure("sqlite", "File bytes cannot be read now")
         : nativeFailure("not-found", "File bytes are unavailable"),
     );
@@ -726,24 +736,16 @@ export class NativeResourceService {
           ? yield* Result.await(
               this.dependencies.blobs
                 .resolve(file.blob, { timeoutMs: 0 })
-                .then((result) =>
-                  result.mapError(() => nativeFailure("not-found", "File bytes are unavailable")),
-                ),
+                .then((result) => result.mapError(blobFailure)),
             )
           : file.blob;
       if (blob.byteLength > RESOURCE_MAX_BYTES)
         return Result.err(nativeFailure("invalid", "File exceeds preview limit"));
       const opened = yield* Result.await(
-        this.dependencies.blobs
-          .open(blob)
-          .then((result) =>
-            result.mapError(() => nativeFailure("not-found", "File bytes are unavailable")),
-          ),
+        this.dependencies.blobs.open(blob).then((result) => result.mapError(blobFailure)),
       );
       const bytes = yield* Result.await(
-        materializeBlobRead(opened).then((result) =>
-          result.mapError(() => nativeFailure("not-found", "File bytes are unavailable")),
-        ),
+        materializeBlobRead(opened).then((result) => result.mapError(blobFailure)),
       );
       const classification = yield* Result.await(
         Result.tryPromise({
@@ -785,7 +787,11 @@ export class NativeResourceService {
         completion: read.completion.then((result) =>
           result
             .map(() => undefined)
-            .mapError(() => nativeFailure("invalid", "File integrity verification failed")),
+            .mapError((error) =>
+              isTemporaryAccessFailure(error)
+                ? nativeFailure("sqlite", "File bytes cannot be read now")
+                : nativeFailure("invalid", "File integrity verification failed"),
+            ),
         ),
         stream: read.stream,
         sha256: read.blob.sha256,
@@ -916,7 +922,7 @@ export class NativeResourceService {
     if (result.isErr()) return resourceFailureResponse(result.error);
     const read = result.value;
     if (resourceMatch?.[2] === "/preview") {
-      const preview = await readPreviewPrefix(read.stream);
+      const preview = await readPreviewPrefix(read.stream, read.completion);
       return preview
         .andThen((bytes) => textPreview(bytes, read.size))
         .match({
@@ -930,10 +936,7 @@ export class NativeResourceService {
           err: (error) =>
             Response.json(
               { error: error.message },
-              {
-                status: error.code === "invalid" ? 422 : 404,
-                headers: { "Cache-Control": "no-store" },
-              },
+              { status: previewErrorStatus(error), headers: { "Cache-Control": "no-store" } },
             ),
         });
     }
@@ -1058,6 +1061,22 @@ function requestAborted(signal: AbortSignal): Promise<undefined> {
 function matchesEntityTag(header: string | null, etag: string): boolean {
   if (header?.trim() === "*") return true;
   return header?.split(",").some((tag) => tag.trim().replace(/^W\//u, "") === etag) ?? false;
+}
+
+function isTemporaryAccessFailure(error: ResourceAccessError): boolean {
+  return "retryable" in error && error.retryable;
+}
+
+function blobFailure(
+  error: BlobResolveError | BlobReadError | BlobReadTerminalError,
+): NativeStoreFailure {
+  const isTemporary =
+    error instanceof BlobAdapterFailure ||
+    error instanceof BlobReadSourceFailure ||
+    error instanceof BlobResolveTimeout;
+  return isTemporary
+    ? nativeFailure("sqlite", "File bytes cannot be read now")
+    : nativeFailure("not-found", "File bytes are unavailable");
 }
 
 function resourceFailureResponse(error: NativeResourceError): Response {

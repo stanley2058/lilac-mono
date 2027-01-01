@@ -8,8 +8,10 @@ import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { afterEach, describe, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
+  BlobAdapterFailure,
   BlobReadSourceFailure,
   BlobResolveTimeout,
+  type BlobRefV1,
   createMemoryBlobStore,
 } from "@stanley2058/lilac-blob-storage";
 import {
@@ -510,25 +512,34 @@ describe("native resources", () => {
     const get = () =>
       f.service.handle(new Request(`http://lilac/api/resources/${ready.id}`), "alice");
     const { blob } = f.service.authorize("alice", ready.resourceUri!).unwrap().cache!;
-    let pulls = 0;
-    spyOn(f.blobs, "open").mockResolvedValueOnce(
-      Result.ok({
-        ref: blob,
-        stream: new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (pulls++ === 0) return controller.enqueue(f.bytes.slice(0, 5));
-            controller.error(new Error("The storage reset the connection"));
-          },
-        }),
-        completion: Promise.resolve(
-          Result.err(new BlobReadSourceFailure({ message: "The storage reset the connection" })),
-        ),
-      }),
-    );
+    spyOn(f.blobs, "open").mockResolvedValueOnce(Result.ok(brokenRead(blob, f.bytes.slice(0, 5))));
     expect((await get())?.status).toBe(503);
     const again = await get();
     expect(again?.status).toBe(200);
     expect(await again?.text()).toBe("hello world");
+  });
+
+  test("a text preview answers 503 when its storage breaks off a read, and then has its text", async () => {
+    const f = await fixture();
+    const bytes = new TextEncoder().encode("line\n".repeat(40_000));
+    const ready = (
+      await f.service.ingest("alice", f.thread.id, {
+        filename: "notes.txt",
+        mediaType: "text/plain",
+        bytes,
+      })
+    ).unwrap();
+    const { blob } = f.service.authorize("alice", ready.resourceUri!).unwrap().cache!;
+    const get = () =>
+      f.service.handle(new Request(`http://lilac/api/resources/${ready.id}/preview`), "alice");
+    // Core finds the type of the file in these bytes, so the read breaks off after that.
+    spyOn(f.blobs, "open").mockResolvedValueOnce(
+      Result.ok(brokenRead(blob, bytes.slice(0, 65_536))),
+    );
+    expect((await get())?.status).toBe(503);
+    const again = await get();
+    expect(again?.status).toBe(200);
+    expect(await again?.json()).toMatchObject({ byteLength: bytes.byteLength });
   });
 
   test("native ownership cannot reparent resources and release permits existing maintenance", async () => {
@@ -1117,6 +1128,23 @@ test("public avatar URLs round-trip encoded user IDs and reject malformed encodi
   ).toBe(400);
 });
 
+/** The storage sends these bytes, and then its connection is gone. */
+function brokenRead(ref: BlobRefV1, bytes: Uint8Array) {
+  let pulls = 0;
+  return {
+    ref,
+    stream: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulls++ === 0) return controller.enqueue(bytes);
+        controller.error(new Error("The storage reset the connection"));
+      },
+    }),
+    completion: Promise.resolve(
+      Result.err(new BlobReadSourceFailure({ message: "The storage reset the connection" })),
+    ),
+  };
+}
+
 async function retainedDiscordAttachment(bytes: Uint8Array, filename: string, mediaType: string) {
   const f = await fixture();
   const id = `r1_${"a".repeat(32)}` as const;
@@ -1233,6 +1261,30 @@ test("retained transcript files support previews and ranges without exposing blo
   ))!;
   expect(preview.status).toBe(200);
   expect(await preview.json()).toMatchObject({ text: "hello world" });
+
+  const unreachable = new BlobAdapterFailure({
+    kind: "unavailable",
+    operation: "read",
+    message: "No answer",
+  });
+  const status = async (suffix = "") =>
+    (await service.handle(new Request(`http://local/api/resources/xo_test${suffix}`), "owner"))
+      ?.status;
+  const resolving = spyOn(f.blobs, "resolve");
+  const opening = spyOn(f.blobs, "open");
+  for (const suffix of ["", "/preview"]) {
+    resolving.mockResolvedValueOnce(Result.err(unreachable));
+    expect(await status(suffix)).toBe(503);
+    resolving.mockResolvedValueOnce(
+      Result.err(new BlobResolveTimeout({ message: "Still uploading" })),
+    );
+    expect(await status(suffix)).toBe(503);
+    opening.mockResolvedValueOnce(Result.err(unreachable));
+    expect(await status(suffix)).toBe(503);
+    opening.mockResolvedValueOnce(Result.ok(brokenRead(blob, f.bytes.slice(0, 5))));
+    expect(await status(suffix)).toBe(503);
+    expect(await status(suffix)).toBe(200);
+  }
   (await f.blobs.delete(blob)).unwrap();
   expect(
     (await service.handle(new Request("http://local/api/resources/xo_test"), "owner"))?.status,
