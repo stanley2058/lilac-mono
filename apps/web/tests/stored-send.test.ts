@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
-import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
+import { IDBDatabase, IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import type { CacheScope, CommandOutcome } from "@stanley2058/lilac-client";
 import type { NativeInput } from "@stanley2058/lilac-client-protocol";
 import { WebNativeCache } from "../src/cache";
@@ -347,6 +347,42 @@ describe("the draft that a send came from", () => {
     await cache.flushDrafts();
     put.mockRestore();
     expect((await tabs.open().cache.readDraft(scope, "thread")).text).toBe("Newer");
+  });
+
+  describe("when the browser closed its database and the user types on", () => {
+    async function sendThenType(typed: string, leave: (cache: WebNativeCache) => void = () => {}) {
+      const first = tabs.open({ draftWriteDelayMs: 60_000 });
+      void first.cache.saveDraft(scope, "thread", { text: "Hello", skillIds: [] });
+      await first.cache.flushDrafts();
+      spyOn(IDBDatabase.prototype, "transaction").mockImplementationOnce(() => {
+        throw new DOMException("The connection is closing", "InvalidStateError");
+      });
+      void first.cache.saveDraft(scope, "thread", { text: "", skillIds: [] });
+      const sent = first.cache.createSend(scope, "thread", storedSend(entry(), []));
+      void first.cache.saveDraft(scope, "thread", { text: typed, skillIds: [] });
+      leave(first.cache);
+      await sent;
+      first.close();
+      const second = tabs.open().cache;
+      const sends = await restore(second);
+      return {
+        draft: (await second.readDraft(scope, "thread")).text,
+        sends: sends.map(({ send }) => send.text),
+      };
+    }
+
+    test("the next text takes the place of the one that was sent", async () => {
+      expect(await sendThenType("Next")).toEqual({ draft: "Next", sends: ["Hello"] });
+    });
+
+    test("the sent text goes also when the next one was cleared", async () => {
+      expect(await sendThenType("")).toEqual({ draft: "", sends: ["Hello"] });
+    });
+
+    test("a removed conversation gets no text back", async () => {
+      const left = await sendThenType("Next", (cache) => void cache.remove(scope, "thread"));
+      expect(left).toEqual({ draft: "", sends: [] });
+    });
   });
 
   test("a send never lists as a draft", async () => {

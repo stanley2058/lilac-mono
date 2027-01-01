@@ -1049,6 +1049,15 @@ export class WebNativeCache implements NativeCache {
       this.drafts.get(threadKey(scope, threadId)) === (draftIsEmpty(value) ? undefined : value)
     );
   }
+  /**
+   * The user can type on before a transaction starts. Without the newer text in it, the stored row
+   * would keep the text that became a send.
+   */
+  private latestDraft(draft: PendingDraft): PendingDraft | undefined {
+    if (this.isCurrentDraft(draft)) return draft;
+    const value = this.drafts.get(threadKey(draft.scope, draft.threadId));
+    return value && { ...draft, value };
+  }
   private putDrafts(store: IDBObjectStore, drafts: readonly PendingDraft[]): void {
     for (const { scope, threadId, value } of drafts) {
       const key = threadKey(scope, threadId);
@@ -1240,7 +1249,7 @@ export class WebNativeCache implements NativeCache {
         if (latest) store.put(latest);
         this.putDrafts(
           store,
-          drafts.filter((draft) => this.isCurrentDraft(draft)),
+          drafts.flatMap((draft) => this.latestDraft(draft) ?? []),
         );
       },
       () => this.latestSend(send.commandId) !== undefined,
