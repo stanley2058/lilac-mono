@@ -403,21 +403,19 @@ The simulator starts and stops Core with `request-pipeline-start.ts` and `reques
 It leaves out GitHub, plugins, MCP, the search and summary workers, the native output of subagents, title generation, and
 the rendering of the web client.
 
-To triage a campaign:
+To run a campaign, or to triage and fix its findings, follow the `lilac-simulator` skill in
+[.agents/skills/lilac-simulator](.agents/skills/lilac-simulator/SKILL.md). Real faults that are accepted are in
+[KNOWN-LIMITS.md](apps/core/tests/simulation/KNOWN-LIMITS.md).
 
-1. Run `fuzz:report`. Each finding has an ID, a cause to look for, its steps and two replay commands.
-2. Replay the finding on its original build with `--strict`. Exit code 0 is a pass, 1 a failure, 2 a case whose recorded
-   faults never came up, 3 a case that ran out of its limits or broke the simulator, and 4 a run that differs from the
-   recorded one. A 2 is not a pass.
-3. Check every cause that the report lists for a finding, and the saved variants under `findings/<ID>`. A finding is one
-   failed check, so it can hold several bugs. The causes differ in the last fault and in the logs after it. One bug can
-   show up as several causes, and two bugs can share one.
-4. Compare the failed condition with the contract of its owner. The models and invariants can be wrong too: change one
-   suspected cause in a copy and replay all variants. When the model of a service is in doubt, run a focused real case.
-5. Record the cause with `fuzz:report <campaign> --finding F-0001 --mark product|harness|infrastructure|known --note "..."`.
-   Add `--confirmed` only after a real Core or a real Redis has shown it.
-6. Correct a simulator fault and replay the affected cases. For a product fix, put a small case that fails without it into
-   the ordinary tests. A fix does not need another campaign.
+`fuzz:replay` exits with 0 for a pass, 1 for a failure, 2 for a case whose recorded faults never came up, and 3 for a case
+that ran out of its limits or broke the simulator. With `--strict`, 4 is a run that differs from the recorded one. A 2 is
+not a pass. A recording of another `SIMULATOR_VERSION` is refused, also with 1, but without a `FAILS` line. `--root <path>`
+replays a case in another checkout.
+
+A finding is one failed check, so it can hold several bugs. The causes that `fuzz:report` lists for it differ in the last
+fault and in the logs after it, and `findings/<ID>` has the saved variants. One bug can show up as several causes, and two
+bugs can share one. `fuzz:report <campaign> --finding F-0001 --mark product|harness|infrastructure|known --note "..."`
+records a verdict for the whole finding. `--confirmed` says that a real Core or a real Redis has shown it.
 
 `plants/<name>.patch` holds a bug that a check must catch: a small patch for the production code after the lines
 `scenario: <name>`, `cases: <count>` and a sentence about the check. `fuzz:plants` applies each one to a copy of the commit

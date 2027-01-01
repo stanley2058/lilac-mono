@@ -16,7 +16,8 @@ authoritative only when the user explicitly approves it for that task.
 ## Confirmed Residuals
 
 These are confirmed non-active residuals only. They are not approved implementation plans or
-promises to implement:
+promises to implement. Accepted faults that the simulator has found are in
+[KNOWN-LIMITS.md](../apps/core/tests/simulation/KNOWN-LIMITS.md):
 
 - Conversation-thread search has no top-N reranker beyond its current scoring pipeline.
 - Core compaction-checkpoint persistence retains a stale `responseStartIndex` edge for cancelled or
@@ -28,11 +29,6 @@ promises to implement:
   `applyConfigPatch` tries one indentation shift for the whole patch. Values stay correct.
 - A config patch that edits both ends of a file with more than about 2,000 lines loses the original spacing between
   the edits, because `commonConfigLines` leaves a region over `LCS_LIMIT` unpaired.
-
-From the simulator campaign of December 2026, seen only in the simulator:
-
-- A web cache that is ahead of the server keeps a client behind for good. Only a Core
-  database restored from an older backup leads to it.
 
 From the November 2026 audit:
 

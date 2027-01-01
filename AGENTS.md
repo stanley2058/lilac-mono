@@ -63,6 +63,7 @@ These rules apply to all tasks. Use the linked documents for detailed rules and 
   the lowest package that uses it. If no package fits, the change must say why.
 - Read `scripts/architecture/README.md` before you change a trust boundary, persistence code, exception
   code, or architecture registration.
+- Use the `lilac-simulator` skill in `.agents/skills/` to run a simulator campaign, or to triage and fix its findings.
 - Read `MIGRATIONS.md` before you change versioned configuration or a stored data contract.
 - Use the root `package.json` scripts for build, test, typecheck, lint, and format operations.
 - If a type is not visible, follow the `node_modules` symlink into `node_modules/.bun`. Inspect the
