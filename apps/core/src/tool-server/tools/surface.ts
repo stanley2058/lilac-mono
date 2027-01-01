@@ -1197,7 +1197,7 @@ export class Surface extends DefinedServerTool {
             "Native only. Defaults to false: queue without starting a destination agent run. Set true explicitly to request a run, subject to deployment settings. Heartbeat always queues. Queued messages are absent from reads until the sender finishes and the destination is idle.",
           silent: "When true, suppress all notifications for this send (mentions + reply ping).",
           style:
-            "Discord send style: 'plain' (default) sends regular message content; 'embed' puts text in an embed.",
+            "Discord send style: 'plain' (default) sends regular message content; 'embed' puts text in an embed. In plain messages, wrap URLs as <https://example.com> or [text](<https://example.com>) to suppress link previews unless a preview is wanted.",
           attachments:
             "Outbound: local files offered to the selected adapter (paths resolved relative to request cwd; unsupported adapters reject them explicitly). Inbound: message attachment/media metadata is first-class on surface.messages.read and hinted on surface.messages.list.",
         },

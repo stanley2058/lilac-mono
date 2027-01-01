@@ -34,6 +34,7 @@ it("adds output instructions for the requesting surface", () => {
   const discord = buildAgentRunSystemPrompt({ ...input, requestClient: "discord" });
   expect(discord).toContain("Do not put links in Markdown tables. Use a list instead");
   expect(discord).toContain("outside lists and blockquotes");
+  expect(discord).toContain("`[text](<https://example.com>)`");
   expect(discord).not.toContain("Native web file presentation");
   const native = buildAgentRunSystemPrompt({ ...input, requestClient: "native" });
   expect(native).toContain("Native web file presentation");

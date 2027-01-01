@@ -258,6 +258,7 @@ export function buildDiscordOutputOverlay(): string {
     "Discord output formatting:",
     "- Do not put links in Markdown tables. Use a list instead when entries need links.",
     "- Keep Markdown tables at the top level, outside lists and blockquotes.",
+    "- Wrap URLs in angle brackets to suppress link previews: `<https://example.com>` or `[text](<https://example.com>)`. Leave a URL bare only when the user wants its preview or the link itself is what they asked for, such as a video. Do not add brackets inside code.",
   ].join("\n");
 }
 
