@@ -524,6 +524,7 @@ describe("startBusAgentRunner reply-chain attachments", () => {
       };
       const prompts: string[][] = [];
       await using harness = await startScriptedRunner({
+        resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
         config,
         resourceAccess,
         transcriptStore: store,
@@ -734,6 +735,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       transcriptStore: store,
     });
     const runner = await startBusAgentRunner({
+      resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
       bus,
       subscriptionId: "production-primary-auto-inject",
       reportFatalPanic: () => undefined,

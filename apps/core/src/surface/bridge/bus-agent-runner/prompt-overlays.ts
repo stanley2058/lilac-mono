@@ -17,6 +17,7 @@ import {
   buildOrdinaryHeartbeatOverlay,
   isHeartbeatSessionId,
 } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
+import type { SessionSafetyMode } from "@stanley2058/lilac-surface-contracts/session-policy";
 import {
   messagesContainSurfaceMetadata,
   type SurfaceMetadataMessage,
@@ -296,6 +297,7 @@ export function buildRestrictedSessionOverlay(): string {
     "- Only /tmp is persistent between requests. Store public scratch state there when persistence is needed.",
     "- Do not claim workspace files were permanently changed unless you explicitly write/export them through an allowed surface action.",
     "- Use surface write tools only for the current public session unless the tool policy explicitly allows otherwise.",
+    "- You cannot schedule later work here. For a reminder, a recurring task, or a watch, ask the user to move to a private/trusted channel.",
     "- If a request needs elevated/private access, refuse briefly and ask the user to move to a private/trusted channel.",
   ].join("\n");
 }
@@ -305,10 +307,13 @@ export function buildHeartbeatOverlayForRequest(params: {
   requestId: string;
   sessionId: string;
   runProfile: AgentRunProfile;
+  safetyMode: SessionSafetyMode;
   nowMs: number;
 }): string | null {
   if (params.runProfile !== "primary") return null;
   if (!params.cfg.surface.heartbeat.enabled) return null;
+  // A restricted session has no schedule tool and cannot reach the heartbeat's records.
+  if (params.safetyMode === "restricted") return null;
 
   if (isHeartbeatSessionId(params.sessionId)) {
     return buildHeartbeatSessionOverlay({

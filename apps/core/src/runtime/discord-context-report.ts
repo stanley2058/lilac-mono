@@ -243,6 +243,7 @@ export function createDiscordContextReportProvider(params: {
         requestId: reportRequestId,
         sessionId: request.sessionId,
         runProfile: "primary",
+        safetyMode,
         nowMs: Date.now(),
       });
       const messages = heartbeatContext

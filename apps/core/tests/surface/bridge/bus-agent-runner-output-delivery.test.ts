@@ -896,7 +896,7 @@ it.each([
       blobStore,
       ...(!resume ? { agentRunJournal: journal } : {}),
       nativeExecution: {
-        validate: () => Result.ok({ safetyMode: "restricted" }),
+        validate: () => Result.ok({ safetyMode: "trusted" }),
         settled: async () => Result.ok(undefined),
       },
       issueHeartbeatCapability: () => "test-heartbeat-capability",
@@ -1187,6 +1187,7 @@ it("keeps the custom command result in response-only transcripts with heartbeat 
     config,
     customCommands,
     transcriptStore: store,
+    resolveDiscordSessionContext: () => ({ parentChannelId: null, guildId: null }),
     doStream: async ({ prompt }) => {
       prompts.push(prompt);
       return level1TextStep("answer");

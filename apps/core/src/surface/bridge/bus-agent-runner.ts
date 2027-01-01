@@ -5000,6 +5000,7 @@ export async function startBusAgentRunner(params: {
             requestId: next.requestId,
             sessionId: next.sessionId,
             runProfile,
+            safetyMode,
             nowMs: Date.now(),
           });
 
