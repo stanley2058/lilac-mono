@@ -65,42 +65,52 @@ async function run(product: string, patches: Readonly<Record<string, string>>) {
 const HEADER = "scenario: any\ncases: 40";
 const MISSED = `${HEADER}\nexpected: missed`;
 const HARMLESS = patch(HEADER, "isCorrect").replace("= false;", "= true; // same");
+/** The workers have the lowest priority, so they hardly run while the machine is busy with other work. */
+const TIMEOUT_MS = 30_000;
 
-test("a plant is caught only by a check that passes without it", async () => {
-  const good = await run(PRODUCT, {
-    caught: patch(HEADER, "isCorrect"),
-    "no-longer-missed": patch(MISSED, "isCorrect"),
-    "still-missed": patch(MISSED, "isStable"),
-  });
-  expect(good.lines).toEqual([
-    "caught: caught by any/is/correct, after 4 of 40 cases",
-    'no-longer-missed: caught by any/is/correct, after 4 of 40 cases. Remove its line "expected: missed"',
-    "still-missed: missed, as expected, 40 cases",
-    "  no check, but any/defect/broken in case 4",
-  ]);
-  expect(good.isGood).toBe(true);
-});
+test(
+  "a plant is caught only by a check that passes without it",
+  async () => {
+    const good = await run(PRODUCT, {
+      caught: patch(HEADER, "isCorrect"),
+      "no-longer-missed": patch(MISSED, "isCorrect"),
+      "still-missed": patch(MISSED, "isStable"),
+    });
+    expect(good.lines).toEqual([
+      "caught: caught by any/is/correct, after 4 of 40 cases",
+      'no-longer-missed: caught by any/is/correct, after 4 of 40 cases. Remove its line "expected: missed"',
+      "still-missed: missed, as expected, 40 cases",
+      "  no check, but any/defect/broken in case 4",
+    ]);
+    expect(good.isGood).toBe(true);
+  },
+  TIMEOUT_MS,
+);
 
-test("a missed plant, one that does not apply, and a failure without a plant are errors", async () => {
-  const missed = await run(PRODUCT, { missed: HARMLESS });
-  expect(missed.lines.at(-1)).toBe("missed: MISSED, 40 cases");
-  expect(missed.isGood).toBe(false);
+test(
+  "a missed plant, one that does not apply, and a failure without a plant are errors",
+  async () => {
+    const missed = await run(PRODUCT, { missed: HARMLESS });
+    expect(missed.lines.at(-1)).toBe("missed: MISSED, 40 cases");
+    expect(missed.isGood).toBe(false);
 
-  const stale = await run(PRODUCT, {
-    stale: patch(MISSED, "isCorrect").replace("isCorrect = true", "isRenamed = true"),
-  });
-  expect(stale.lines).toContainEqual(expect.stringContaining("stale: DOES NOT APPLY"));
-  expect(stale.isGood).toBe(false);
+    const stale = await run(PRODUCT, {
+      stale: patch(MISSED, "isCorrect").replace("isCorrect = true", "isRenamed = true"),
+    });
+    expect(stale.lines).toContainEqual(expect.stringContaining("stale: DOES NOT APPLY"));
+    expect(stale.isGood).toBe(false);
 
-  const old = await run(PRODUCT.replace("isCorrect = true", "isCorrect = false"), {
-    unseen: HARMLESS.replaceAll("isCorrect = true", "isCorrect = false"),
-  });
-  expect(old.lines.slice(-2)).toEqual([
-    "unseen: MISSED, 40 cases",
-    "  any/is/correct FAILS without the plant too, in case 4",
-  ]);
-  expect(old.isGood).toBe(false);
-});
+    const old = await run(PRODUCT.replace("isCorrect = true", "isCorrect = false"), {
+      unseen: HARMLESS.replaceAll("isCorrect = true", "isCorrect = false"),
+    });
+    expect(old.lines.slice(-2)).toEqual([
+      "unseen: MISSED, 40 cases",
+      "  any/is/correct FAILS without the plant too, in case 4",
+    ]);
+    expect(old.isGood).toBe(false);
+  },
+  TIMEOUT_MS,
+);
 
 test("every plant of the repository can be read", async () => {
   const plants: Plant[] = await Promise.all(
