@@ -63,6 +63,7 @@ import {
   type BlobUploadStartError,
   type BlobWriteError,
 } from "./errors";
+import { WorkingDeadline } from "./working-deadline";
 
 const retentionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("durable") }),
@@ -468,19 +469,13 @@ export class SupervisedBlobStore implements BlobStore {
         }),
       );
     }
-    const deadline = Date.now() + options.timeoutMs;
+    using deadline = new WorkingDeadline(options.timeoutMs, { keepsProcess: false });
     const localUpload = this.#active.get(handle.objectId);
     if (localUpload !== undefined && localUpload.reservation.stagingExpiresAt === undefined) {
-      const remaining = Math.max(0, deadline - Date.now());
-      let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-      const localDeadline = new Promise<{ readonly kind: "deadline" }>((resolve) => {
-        deadlineTimer = setTimeout(() => resolve({ kind: "deadline" }), remaining);
-        deadlineTimer.unref?.();
-      });
       const localSettlement = await Promise.race([
         localUpload.completion.promise.then((result) => ({ kind: "settled" as const, result })),
-        localDeadline,
-      ]).finally(() => clearTimeout(deadlineTimer));
+        deadline.ended.then(() => ({ kind: "deadline" as const })),
+      ]);
       if (localSettlement.kind === "deadline") {
         return Result.err(
           new BlobResolveTimeout({
@@ -537,15 +532,14 @@ export class SupervisedBlobStore implements BlobStore {
           }),
         );
       }
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
+      if (deadline.hasEnded) {
         return Result.err(
           new BlobResolveTimeout({
             message: `Timed out resolving blob upload ${handle.objectId}`,
           }),
         );
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(delayMs, remaining)));
+      await Promise.race([Bun.sleep(delayMs), deadline.ended]);
       delayMs = Math.min(delayMs * 2, 100);
     }
   }

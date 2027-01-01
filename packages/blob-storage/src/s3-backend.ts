@@ -19,6 +19,7 @@ import {
   type BlobSink,
 } from "./backend";
 import { BlobAdapterFailure } from "./errors";
+import { WorkingDeadline } from "./working-deadline";
 
 const PART_BYTES = 5 * 1024 * 1024;
 const PARALLEL_PARTS = 5;
@@ -626,17 +627,18 @@ export class S3BlobBackend implements BlobBackend {
 }
 
 /** Bun waits for minutes when S3 does not answer. A request that is given up can still take effect. */
-async function withDeadline<T>(
+export async function withDeadline<T>(
   request: Promise<T>,
   deadlineMs = REQUEST_DEADLINE_MS,
   giveUp?: () => void,
 ): Promise<T> {
   const silent = Promise.withResolvers<never>();
-  const timer = setTimeout(() => {
+  using deadline = new WorkingDeadline(deadlineMs);
+  void deadline.ended.then(() => {
     silent.reject(new Error("S3 request timed out"));
     giveUp?.();
-  }, deadlineMs);
-  return await Promise.race([request, silent.promise]).finally(() => clearTimeout(timer));
+  });
+  return await Promise.race([request, silent.promise]);
 }
 
 /** Fails when the next part of the content does not arrive in time, however long the whole takes. */
