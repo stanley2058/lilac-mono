@@ -23,6 +23,7 @@ export type Outages = {
 export class SimulatedProcess {
   #generation: Generation | undefined;
   #started = 0;
+  #startsAt = 0;
   crashes = 0;
 
   constructor(
@@ -40,11 +41,17 @@ export class SimulatedProcess {
     return this.#started;
   }
 
+  /** Until when nothing of it can run, because it is down, stands still or is busy. */
+  get blockedUntil(): number {
+    return this.#generation?.blockedUntil ?? this.#startsAt;
+  }
+
   startAfter(delay: number): void {
     if (delay > 0) this.simulation.disturb(delay);
+    this.#startsAt = this.simulation.now + delay;
     this.simulation.schedule({
       id: `${this.name} starts (${this.#started + 1})`,
-      at: this.simulation.now + delay,
+      at: this.#startsAt,
       owner: undefined,
       run: () => {
         this.#started += 1;

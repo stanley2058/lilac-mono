@@ -312,6 +312,37 @@ describe("simulated lifetimes", () => {
     });
   });
 
+  test("a process that is away when the faults stop has the whole recovery from its next start", async () => {
+    const recovery = (steps: number) =>
+      run(
+        scenarioOf((simulation) => {
+          let isDone = false;
+          const process = new SimulatedProcess(simulation, "core", (generation) =>
+            generation.task("work", async () => {
+              for (let step = 0; step < steps; step += 1) {
+                // test-wait-justification: the simulator's own clock, which takes no real time
+                await Bun.sleep(100);
+              }
+              isDone = true;
+            }),
+          );
+          process.startAfter(0);
+          return {
+            processes: [process],
+            afterFaults() {
+              isDone = false;
+              process.restart(10_000);
+            },
+            outstanding: () => (isDone ? [] : ["work"]),
+          };
+        }),
+      );
+    expect(await recovery(9)).toMatchObject({ outcome: { kind: "passed" }, virtualMs: 11_800 });
+    expect(await recovery(20)).toMatchObject({
+      outcome: { kind: "violation", violation: { invariant: "recovery" } },
+    });
+  });
+
   test("a wait that nothing can end is reported", async () => {
     const result = await run(
       scenarioOf((simulation) => {

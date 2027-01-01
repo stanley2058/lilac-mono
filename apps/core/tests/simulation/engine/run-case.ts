@@ -194,10 +194,10 @@ async function recover(
   scenario: Scenario,
   advance: () => Promise<boolean>,
 ): Promise<void> {
-  // A pause that was chosen just before the faults stopped still runs its full length.
+  // A pause or a downtime that was chosen just before the faults stopped still runs its full length.
   const recovering = Math.max(
     simulation.now,
-    ...[...generations(world)].map(({ blockedUntil }) => blockedUntil),
+    ...world.processes.map(({ blockedUntil }) => blockedUntil),
   );
   const deadline = recovering + scenario.recoveryMs;
   for (;;) {
