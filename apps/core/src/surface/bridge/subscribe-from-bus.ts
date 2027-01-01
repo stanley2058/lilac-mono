@@ -914,7 +914,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       using _starting = markStarting(requestId);
       const outputStart = await findRunOutputStart(requestId, { replyTs: msg.ts, firstRun });
       if (outputStart.isErr()) return Result.err(outputStart.error);
-      const { start, last } = outputStart.value;
+      const { start, last, repeatedText } = outputStart.value;
 
       if (requestClient === "discord") {
         recordRequestLatencyStage(requestId, "replyPublishedAt", msg.ts);
@@ -983,6 +983,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         initialReplyTo: initialReplyTarget.kind === "target" ? initialReplyTarget.ref : undefined,
         outputStart: start,
         repeatsUntil: last,
+        repeatedText,
         run,
         firstRun,
       };
@@ -1073,6 +1074,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
      * it. Undefined when the output has an entry that cannot be read.
      */
     repeatsUntil: Cursor | null | undefined;
+    /** The final text of a run that could not be stored, which this answer repeats. */
+    repeatedText: string | undefined;
     run: number | undefined;
     /** The run that began this answer. Output of the ones before it belongs to an earlier answer. */
     firstRun: number | undefined;
@@ -1102,6 +1105,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         /** Undefined when the output has an entry that cannot be read. */
         readonly last: Cursor | null | undefined;
         readonly finalRun: number;
+        /** The final text of a run without a number, which the numbered run after it repeats. */
+        readonly repeatedText?: string;
         /** What comes after the start. */
         readonly events: readonly OutputEvent[];
       },
@@ -1112,7 +1117,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let last: Cursor | null = null;
     let finalRun = 0;
     let newestRun = 0;
-    let unnumberedFinal: Cursor | undefined;
+    let unnumberedFinal: { readonly at: Cursor; readonly text: string } | undefined;
+    let repeatedText: string | undefined;
     let cursor: Cursor | undefined;
     const events: OutputEvent[] = [];
     const eventsAfterStart = () =>
@@ -1150,14 +1156,17 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         const isFinal = msg.type === lilacEventTypes.EvtAgentOutputResponseText;
         if (run === undefined) {
           if (!isFinal) continue;
-          unnumberedFinal = at;
-          if (msg.ts < replyTs) outputStart = at;
+          unnumberedFinal = { at, text: msg.data.finalText };
+          if (msg.ts >= replyTs) continue;
+          outputStart = at;
+          repeatedText = unnumberedFinal.text;
           continue;
         }
         // Late output of an older run repeats nothing.
         if (run > newestRun) {
           newestRun = run;
-          outputStart = unnumberedFinal ?? outputStart;
+          outputStart = unnumberedFinal?.at ?? outputStart;
+          repeatedText = unnumberedFinal?.text ?? repeatedText;
           unnumberedFinal = undefined;
         }
         if (!isFinal) continue;
@@ -1166,7 +1175,13 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         if (isEarlier) outputStart = at;
       }
       if (messages.length < OUTPUT_SCAN_BATCH || !next || next === cursor) {
-        return Result.ok({ start: outputStart, last, finalRun, events: eventsAfterStart() });
+        return Result.ok({
+          start: outputStart,
+          last,
+          finalRun,
+          repeatedText,
+          events: eventsAfterStart(),
+        });
       }
       cursor = next;
     }
@@ -1477,6 +1492,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         requestStartedAtMs,
         messages,
         mayBePosted,
+        // The text before a later run that began an answer can be the end of another delivery.
+        repeatedText: goesOn && input.firstRun === 1 ? input.repeatedText : undefined,
         isOfOtherRequest,
         lane: ofLane,
         withoutPreview: input.ended !== undefined || pendingMoves.length > 0,
@@ -2879,6 +2896,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         initialReplyTo: target.kind === "target" ? target.ref : undefined,
         outputStart: output.start,
         repeatsUntil: output.last,
+        repeatedText: found.repeatedText,
         run,
         firstRun,
         ended: {

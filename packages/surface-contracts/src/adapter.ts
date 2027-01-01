@@ -190,6 +190,8 @@ export type StartOutputOpts = {
   messages?: AnswerMessages;
   /** Set when `messages` can miss one that an earlier output has posted, so that the surface has to be asked. */
   mayBePosted?: boolean;
+  /** What an earlier run has posted without a record of its messages. This output takes the place of that answer. */
+  repeatedText?: string;
   /** Whether a message on the surface is known to belong to another request. */
   isOfOtherRequest?: (msgRef: MsgRef) => boolean;
   /** Counts how often the answer has moved to another message to reply to. */

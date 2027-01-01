@@ -27,6 +27,7 @@ function answer(
   let mayBePosted = false;
   let mode = outputMode;
   let withoutPreview = false;
+  let repeatedText: string | undefined;
   const output = (lane = 0, replyTo?: MsgRef, resumeAt?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode: mode,
@@ -36,6 +37,7 @@ function answer(
         messages,
         mayBePosted,
         withoutPreview,
+        repeatedText,
         lane,
         replyTo,
         ...(resumeAt ? { resumeAt } : {}),
@@ -68,6 +70,10 @@ function answer(
       messages = new AnswerMessages();
       messages.discardUnrecorded(linked);
       mayBePosted = true;
+    },
+    /** The output of an earlier run is there, although no record of its messages is. */
+    repeat: (value: string) => {
+      repeatedText = value;
     },
     /** A later start of Core knows the records, and shows its output in this mode. */
     restartIn: (outputMode: "inline" | "preview") => {
@@ -441,6 +447,36 @@ describe.concurrent("the messages of a Discord answer", () => {
 
       expect(started.shown()).toEqual(["Done."]);
     });
+
+    it.each([
+      { mode: "inline", ends: "finish", repeated: "Done.", shown: ["Other."] },
+      { mode: "preview", ends: "finish", repeated: "Done.", shown: ["Other."] },
+      { mode: "preview", ends: "finish", repeated: long, shown: ["Other."] },
+      { mode: "inline", ends: "cancel", repeated: "Done.", shown: ["Other."] },
+      { mode: "preview", ends: "cancel", repeated: "Done.", shown: ["Other."] },
+      {
+        mode: "preview",
+        ends: "cancel",
+        repeated: "Other. And more.",
+        shown: ["Other. And more."],
+      },
+    ] as const)(
+      "leaves one of two answers when a repeated run ends $mode with $ends",
+      async ({ mode, ends, repeated, shown }) => {
+        const started = answer(mode);
+        (await finish(started.output(0, question), repeated)).unwrap();
+
+        started.restartWithoutRecords();
+        started.repeat(repeated);
+        const again = started.output(0, question);
+        await show(again, text("Other."));
+        if (ends === "finish") (await again.finish()).unwrap();
+        else (await again.abort("cancel")).unwrap();
+
+        expect(started.shown()).toEqual([...shown]);
+        expect(started.recheckDelayMs()).toBeNull();
+      },
+    );
 
     it.each(["inline", "preview"] as const)("keeps one %s message of a cancel", async (mode) => {
       const started = answer(mode);

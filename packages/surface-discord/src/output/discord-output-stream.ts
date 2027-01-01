@@ -1256,12 +1256,16 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     }
   }
 
-  /**
-   * Discards an inline answer that no record has, and that this output is about to show too. The rest of a long one
-   * replies to its first message.
-   */
-  private async discardUnrecordedText(): Promise<void> {
-    const text = this.getRenderedText("terminal").trim();
+  /** Discards what an earlier run has posted without a record of it. Inline, that can also be what this output shows. */
+  private async discardUnrecordedAnswer(): Promise<void> {
+    const { repeatedText = "" } = this.deps.opts ?? {};
+    if (!this.isPreviewMode()) await this.discardUnrecordedText(this.getRenderedText("terminal"));
+    await this.discardUnrecordedText(this.renderText(repeatedText, "terminal"));
+  }
+
+  /** The rest of a long answer replies to its first message. */
+  private async discardUnrecordedText(answer: string): Promise<void> {
+    const text = answer.trim();
     if (!this.deps.opts?.mayBePosted || !text) return;
     const recorded = new Set(this.messages.list().map(({ ref }) => ref?.messageId));
     const isUnrecorded = (message: Message) =>
@@ -2447,7 +2451,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const hasOnlyFiles =
       !this.running && !this.hasDisplayContent() && this.pendingAttachments.length > 0;
     if (!this.isPreviewMode() && !hasOnlyFiles) {
-      await this.retryFinal(() => this.discardUnrecordedText());
+      await this.retryFinal(() => this.discardUnrecordedAnswer());
       this.keepsCancelButton = this.messages.list().some(({ part }) => part === null);
       await this.retryFinal(() => this.startOnce());
       await this.showFinalText();
@@ -2471,6 +2475,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         });
       }
       const reply = await this.completeFinalReply(finalReplySettled.value);
+      await this.searchOrComeBack(() => this.discardUnrecordedAnswer());
       await this.searchOrComeBack(() => this.discardUnrecordedLiveMessages());
       this.messages.discard(({ part }) => !this.isPartOfAnswer(part!));
       await this.removeDiscarded(() => true);
@@ -2605,8 +2610,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     // The next output shows all of it again, and deletes this preview when it is done.
     const isMovedPreview = isReanchor && this.isPreviewMode();
     if (isMovedPreview && !this.running) return;
-    if (isCancel && !this.isPreviewMode()) {
-      await this.searchOrComeBack(() => this.discardUnrecordedText());
+    if (isCancel) {
+      await this.searchOrComeBack(() => this.discardUnrecordedAnswer());
     }
     const keepsEarlier = isCancel ? await this.keepEarlierAnswer() : false;
     if (keepsEarlier) return await this.endBehindEarlierAnswer();

@@ -1945,6 +1945,30 @@ describe("bridgeBusToAdapter", () => {
       await endedBridge.stop();
     });
 
+    it.each([
+      { resumes: true, repeatedText: "Done." },
+      { resumes: false, repeatedText: undefined },
+    ])(
+      "tells the output what a run without a record has posted, resumed: $resumes",
+      async ({ resumes, repeatedText }) => {
+        const requestId = "discord:chan:unrecorded_answer";
+        const { answers, beginRun } = createTestAnswers();
+        const { adapter, bridge, bus, publishReply } = await startRelay(requestId, { answers });
+        const headers = discordHeaders(requestId);
+        await bus.publish(EvtAgentOutputResponseText, { finalText: "Done." }, { headers });
+        // A run that does not resume belongs to another delivery, and the one before keeps its answer.
+        if (!resumes) beginRun({ requestId, sessionId, delivery: "one" });
+        const delivery = resumes ? "one" : "two";
+        const { run, firstRun } = beginRun({ requestId, sessionId, delivery, resumes });
+        await bus.publish(EvtAgentOutputDeltaText, { run, delta: "Again" }, { headers });
+        await publishReply({ run, firstRun });
+
+        expect(run).toBe(2);
+        expect(adapter.lastStart!.opts!.repeatedText).toBe(repeatedText);
+        await bridge.stop();
+      },
+    );
+
     it("tells the output that a message is of another answer without a transcript", async () => {
       const { answers, beginRun } = createTestAnswers();
       const requestId = "discord:chan:own_notice";
