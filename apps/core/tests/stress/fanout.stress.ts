@@ -339,7 +339,8 @@ fanoutTest("a crash in the middle of a workflow", "crash-workflow", async (own) 
     await crash(crashed.core, report);
     await crashed.reconnect();
   };
-  const fan = { id: "crash-workflow", agents: 64, answerMs: 500, budgetMs: 30_000, fault };
+  // An event that Core had claimed when it crashed comes back after its lease of 60 s.
+  const fan = { id: "crash-workflow", agents: 64, answerMs: 500, budgetMs: 90_000, fault };
   return (await fanout(own, fan)).findings;
 });
 
