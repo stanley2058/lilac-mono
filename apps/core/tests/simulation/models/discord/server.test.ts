@@ -150,6 +150,14 @@ test("what the chat remembers follows each change of a message, and of what Core
   chat.setAside("reply-2");
   expect(chat.leftoversIn(CHANNEL)).toEqual([]);
 
+  chat.sendsAside("unheard card");
+  const unheard = { embeds: [{ description: "unheard card" }], flags: SUPPRESSED, ...asked };
+  server.create(server.idOf(CHANNEL), unheard, []);
+  expect(chat.leftoversIn(CHANNEL)).toEqual([]);
+  server.create(server.idOf(CHANNEL), unheard, []);
+  expect(chat.leftoversIn(CHANNEL)).toEqual(["reply-4"]);
+  for (const name of ["reply-3", "reply-4"]) server.delete(server.idOf(name));
+
   const before = chat.answers;
   expect(chat.answers).toBe(before);
   react(server, { message: "reply-1", user: "user", emoji: "+1" });

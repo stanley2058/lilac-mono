@@ -17,15 +17,17 @@ type Story = {
   readonly what: string;
   readonly extra: "jobs" | "questions" | "cards";
   readonly decisions: Decisions;
+  readonly output?: "preview";
   readonly history: readonly string[];
 };
 
 /** Plays one request, and another 40 s later. Returns what became of its other work, each line with its time. */
-async function play({ extra, decisions }: Story): Promise<readonly string[]> {
+async function play({ extra, decisions, output }: Story): Promise<readonly string[]> {
   const scenario = scenarioNamed("core");
   const chooser = new RecordedChooser({ "gap:message-2": 40_000, ...decisions });
-  const workflow = extra === "cards" ? "nap" : "none";
-  const parameters = { ...scenario.exhaustive[0]!, messages: 2, workflow, extra };
+  const workflow = extra === "cards" && !output ? "nap" : "none";
+  const base = scenario.exhaustive[0]!;
+  const parameters = { ...base, messages: 2, workflow, extra, ...(output ? { output } : {}) };
   const run = await runCase({ scenario, production, parameters, chooser, sharedHost: true });
   expect(run.outcome).toEqual({ kind: "passed" });
   expect(Object.keys(decisions).filter((key) => !(key in run.decisions))).toEqual([]);
@@ -155,6 +157,28 @@ test.each<Story>([
       `0 ${SHOWN}`,
       "250 the host of Core goes away before Core hears of reply-2",
       "660280 run is succeeded",
+    ],
+  },
+  {
+    what: "a card that Core never heard of is no final answer beside a cancelled preview",
+    extra: "cards",
+    output: "preview",
+    decisions: {
+      "gap:message-1": 10,
+      "away:card(reply-2)": 660_000,
+      "act:message-2": "plain",
+      "gap:message-2": 3_000,
+      "regret:message-2": "stop",
+      "gap:regret(message-2)": 10,
+      "reply:core#2>redis/22.xread(out.req.discord:channel-1:message-1)": 700,
+    },
+    history: [
+      "0 run is queued",
+      "0 run is running",
+      "10 chat has reply-1 in channel-1 for message-1",
+      "10 channel-1/message-1 ended: completed",
+      "30 run is succeeded",
+      "250 the host of Core goes away before Core hears of reply-2",
     ],
   },
 ])("$what", async (story) => {

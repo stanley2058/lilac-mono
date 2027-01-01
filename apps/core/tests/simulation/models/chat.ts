@@ -76,6 +76,8 @@ export class SimulatedChat {
   readonly #requests = new Map<string, string>();
   /** The messages that Core sent beside its answers. */
   readonly #asides = new Set<string>();
+  /** What Core is sending beside its answers. It can end before it hears that the message exists. */
+  readonly #asidesToCome = new Set<string>();
   readonly #shown = new WeakMap<object, ChatMessage>();
   readonly #withIds = new Map<string, string>();
   /** These hold until a message changes, or Core says what one is for. */
@@ -107,6 +109,9 @@ export class SimulatedChat {
       ...(options.threads ? { threads: channels } : {}),
     });
     this.server.onChange(() => this.#forget());
+    this.server.onEvent(({ type }) => {
+      if (type === "MESSAGE_CREATE") this.#noteAside(this.server.messages.at(-1)!);
+    });
     this.gateway = new DiscordGateway(this.server);
     this.rest = new DiscordRest(this.server, options.outages);
     this.cdn = new DiscordCdn(simulation);
@@ -243,6 +248,7 @@ export class SimulatedChat {
   /** Core has learned that a message exists that it wrote for a request. */
   assign(id: string, requestId: string): void {
     this.#requests.set(id, requestId);
+    this.#asides.delete(id);
     this.#forget();
   }
 
@@ -250,6 +256,16 @@ export class SimulatedChat {
   setAside(id: string): void {
     this.#asides.add(id);
     this.#forget();
+  }
+
+  /** Core sends a message that is no part of an answer. */
+  sendsAside(text: string): void {
+    this.#asidesToCome.add(text);
+  }
+
+  #noteAside(message: Message): void {
+    if (!message.own || !this.#asidesToCome.delete(textOf(message))) return;
+    this.setAside(message.name);
   }
 
   repliesTo(id: string): readonly ChatMessage[] {
@@ -348,6 +364,8 @@ export type ConnectedChat = {
 function recordOutputs(adapter: DiscordAdapter, chat: SimulatedChat): void {
   const send = adapter.sendMsg.bind(adapter);
   adapter.sendMsg = async (...args) => {
+    const [, { text }] = args;
+    if (text) chat.sendsAside(text);
     const sent = await send(...args);
     return sent.tap(({ messageId }) => chat.setAside(chat.named(messageId)));
   };
