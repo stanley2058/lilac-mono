@@ -256,6 +256,16 @@ const FAILURE_PART = "failure";
 const OUTPUT_SCAN_BATCH = 1_000;
 const FAILED_OUTPUT_NOTICE = "This answer could not be posted in full. Ask me to send it again.";
 
+/** Whether the message has text that stays. A preview goes when the final reply is there. */
+function isTextPart(part: string): boolean {
+  return part.startsWith("text:") || part.startsWith("final:");
+}
+
+/** Messages and embeds can lose the whitespace at their ends. */
+function withoutWhitespace(text: string): string {
+  return text.replaceAll(/\s+/g, "");
+}
+
 type OutputEvent = {
   readonly msg: DecodedLilacMessageForTopic<ReturnType<typeof outReqTopic>>;
   readonly cursor: Cursor;
@@ -1086,6 +1096,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       readonly cancelled: boolean;
       /** The last output event, unless the last text ends the answer. */
       readonly endsAfter: Cursor | null | undefined;
+      /** The end as the run has stored it. A run that failed stores only what comes below its earlier text. */
+      readonly storedEnd: string | undefined;
       readonly attempt: number;
     };
     /** All that there is to show, when Redis has lost some of it. */
@@ -1989,12 +2001,56 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         context: { requestId },
       });
 
+    /** Whether the surface shows the stored end of the run. All that comes above was posted before it. */
+    const lookForEnd = async (): Promise<"whole" | "cut" | "unread"> => {
+      const end = withoutWhitespace(input.ended?.storedEnd ?? "");
+      if (!end) return "cut";
+      let shown = "";
+      for (const { part, ref } of messages.list()) {
+        if (!ref || !part || !isTextPart(part)) continue;
+        const read = await adapter.readMsg(ref);
+        if (read.isErr()) return surfaceRetryAfterMs(read.error) === null ? "cut" : "unread";
+        shown += read.value?.text ?? "";
+      }
+      // A message that still streams has an indicator behind its text.
+      return withoutWhitespace(shown).endsWith(end) ? "whole" : "cut";
+    };
+
+    /** Stops the output without a note that something is lost. */
+    const stopOutput = (reason: "skip" | "timeout") =>
+      runBusToAdapterBestEffort({
+        operation: "abort-output",
+        effect: () => abortOut(reason),
+        logger,
+        logLevel: "error",
+        logMessage: "failed to abort output stream of an ended answer",
+        context: { requestId },
+      });
+
+    const keepWholeAnswer = async () => {
+      messages.discard(({ part }) => part!.startsWith("preview:"));
+      await stopOutput("skip");
+      // What is left of the old output can have shortened a message until then.
+      return await lookForEnd();
+    };
+
     /** The run is over, and nothing in its output ends the answer. */
     const endWithoutFinalText = async () => {
       if (stopped) return;
       await repeatMoves(() => true);
-      if (!input.ended?.cancelled) return giveUpOutput();
-      await superviseBusToAdapterCleanup([abortForCancel, endAnswer]);
+      if (input.ended?.cancelled)
+        return await superviseBusToAdapterCleanup([abortForCancel, endAnswer]);
+      const found = await lookForEnd();
+      const end = found === "whole" ? await keepWholeAnswer() : found;
+      if (end === "cut") return await giveUpOutput();
+      if (end === "unread") messages.recheckIn(0);
+      await superviseBusToAdapterCleanup([
+        async () => {
+          if (found === "unread") await stopOutput("timeout");
+        },
+        endAnswer,
+        clearIngressAcknowledgement,
+      ]);
     };
 
     const finishOutputEvent = async (cursor: Cursor) => {
@@ -2830,11 +2886,10 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
   }
 
-  /** The answer as its run has stored it. */
-  function findStoredText(answer: StoredAnswer): string | undefined {
-    const { requestId, completed, cancelled, startedAt } = answer;
+  /** The final text that the run has stored. Only a run that completed has all of its answer in it. */
+  function findStoredEnd({ requestId, cancelled, startedAt }: StoredAnswer): string | undefined {
     const read = params.transcriptStore?.getRequestTranscript?.({ requestId });
-    if (!completed || cancelled || !read) return undefined;
+    if (cancelled || !read) return undefined;
     const transcript = adaptToolResultToHost(
       read.tryRecover((error) =>
         TranscriptStoreSqliteDriverFailure.is(error) ? Result.err(error) : Result.ok(null),
@@ -2849,10 +2904,11 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     answer: StoredAnswer,
     found: ReadOutput & { readonly last: Cursor | null | undefined; readonly finalRun: number },
   ): ReadOutput | undefined {
-    const { requestId, sessionId, run } = answer;
+    const { requestId, sessionId, run, completed } = answer;
     const known = found.last === null ? readOutputs.get(requestId) : undefined;
     const { last, finalRun } = known ? endOfReadOutput(known) : found;
-    const finalText = last === undefined || finalRun >= run ? undefined : findStoredText(answer);
+    const isLost = completed && last !== undefined && finalRun < run;
+    const finalText = isLost ? findStoredEnd(answer) : undefined;
     if (finalText === undefined) return known;
     const { start, events, files } = known ?? found;
     const cursor = last ?? "0-0";
@@ -2890,6 +2946,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       );
       const known = completeOutput(answer, { ...found, files: new Map() });
       const output = known ? endOfReadOutput(known) : found;
+      const isEndKnown = output.finalRun >= run;
       const target = policy.refs.resolveInitialReplyTarget({ requestId, sessionId });
       const relayInput: RelayInput = {
         requestId,
@@ -2907,7 +2964,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         firstRun,
         ended: {
           cancelled,
-          endsAfter: output.finalRun >= run ? undefined : output.last,
+          endsAfter: isEndKnown ? undefined : output.last,
+          storedEnd: isEndKnown ? undefined : findStoredEnd(answer),
           attempt,
         },
         known,

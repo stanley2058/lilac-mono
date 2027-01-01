@@ -198,6 +198,8 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   public sendFailure: SurfaceOperationError | null = null;
   /** Why the chat does not let anyone search it. */
   public searchFailure: SurfaceOperationError | null = null;
+  /** Why the chat does not show a message again. */
+  public readFailure: SurfaceOperationError | null = null;
   /** The chat posts the next message, and its answer does not arrive. */
   public loseNextSendAnswer = false;
   public terminalPartTypes = new Set<SurfaceOutputPart["type"]>();
@@ -304,8 +306,12 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     );
     return Result.ok(found ? ({ ...sessionRef, messageId: found.messageId } as MsgRef) : null);
   }
-  async readMsg(_msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
-    throw new Error("not implemented");
+  async readMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<SurfaceMessage | null>> {
+    if (this.readFailure) return Result.err(this.readFailure);
+    const found = this.posted.find(({ messageId }) => messageId === msgRef.messageId);
+    if (!found) return Result.ok(null);
+    const session: SessionRef = { platform: "discord", channelId: msgRef.channelId };
+    return Result.ok({ ref: msgRef, session, userId: "bot", text: found.text, ts: 1 });
   }
   async listMsg(
     _sessionRef: SessionRef,
@@ -1489,6 +1495,110 @@ describe("bridgeBusToAdapter", () => {
 
         expectEnd(restarted, stored);
         expect(answer.settledRun()).toBe(1);
+      });
+
+      describe("and the run has failed", () => {
+        const end = "Error: The model is\n\noverloaded.";
+        /** The next Core finds these messages of the answer, and nothing else than the stored end of the run. */
+        const restartFailed = async (
+          requestId: string,
+          messages: Readonly<Record<string, string>>,
+          readFailure: SurfaceOperationError | null = null,
+        ) => {
+          const answer = await startStoredAnswer(requestId, {
+            transcriptStore: storedAnswer(2, end),
+            lateWriteLimitMs: 0,
+          });
+          const restarted = new FakeAdapter();
+          for (const [part, text] of Object.entries(messages)) {
+            const messageId = `m_${part}`;
+            const ref: MsgRef = { platform: "discord", channelId: sessionId, messageId };
+            answer.adapter.lastStart!.opts!.messages!.adopt(part, ref);
+            restarted.posted.push({ messageId, text });
+          }
+          await answer.bridge.stop();
+          restarted.readFailure = readFailure;
+          jest.useFakeTimers();
+          const { restartedBridge } = await answer.restartEnded("failed", restarted);
+          await passMinute();
+          const firstSettledRun = answer.settledRun();
+          restarted.readFailure = null;
+          await passMinute();
+          jest.useRealTimers();
+          await restartedBridge.stop();
+          const settledRuns = [firstSettledRun, answer.settledRun()];
+          const messagesLeft = restarted.lastStart!.opts!.messages!;
+          return { settledRuns, restarted, parts: messagesLeft.list().map(({ part }) => part) };
+        };
+
+        it.each<{ shown: string; messages: Record<string, string> }>([
+          { shown: "the end", messages: { "text:0:0": end } },
+          {
+            shown: "the end in two messages below other text",
+            messages: {
+              "final:0": "I look at it. Error: The model is",
+              "final:1": "overloaded.",
+              "notice:0": "A file is missing.",
+            },
+          },
+        ])("adds nothing when the chat shows $shown", async ({ shown, messages }) => {
+          const requestId = `discord:chan:failed_${Object.keys(messages).length}`;
+          const { restarted, settledRuns } = await restartFailed(requestId, messages);
+          expect({ shown, sent: restarted.sentTexts }).toEqual({ shown, sent: [] });
+          expect(restarted.stream!.aborted).toBe("skip");
+          expect(settledRuns).toEqual([1, 1]);
+        });
+
+        it("says that the rest is lost when the old output shortens the message in the end", async () => {
+          const startOutput = FakeAdapter.prototype.startOutput;
+          using _started = spyOn(FakeAdapter.prototype, "startOutput").mockImplementation(
+            async function (this: FakeAdapter, ...input) {
+              const started = await startOutput.apply(this, input);
+              this.stream!.onAbort = () => {
+                this.posted = this.posted.map((shown) => ({ ...shown, text: "I look at it." }));
+              };
+              return started;
+            },
+          );
+          const messages = { "text:0:0": end };
+          const { restarted } = await restartFailed("discord:chan:failed_shortened", messages);
+          expect(restarted.sentTexts).toHaveLength(1);
+        });
+
+        it("drops the preview that is left beside the whole answer", async () => {
+          const messages = { "preview:0:0": "I look", "final:0": end };
+          const { restarted, parts } = await restartFailed("discord:chan:failed_both", messages);
+          expect(restarted.sentTexts).toEqual([]);
+          expect(parts).toEqual([null, "final:0"]);
+        });
+
+        it.each<{ shown: string; messages: Record<string, string> }>([
+          { shown: "only the text above", messages: { "text:0:0": "I look at it." } },
+          { shown: "a part of the end", messages: { "text:0:0": "Error: The model is" } },
+          { shown: "the end as it streams", messages: { "text:0:0": `${end} ⚪` } },
+          { shown: "the end in a preview", messages: { "preview:0:0": end } },
+        ])("says that the rest is lost when the chat shows $shown", async ({ shown, messages }) => {
+          const requestId = `discord:chan:failed_cut_${shown.replaceAll(" ", "_")}`;
+          const { restarted } = await restartFailed(requestId, messages);
+          expect(restarted.stream!.aborted).toBe("failed");
+          expect(restarted.sentTexts).toHaveLength(1);
+        });
+
+        const failure = {
+          platform: "discord",
+          operation: "read-message",
+          message: "forced",
+        } as const;
+        it.each([
+          { error: new SurfaceUnavailable(failure), sent: 0, settled: [0, 1] },
+          { error: new SurfacePermissionDenied(failure), sent: 1, settled: [1, 1] },
+        ])("handles $error._tag when it reads the chat", async ({ error, sent, settled }) => {
+          const requestId = `discord:chan:failed_unread_${sent}`;
+          const shown = { "text:0:0": end };
+          const { restarted, settledRuns } = await restartFailed(requestId, shown, error);
+          expect(restarted.sentTexts).toHaveLength(sent);
+          expect(settledRuns).toEqual([...settled]);
+        });
       });
 
       describe("and the chat has the notice of it, which Core has not heard", () => {
