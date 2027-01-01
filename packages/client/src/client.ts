@@ -612,16 +612,36 @@ export class NativeClient {
       try: () => this.cache.threads(this.options.scope),
       catch: captureFailure,
     });
-    for (const threadId of new Set([...this.stores.keys(), ...cached.unwrapOr([])])) {
-      // Core does not know these as conversations.
-      if (known.has(threadId) || /^(?:draft|subagent):/u.test(threadId)) continue;
+    // Core does not know drafts and subagents as conversations.
+    const unlisted = [...new Set([...this.stores.keys(), ...cached.unwrapOr([])])].filter(
+      (threadId) => !known.has(threadId) && !/^(?:draft|subagent):/u.test(threadId),
+    );
+    const isCurrent = () => this.connection === connection && this.bootstrapSequence === sequence;
+    await this.dropEnded(connection, unlisted, isCurrent);
+  }
+  private async dropEnded(
+    connection: NativeRPC,
+    threadIds: readonly string[],
+    isCurrent: () => boolean,
+    failures = 0,
+  ): Promise<void> {
+    const unanswered: string[] = [];
+    for (const threadId of threadIds) {
       const found = await Result.tryPromise({
         try: () => connection.threads.get({ threadId }),
         catch: isGone,
       });
-      if (this.connection !== connection || this.bootstrapSequence !== sequence) return;
-      if (found.match({ ok: () => false, err: (gone) => gone })) await this.revoke(threadId);
+      if (!isCurrent()) return;
+      const answer = found.match({
+        ok: () => "kept" as const,
+        err: (gone) => (gone ? ("gone" as const) : ("none" as const)),
+      });
+      if (answer === "gone") await this.revoke(threadId);
+      if (answer === "none") unanswered.push(threadId);
     }
+    if (unanswered.length === 0) return;
+    await pause(reconnectDelay(failures), this.connectionLifetime.signal);
+    if (isCurrent()) await this.dropEnded(connection, unanswered, isCurrent, failures + 1);
   }
   // The host can reset the backoff with `reconnect()`, so a separate count bounds retries while the
   // device has no network.

@@ -1249,6 +1249,40 @@ test("each connection drops the kept threads that ended while the client was awa
   expect(kept.filter((threadId) => !cache.has(scope, threadId))).toEqual(["deleted", "unshared"]);
 });
 
+test("a kept thread that Core cannot answer for stays, and the same connection asks again", async () => {
+  const delays = shortenRetryDelays();
+  const asked: string[] = [];
+  const keptAtQuestion: boolean[] = [];
+  let bootstraps = 0;
+  const removed = Promise.withResolvers<string>();
+  const { client, cache, sockets } = harness({
+    getThread: async (threadId) => {
+      asked.push(threadId);
+      if (threadId !== "ended") return { ...listedThread, id: threadId };
+      keptAtQuestion.push(cache.has(scope, threadId));
+      if (keptAtQuestion.length <= 2)
+        throw new ORPCError("NOT_READY", { data: { message: "Unavailable" } });
+      throw new ORPCError("NOT_FOUND", { data: { message: "Deleted" } });
+    },
+    bootstrap: async () => {
+      bootstraps++;
+      return bootstrap;
+    },
+  });
+  client.subscribe((event) => {
+    if (event.kind === "removed") removed.resolve(event.threadId);
+  });
+  for (const threadId of ["ended", "settled"])
+    await cache.commit(scope, threadId, { checkpoint, replace: true, put: [], remove: [] });
+  await client.start("thread");
+  expect(await removed.promise).toBe("ended");
+  expect(keptAtQuestion).toEqual([true, true, true]);
+  expect(asked).toEqual(["ended", "settled", "ended", "ended"]);
+  expect(delays).toHaveLength(2);
+  expect(delays[1]!).toBeGreaterThanOrEqual(reconnectDelay(1, () => 0));
+  expect({ bootstraps, sockets: sockets.length }).toEqual({ bootstraps: 1, sockets: 1 });
+});
+
 test("a refused bootstrap is tried again", async () => {
   shortenRetryDelays();
   const recovered = Promise.withResolvers<void>();
