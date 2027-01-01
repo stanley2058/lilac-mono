@@ -141,6 +141,30 @@ test("a message that is older than the connection of Core stays unread, as its l
   ]);
 });
 
+test("a stop ends a Discord session also while it waits to connect again", async () => {
+  const maintenance = "redis.maintain-subscription(evt.adapter:subscription-owner:uuid:uuid)~4";
+  const history = await play(
+    /^user writes message-2|^core#1 (?:receives|exits|logs Discord gateway)|^core#1>gateway\/\d+\.(?:connect|resume) /u,
+    {
+      others: { stops: "anytime", messages: 2 },
+      decisions: {
+        "gap:message-2": 40_000,
+        // Redis keeps the stop busy, so that Core still runs when the pause of the session is over.
+        [`send:core#1>${maintenance}`]: 29_999,
+        "stop:core@core#1/interval(250)~293": 1_000,
+        "gateway:core#1<create(message-2)": "dropped",
+      },
+    },
+  );
+  expect(history).toEqual([
+    "core#1>gateway/1.connect arrives",
+    "core#1 receives SIGTERM",
+    "user writes message-2",
+    "core#1 logs Discord gateway connection lost; reconnecting",
+    "core#1 exits: with 0",
+  ]);
+});
+
 test("nobody answers what the gate refuses while the router stops", async () => {
   const history = await play(/^gate |^core#1 (?:receives|routes|exits|model)/u, {
     others: { stops: "anytime", mode: "active", gate: "on", users: "anytime" },

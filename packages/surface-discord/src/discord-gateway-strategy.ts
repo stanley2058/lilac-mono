@@ -11,6 +11,9 @@ class DiscordGatewayRefused extends TaggedError("DiscordGatewayRefused")<{
  * The base strategy fails the login on the first socket error, although its shard keeps
  * reconnecting. discord.js then destroys the client, which leaves that reconnect loop running with
  * no way to stop it. This strategy waits for the loop to connect or for Discord to refuse it.
+ *
+ * A destroyed shard that pauses before its next attempt also connects again, and takes messages that nobody handles
+ * any more. Every attempt asks for the session first, so it gets no answer once the signal is aborted.
  */
 export class DiscordGatewayStrategy extends SimpleShardingStrategy {
   readonly #client: Client;
@@ -24,6 +27,9 @@ export class DiscordGatewayStrategy extends SimpleShardingStrategy {
     super(manager);
     this.#client = client;
     this.#signal = signal;
+    const { retrieveSessionInfo } = manager.options;
+    manager.options.retrieveSessionInfo = (shardId) =>
+      signal.aborted ? Promise.withResolvers<null>().promise : retrieveSessionInfo(shardId);
   }
 
   override async connect(): Promise<void> {
