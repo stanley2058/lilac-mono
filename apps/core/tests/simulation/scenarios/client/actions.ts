@@ -351,12 +351,13 @@ export class Actions {
     return undefined;
   }
 
-  /** Begins to write something, thinks better of it, and deletes the conversation. */
+  /** Opens the conversation, begins to write something, thinks better of it, and deletes the conversation. */
   async abandon(session: ClientSession, threadId: string, name: string): Promise<unknown> {
-    if (session.page && session.threadId === threadId) {
+    if (session.page) {
       const delay = Number(this.scene.simulation.choose(`typing:${name}`, TYPING));
       if (delay > 0) {
-        this.type(session, threadId, name);
+        if (session.threadId !== threadId) await session.open(threadId);
+        await this.write(session, name, threadId);
         await this.#wait(session, "thinks better of it", delay);
       }
     }
