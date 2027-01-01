@@ -1,0 +1,61 @@
+{
+  "simulator": 3,
+  "scenario": "core",
+  "parameters": {
+    "channels": 2,
+    "mode": "mention",
+    "messages": 3,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "outages",
+    "model": "steady",
+    "output": "preview",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "days",
+    "server": "steady",
+    "conduct": "varied",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "skew:redis": 2000,
+    "talk:talk-1": "want-file",
+    "gap:talk-1": 10,
+    "gap:message-1": 200,
+    "talk:talk-2": "guest-plain",
+    "gap:talk-2": 10,
+    "speech:core#1>model-1": "too long",
+    "outage:core@core#1>redis/16.commit(evt.request 1798761602010-1) answered": 100,
+    "talk:talk-3": "guest-mention",
+    "gap:talk-3": 200,
+    "net:core#1>redis/10.begin-invocation(evt.adapter 1798761602110-1)": "resent",
+    "crash:core@core#1>redis/10.begin-invocation(evt.adapter 1798761602110-1) again executed": 29400,
+    "outage:core@core#2>redis.xpending(cmd.surface) executed": 100,
+    "idle:message-2": 1,
+    "where:talk-3": 1,
+    "talk:talk-4": "edit",
+    "about:talk-4": "asks",
+    "outage:core@core#2<discord/read(message-23).response arrives": 10000,
+    "net:core#2>discord/typing(channel-2)~2": "down-30000",
+    "crash:core@core#2>redis/10.begin-invocation(evt.adapter 1798761641610-4)~2 executed": 100,
+    "crash:core@core#3<gateway/3.guild arrives": 26000,
+    "crash:core@core#4/interval(250)~31": 26000
+  },
+  "observed": {
+    "revision": "22a99e399d476de7ce55055e61f893c5b8979be4",
+    "violation": {
+      "invariant": "work-settles-in-one-life",
+      "operation": "M has no file in its answer",
+      "detail": "Nothing has disturbed Core for 180000 ms, but channel-1/message-21 has no file in its answer"
+    },
+    "traceHash": "463e1f5fac88070d"
+  }
+}

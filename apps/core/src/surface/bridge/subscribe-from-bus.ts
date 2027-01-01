@@ -267,6 +267,8 @@ type ReadOutput = {
   readonly events: readonly OutputEvent[];
   /** By the ID of their blobs. */
   readonly files: Map<string, SurfaceAttachment>;
+  /** Set when the text is the one that the run has stored, because that does not name the files. */
+  readonly mayLackFiles?: boolean;
 };
 
 function endOfReadOutput({ start, events }: ReadOutput) {
@@ -1494,6 +1496,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         mayBePosted,
         // The text before a later run that began an answer can be the end of another delivery.
         repeatedText: goesOn && input.firstRun === 1 ? input.repeatedText : undefined,
+        mayLackFiles: readSoFar.mayLackFiles,
         isOfOtherRequest,
         lane: ofLane,
         withoutPreview: input.ended !== undefined || pendingMoves.length > 0,
@@ -2014,12 +2017,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       }
     };
 
+    /** Whether a message can have the files of an answer without a text. */
+    const isOfFiles = (part: string): boolean =>
+      [`files:${lane}:`, `notice:${lane}`, "final:"].some((prefix) => part.startsWith(prefix));
+
     /** Takes back all that the answer has shown, and leaves only its files to post. */
     const withdrawText = async () => {
       // When an earlier start has posted the files, its messages stay, and the end finds them.
-      const filesOfLane = [`files:${lane}:`, `notice:${lane}`, "final:"];
-      const discardText = () =>
-        messages.discard(({ part }) => !filesOfLane.some((prefix) => part!.startsWith(prefix)));
+      const discardText = () => messages.discard(({ part }) => !isOfFiles(part!));
       const refs = [...createdOutputRefs];
       endedLanes = [];
       relayStream = { ...createRelayStreamState(), toolStatusById: new Map() };
@@ -2333,7 +2338,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
                 if (postsOnlyFiles) await withdrawText();
 
                 if (delivery === "skip" && !postsOnlyFiles) {
-                  messages.discard(() => true);
+                  // The agent can have sent only files, and then these are its answer.
+                  messages.discard(({ part }) => !readSoFar.mayLackFiles || !isOfFiles(part!));
                   await superviseBusToAdapterCleanup([
                     () =>
                       runBusToAdapterBestEffort({
@@ -2859,7 +2865,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       headers: { request_id: requestId, session_id: sessionId, request_client: platform },
       data: { run, finalText, delivery: finalText ? "reply" : "skip" },
     };
-    return { start, events: [...events, { msg, cursor }], files };
+    return { start, events: [...events, { msg, cursor }], files, mayLackFiles: true };
   }
 
   /** Brings the surface to the end of an answer that no run writes any more. */

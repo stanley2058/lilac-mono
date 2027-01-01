@@ -28,6 +28,7 @@ function answer(
   let mode = outputMode;
   let withoutPreview = false;
   let repeatedText: string | undefined;
+  let mayLackFiles = false;
   const output = (lane = 0, replyTo?: MsgRef, resumeAt?: MsgRef) =>
     createTestOutput(discord.client, {
       outputMode: mode,
@@ -38,6 +39,7 @@ function answer(
         mayBePosted,
         withoutPreview,
         repeatedText,
+        mayLackFiles,
         lane,
         replyTo,
         ...(resumeAt ? { resumeAt } : {}),
@@ -70,6 +72,10 @@ function answer(
       messages = new AnswerMessages();
       messages.discardUnrecorded(linked);
       mayBePosted = true;
+    },
+    /** Redis has lost the files of the answer, and the store has only its text. */
+    forgetFiles: () => {
+      mayLackFiles = true;
     },
     /** The output of an earlier run is there, although no record of its messages is. */
     repeat: (value: string) => {
@@ -1021,6 +1027,41 @@ describe.concurrent("the messages of a Discord answer", () => {
       expect((await cancel(started)).comesBack).toBe(false);
     });
   });
+
+  it.each([
+    { mode: "inline", isRecorded: true },
+    { mode: "preview", isRecorded: true },
+    { mode: "preview", isRecorded: false },
+  ] as const)(
+    "keeps the files that only the chat knows, $mode, recorded: $isRecorded",
+    async ({ mode, isRecorded }) => {
+      const started = answer(mode);
+      const first = started.output();
+      // More than one message can have.
+      const files = Array.from({ length: isRecorded ? 12 : 1 }, (_, index) => ({
+        type: "attachment.add" as const,
+        attachment: makeAttachment(index),
+      }));
+      await show(first, text("Done."), ...files);
+      (await first.finish()).unwrap();
+      const left = () =>
+        started.createdMessageIds.filter((id) => !started.deletedMessageIds.includes(id));
+      const posted = left();
+
+      if (isRecorded) started.restartIn(mode);
+      else started.restartWithoutRecords();
+      started.forgetFiles();
+      const again = started.output();
+      await show(again, text("Done."));
+      const before = started.operations.length;
+      (await again.finish()).unwrap();
+
+      const clearsFiles = ({ options }: { options?: unknown }) =>
+        (options as { attachments?: readonly unknown[] } | undefined)?.attachments?.length === 0;
+      expect(started.operations.slice(before).filter(clearsFiles)).toEqual([]);
+      expect(left()).toEqual(posted);
+    },
+  );
 
   it("ends no second inline answer before the unrecorded one is gone", async () => {
     const messageFetchFailures: Error[] = [];

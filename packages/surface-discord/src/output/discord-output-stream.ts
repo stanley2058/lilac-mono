@@ -765,13 +765,19 @@ async function captureDiscordCall<T>(call: () => Promise<T>): Promise<ResultType
 }
 
 /** Whether a message that an earlier start has posted shows this part already. */
-function showsContent(message: Message, { content, embeds = [], files = [] }: DiscordPartContent) {
+function showsContent(
+  message: Message,
+  { content, embeds = [], files = [] }: DiscordPartContent,
+  mayLackFiles = false,
+) {
   const descriptions = embeds.map((embed) =>
     embed instanceof EmbedBuilder ? (embed.data.description ?? "") : "",
   );
   return (
     (message.content ?? "").trim() === (content ?? "").trim() &&
-    message.attachments.size === files.length &&
+    (mayLackFiles
+      ? message.attachments.size >= files.length
+      : message.attachments.size === files.length) &&
     descriptions.every(
       (description, index) =>
         (message.embeds?.[index]?.description ?? "").trim() === description.trim(),
@@ -1232,7 +1238,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
           !used.has(message.id) &&
           isDone(message) &&
           mayReplyTo(message, repliesTo) &&
-          showsContent(message, content) &&
+          showsContent(message, content, this.deps.opts?.mayLackFiles) &&
           hasFilesOf(message, content),
         recorded?.createdAt,
       ),
@@ -1685,11 +1691,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       (await this.retryFinal(() =>
         this.createOnce(part, (once) => create({ ...once, ...content })),
       ));
-    if (!recorded || showsContent(message, content)) return message;
+    const mayLackFiles = this.deps.opts?.mayLackFiles;
+    if (!recorded || showsContent(message, content, mayLackFiles)) return message;
+    const keepsFiles = mayLackFiles && message.attachments.size >= (content.files?.length ?? 0);
     const edit = {
       content: content.content ?? null,
       embeds: content.embeds ?? [],
-      ...(content.files || message.attachments.size > 0
+      ...(!keepsFiles && (content.files || message.attachments.size > 0)
         ? { files: content.files ?? [], attachments: [] }
         : {}),
     };
@@ -2516,6 +2524,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   private isPartOfAnswer(part: string): boolean {
     if (this.postedParts.has(part)) return true;
     const [kind, lane, index] = part.split(":");
+    if (this.deps.opts?.mayLackFiles && (kind === "files" || kind === "notice")) return true;
     const isInlinePart = kind === "text" || kind === "files" || kind === "notice";
     if (this.isPreviewMode() || !isInlinePart) return false;
     if (Number(lane) !== this.lane) return Number(lane) < this.lane;

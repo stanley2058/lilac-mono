@@ -1414,7 +1414,7 @@ describe("bridgeBusToAdapter", () => {
     });
 
     describe("after Redis has lost the end of an answer", () => {
-      const storedAnswer = (updatedTs: number) =>
+      const storedAnswer = (updatedTs: number, finalText = "Above. Below.") =>
         recordingTranscriptStore({
           getRequestTranscript: ({ requestId }) =>
             Result.ok({
@@ -1424,7 +1424,7 @@ describe("bridgeBusToAdapter", () => {
               createdTs: updatedTs,
               updatedTs,
               messages: [],
-              finalText: "Above. Below.",
+              finalText,
             }),
         }).transcriptStore;
       const lostEnds = [
@@ -1601,6 +1601,38 @@ describe("bridgeBusToAdapter", () => {
           expect(noticesOf(restarted)).toEqual([]);
           expect(answer.settledRun()).toBe(1);
         });
+      });
+
+      it("the next Core keeps files that only the chat knows", async () => {
+        const transcriptStore = storedAnswer(2);
+        const answer = await startStoredAnswer("discord:chan:lost_files", { transcriptStore });
+        await answer.bridge.stop();
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expectEnd(restarted, "the answer");
+        expect(restarted.lastStart!.opts!.mayLackFiles).toBe(true);
+      });
+
+      it("the next Core keeps the files of an answer without a text", async () => {
+        const requestId = "discord:chan:lost_only_files";
+        const transcriptStore = storedAnswer(2, "");
+        const answer = await startStoredAnswer(requestId, { transcriptStore });
+        await answer.bridge.stop();
+        for (const part of ["final:0", "preview:0:0"]) {
+          const message = { key: part, part, messageId: `m_${part}`, createdAt: 1 };
+          answer.answers.saveMessage(requestId, message).unwrap();
+        }
+
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+
+        expect(restarted.stream!.aborted).toBe("skip");
+        const parts = restarted.lastStart!.opts!.messages!.list().map(({ part }) => part);
+        expect(parts).toEqual(["final:0", null]);
       });
 
       it("the next Core waits until it can read the store", async () => {

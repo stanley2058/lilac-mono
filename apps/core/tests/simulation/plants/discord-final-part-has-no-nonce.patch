@@ -15,4 +15,4 @@ index 54933999c..64d3cc8f7 100644
 +          create({ ...once, ...content } as DiscordCreateOptions & DiscordPartContent),
 +        ),
        ));
-     if (!recorded || showsContent(message, content)) return message;
+     const mayLackFiles = this.deps.opts?.mayLackFiles;

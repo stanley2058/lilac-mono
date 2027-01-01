@@ -192,6 +192,8 @@ export type StartOutputOpts = {
   mayBePosted?: boolean;
   /** What an earlier run has posted without a record of its messages. This output takes the place of that answer. */
   repeatedText?: string;
+  /** Set when nothing tells any more which files the answer has, so that those on the surface stay. */
+  mayLackFiles?: boolean;
   /** Whether a message on the surface is known to belong to another request. */
   isOfOtherRequest?: (msgRef: MsgRef) => boolean;
   /** Counts how often the answer has moved to another message to reply to. */
