@@ -6,9 +6,11 @@ import {
   canTransitionWorkflowTrigger,
   canTransitionWorkflowWait,
   normalizeWorkflowResourcePolicyResult,
+  workflowCompletionTargetSchema,
   workflowRevisionSchema,
   workflowRunSchema,
 } from "../src/workflow-domain";
+import { buildSubagentDelegationRegistration } from "../src/subagent-delegation";
 import { run } from "./helpers/workflow-records";
 import { workflowSourceArtifactReferenceForTest } from "./workflow-test-blob-store";
 
@@ -33,6 +35,44 @@ function resources() {
 }
 
 describe("durable workflow domain", () => {
+  it("keeps nested subagent sessions stable and readable beyond depth 64", () => {
+    let sessionId = "root";
+    const sessions = new Set<string>();
+    for (let depth = 1; depth <= 65; depth++) {
+      const input = {
+        ctx: { sessionId, requestId: `request-${depth}`, requestClient: "unknown" },
+        toolCallId: "tool",
+        mode: "deferred",
+        profile: "full",
+        sessionName: "audit",
+        task: "review",
+        idleTimeoutMs: 60_000,
+        depth,
+      } as const;
+      const child = buildSubagentDelegationRegistration(input);
+      if (depth === 1) expect(child.childSessionId).toBe("sub:root:named:audit");
+      expect(buildSubagentDelegationRegistration(input).childSessionId).toBe(child.childSessionId);
+      workflowCompletionTargetSchema.parse({
+        kind: "live_parent",
+        parentRequestId: child.parentRequestId,
+        parentSessionId: child.parentSessionId,
+        parentRequestClient: input.ctx.requestClient,
+        parentToolCallId: child.parentToolCallId,
+        childRequestId: child.childRequestId,
+        childSessionId: child.childSessionId,
+        profile: child.profile,
+        sessionName: child.sessionName,
+        depth: child.depth,
+        reasoning: null,
+        fallbackToSurface: false,
+        fallbackProgressTarget: null,
+      });
+      sessionId = child.childSessionId;
+      sessions.add(sessionId);
+    }
+    expect(sessions.size).toBe(65);
+  });
+
   it("normalizes durability controls and enforces resource invariants", () => {
     const normalized = normalizeWorkflowResourcePolicy(resources());
     expect(normalized.agents).toEqual({ maxConcurrent: 2, maxTotal: 8 });

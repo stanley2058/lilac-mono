@@ -16,7 +16,7 @@ export const JOB_LIMITS = {
   eventTailBytes: 4 * 1024,
   defaultReadBytes: 16 * 1024,
   maxReadBytes: 64 * 1024,
-  maxConsecutiveWakes: 10,
+  listPageSize: 50,
   retentionMs: 7 * 24 * 60 * 60 * 1000,
   storeRetryMs: 1_000,
   wakeDebounceMs: 250,
@@ -93,6 +93,7 @@ export type JobRecord = JobOwner & {
   readonly stopReason: JobStopReason | null;
   readonly delivery: JobDelivery;
   readonly wakeId: string | null;
+  readonly wakeAccepted: boolean;
   readonly outputBytes: number;
   readonly outputTruncated: boolean;
   readonly deadlineAt: number;

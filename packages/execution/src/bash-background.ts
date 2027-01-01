@@ -69,10 +69,7 @@ export function bashBackgroundInputSchema(
         ? `Wall-clock limit in ms from start (foreground cap: 180000; background default: ${defaults}; background max ${JOB_LIMITS.maxTimeoutMs}).`
         : `Wall-clock limit in ms from start (background default: ${defaults}; max ${JOB_LIMITS.maxTimeoutMs}).`,
     ),
-    background: z
-      .enum(modes)
-      .optional()
-      .describe("Start immediately as a background job (ignores 3m no-output limit)."),
+    background: z.enum(modes).optional().describe("Start immediately as a background job."),
     label: z
       .string()
       .min(1)
@@ -104,7 +101,7 @@ export function describeBashBackground(
   return [
     restricted
       ? "Run restricted Bash (foreground: no streaming, 3m wall-clock cap; background captures output only on exit)."
-      : `Run Bash locally or over SSH. Commands become await jobs after ${JOB_LIMITS.detachAfterMs / 1000}s or when a child keeps output open after the shell exits (exitCode: null, job, output so far). At the job limit, foreground calls time out after 3m without output.`,
+      : `Run Bash locally or over SSH. Commands become await jobs after ${JOB_LIMITS.detachAfterMs / 1000}s or when a child keeps output open after the shell exits (exitCode: null, job, output so far). These jobs time out ${JOB_LIMITS.awaitDefaultTimeoutMs / 60_000} minutes from command start unless you set timeoutMs. At the job limit, commands stay in the foreground.`,
     "Set background for an immediate job (manage with job; completion arrives as job_event; stops at deadline, Core restart, or a lost SSH connection):",
     ...modes.map((mode) => modeGuidance(mode, isPrimary)),
     ...subagentGuidance,

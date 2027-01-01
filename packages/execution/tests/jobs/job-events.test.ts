@@ -31,6 +31,7 @@ const job: JobRecord = {
   stopReason: null,
   delivery: "pending",
   wakeId: null,
+  wakeAccepted: false,
   outputBytes: 3,
   outputTruncated: false,
   deadlineAt: 1,
@@ -56,6 +57,16 @@ describe("buildJobEventMessage", () => {
     expect(text).toContain('"tool":"job"');
     expect(text).toContain("boom");
     expect(text).toContain('"cwd":"/tmp"');
+  });
+
+  it("tells the model when an await job hit its deadline", () => {
+    const message = buildJobEventMessage({
+      ...event,
+      job: { ...job, status: "timed_out", stopReason: "time_limit", exitCode: null },
+    });
+    const text = textOf(message);
+    expect(text).toContain('"status":"timed_out"');
+    expect(text).toContain("reached its time limit and was stopped");
   });
 
   it("escapes output that tries to close the generated block", () => {

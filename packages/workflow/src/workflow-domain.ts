@@ -32,7 +32,8 @@ export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 export const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
 export type JsonObject = z.infer<typeof jsonObjectSchema>;
 
-const idSchema = z.string().min(1).max(200);
+export const WORKFLOW_ID_MAX_CHARS = 200;
+const idSchema = z.string().min(1).max(WORKFLOW_ID_MAX_CHARS);
 const WORKFLOW_TEXT_MAX_CHARS = 16_384;
 
 export function boundWorkflowText(text: string): string {
@@ -259,7 +260,7 @@ export const workflowCompletionTargetSchema = z.discriminatedUnion("kind", [
     sessionName: idSchema,
     title: z.string().max(80).optional(),
     stableNamedContinuation: z.literal(true).optional(),
-    depth: z.number().int().positive().max(64),
+    depth: z.number().int().positive(),
     reasoning: z.enum(MODEL_REASONING_EFFORTS).nullable(),
     fallbackToSurface: z.boolean(),
     fallbackProgressTarget: workflowProgressTargetSchema.nullable(),

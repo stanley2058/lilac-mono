@@ -360,40 +360,21 @@ function buildIssuePrompt(input: {
   triggerUrl?: string;
   triggerAuthor?: string;
   triggerBody: string;
-  recentComments: Array<{ author?: string; body?: string }>;
 }): string {
   const body = input.issueBody?.trim() ? input.issueBody.trim() : "(no description)";
   const issueLink = input.issueUrl ?? `${input.repoFullName}#${input.issueNumber}`;
   const triggerLink = input.triggerUrl ? `\nTrigger: ${input.triggerUrl}` : "";
 
-  const comments = input.recentComments
-    .filter((c) => typeof c.body === "string" && c.body.trim().length > 0)
-    .slice(-20)
-    .map((c) => {
-      const author = c.author ? `@${c.author}` : "(unknown)";
-      const text = (c.body ?? "").trim();
-      return `- ${author}: ${text}`;
-    })
-    .join("\n");
-
   return [
     `GitHub thread: ${issueLink}${triggerLink}`,
-    "",
     `Title: ${input.issueTitle}`,
-    "",
     "Description:",
     body,
-    "",
     "Trigger message:",
     `@${input.triggerAuthor ?? "unknown"}: ${input.triggerBody}`,
-    "",
-    comments ? "Recent comments:" : "Recent comments: (none)",
-    comments || "",
-    "",
+    `For comments, use \`surface.messages.list\` with client github in this thread, or, if gh is configured for this host, run \`gh api --paginate repos/${input.repoFullName}/issues/${input.issueNumber}/comments --jq '.[] | {author: .user.login, body, html_url}'\`.`,
     "Reply in this thread with the final answer.",
-  ]
-    .filter((l) => l !== "")
-    .join("\n");
+  ].join("\n");
 }
 
 function buildPrReviewPrompt(input: {
@@ -433,21 +414,6 @@ function buildPrReviewPrompt(input: {
     "Output:",
     "- Post a single comment in the PR conversation with your review.",
   ].join("\n");
-}
-
-function safePreview(text: string, max = 4000): string {
-  const t = text.trim();
-  if (t.length <= max) return t;
-  return `${t.slice(0, max)}\n... (truncated)`;
-}
-
-const COMMAND_MAX_CHARS = 4_000;
-
-function commandForPrompt(text: string): string {
-  const command = text.trim();
-  if (command.length <= COMMAND_MAX_CHARS) return command;
-  const missing = command.length - COMMAND_MAX_CHARS;
-  return `${command.slice(0, COMMAND_MAX_CHARS)}\n\nSystem notice: the last ${missing} characters of the trigger message were left out. If you have the surface.messages.read tool, you can read the whole message with it.`;
 }
 
 function newGithubRequestId(input: {
@@ -954,8 +920,7 @@ async function onIssueCommentCreated(input: {
   const htmlUrl = input.payload.comment.html_url;
   if (typeof body !== "string" || body.trim().length === 0) return null;
 
-  const commandText = parseIssueCommentTrigger(body, input.botLogins);
-  if (commandText === null) return null;
+  if (parseIssueCommentTrigger(body, input.botLogins) === null) return null;
 
   const sessionId = `${input.repoFullName}#${issueNumber}`;
   const requestId = newGithubRequestId({
@@ -1002,26 +967,6 @@ async function onIssueCommentCreated(input: {
     });
 
     const issueData = await input.api.getIssue({ owner, repo, number: issueNumber });
-    const lastPage = Math.max(1, Math.ceil((issueData.comments ?? 0) / 30));
-    const pages = lastPage > 1 ? [lastPage - 1, lastPage] : [1];
-    const recent = (
-      await Promise.all(
-        pages.map((page) =>
-          input.api.listIssueComments({
-            owner,
-            repo,
-            number: issueNumber,
-            limit: 30,
-            page,
-          }),
-        ),
-      )
-    )
-      .flat()
-      .slice(-30);
-
-    const triggerText = commandText.trim().length > 0 ? commandText : body;
-
     const prompt = buildIssuePrompt({
       repoFullName: input.repoFullName,
       issueNumber,
@@ -1030,11 +975,7 @@ async function onIssueCommentCreated(input: {
       issueUrl: issueData.html_url,
       triggerUrl: typeof htmlUrl === "string" ? htmlUrl : undefined,
       triggerAuthor: typeof author === "string" ? author : undefined,
-      triggerBody: commandForPrompt(triggerText),
-      recentComments: recent.map((c) => ({
-        author: typeof c.user?.login === "string" ? c.user.login : undefined,
-        body: typeof c.body === "string" ? safePreview(c.body, 1000) : undefined,
-      })),
+      triggerBody: body,
     });
 
     const messages: BusMessageV2[] = [{ role: "user", content: prompt }];

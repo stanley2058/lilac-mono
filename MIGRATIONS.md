@@ -54,6 +54,13 @@ output.
 
 ## Changes
 
+### Subagent depth
+
+All configuration versions accept `agent.subagents.maxDepth` above 2. The default stays at 2.
+Before rolling back, lower a higher setting to 2 and drain active delegations. Older builds reject
+stored workflow completion targets with a depth above 64. If a run reached that depth, restore
+the pre-upgrade backup for rollback.
+
 ### Native linked files
 
 Native text events can now include `linkedUploadIds`, and the native turn projection can store
@@ -217,9 +224,15 @@ The request that tells a Discord session about a finished job now has the ID `di
 cancel button is `lilac_cancel:v2:<channel>:w:<wake>`. After a rollback, an older Core cannot read this ID, so the
 button of such an answer does nothing. The formats of all other requests and buttons are unchanged.
 
-The schema of `background-jobs.db` does not change, but three values have a wider meaning. `delivery` can be
-`suppressed` while a job still runs, because its session was stopped or deleted. `wake_id` names the last wake that
-told of the job. `consecutive_wakes` can be 11, which means that Stop holds the job news until the next message.
+Core adds `wake_accepted` to `background_jobs` in `background-jobs.db` so a restart does not send a job's
+wake again after its delivery receipt expires. Existing pending jobs without a recorded acceptance retry
+with their stored wake ID. Older builds ignore the column. After a rollback, they can send an unread
+event again once its receipt expires.
+
+`delivery` can be `suppressed` while a job still runs because its session was stopped or deleted.
+`wake_id` names the last wake that claimed the job. Core ignores old `consecutive_wakes` counts from 0 to 10.
+It still reads and writes 11 to hold wakes after Stop until the next user message. A rollback
+restores the old limit of ten wakes.
 
 A message that a subagent accepted but ended without reading gets a run of its own, with the receipt key
 `subagent-message:<delivery>` in the workflow database. If no such run can start, Core stores a failed one, so that the
@@ -509,7 +522,10 @@ Agents on native and Discord can load `schedule`, which runs them again in the s
   thread field. Deploy Core, web, and TUI together, and reload web tabs that were open during the upgrade.
 - Native turns can hold the new part, and stored inputs the new `scheduledRun` field. The database schema
   version is unchanged, but older builds reject both. Restore a pre-upgrade native database to roll back.
-- An older build ignores `schedules.db`, so its schedules stop.
+- Builds from before schedule support ignore `schedules.db`, so schedules stop.
+- A recurring check whose warning could not be delivered keeps `unreportedFailure` in
+  `schedules.last_check_json` until a run is accepted. Existing rows need no conversion. Earlier
+  builds with schedule support reject rows with that field. Restore the pre-upgrade database to roll back.
 - A customized `AGENTS.md` in the data directory can still tell the agent to keep watches in `heartbeat/WORK.md`.
 
 ### Heartbeat

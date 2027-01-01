@@ -207,6 +207,57 @@ describe("schedule service", () => {
     expect(delivered).toHaveLength(2);
   });
 
+  async function missCheckWarning() {
+    const { scheduleId } = create({ check: { command: "curl site", cwd: "/work" } });
+    checkResult = { exitCode: 6, output: "could not resolve host" };
+    delivery = "unavailable";
+    for (let run = 0; run < SCHEDULE_LIMITS.checkFailuresBeforeRun; run++) await tick(15 * MINUTE);
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(read(scheduleId).pendingRun).toBeNull();
+    expect(delivered).toHaveLength(3);
+    delivered.length = 0;
+    delivery = "accepted";
+    return scheduleId;
+  }
+
+  it("reports a missed warning on the next failed check, then suppresses repeats", async () => {
+    const scheduleId = await missCheckWarning();
+    await service.stop();
+    service = open();
+    await tick(15 * MINUTE);
+    await tick(15 * MINUTE);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.text).toContain("could not resolve host");
+    expect(read(scheduleId).lastError).toBeNull();
+  });
+
+  it("includes a missed warning in the next run even if the check recovered", async () => {
+    await missCheckWarning();
+    checkResult = { exitCode: 1, output: "" };
+    await tick(15 * MINUTE);
+    expect(delivered).toHaveLength(0);
+    checkResult = { exitCode: 0, output: "page changed" };
+    await tick(15 * MINUTE);
+    expect(delivered[0]?.text).toContain("could not resolve host");
+    expect(delivered[0]?.text).toContain("page changed");
+    await tick(15 * MINUTE);
+    expect(delivered[1]?.text).toContain("page changed");
+    expect(delivered[1]?.text).not.toContain("could not resolve host");
+  });
+
+  it("clears the warning only once a requested run takes it", async () => {
+    const scheduleId = await missCheckWarning();
+    service.requestRun(owner, scheduleId).unwrap();
+    delivery = "unavailable";
+    await tick();
+    delivery = "accepted";
+    await tick(MINUTE);
+    expect(delivered[1]?.text).toContain("could not resolve host");
+    await tick(15 * MINUTE);
+    expect(delivered).toHaveLength(2);
+  });
+
   it("ends an expired schedule with a last run that skips the check", async () => {
     const { scheduleId } = create({
       check: { command: "false", cwd: "/work" },

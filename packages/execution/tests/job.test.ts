@@ -18,7 +18,7 @@ import { JobStoreFailed, SqliteJobStore } from "../src/jobs/job-store";
 import { resolveRestrictedSessionTmpDir } from "@stanley2058/lilac-fs/attachment-utils";
 import { bashBackgroundInputSchema } from "../src/bash-background";
 import { bashToolWithCwd } from "../src/bash";
-import { createJobTool, formatJobToolArgs } from "../src/job";
+import { createJobTool, formatJobToolArgs, jobToolInputSchema } from "../src/job";
 
 const context = {
   requestId: "request",
@@ -123,6 +123,77 @@ describe("bash background and the job tool", () => {
   function job(input: Record<string, unknown>, callContext: unknown = context) {
     return execute(createJobTool({ service: jobs }), input, callContext);
   }
+
+  function reserve(jobId: string, mode: JobRecord["mode"], createdAt: number) {
+    const reservation = store
+      .reserve({
+        jobId,
+        launchKey: jobId,
+        toolCallId: jobId,
+        owner: {
+          requestId: context.requestId,
+          requestDeliveryId: context.requestDeliveryId,
+          sessionId: context.sessionId,
+          platform: "native",
+          userId: context.currentTurnUserId,
+          originMessageId: context.currentTurnMessageRef.messageId,
+          runProfile: "primary",
+        },
+        mode,
+        label: jobId,
+        command: "true",
+        cwd: workspace,
+        createdAt,
+        deadlineAt: createdAt + 60_000,
+      })
+      .unwrap();
+    expect(reservation.kind).toBe("created");
+  }
+
+  it("filters the whole session before limiting the job list", async () => {
+    reserve("old", "service", 1);
+    store.markRunning("old", { pid: null, processStartTicks: null }).unwrap();
+    reserve("new", "service", 2);
+    reserve("waiting", "await", 3);
+    for (let index = 0; index < 50; index++) {
+      const id = `finished-${index}`;
+      reserve(id, "service", index + 4);
+      store
+        .finish(id, {
+          status: "exited",
+          exitCode: 0,
+          stopReason: null,
+          delivery: "acknowledged",
+          outputBytes: 0,
+          outputTruncated: false,
+        })
+        .unwrap();
+    }
+    const first = await job({ action: "list" });
+    expect(first.jobs).toHaveLength(50);
+    expect(first.nextCursor).toBeDefined();
+    const active = await job({ action: "list", status: "active", mode: "service" });
+    expect(active.jobs.map((entry: JobRecord) => entry.jobId)).toEqual(["new", "old"]);
+    expect(active.nextCursor).toBeUndefined();
+    const running = await job({ action: "list", status: "running" });
+    expect(running.jobs).toMatchObject([{ jobId: "old" }]);
+  });
+
+  it("pages tied start times without repeating jobs after newer starts", async () => {
+    reserve("a", "service", 2);
+    reserve("b", "await", 2);
+    reserve("c", "service", 2);
+    reserve("d", "service", 1);
+    const query = { action: "list", mode: "service", limit: 1 };
+    const first = await job(query);
+    expect(first.jobs).toMatchObject([{ jobId: "a" }]);
+    reserve("newer", "service", 3);
+    const next = jobToolInputSchema.parse({ ...query, cursor: first.nextCursor, limit: 2 });
+    const last = await job(next);
+    expect(last.jobs.map((entry: JobRecord) => entry.jobId)).toEqual(["c", "d"]);
+    expect(last.nextCursor).toBeUndefined();
+    expect(await job(next, { ...context, sessionId: "native:other" })).toEqual({ jobs: [] });
+  });
 
   it("starts a job from bash, then lists, reads, and stops it with job", async () => {
     const started = await bash({
@@ -282,10 +353,12 @@ describe("bash background and the job tool", () => {
         refused.resolve();
         return reserved;
       });
+      using timers = spyOn(globalThis, "setTimeout");
       const slow = bash({ command: `( ${waitForGate}; echo done ) & exit 0` });
       await refused.promise;
       openGate();
       expect(await slow).toMatchObject({ exitCode: 0, stdout: "done\n" });
+      expect(timers.mock.calls.map(([, delay]) => delay)).not.toContain(3 * 60_000);
       await Promise.all(
         running.map((started) => job({ action: "stop", jobId: started["job"].jobId })),
       );

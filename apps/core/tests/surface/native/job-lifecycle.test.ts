@@ -870,8 +870,12 @@ describe("a wake the agent answers", () => {
     const { bus, runner, runtime, store } = h.fixture;
     const reached = Promise.withResolvers<void>();
     const publish = bus.publish.bind(bus);
+    const entered = Promise.withResolvers<void>();
     const slowPublish: typeof bus.publish = async (type, ...rest) => {
-      if (type === lilacEventTypes.CmdRequestMessage) await reached.promise;
+      if (type === lilacEventTypes.CmdRequestMessage) {
+        entered.resolve();
+        await reached.promise;
+      }
       return publish(type, ...rest);
     };
     try {
@@ -892,6 +896,8 @@ describe("a wake the agent answers", () => {
       );
 
       const job = await h.startService(requestId, "exit 1");
+      await entered.promise;
+      const later = await h.startService(requestId, "exit 0");
       await looks.promise;
       expect(store.listPendingInputs(h.thread.id).unwrap()).toHaveLength(1);
       reached.resolve();
@@ -899,6 +905,7 @@ describe("a wake the agent answers", () => {
       await idle(h);
 
       expect(store.listPendingInputs(h.thread.id).unwrap()).toEqual([]);
+      expect(h.read(later.jobId)?.delivery).toBe("acknowledged");
       expect(h.prompts).toHaveLength(2);
       const synced = JSON.stringify(await h.client.threads.sync({ threadId: h.thread.id }));
       expect(synced).toContain("Reply number 2.");

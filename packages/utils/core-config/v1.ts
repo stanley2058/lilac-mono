@@ -121,18 +121,19 @@ export const subagentProfileSchema = z
     }
   });
 
+export const subagentMaxDepthSchema = z
+  .number()
+  .int()
+  .min(0)
+  .default(2)
+  .describe(
+    "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
+  );
+
 export const subagentsSchema = z
   .object({
     enabled: z.boolean().default(true).describe("Enable delegated child agents. Defaults to true."),
-    maxDepth: z
-      .number()
-      .int()
-      .min(0)
-      .max(2)
-      .default(2)
-      .describe(
-        "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
-      ),
+    maxDepth: subagentMaxDepthSchema,
     defaultTimeoutMs: z
       .number()
       .int()

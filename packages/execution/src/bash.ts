@@ -105,7 +105,7 @@ type BashExecutionContext = {
 };
 
 const BASH_FOREGROUND_DESCRIPTION =
-  "Run Bash locally or over SSH. Foreground commands time out after 3m without output. When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read or grep.";
+  "Run Bash locally or over SSH. When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read or grep.";
 
 const BASH_RESTRICTED_FOREGROUND_DESCRIPTION =
   "Run restricted Bash (no streaming; 3m wall-clock cap). When truncated and truncation.completeOutputRetained is true, inspect truncation.artifactUri with read.";

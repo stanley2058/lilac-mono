@@ -7,6 +7,8 @@ import type {
 import type { JSONObject, ModelReasoningEffort } from "@stanley2058/lilac-utils";
 
 import type { SurfacePrincipal } from "@stanley2058/lilac-surface-contracts/types";
+import { sha256 } from "./workflow-definition";
+import { WORKFLOW_ID_MAX_CHARS } from "./workflow-domain";
 
 export type SubagentRequestContext = {
   requestId: string;
@@ -54,7 +56,10 @@ export function buildSubagentDelegationRegistration(input: {
 }): SubagentDelegationRegistration {
   const { ctx, toolCallId, profile, sessionName } = input;
   const childRequestId = `sub:${ctx.requestId}:${crypto.randomUUID()}`;
-  const childSessionId = `sub:${ctx.sessionId}:named:${sessionName}`;
+  // Follow-ups must reproduce existing IDs, even when a deeper delegation needs a shorter ID.
+  const namedId = `sub:${ctx.sessionId}:named:${sessionName}`;
+  const childSessionId =
+    namedId.length <= WORKFLOW_ID_MAX_CHARS ? namedId : `sub:${sha256(namedId)}`;
   return {
     mode: input.mode,
     profile,

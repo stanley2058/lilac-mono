@@ -29,6 +29,24 @@ export class JobToolInputInvalid extends TaggedError("JobToolInputInvalid")<{
 
 export const jobToolInputSchema = z.strictObject({
   action: z.enum(["list", "read", "stop"]),
+  status: z
+    .enum([...jobStatusSchema.options, "active"])
+    .optional()
+    .describe("list: filter by status. active includes starting and running jobs."),
+  mode: jobModeSchema.optional().describe("list: filter by background mode."),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(JOB_LIMITS.listPageSize)
+    .optional()
+    .describe(
+      `list: number of jobs, newest first (default and maximum ${JOB_LIMITS.listPageSize}).`,
+    ),
+  cursor: z
+    .strictObject({ createdAt: z.number().int(), jobId: z.string().min(1) })
+    .optional()
+    .describe("list: pass nextCursor from the previous page with the same filters."),
   jobId: z.string().min(1).optional().describe("Required for read and stop."),
   tailBytes: z
     .number()
@@ -143,8 +161,8 @@ export function createJobTool(input: { readonly service: JobService }) {
       switch (args.action) {
         case "list": {
           logger.info("job list", requestFields);
-          const jobs = settled("list", requestFields, service.list(request.sessionId));
-          return { jobs: jobs.map(projectJob) };
+          const page = settled("list", requestFields, service.list(request.sessionId, args));
+          return { ...page, jobs: page.jobs.map(projectJob) };
         }
         case "read": {
           const jobId = args.jobId ?? missingField("read", "jobId");
