@@ -8,10 +8,6 @@ import { verdicts, type Finding, type Verdict } from "./audit";
 const KNOWN: Readonly<Record<string, readonly Verdict[]>> = {
   // Each paragraph reads and rewrites the whole stored turn.
   "paragraphs-growth": ["GROWTH"],
-  // A write that fails for lack of space ends the process.
-  "full-disk": ["EXIT"],
-  // Core publishes a prepared request again only when it starts, so the user gets no answer until then.
-  "lost-claim-reply": ["LOSS"],
   // A text edit refuses a file that is not valid UTF-8, because it would change the other bytes too.
   "edit-invalid-text": ["FAILED"],
   // Each of about 375 agents takes about 2 MiB while it waits for the model.
