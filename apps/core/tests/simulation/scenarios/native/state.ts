@@ -26,6 +26,7 @@ type Row = {
 type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 
 const OUTPUT = "evt.native.output";
+const LIFECYCLE = "evt.request";
 /** The outcome of a message whose run has begun with a steer. */
 const JOINED = "coalesced-into-active-run";
 
@@ -171,6 +172,18 @@ export class NativeState implements LifeState, JobState {
       ({ lastDelivered, pending }) =>
         pending.length > 0 || compareStreamIds(parseStreamId(newest.id), lastDelivered) > 0,
     );
+  }
+
+  /** Whether the last that a run has told of itself is that it failed. Its request can still be open then. */
+  hasToldOfFailure(requestId: string): boolean {
+    const last = this.redis.streams
+      .get(LIFECYCLE)
+      ?.findLast(
+        ({ fields }) => fields.type === "evt.request.lifecycle.changed" && fields.key === requestId,
+      );
+    if (!last) return false;
+    const { json } = JSON.parse(last.fields.data!) as { readonly json: { readonly state: string } };
+    return json.state === "failed";
   }
 
   #noteLostOutputs(before: RedisKeyspace): void {

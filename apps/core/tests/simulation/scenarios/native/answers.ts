@@ -115,9 +115,10 @@ export class AgentAnswers implements AnswerSource {
     switch (turn.state) {
       case "canceled": {
         if (isBegun || turn.answer === CANCELLED) return true;
-        // Its run can fail at the moment at which its user stops it.
-        const hasEnded = written.state === "completed" || written.state === "cancelled";
-        return !hasEnded && turn.answer.startsWith(FAILED);
+        if (!turn.answer.startsWith(FAILED) || written.state === "completed") return false;
+        // Its run can fail at the moment at which its user stops it. If Core ends before it has stored that, the next
+        // one only knows of the stop.
+        return written.state !== "cancelled" || this.state.hasToldOfFailure(requestId);
       }
       case "failed":
         return isBegun || turn.answer.startsWith(FAILED);
