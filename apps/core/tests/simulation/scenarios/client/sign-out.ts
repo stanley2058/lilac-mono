@@ -63,9 +63,6 @@ export class SignOuts {
   readonly #endedAt = new Map<string, number>();
   /** The clients that should have signed out, and since when. */
   readonly #late = new Map<ClientSession, number>();
-  /** When a page stood still for the last time. What it does next has reasons from before. */
-  readonly #stoodStillAt = new Map<Generation, number>();
-  readonly #stillStands = new Set<Generation>();
   #aftermath = -1;
   /** The last time when a page was signed in */
   #usedAt = 0;
@@ -250,11 +247,7 @@ export class SignOuts {
     record.signsOut((commandId) => history.inputs.some((input) => input.commandId === commandId));
     this.#aftermath = simulation.now + AFTERMATH_MS;
     const id = this.#sessionOf(cookies.value(SESSION_COOKIE));
-    const since = Math.min(
-      session.usedSince,
-      this.#stoodStillAt.get(session.generation) ?? Number.POSITIVE_INFINITY,
-    );
-    if (id === undefined || running > 0 || endedAt + CHANNEL_MS >= since) return;
+    if (id === undefined || running > 0 || endedAt + CHANNEL_MS >= session.usedSince) return;
     simulation.violation({
       invariant: "a-page-is-not-signed-out-without-a-reason",
       operation: kindOf(session),
@@ -279,14 +272,7 @@ export class SignOuts {
     if (tabs.some(({ signIn }) => !signIn!.isOut)) this.#usedAt = now;
     if (tabs.some(({ signIn }) => signIn!.isOut && !signIn!.isClean))
       this.#aftermath = now + AFTERMATH_MS;
-    for (const tab of tabs) {
-      if (!this.scene.isFrozen(tab)) this.#stillStands.delete(tab.generation);
-      else if (!this.#stillStands.has(tab.generation)) {
-        this.#stillStands.add(tab.generation);
-        this.#stoodStillAt.set(tab.generation, now);
-      }
-      this.#checkTab(tab);
-    }
+    for (const tab of tabs) this.#checkTab(tab);
     // A page that crashes while it is signed in leaves its rows, and nobody asked for their removal.
     const isAfterAll = tabs.some(({ signIn }) => signIn!.outSince >= this.#usedAt);
     const warnings = tabs.filter(({ signIn }) => signIn!.warnsOfCopies);
