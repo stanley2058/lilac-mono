@@ -5,10 +5,10 @@ import type { SimulatedCore } from "../../models/core-base";
 import { namesIn, type SimulatedModel } from "../../models/language-model";
 import type { LogEntry } from "../../models/logs";
 import type { AuthoritativeHistory, StoredInput } from "../../models/native-history";
+import { hasUnreadOutput, NATIVE_OUTPUT, type StoredOutput } from "../../models/native-output";
 import { NATIVE_REQUEST_DB } from "../../models/native-pipeline";
 import type { SimulatedRedis } from "../../models/redis";
 import type { RedisKeyspace } from "../../models/redis-commands";
-import { compareStreamIds, parseStreamId } from "../../models/redis-streams";
 import { StoredRows } from "../../models/sqlite-rows";
 import { DATABASES } from "../../native-production";
 import type { LifeState } from "../core/life";
@@ -25,7 +25,6 @@ type Row = {
 /** As superjson writes it. */
 type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 
-const OUTPUT = "evt.native.output";
 const LIFECYCLE = "evt.request";
 /** The outcome of a message whose run has begun with a steer. */
 const JOINED = "coalesced-into-active-run";
@@ -165,13 +164,7 @@ export class NativeState implements LifeState, JobState {
 
   /** Whether Core still has to take output into the history. */
   get hasUnreadOutput(): boolean {
-    const { entries = [], groups } = this.redis.keyspace.stream(this.redis.streamKey(OUTPUT)) ?? {};
-    const newest = entries.at(-1);
-    if (!newest || !groups) return false;
-    return [...groups.values()].some(
-      ({ lastDelivered, pending }) =>
-        pending.length > 0 || compareStreamIds(parseStreamId(newest.id), lastDelivered) > 0,
-    );
+    return hasUnreadOutput(this.redis);
   }
 
   /** Whether the last that a run has told of itself is that it failed. Its request can still be open then. */
@@ -188,12 +181,10 @@ export class NativeState implements LifeState, JobState {
 
   #noteLostOutputs(before: RedisKeyspace): void {
     const { redis } = this;
-    const kept = new Set(redis.streams.get(OUTPUT)?.map(({ id }) => id));
-    for (const { id, fields } of before.stream(redis.streamKey(OUTPUT))?.entries ?? []) {
+    const kept = new Set(redis.streams.get(NATIVE_OUTPUT)?.map(({ id }) => id));
+    for (const { id, fields } of before.stream(redis.streamKey(NATIVE_OUTPUT))?.entries ?? []) {
       if (kept.has(id)) continue;
-      const { json } = JSON.parse(fields.data!) as {
-        readonly json: { readonly requestId: string };
-      };
+      const { json } = JSON.parse(fields.data!) as StoredOutput;
       this.lostOutputs.add(json.requestId);
     }
   }

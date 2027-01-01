@@ -26,6 +26,7 @@ import { fileName } from "../../models/native-files";
 import { AuthoritativeHistory } from "../../models/native-history";
 import { DeliveryLedger } from "../../models/native-ledger";
 import { followCredentials } from "../../models/native-sign-in";
+import { hasUnreadOutput } from "../../models/native-output";
 import { SimulatedRedis } from "../../models/redis";
 import { SimulatedWebServer, SOCKET_BUFFER } from "../../models/web-server";
 import {
@@ -358,7 +359,9 @@ export const client: Scenario = {
       owner: undefined,
       run: () => workload.start(),
     });
-    const fate = new MessageFate(simulation, history, scene.record, ledger, sharing);
+    const fate = new MessageFate(simulation, history, scene.record, ledger, sharing, (requestId) =>
+      hasUnreadOutput(redis, requestId),
+    );
     const views = new ViewChecks(scene);
     const returning = new Returning(
       scene,
@@ -391,6 +394,7 @@ export const client: Scenario = {
           signOuts?.observe();
           scene.files?.check();
         }
+        fate.checkWaiting();
         signOuts?.check();
         sharing?.check();
         views.check();

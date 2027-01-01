@@ -10,6 +10,7 @@ import { createLogs } from "../../models/logs";
 import { withNativeSurface } from "../../models/native-core";
 import { AuthoritativeHistory } from "../../models/native-history";
 import { startNativePipeline } from "../../models/native-pipeline";
+import { hasUnreadOutput } from "../../models/native-output";
 import { SimulatedRedis } from "../../models/redis";
 import { redisOutages } from "../../models/redis-client";
 import { RedisFaults } from "../../models/redis-faults";
@@ -191,7 +192,14 @@ export const native: Scenario = {
       owner: undefined,
       run: () => workload.start(),
     });
-    const fate = new MessageFate(simulation, history, scene.record, answers, undefined);
+    const fate = new MessageFate(
+      simulation,
+      history,
+      scene.record,
+      answers,
+      undefined,
+      (requestId) => hasUnreadOutput(redis, requestId),
+    );
     const views = new ViewChecks(scene);
     const returning = new Returning(
       scene,
@@ -230,6 +238,7 @@ export const native: Scenario = {
         if (isChanged) {
           fate.check();
         }
+        fate.checkWaiting();
         checks.check();
         views.check();
         pages.check();

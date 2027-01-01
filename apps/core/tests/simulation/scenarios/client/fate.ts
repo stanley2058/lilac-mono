@@ -31,6 +31,8 @@ export class MessageFate {
   readonly #canceled = new Set<string>();
   readonly #deleted = new Set<string>();
   #discardings = 0;
+  /** The answers that are not yet what the agent wrote, and of which Core still has to read output. */
+  #waiting: readonly string[] = [];
 
   constructor(
     private readonly simulation: Simulation,
@@ -38,7 +40,17 @@ export class MessageFate {
     private readonly record: UserRecord,
     private readonly answers: AnswerSource,
     private readonly sharing: Sharing | undefined,
+    private readonly hasUnreadOutput: (requestId: string) => boolean,
   ) {}
+
+  get waiting(): readonly string[] {
+    return this.#waiting;
+  }
+
+  /** After each event, because Core can have read the last output without a change of the database. */
+  checkWaiting(): void {
+    if (this.#waiting.length > 0) this.#checkAnswers();
+  }
 
   /** After each change of the database. */
   check(): void {
@@ -199,6 +211,7 @@ export class MessageFate {
   /** The stored answer is what the agent wrote, no less and no more. */
   #checkAnswers(): void {
     const { history, record, simulation } = this;
+    const waiting: string[] = [];
     for (const input of history.inputs) {
       const sent = record.sent.get(input.commandId);
       if (!sent || input.mode === "steer" || !input.turnId) continue;
@@ -206,12 +219,17 @@ export class MessageFate {
       if (!turn || !ENDED.has(turn.state) || this.#compared.has(turn)) continue;
       const written = this.answers.written(input.requestId);
       if (!written) continue;
-      this.#compared.add(turn);
       const isPrefix = (): boolean =>
         ["", ...written.versions].some((version) => version.startsWith(turn.answer));
       const matches =
         this.answers.agreesWith?.(input.requestId, turn) ??
         (turn.state === "canceled" ? isPrefix() : written.text === turn.answer);
+      // A turn can show its end, or that of an earlier attempt, before Core has read all that the agent wrote.
+      if (!matches && this.hasUnreadOutput(input.requestId)) {
+        waiting.push(`the answer to ${sent.name} is not read yet`);
+        continue;
+      }
+      this.#compared.add(turn);
       if (matches) continue;
       simulation.violation({
         invariant: "an-answer-is-stored-as-written",
@@ -219,6 +237,7 @@ export class MessageFate {
         detail: `the answer to ${sent.name} is ${brief(turn.answer)}, but the agent wrote ${brief(written.text)}`,
       });
     }
+    this.#waiting = waiting;
   }
 
   /** A rewind takes away the turns from the chosen one on, and no other. */

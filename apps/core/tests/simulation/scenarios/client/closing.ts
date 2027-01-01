@@ -201,6 +201,7 @@ export class Closing {
     if (!input.workload.done || scene.busy > 0) waiting.push("a user is not done");
     waiting.push(...input.ledger.open.map((name) => `${name} is not answered`));
     for (const { text, state } of scene.history.pendingInputs) waiting.push(`${text} is ${state}`);
+    waiting.push(...input.fate.waiting);
     const { retentionMs } = scene.record;
     for (const { id, kind, deleted, updatedAt } of scene.history.threads.values()) {
       if (retentionMs === undefined || kind === "dm" || deleted) continue;
