@@ -25,9 +25,8 @@ export type PendingInput = {
 };
 
 export const UNCERTAIN_SEND_ERROR = "Send not confirmed. Retry safely when connected.";
-export const UNSENT_ERROR = "This message was not sent.";
 export const LOST_FILES_ERROR =
-  "A file did not finish uploading. Copy the text and attach the file again.";
+  "Send not confirmed. If the conversation does not show it, copy the text and attach the files again.";
 
 export function opensTurn(entry: PendingInput): boolean {
   return entry.restored?.opensTurn ?? !!entry.optimisticSlotIds;

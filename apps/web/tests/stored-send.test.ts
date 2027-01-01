@@ -231,9 +231,48 @@ describe("a page that ends during a send", () => {
     first.close();
     const [restored] = await restore(tabs.open().cache);
     const waiting = restoredInput(restored!.send);
-    expect(waiting).toMatchObject({ state: "rejected", error: "Thread history is changing" });
+    expect(waiting).toMatchObject({
+      state: "uncertain",
+      error: `${UNCERTAIN_SEND_ERROR} Last error: Thread history is changing`,
+    });
     expect(waiting.input).toBeUndefined();
     expect(canRetryInput(waiting)).toBe(true);
+  });
+
+  test("after a refusal, may have sent it again while the browser stored nothing, and a retry clears it", async () => {
+    const accepted: CommandOutcome = {
+      kind: "accepted",
+      receipt: { inputId: "input", messageId: "message", turnId: "turn", state: "admitted" },
+    };
+    const first = tabs.open();
+    const before = page(first.cache);
+    void before.add(entry());
+    await before.deliver(entry(), async () => ({
+      kind: "rejected",
+      error: { kind: "conflict", message: "Thread history is changing" },
+    }));
+    for (const write of ["updateSend", "deleteSend"] as const)
+      spyOn(first.cache, write).mockImplementation(() => new Promise<void>(() => {}));
+    jest.useFakeTimers();
+    const core = mock(async (_input: NativeInput) => accepted);
+    const again = before.deliver(before.entries()[0]!, core);
+    for (let step = 0; step < 5; step++) await Promise.resolve();
+    jest.runAllTimers();
+    jest.useRealTimers();
+    await again;
+    expect(core).toHaveBeenCalledTimes(1);
+    first.close();
+
+    const second = tabs.open();
+    const [restored] = await restore(second.cache);
+    const waiting = restoredInput(restored!.send);
+    expect(waiting.state).toBe("uncertain");
+    expect(waiting.error).toStartWith(UNCERTAIN_SEND_ERROR);
+    const after = page(second.cache);
+    void after.add(waiting);
+    await after.deliver(waiting, core);
+    expect(core.mock.calls.map(([input]) => input.commandId)).toEqual(["command", "command"]);
+    expect(after.entries()).toEqual([]);
   });
 
   test("a receipt or the user's removal leaves nothing behind", async () => {
@@ -370,7 +409,7 @@ test("a conversation that was not created keeps its command and then moves to it
     title: "Hello",
     autoTitle: true,
     modelId: "openai/gpt-5.1",
-    entry: { commandId: "command", text: "Hello", state: "rejected" },
+    entry: { commandId: "command", text: "Hello", state: "uncertain", error: UNCERTAIN_SEND_ERROR },
   });
   await second.cache.updateSend(scope, "created", storedSend(entry(), []), "draft:one");
   second.close();

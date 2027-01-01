@@ -18,7 +18,6 @@ import {
   LOST_FILES_ERROR,
   opensTurn,
   UNCERTAIN_SEND_ERROR,
-  UNSENT_ERROR,
   type PendingInput,
 } from "./pending-input";
 import type { Attachment, UploadReference } from "./types";
@@ -100,14 +99,13 @@ export function storedSend(
   };
 }
 
-/** Without a refusal, nothing here shows whether Core has the send. The browser can miss what went out. */
-function restoredState(send: StoredSend): Pick<PendingInput, "state" | "error"> {
-  const isRefused = !send.input && (!!send.error || !!send.creation);
-  const reason = send.error ?? (isRefused ? UNSENT_ERROR : UNCERTAIN_SEND_ERROR);
-  return {
-    state: isRefused ? "rejected" : "uncertain",
-    error: send.filesLost && !send.input ? LOST_FILES_ERROR : reason,
-  };
+/**
+ * Nothing here shows whether Core has the send, not even a refusal. A later try goes out without a stored
+ * trace when the browser database hangs.
+ */
+function restoredError({ input, filesLost, error }: StoredSend): string {
+  if (filesLost && !input) return LOST_FILES_ERROR;
+  return error ? `${UNCERTAIN_SEND_ERROR} Last error: ${error}` : UNCERTAIN_SEND_ERROR;
 }
 
 export function restoredInput(send: StoredSend): PendingInput {
@@ -131,7 +129,8 @@ export function restoredInput(send: StoredSend): PendingInput {
     filesLost: send.filesLost,
     questionClosed: send.questionClosed,
     input: send.input,
-    ...restoredState(send),
+    state: "uncertain",
+    error: restoredError(send),
   };
 }
 

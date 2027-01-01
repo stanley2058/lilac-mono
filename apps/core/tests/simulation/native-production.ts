@@ -241,7 +241,6 @@ export type NativeProduction = {
     }) => WebCache;
   };
   readonly pendingInput: {
-    readonly UNSENT_ERROR: string;
     canRetryInput(entry: PendingEntry): boolean;
     notSent(entry: PendingEntry, error: string): Partial<PendingEntry>;
     deliverPendingInput(

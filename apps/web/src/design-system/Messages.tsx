@@ -275,7 +275,7 @@ export function Messages() {
             <QueuedMessage
               text="Summarize the attached report"
               state="failed"
-              error="A file did not finish uploading. Copy the text and attach the file again."
+              error="Send not confirmed. If the conversation does not show it, copy the text and attach the files again."
               onRemove={noop}
             />
             <QueuedMessage
