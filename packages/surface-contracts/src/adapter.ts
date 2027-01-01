@@ -228,10 +228,12 @@ export type PostedCard = {
   readonly messageId: string;
   readonly text: string;
   readonly actionIds: readonly string[];
+  /** Whether its date fits `postedAfter`. The clocks of Core and of the surface can differ by more than is allowed for. */
+  readonly isDated: boolean;
 };
 
 export type FindCardOptions = {
-  /** By the clock of Core. */
+  /** By the clock of Core. Tells where to look, and decides nothing. */
   readonly postedAfter: number;
   readonly isCard: (card: PostedCard) => boolean;
 };

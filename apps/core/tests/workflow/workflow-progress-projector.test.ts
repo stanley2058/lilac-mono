@@ -1204,11 +1204,16 @@ describe("WorkflowProgressProjector", () => {
     const LATER = 20 + 5 * 60_000 + 1;
     const HEADING = "## audit\nAudit routes\n\n**Queued** · 0s";
 
-    /** A start of Core sends the card, and dies before it hears of it. */
-    async function postUnheard() {
+    function createUnheard() {
       const clock = { now: 20 };
       const fixture = createProjectorFixture({ now: () => clock.now });
       const { store, adapter, projector } = fixture;
+      return { clock, fixture, store, adapter, projector };
+    }
+
+    /** A start of Core sends the card, and dies before it hears of it. */
+    async function postUnheard() {
+      const { clock, fixture, store, adapter, projector } = createUnheard();
       createInvocation(store);
       adapter.sendFailure = unavailable("send-message");
       await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("could not be created");
@@ -1227,6 +1232,7 @@ describe("WorkflowProgressProjector", () => {
         messageId: "unheard",
         text: byButtons ? "anything" : HEADING,
         actionIds: byButtons ? actionIds : [],
+        isDated: !byButtons,
       });
 
       clock.now = LATER;
@@ -1237,10 +1243,45 @@ describe("WorkflowProgressProjector", () => {
       await next.stop();
     });
 
+    it.each([
+      { shows: "how the run has ended", change: (text: string) => text, sends: 0 },
+      {
+        shows: "another end",
+        change: (text: string) => text.replace("**Cancelled**", "**Failed**"),
+        sends: 1,
+      },
+    ])("that is of another date and shows $shows is posted again $sends times", async (row) => {
+      const { clock, fixture, store, adapter, projector } = createUnheard();
+      await using _ = fixture;
+      createInvocation(store);
+      cancelRun(store, clock.now);
+      adapter.sendFailure = unavailable("send-message");
+      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("could not be created");
+      adapter.sendFailure = null;
+      await projector.stop();
+      const { text, actions } = adapter.sent.at(-1)!;
+      expect(actions).toEqual([]);
+      adapter.posted.push({
+        messageId: "unheard",
+        text: row.change(text!),
+        actionIds: [],
+        isDated: false,
+      });
+
+      clock.now = LATER;
+      const next = restart(fixture, () => clock.now);
+      await next.ensureInitialCard("run-1");
+      expect({ searches: adapter.searches, sends: adapter.sends }).toEqual({
+        searches: 1,
+        sends: row.sends,
+      });
+      await next.stop();
+    });
+
     it("is not posted again while the store cannot say whose buttons it has", async () => {
       const { clock, fixture, store, adapter, actionIds, next } = await postUnheard();
       await using _ = fixture;
-      adapter.posted.push({ messageId: "unheard", text: HEADING, actionIds });
+      adapter.posted.push({ messageId: "unheard", text: HEADING, actionIds, isDated: true });
       clock.now = LATER;
       const failure = new DurableWorkflowSqliteDriverFailure({ code: "SQLITE_IOERR", message: "" });
       using _read = spyOn(store, "getSurfaceActionByTokenSha256").mockReturnValueOnce(
@@ -1263,9 +1304,14 @@ describe("WorkflowProgressProjector", () => {
       await next.ensureInitialCard("run-2");
       const other = store.getSurfaceBinding("run-2").unwrap()!.messageRef!.messageId;
       adapter.posted.push(
-        { messageId: other, text: HEADING, actionIds: [] },
-        { messageId: "of-other-buttons", text: HEADING, actionIds: ["unknown"] },
-        { messageId: "of-other-workflow", text: "## audit\nOther routes", actionIds: [] },
+        { messageId: other, text: HEADING, actionIds: [], isDated: true },
+        { messageId: "of-other-buttons", text: HEADING, actionIds: ["unknown"], isDated: true },
+        {
+          messageId: "of-other-workflow",
+          text: "## audit\nOther routes",
+          actionIds: [],
+          isDated: true,
+        },
       );
 
       clock.now = LATER;

@@ -1446,7 +1446,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (!unheard || unheard.ref) return;
       const searched = await adapter.findCard?.(sessionRef, {
         postedAfter: unheard.createdAt,
-        isCard: ({ messageId, text }) =>
+        isCard: ({ messageId, text, isDated }) =>
+          isDated &&
           text === FAILED_OUTPUT_NOTICE &&
           !isOfOtherRequest({ ...sessionRef, messageId } as MsgRef),
       });

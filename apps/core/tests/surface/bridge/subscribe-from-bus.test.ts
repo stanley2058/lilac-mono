@@ -191,6 +191,8 @@ class FakeAdapter extends SurfaceAdapterTestBase {
     readonly text: string;
     key?: string;
     isUnseen?: boolean;
+    /** From before the record of the message. */
+    isOld?: boolean;
   }> = [];
   /** Why the chat takes no message. */
   public sendFailure: SurfaceOperationError | null = null;
@@ -297,7 +299,8 @@ class FakeAdapter extends SurfaceAdapterTestBase {
   async findCard(sessionRef: SessionRef, { isCard }: FindCardOptions) {
     if (this.searchFailure) return Result.err(this.searchFailure);
     const found = this.posted.findLast(
-      (message) => !message.isUnseen && isCard({ ...message, actionIds: [] }),
+      (message) =>
+        !message.isUnseen && isCard({ ...message, actionIds: [], isDated: !message.isOld }),
     );
     return Result.ok(found ? ({ ...sessionRef, messageId: found.messageId } as MsgRef) : null);
   }
@@ -1534,6 +1537,13 @@ describe("bridgeBusToAdapter", () => {
           const restarted = await restartOn(answer);
           expect(restarted.stream!.aborted).toBe("failed");
           expect(noticesOf(restarted)).toEqual(["m_sent_1"]);
+        });
+
+        it("the next Core does not take an older one for it", async () => {
+          const answer = await loseNotice("discord:chan:unheard_notice_after_an_old_one");
+          const notice = answer.adapter.posted[0]!;
+          answer.adapter.posted = [{ ...notice, messageId: "m_old", key: "old", isOld: true }];
+          expect(noticesOf(await restartOn(answer))).toEqual(["m_old", "m_sent_2"]);
         });
 
         it("the next Core does not take the one of another request for it", async () => {

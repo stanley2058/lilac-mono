@@ -1192,7 +1192,11 @@ describe("DiscordAdapter.sendMsg content validation", () => {
         : [],
     });
     /** The ID of the message that is found among these, which are in the order of their dates. */
-    const find = async (name: string, messages: readonly ReturnType<typeof card>[]) => {
+    const find = async (
+      name: string,
+      messages: readonly ReturnType<typeof card>[],
+      { needsDate = false } = {},
+    ) => {
       const adapter = createTestDiscordAdapter();
       (adapter as unknown as { client: unknown }).client = {
         user: { id: "bot" },
@@ -1213,7 +1217,8 @@ describe("DiscordAdapter.sendMsg content validation", () => {
         { platform: "discord", channelId: "c1" },
         {
           postedAfter,
-          isCard: ({ text, actionIds }) => text === name && actionIds.every((id) => id === name),
+          isCard: ({ text, actionIds, isDated }) =>
+            text === name && actionIds.every((id) => id === name) && (isDated || !needsDate),
         },
       );
       return found.unwrap()?.messageId;
@@ -1244,11 +1249,12 @@ describe("DiscordAdapter.sendMsg content validation", () => {
       expect(await find("wanted", [wanted])).toBe(wanted.id);
     });
 
-    it("needs a date near that of its record when it has no buttons", async () => {
+    it("is said to have another date when it is more than a minute older than its record", async () => {
       const early = card("wanted", -60_000, { hasButtons: false });
       const old = card("wanted", -120_000, { hasButtons: false });
-      expect(await find("wanted", [old, early])).toBe(early.id);
-      expect(await find("wanted", [old])).toBeUndefined();
+      expect(await find("wanted", [old, early], { needsDate: true })).toBe(early.id);
+      expect(await find("wanted", [old], { needsDate: true })).toBeUndefined();
+      expect(await find("wanted", [old])).toBe(old.id);
     });
   });
 

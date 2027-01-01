@@ -900,7 +900,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
 
   /** A card can be there although its answer was lost, and the surface then has forgotten its key after a while. */
   private async findPostedCard(
-    port: RegisteredSurfaceWorkflowProgressRegistration["port"],
+    { platform, port }: RegisteredSurfaceWorkflowProgressRegistration,
     { runId, target, createdAt }: WorkflowSurfaceBinding,
     view: WorkflowProgressView,
   ): Promise<ResultType<MsgRef | null, WorkflowProgressSurfaceCallFailed>> {
@@ -910,17 +910,16 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
       return Result.ok(null);
     const { store } = this.input;
     const heading = workflowProgressHeading(view);
+    const shown = renderWorkflowProgressView({ view, platform, actions: [] }).text;
     const found: ResultType<MsgRef | null, WorkflowProgressCheckFailure> = await port.findCard(
       target.channelId,
       {
         postedAfter: createdAt,
-        isCard: ({ messageId, text, actionIds }) => {
-          if (actionIds.length === 0)
-            return (
-              text.startsWith(heading) &&
-              store.getSurfaceMessageOwner(target.channelId, messageId) === null
-            );
-          return actionIds.some((token) => this.isActionOf(runId, token));
+        isCard: ({ messageId, text, actionIds, isDated }) => {
+          if (actionIds.length > 0) return actionIds.some((token) => this.isActionOf(runId, token));
+          // The card of an ended run does not change, so its text tells which one it is when the clock of Core was wrong.
+          const isLikeIt = isDated ? text.startsWith(heading) : text === shown;
+          return isLikeIt && store.getSurfaceMessageOwner(target.channelId, messageId) === null;
         },
       },
     );
@@ -1120,7 +1119,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
     }
 
     if (!messageRef) {
-      const found = await this.findPostedCard(port, existing, view);
+      const found = await this.findPostedCard(registration, existing, view);
       if (found.isErr()) {
         const { error } = found;
         this.writeRetryableFailure(existing, error.message, now, error.failure.retryAfterMs);
