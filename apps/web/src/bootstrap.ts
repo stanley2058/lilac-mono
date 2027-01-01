@@ -148,6 +148,7 @@ export class WebSessionController {
   private readonly receiveSessionEvent = (event: MessageEvent<unknown>): void => {
     const notice = decodeSessionNotice(event.data);
     if (!notice) return;
+    if (notice.kind === "ended" && !notice.id) return this.checkSession();
     if (notice.kind === "ending") {
       this.settleSignout(notice.id);
       this.pendingSignouts.add(notice.id);
@@ -164,6 +165,18 @@ export class WebSessionController {
     }
     void this.clearSession(false);
   };
+  /** Core has told another page that its session ended. Only Core knows whether this one has a newer one. */
+  private checkSession(): void {
+    if (this.active) return this.active.reconnect();
+    if (!this.logoutFailed) return;
+    this.logoutFailed = false;
+    this.set({
+      kind: "login",
+      signingOut: this.pendingSignouts.size > 0,
+      logoutFailed: false,
+      message: this.purgeFailure,
+    });
+  }
   private settleSignout(id: string): void {
     this.pendingSignouts.delete(id);
     clearTimeout(this.signoutLimits.get(id));
@@ -417,9 +430,11 @@ export class WebSessionController {
   ): Promise<void> {
     const result = await Result.tryPromise({
       try: async () => {
-        await client?.logout();
+        // Each purge begins now. A later one could remove what a new session has stored since.
+        const loggedOut = client?.logout();
         await Promise.all(saves);
         await (scope ? this.cache.purge(scope) : this.cache.purgeAll());
+        await loggedOut;
       },
       catch: () =>
         "This browser could not delete its copies of your conversations. Clear this site's data to remove them.",

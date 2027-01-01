@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { ORPCError } from "@orpc/client";
 import { Result } from "better-result";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createNativeHttpRPC, type CacheScope } from "@stanley2058/lilac-client";
 import type { BootstrapReply } from "@stanley2058/lilac-client-protocol";
 import { WebSessionController, type WebSessionOptions } from "../src/bootstrap";
 import { WebNativeCache } from "../src/cache";
+
+globalThis.IDBKeyRange = IDBKeyRange;
 
 const scope: CacheScope = {
   installationId: "install",
@@ -261,6 +264,96 @@ describe("WebSessionController", () => {
     await b.controller.dispose();
     expect(b.controller.getSnapshot().kind).toBe("login");
     expect(await b.cache.readLatestBootstrap()).toBeUndefined();
+  });
+
+  describe("another page hears from Core that its session ended", () => {
+    async function signedInPage(reply: () => Promise<BootstrapReply>) {
+      const name = `lilac-test-${crypto.randomUUID()}`;
+      const other = new BroadcastChannel(name);
+      cleanup.push(() => other.close());
+      let asks = 0;
+      const { controller, cache } = setup({
+        channel: new BroadcastChannel(name),
+        bootstrap: async () => {
+          asks++;
+          return asks === 1 ? bootstrap : reply();
+        },
+      });
+      await controller.start();
+      await cache.saveDraft(scope, "selected", { text: "new draft", skillIds: [] });
+      return { controller, cache, other, asks: () => asks };
+    }
+
+    test("a page with a newer session asks Core, and keeps it and its drafts", async () => {
+      const asked = Promise.withResolvers<void>();
+      const { controller, cache, other } = await signedInPage(async () => {
+        asked.resolve();
+        return bootstrap;
+      });
+      other.postMessage({ kind: "ended" });
+      await asked.promise;
+      expect(controller.getSnapshot().kind).toBe("ready");
+      expect((await cache.readDraft(scope, "selected")).text).toBe("new draft");
+    });
+
+    test("a page with the same session asks to sign in, and keeps nothing", async () => {
+      const { controller, cache, other } = await signedInPage(async () => {
+        throw new ORPCError("UNAUTHENTICATED");
+      });
+      const signedOut = Promise.withResolvers<void>();
+      controller.subscribe(() => {
+        if (controller.getSnapshot().kind === "login") signedOut.resolve();
+      });
+      other.postMessage({ kind: "ended" });
+      await signedOut.promise;
+      await controller.dispose();
+      expect((await cache.readDraft(scope, "selected")).text).toBe("");
+    });
+  });
+
+  test("a page whose session ended removes nothing that a newer session stores during its purge", async () => {
+    const factory = new IDBFactory();
+    const open = () => new WebNativeCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+    const purging = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    class SlowCache extends WebNativeCache {
+      override async purge(identity: CacheScope): Promise<void> {
+        const purged = super.purge(identity);
+        purging.resolve();
+        await release.promise;
+        await purged;
+      }
+    }
+    const first = new SlowCache({ indexedDB: factory, draftWriteDelayMs: 0 });
+    let hasSession = true;
+    const { controller } = setup({
+      cache: first,
+      bootstrap: async () => {
+        if (hasSession) return bootstrap;
+        throw new ORPCError("UNAUTHENTICATED");
+      },
+    });
+    await controller.start();
+    await first.saveDraft(scope, "selected", { text: "old draft", skillIds: [] });
+    const active = controller.getSnapshot();
+    if (active.kind !== "ready") throw new Error("The page is not ready");
+    hasSession = false;
+    active.session.client.reconnect();
+    await purging.promise;
+    // The page shows at once that its session ended, also while the browser is slow.
+    expect(controller.getSnapshot().kind).toBe("login");
+
+    const second = open();
+    cleanup.push(() => second.close());
+    await second.readLatestBootstrap();
+    expect((await second.readDraft(scope, "selected")).text).toBe("");
+    await second.saveDraft(scope, "selected", { text: "new draft", skillIds: [] });
+    release.resolve();
+    await controller.dispose();
+
+    const third = open();
+    cleanup.push(() => third.close());
+    expect((await third.readDraft(scope, "selected")).text).toBe("new draft");
   });
 
   test("a sign-out whose page is gone can be repeated here", async () => {

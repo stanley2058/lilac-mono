@@ -1215,13 +1215,14 @@ export class NativeClient {
     this.pending.clear();
     this.receipts.clear();
     this.catalogs.purge(this.options.scope);
+    // The purge can take long, and the user may have a new session by then.
+    this.emit({ kind: "connection", state: "logged-out" });
     await Promise.all(this.cacheWrites.values());
     const captured = await Result.tryPromise({
       try: () => this.cache.purge(this.options.scope),
       catch: captureFailure,
     });
     captured.match({ ok: () => {}, err: (error) => this.emit({ kind: "error", error }) });
-    this.emit({ kind: "connection", state: "logged-out" });
   }
   async dispose(): Promise<void> {
     this.stopped = true;
