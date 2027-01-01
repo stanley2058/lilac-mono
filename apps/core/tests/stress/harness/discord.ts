@@ -57,10 +57,13 @@ export async function withDiscord(
     env,
     channels = ["main"],
     router,
+    previewsAtOnce = false,
     ...options
   }: StressOptions & {
     readonly channels?: readonly string[];
     readonly router?: { readonly defaultMode: "active" };
+    /** A run shows its preview when it starts, and not only after a minute. */
+    readonly previewsAtOnce?: boolean;
   },
   use: (
     lane: Lane,
@@ -78,7 +81,10 @@ export async function withDiscord(
         ...options,
         config: {
           ...config,
-          surface: { ...(router && { router }), discord: discord.coreConfig() },
+          surface: {
+            ...(router && { router }),
+            discord: discord.coreConfig(previewsAtOnce ? { outputPreviewDelay: 0 } : {}),
+          },
         },
         env: { ...env, ...discord.coreEnv(), DISCORD_API_BASE_URL: rest.apiBase },
       },

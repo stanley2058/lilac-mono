@@ -162,8 +162,8 @@ test("the reply to the claim on a Discord request is lost", async () => {
 
 test("Discord refuses connections while two sessions work", async () => {
   const id = "discord-outage";
-  const channels = ["main", "other"];
-  const findings = await withDiscord(id, { channels }, async (lane, discord, findings, rest) => {
+  const options = { channels: ["main", "other"], previewsAtOnce: true };
+  const findings = await withDiscord(id, options, async (lane, discord, findings, rest) => {
     const { core } = lane;
     const answers = { main: "The command has ended.", other: `${"A word. ".repeat(200)}The end.` };
     const tag = core.model.script(id, (_request, model) => {
@@ -219,7 +219,11 @@ const withoutSpace = (text: string) => text.replaceAll(/\s/gu, "");
 test("Discord answers some calls with an error while it gets an answer", async () => {
   const id = "discord-errors";
   const answer = WORDS(600);
-  const options = { channels: ["main", "burst"], router: { defaultMode: "active" } } as const;
+  const options = {
+    channels: ["main", "burst"],
+    router: { defaultMode: "active" },
+    previewsAtOnce: true,
+  } as const;
   const findings = await withDiscord(id, options, async (lane, discord, findings, rest) => {
     const { core } = lane;
     const tag = core.model.script(id, (_request, model) => {
@@ -272,7 +276,7 @@ test("Discord answers some calls with an error while it gets an answer", async (
         const told = () =>
           discord.botMessages(burst).find(({ content }) => content.startsWith("I got "))?.content;
         await poll(() => told() !== undefined, 20_000);
-        if (told() !== "I got 8 parts and miss 4.") report("LOSS", `the model said: ${told()}`);
+        if (told() !== "I got 12 parts and miss 0.") report("LOSS", `the model said: ${told()}`);
         const left = await core.unhandled(BOUNDS.idleMs);
         if (left) report("STUCK", left);
         return core.exitCode === null;
