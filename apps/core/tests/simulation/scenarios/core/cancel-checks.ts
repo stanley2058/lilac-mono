@@ -21,13 +21,13 @@ export function cancelChecks(state: CoreState): Check {
     }
   };
 
-  /** The cancel that Core has had enough time for. A fault can delay it, and a crash can lose it. */
-  const heeded = (deliveryId: string): Cancel | undefined => {
+  /** The cancel that Core has had enough time for by `at`. A fault can delay it, and a crash can lose it. */
+  const heeded = (deliveryId: string, at = simulation.now): Cancel | undefined => {
     const known = [...applied.values()].find((other) => other.deliveryId === deliveryId);
-    if (known?.core.alive && simulation.now > known.at + STOPS_WITHIN_MS) return known;
+    if (known?.core.alive && at > known.at + STOPS_WITHIN_MS) return known;
     const cancel = [...cancelled.values()].find((other) => other.deliveryId === deliveryId);
     if (!cancel || !cancel.core.alive || simulation.disturbedUntil >= cancel.at) return undefined;
-    return simulation.now > cancel.at + STOPS_WITHIN_MS ? cancel : undefined;
+    return at > cancel.at + STOPS_WITHIN_MS ? cancel : undefined;
   };
   const complain = (operation: string, detail: string): never =>
     simulation.violation({ invariant: "cancelled-request-stops", operation, detail });
@@ -45,7 +45,8 @@ export function cancelChecks(state: CoreState): Check {
       }
       for (const tool of model.tools.slice(tools)) {
         tools += 1;
-        if (heeded(tool.deliveryId)) complain("tool", `${tool.step} runs for a cancelled request`);
+        if (heeded(tool.deliveryId, tool.startedAt))
+          complain("tool", `${tool.step} runs for a cancelled request`);
       }
       for (const { id, requestId, inputs, outcome } of requests.values()) {
         if (!outcome || finished.has(id)) continue;

@@ -94,7 +94,7 @@ export class SimulatedPosts implements ModelExtension {
       toolCallId,
       deliveryId,
       generation,
-      at: this.simulation.now,
+      startedAt: this.simulation.now,
     });
     const text = `Post of ${toolCallId.replaceAll("/", " ").replace("ask-", "message ")}`;
     const post: Post = { ...input, text, deliveryId, result: undefined };

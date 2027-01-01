@@ -15,7 +15,8 @@ export type ToolRun = {
   readonly toolCallId: string;
   readonly deliveryId: string;
   readonly generation: Generation;
-  readonly at: number;
+  /** When Core started it. Its effect can come later, because the call was on its way. */
+  readonly startedAt: number;
   /** Whether it says that it could not do its work. */
   readonly isUpset?: boolean;
 };
@@ -53,13 +54,13 @@ export function modelTools(
       const step = toolCallId.slice(0, toolCallId.lastIndexOf("/"));
       const deliveryId = deliveryOf(context);
       const isUpset = conduct.isUpset(generation, toolCallId);
+      const { now: startedAt } = simulation;
       streams.hear(generation, deliveryId);
       const { answer: done } = generation.exchange(
         "tool",
         toolCallId,
         (reply) => {
-          const { now: at } = simulation;
-          model.tools.push({ step, toolCallId, deliveryId, generation, at, isUpset });
+          model.tools.push({ step, toolCallId, deliveryId, generation, startedAt, isUpset });
           simulation.note(`${step} has its effect`);
           reply({ value: `${toolCallId} is done${filler}` });
         },

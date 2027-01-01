@@ -305,7 +305,7 @@ export class SimulatedJobs implements ModelExtension, Disposable {
       toolCallId,
       deliveryId: deliveryOf(context),
       generation,
-      at: this.simulation.now,
+      startedAt: this.simulation.now,
     });
   }
 
