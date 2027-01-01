@@ -51,6 +51,8 @@ const SLOW_EDIT_MS = 10_000;
 const RECHECK_AFTER_MS = 2 * 60_000;
 /** For as long as this, a surface surely returns the message that it has posted for a card key before. */
 const CARD_KEY_LIFETIME_MS = 5 * 60_000;
+/** Marks a card before Core posts it, so that the next start goes on with it, also when the run has ended by then. */
+const DUE = 0;
 
 export interface WorkflowProgressCardService {
   resolveTarget(platform: string): RegisteredSurfacePlatform | null;
@@ -986,7 +988,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         lastRenderedSha256: null,
         lastError: null,
         retryCount: 0,
-        nextAttemptAt: null,
+        nextAttemptAt: DUE,
         permanentFailure: null,
         updatedAt: now,
       };
@@ -1012,7 +1014,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
             lastRenderedSha256: null,
             lastError: null,
             retryCount: 0,
-            nextAttemptAt: null,
+            nextAttemptAt: DUE,
             permanentFailure: null,
             updatedAt: now,
           };
@@ -1029,7 +1031,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         lastRenderedSha256: null,
         lastError: null,
         retryCount: 0,
-        nextAttemptAt: null,
+        nextAttemptAt: DUE,
         permanentFailure: null,
         createdAt: now,
         updatedAt: now,
@@ -1058,7 +1060,7 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
         ...existing,
         lastError: null,
         retryCount: 0,
-        nextAttemptAt: null,
+        nextAttemptAt: DUE,
         permanentFailure: null,
         updatedAt: now,
       };

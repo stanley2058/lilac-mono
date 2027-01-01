@@ -58,6 +58,7 @@ import {
 } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { startWorkflowActionResolver as startWorkflowActionResolverProduction } from "@stanley2058/lilac-workflow/workflow-action-resolver";
 import { sha256 } from "@stanley2058/lilac-workflow/workflow-definition";
+import type { WorkflowSurfaceBinding } from "@stanley2058/lilac-workflow/workflow-domain";
 import { WorkflowProgressProjector } from "@stanley2058/lilac-workflow/workflow-progress-projector";
 import { migratedWorkflowDb } from "../../../../packages/workflow/tests/helpers/migrated-workflow-db";
 const HASH_A = "a".repeat(64);
@@ -1128,6 +1129,75 @@ describe("WorkflowProgressProjector", () => {
     await projector.reconcile();
     expect(adapter.cardKeys).toHaveLength(3);
     expect(adapter.cardKeys[2]).not.toBe(adapter.cardKeys[0]);
+  });
+
+  describe("when Core ends between the record of a card and its message", () => {
+    /** The run has ended before its card was first drawn. */
+    function endedRun(store: DurableWorkflowStore): void {
+      createInvocation(store);
+      cancelRun(store, 20);
+    }
+
+    const recordOf = (store: DurableWorkflowStore): WorkflowSurfaceBinding => ({
+      runId: "run-1",
+      target: store.getRun("run-1").unwrap()!.progressTarget!,
+      messageRef: null,
+      lastRenderedSha256: null,
+      lastError: null,
+      retryCount: 0,
+      nextAttemptAt: null,
+      permanentFailure: null,
+      createdAt: 20,
+      updatedAt: 20,
+    });
+
+    it("posts the card of a run that has ended at the next start, once", async () => {
+      await using fixture = createProjectorFixture({ now: () => 20 });
+      const { store, adapter, projector } = fixture;
+      endedRun(store);
+      using _send = spyOn(adapter, "sendMsg").mockRejectedValueOnce(new Error("Core ends here"));
+      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("Core ends here");
+      await projector.stop();
+      expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef).toBeNull();
+
+      const next = restart(fixture, () => 1_020);
+      await next.reconcile();
+      expect(adapter.sends).toBe(1);
+      expect(adapter.contents.at(-1)?.text).toContain("**Cancelled**");
+      await restart(fixture, () => 2_020).reconcile();
+      expect(adapter.sends).toBe(1);
+    });
+
+    it("posts it also when the surface had refused the card under an earlier configuration", async () => {
+      await using fixture = createProjectorFixture({ now: () => 20 });
+      const { store, adapter, projector } = fixture;
+      endedRun(store);
+      store.upsertSurfaceBinding({
+        ...recordOf(store),
+        permanentFailure: {
+          operation: "send",
+          reason: "unsupported",
+          configurationRevision: "earlier",
+          message: "refused",
+          failedAt: 20,
+        },
+      });
+      using _send = spyOn(adapter, "sendMsg").mockRejectedValueOnce(new Error("Core ends here"));
+      await expect(projector.ensureInitialCard("run-1")).rejects.toThrow("Core ends here");
+      await projector.stop();
+
+      await restart(fixture, () => 1_020).reconcile();
+      expect(adapter.sends).toBe(1);
+    });
+
+    it("posts no card for an ended run whose record an earlier version has left without a message", async () => {
+      await using fixture = createProjectorFixture({ now: () => 20 });
+      const { store, adapter, projector } = fixture;
+      endedRun(store);
+      store.upsertSurfaceBinding(recordOf(store));
+      await projector.reconcile();
+      expect(adapter.sends).toBe(0);
+    });
   });
 
   describe("a card that an earlier start may have posted", () => {
