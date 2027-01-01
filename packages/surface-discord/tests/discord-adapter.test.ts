@@ -1248,7 +1248,7 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     const find = async (
       name: string,
       messages: readonly ReturnType<typeof card>[],
-      { needsDate = false } = {},
+      { needsDate = false, requestId }: { needsDate?: boolean; requestId?: string } = {},
     ) => {
       const adapter = createTestDiscordAdapter();
       (adapter as unknown as { client: unknown }).client = {
@@ -1270,6 +1270,7 @@ describe("DiscordAdapter.sendMsg content validation", () => {
         { platform: "discord", channelId: "c1" },
         {
           postedAfter,
+          ...(requestId === undefined ? {} : { requestId }),
           isCard: ({ text, actionIds, isDated }) =>
             text === name && actionIds.every((id) => id === name) && (isDated || !needsDate),
         },
@@ -1300,6 +1301,16 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     it("is found by its buttons also when the clock of Core was far ahead", async () => {
       const wanted = card("wanted", -60 * 60_000);
       expect(await find("wanted", [wanted])).toBe(wanted.id);
+    });
+
+    it("is found behind the message that has asked for it when the channel has gone on since", async () => {
+      const asked = card("asked", -61 * 60_000, { authorId: "user" });
+      const wanted = card("wanted", -60 * 60_000);
+      const later = Array.from({ length: 120 }, (_, index) => card("later", -50 * 60_000 + index));
+      const messages = [asked, wanted, ...later];
+      expect(await find("wanted", messages)).toBeUndefined();
+      const requestId = `discord:c1:${asked.id}`;
+      expect(await find("wanted", messages, { requestId })).toBe(wanted.id);
     });
 
     it("is said to have another date when it is more than a minute older than its record", async () => {

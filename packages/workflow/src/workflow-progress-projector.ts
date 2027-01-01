@@ -38,6 +38,7 @@ import {
   buildWorkflowProgressCard,
   buildWorkflowProgressViewResult,
   renderWorkflowProgressView,
+  showsSameEnd,
   toSurfaceActions,
   workflowProgressHeading,
   type WorkflowProgressView,
@@ -905,16 +906,18 @@ export class WorkflowProgressProjector implements WorkflowProgressCardService {
   ): Promise<ResultType<MsgRef | null, WorkflowProgressSurfaceCallFailed>> {
     if (!port.findCard) return Result.ok(null);
     const { store } = this.input;
+    const { requestId } = view.run.origin;
     const heading = workflowProgressHeading(view);
     const shown = renderWorkflowProgressView({ view, platform, actions: [] }).text;
     const found: ResultType<MsgRef | null, WorkflowProgressCheckFailure> = await port.findCard(
       target.channelId,
       {
         postedAfter: createdAt,
+        ...(requestId === null ? {} : { requestId }),
         isCard: ({ messageId, text, actionIds, isDated }) => {
           if (actionIds.length > 0) return actionIds.some((token) => this.isActionOf(runId, token));
           // The card of an ended run does not change, so its text tells which one it is when the clock of Core was wrong.
-          const isLikeIt = isDated ? text.startsWith(heading) : text === shown;
+          const isLikeIt = isDated ? text.startsWith(heading) : showsSameEnd(text, shown);
           return isLikeIt && store.getSurfaceMessageOwner(target.channelId, messageId) === null;
         },
       },

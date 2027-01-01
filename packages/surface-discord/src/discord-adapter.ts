@@ -120,7 +120,7 @@ import { EarlierMessages, idBefore } from "./output/earlier-messages";
 import { DiscordTableImageRenderer } from "./output/discord-table-image-renderer";
 import { parseCancelCustomId } from "./discord-cancel";
 import { DiscordGatewayStrategy } from "./discord-gateway-strategy";
-import { compareSnowflakes } from "./discord-message-position";
+import { compareSnowflakes, requestOriginId } from "./discord-message-position";
 import { mapWithConcurrency } from "./map-with-concurrency";
 import {
   callOr,
@@ -1908,7 +1908,7 @@ export class DiscordAdapter
 
   async findCard(
     sessionRef: SessionRef,
-    { postedAfter, isCard }: FindCardOptions,
+    { postedAfter, requestId, isCard }: FindCardOptions,
   ): Promise<SurfaceOperationResult<MsgRef | null>> {
     const refResult = discordSessionRefResult("list-messages", sessionRef);
     if (refResult.isErr()) return Result.err(refResult.error);
@@ -1917,6 +1917,7 @@ export class DiscordAdapter
     if (clientResult.isErr()) return Result.err(clientResult.error);
     const client = clientResult.value;
     const after = idBefore(postedAfter);
+    const origin = requestId && requestOriginId(requestId, channelId);
     const found = await captureDiscordOperation("list-messages", async () => {
       const channel = await client.channels.fetch(channelId);
       if (!channel || !("messages" in channel)) return null;
@@ -1932,7 +1933,7 @@ export class DiscordAdapter
             actionIds: discordActionIdsOf(message),
             isDated: BigInt(message.id) > BigInt(after),
           }),
-        [after],
+        origin ? [after, origin] : [after],
       );
     });
     return found.map((message) => message && asDiscordMsgRef(channelId, message.id));

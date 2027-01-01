@@ -246,6 +246,8 @@ export type PostedCard = {
 export type FindCardOptions = {
   /** By the clock of Core. Tells where to look, and decides nothing. */
   readonly postedAfter: number;
+  /** What has asked for the card. Its message is older by the clock of the surface, so it also tells where to look. */
+  readonly requestId?: string;
   readonly isCard: (card: PostedCard) => boolean;
 };
 

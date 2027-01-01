@@ -213,8 +213,10 @@ class ProjectionAdapter extends SurfaceAdapterStub {
   readonly posted: PostedCard[] = [];
   searches = 0;
   searchFailure: SurfaceOperationError | null = null;
-  async findCard(session: SessionRef, { isCard }: FindCardOptions) {
+  searchedFor: Array<string | undefined> = [];
+  async findCard(session: SessionRef, { requestId, isCard }: FindCardOptions) {
     this.searches += 1;
+    this.searchedFor.push(requestId);
     if (this.searchFailure) return Result.err(this.searchFailure);
     const card = this.posted.find(isCard);
     if (!card) return Result.ok(null);
@@ -1241,6 +1243,7 @@ describe("WorkflowProgressProjector", () => {
       await next.ensureInitialCard("run-1");
 
       expect({ sends: adapter.sends, edits: adapter.edits }).toEqual({ sends: 0, edits: 1 });
+      expect(adapter.searchedFor).toEqual([store.getRun("run-1").unwrap()!.origin.requestId!]);
       expect(store.getSurfaceBinding("run-1").unwrap()?.messageRef?.messageId).toBe("unheard");
       await next.stop();
     });
@@ -1251,6 +1254,11 @@ describe("WorkflowProgressProjector", () => {
         shows: "another end",
         change: (text: string) => text.replace("**Cancelled**", "**Failed**"),
         sends: 1,
+      },
+      {
+        shows: "how the run has ended, with an earlier time of the next run",
+        change: (text: string) => `${text}\nNext run: <t:1:R>`,
+        sends: 0,
       },
     ])("that is of another date and shows $shows is posted again $sends times", async (row) => {
       const { clock, fixture, store, adapter, projector } = createUnheard();
