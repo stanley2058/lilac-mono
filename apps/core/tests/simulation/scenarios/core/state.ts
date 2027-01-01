@@ -73,6 +73,8 @@ export type Request = {
   readonly requestId: string;
   readonly channel: string;
   readonly queue: string;
+  /** What Core took the mode of the channel for when it made the prompt. */
+  readonly mode: string | undefined;
   readonly recordedAt: number;
   /** The life of Core that recorded it. */
   readonly recorder: Generation | undefined;

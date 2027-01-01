@@ -75,6 +75,7 @@ export function requestChecks(state: CoreState): Check {
       requestId: row.requestId,
       channel: state.chat.named(headers.session_id ?? ""),
       queue: data.queue,
+      mode: (data.raw as { readonly sessionMode?: string } | undefined)?.sessionMode,
       recordedAt: simulation.now,
       recorder: state.core,
       inputs,

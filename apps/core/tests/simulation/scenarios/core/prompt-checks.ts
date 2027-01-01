@@ -20,6 +20,14 @@ const MAX_AGE_MS = 3 * 60 * 60_000;
 /** As in discord-request-router.ts: what a prompt says that the router had to make without the channel. */
 const WITHOUT_CHANNEL = "System notice: The messages before this one could not be read.";
 
+/**
+ * Whether a prompt has to begin with what the channel says. Core takes the mode when it begins with a message. Somebody
+ * can change it while Core still makes the prompt, so the mode of that moment counts, or what the request says.
+ */
+export function needsChannel(mode: Request["mode"], wasActive: boolean): boolean {
+  return mode === "active" || wasActive;
+}
+
 /** A message of a user as a prompt shows it. */
 type Quoted = {
   readonly name: string;
@@ -67,6 +75,12 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
   const checked = new Set<string>();
   /** When a prompt first had a message. Core keeps it as it was then. */
   const firstIn = new Map<string, number>();
+  /** By message, whether its channel was active when Core first asked Discord for it. */
+  const begunInActive = new Map<string, boolean>();
+  chat.rest.onAsk = (channel, id) => {
+    const name = `${channel}/${id}`;
+    if (!begunInActive.has(name)) begunInActive.set(name, state.isActive);
+  };
 
   /** Whether Core has heard of what happened then, because nothing has gone wrong since. */
   const isHeard = (at: number): boolean =>
@@ -157,8 +171,9 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
   };
 
   /** Whether the prompt begins a request with what the channel says, and not with a chain of replies. */
-  const isOfChannel = ({ inputs, queue, requestId, id }: Request): boolean => {
-    if (!state.isActive || queue !== "prompt" || inputs.length === 0) return false;
+  const isOfChannel = ({ inputs, queue, mode, requestId, id }: Request): boolean => {
+    if (queue !== "prompt" || inputs.length === 0) return false;
+    if (!needsChannel(mode, begunInActive.get(inputs.at(-1)!) ?? state.isActive)) return false;
     if (requestId.startsWith("queued:") || inputs.some((name) => state.messageNamed(name)?.replyTo))
       return false;
     if (mentionsBesideAReply(state, inputs.at(-1)!)) return false;

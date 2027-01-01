@@ -1,0 +1,63 @@
+{
+  "simulator": 2,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 2,
+    "mode": "mention",
+    "messages": 1,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "inline",
+    "extra": "none",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "edited",
+    "clock": "days",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "place:chat": "threads",
+    "history:chat": "4 last 150 every 1",
+    "calm:talk-calm": "divide",
+    "talk:talk-1": "continue",
+    "act:message-1": "interrupt",
+    "gap:message-1": 200,
+    "random:variant": 1611,
+    "talk:talk-2": "want-file",
+    "gap:talk-2": 200,
+    "net:core#1>redis/10.claim-recoverable(evt.adapter)~2": "resent",
+    "talk:talk-3": "other-model",
+    "talk:talk-4": "continue",
+    "gap:talk-4": 10,
+    "reply:core#1<discord/list(channel-2).response": 30001,
+    "reply:core#1<discord/read(message-23).response": 29999,
+    "settings:core@core#1>redis/16.begin-invocation(evt.request 1798761600200-3) answered": "instruction",
+    "settings:core@core#1>redis/24.xread(out.req.discord:channel-1:message-22) executed": "mode",
+    "count:talk-4": 2,
+    "settings:core@core#1>redis/21.claim-recoverable(evt.workflow)~3 answered": "model",
+    "reply:core#1>redis/19.xread(evt.request)~43": 30001,
+    "reply:core#1>redis/16.claim-recoverable(evt.request)~14": 1,
+    "reply:core#1>redis/20.xreadgroup(evt.workflow)~9": 29999,
+    "reply:core#1>redis/17.xreadgroup(cmd.request)~8": 700,
+    "reply:core#1>redis/3.xreadgroup(evt.workflow)~43": 1
+  },
+  "observed": {
+    "revision": "86742ae1628e270bf275314ffa2369eda466f0f4",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "latest",
+      "detail": "The prompt for channel-1/message-23 does not have channel-1/message-21, but channel-1/message-22 channel-1/message-23"
+    },
+    "traceHash": "3bd11738acdef70"
+  }
+}

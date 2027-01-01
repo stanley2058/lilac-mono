@@ -108,6 +108,9 @@ export class DiscordRest {
   /** Until when Discord has failed requests. */
   troubledUntil = Number.NEGATIVE_INFINITY;
 
+  /** Told when Core begins to read a single message. */
+  onAsk = (_channel: string, _message: string): void => {};
+
   constructor(
     private readonly server: DiscordServer,
     /** Whether requests can fail for good, or only for as long as discord.js repeats them. */
@@ -125,6 +128,9 @@ export class DiscordRest {
       query: new URLSearchParams(query),
       ...readBody(options.body),
     };
+    const [kind, channel = "", , message] = call.parts;
+    if (call.method === "GET" && kind === "channels" && message)
+      this.onAsk(this.server.named(channel), this.server.named(message));
     this.#requests += 1;
     const content = JSON.stringify([call.method, call.parts, call.body]);
     const number = this.#unheard.get(content) ?? this.#requests;
