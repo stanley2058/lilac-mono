@@ -208,6 +208,29 @@ describe("createProcessHandlers", () => {
     await shutdown;
   });
 
+  it.each([
+    ["ends an unhealthy process", false, 1],
+    ["lets a shutdown go on when the process is unhealthy", true, 0],
+  ])("%s", async (_, isStopping, code) => {
+    const logger = createLoggerStub();
+    using warned = spyOn(logger, "warn").mockImplementation(() => undefined);
+    const exited = Promise.withResolvers<number>();
+    const stopped = Promise.withResolvers<void>();
+    const handlers = createProcessHandlers({
+      logger,
+      stop: () => stopped.promise,
+      ...createExitCodeHooks(),
+      exit: ((exitCode: number) => exited.resolve(exitCode)) as (code: number) => never,
+    });
+
+    if (isStopping) void handlers.handleSignal("SIGTERM");
+    handlers.reportUnhealthy([{ name: "redis.ping", ok: false }]);
+    stopped.resolve();
+
+    expect(await exited.promise).toBe(code);
+    expect(warned).toHaveBeenCalledTimes(isStopping ? 1 : 0);
+  });
+
   /** What the relay throws when the surface refuses to start an output. */
   function relayFailure(error: SurfaceUnavailable | SurfaceInvalidInput): Error {
     const thrown = Result.try({

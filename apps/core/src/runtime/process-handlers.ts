@@ -28,6 +28,8 @@ export type ProcessHandlerParams = {
 export type ProcessHandlers = {
   handleSignal(signal: ProcessSignal): Promise<void>;
   reportFatalError(error: Error): void;
+  /** Takes the checks for which the watchdog gives up on this process. */
+  reportUnhealthy(failedChecks: readonly unknown[]): void;
   handleUncaughtException(error: Error): void;
   handleUnhandledRejection(reason: Error, promise: Promise<unknown>): void;
 };
@@ -174,6 +176,17 @@ export function createProcessHandlers(params: ProcessHandlerParams): ProcessHand
         return;
       }
       void handleFatal("fatalReporter", error);
+    },
+    reportUnhealthy(failedChecks) {
+      // A stop has a deadline of its own. To exit before it would only leave out the steps that are left.
+      if (shuttingDown) {
+        params.logger.warn("Runtime unhealthy during shutdown; the shutdown goes on", {
+          checks: failedChecks,
+        });
+        return;
+      }
+      params.logger.error("Runtime unhealthy; exiting", { checks: failedChecks });
+      void superviseFatal("watchdog", new Error("runtime watchdog detected unhealthy state"));
     },
     handleUncaughtException(error: Error) {
       void superviseFatal("uncaughtException", error);

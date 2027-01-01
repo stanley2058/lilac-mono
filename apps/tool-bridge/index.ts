@@ -18,12 +18,7 @@ const server = createToolServer({
   pluginManager,
   logger,
   reportFatalToolCallDefect: (defect) => handlers.reportFatalError(defect),
-  onUnhealthy: async (snapshot) => {
-    logger.error("Tool bridge unhealthy; exiting", {
-      checks: snapshot.checks.filter((check) => !check.ok),
-    });
-    handlers.handleUncaughtException(new Error("tool-bridge watchdog detected unhealthy state"));
-  },
+  onUnhealthy: ({ checks }) => handlers.reportUnhealthy(checks.filter(({ ok }) => !ok)),
 });
 
 function recordUnhandledRejection(reason: unknown): void {

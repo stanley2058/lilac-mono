@@ -80,12 +80,7 @@ async function createRuntime(): Promise<Error | null> {
   const created = await createCoreRuntime({
     stopSignal: stopping.signal,
     reportFatalError: (error) => handlers.reportFatalError(error),
-    onUnhealthy: async (snapshot) => {
-      logger.error("Core runtime unhealthy; exiting", {
-        checks: snapshot.checks.filter((check) => !check.ok),
-      });
-      handlers.handleUncaughtException(new Error("runtime watchdog detected unhealthy state"));
-    },
+    onUnhealthy: ({ checks }) => handlers.reportUnhealthy(checks.filter(({ ok }) => !ok)),
   });
   if (created.kind === "panic") return created.panic;
   const createdRuntime = created.result;

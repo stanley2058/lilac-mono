@@ -113,14 +113,14 @@ export class CoreLife {
     life.handlers.reportFatalError(life.fatalError);
   }
 
-  /** As main.ts: the watchdog ends Core over the handler of an uncaught exception. */
+  /** As main.ts does for the watchdog. */
   unhealthy(generation: Generation, checks: string): void {
-    if (this.#life?.generation !== generation) return;
+    const life = this.#life;
+    if (life?.generation !== generation) return;
     const { state } = this;
     state.unhealthy.push({ generation, checks, at: state.simulation.now });
-    this.#life.handlers.handleUncaughtException(
-      new Error("runtime watchdog detected unhealthy state"),
-    );
+    life.fatalError = new Error(`the watchdog detected ${checks}`);
+    life.handlers.reportUnhealthy([checks]);
   }
 
   /** Production panics when a database fails it. */

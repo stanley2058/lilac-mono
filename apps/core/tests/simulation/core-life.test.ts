@@ -209,6 +209,24 @@ test("the watchdog ends a Core that hears nothing of Redis", async () => {
   expect(history.at(-1)).toBe(`${MESSAGE} ended: completed`);
 }, 30_000);
 
+test("a stop does all its steps when the watchdog gives up on Core meanwhile", async () => {
+  const history = await play(LIFE, {
+    others: { watchdog: "on", stops: "anytime" },
+    decisions: {
+      [`stall:core@${TOOL_RUNS}`]: "<35000",
+      "stop:core@core#1>redis/2.ping~3 executed": 1_000,
+    },
+  });
+  expect(history.slice(-6)).toEqual([
+    "core#1 receives SIGTERM",
+    "core#1 watchdog detected redis.ping",
+    "core#1 exits: with 0",
+    "core#2 ready",
+    `core#2 ${READS} 1 tool results`,
+    `${MESSAGE} ended: completed`,
+  ]);
+});
+
 test("settings change and days pass between two messages", async () => {
   const history = await play(/^settings change|^core#1 model reads|^everything/u, {
     others: { settings: "edited", messages: 2, clock: "days" },
