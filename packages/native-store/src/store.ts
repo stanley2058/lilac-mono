@@ -3344,6 +3344,7 @@ export class NativeStore {
       mediaType: string;
       size: number;
       commandId?: string;
+      pendingOutput?: NativeUploadRecord["pendingOutput"];
     },
   ): NativeStoreResult<NativeUploadRecord> {
     return nativeStoreTransaction(this.db, () =>
@@ -3365,6 +3366,7 @@ export class NativeStore {
             attempt: 0,
             revision: 0,
             published: false,
+            pendingOutput: input.pendingOutput,
           };
           this.writeRecord(upload.id, { kind: "upload", value: upload }, thread.id);
           return Result.ok({ threadId: thread.id, uploadId: upload.id });
@@ -3620,9 +3622,16 @@ export class NativeStore {
           record.value.position,
         );
       }
+      const discarded = yield* this.readRows(
+        "SELECT * FROM native_records WHERE kind='turn' AND thread_id=? AND position>=? AND instr(data_json,'linkedUploads')>0",
+        [thread.id, target.value.position],
+      );
       this.db
         .query("DELETE FROM native_records WHERE kind='turn' AND thread_id=? AND position>=?")
         .run(thread.id, target.value.position);
+      for (const turn of discarded) {
+        if (turn.kind === "turn") yield* this.releaseLinkedFiles(turn.projection);
+      }
       yield* this.cancelUnusedUploads(thread.id);
       this.bump(
         {
@@ -3934,6 +3943,8 @@ export class NativeStore {
           threadId,
           changed.slot.position,
         );
+        if (output?.previousAttemptId)
+          yield* this.releaseLinkedFiles(record.projection, changed.projection);
         let current = thread;
         if ("parentThreadId" in thread) {
           const state =
@@ -4099,6 +4110,18 @@ export class NativeStore {
         );
         return Result.ok(undefined);
       }, this),
+    );
+  }
+
+  // Workflow settlement can precede replay. Only the ordered output consumer closes a run.
+  hasPendingOutput({
+    turnId,
+    run,
+  }: NonNullable<NativeUploadRecord["pendingOutput"]>): NativeStoreResult<boolean> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readRecord("turn", turnId).map(
+        (turn) => turn?.kind === "turn" && (turn.projection?.completedRun ?? -1) < run,
+      ),
     );
   }
 
@@ -4688,13 +4711,19 @@ export class NativeStore {
         const slot = { ...record.value, messages };
         const index = record.value.messages.findIndex((entry) => entry.id === messageId);
         const previous = record.value.messages[index];
-        const projection = clearEditedTextSegments(record.projection, messageId, previous, message);
+        const projection = updateEditedMessageProjection(
+          record.projection,
+          messageId,
+          previous,
+          message,
+        );
         this.writeRecord(
           slot.turnId,
           { ...record, value: slot, ...(projection ? { projection } : {}) },
           thread.id,
           slot.position,
         );
+        yield* this.releaseLinkedFiles(record.projection, projection);
         const changes: LiveUpdate["changes"] = [];
         if (
           message &&
@@ -5037,12 +5066,36 @@ export class NativeStore {
         if (upload.published) return Result.ok(undefined);
         this.writeRecord(
           id,
-          { kind: "upload", value: { ...upload, published: true } },
+          { kind: "upload", value: { ...upload, published: true, pendingOutput: undefined } },
           upload.threadId,
         );
         return Result.ok(undefined);
       }, this),
     );
+  }
+
+  private releaseLinkedFiles(
+    previous?: NativeOutputProjectionState,
+    next?: NativeOutputProjectionState,
+  ): NativeStoreResult<void> {
+    return Result.gen(function* () {
+      const retained = new Set(
+        next?.messages.flatMap((entry) => entry.linkedUploads?.map(({ id }) => id) ?? []),
+      );
+      for (const message of previous?.messages ?? []) {
+        for (const { id } of message.linkedUploads ?? []) {
+          if (retained.has(id)) continue;
+          const upload = yield* this.getUpload(id);
+          if (this.isFileUsed(upload)) continue;
+          this.writeRecord(
+            id,
+            { kind: "upload", value: { ...upload, published: false } },
+            upload.threadId,
+          );
+        }
+      }
+      return Result.ok(undefined);
+    }, this);
   }
 
   /**
@@ -5074,7 +5127,7 @@ export class NativeStore {
    * and its row comes after that of the file.
    * Inputs that a user took out of the queue show it nowhere.
    */
-  private isFileUsed(upload: NativeUploadRecord, exceptInputId: string): boolean {
+  private isFileUsed(upload: NativeUploadRecord, exceptInputId = ""): boolean {
     const removed =
       "kind='input' AND json_extract(data_json,'$.value.state')='canceled' AND json_extract(data_json,'$.value.turnId') IS NULL";
     const refers = `id!=$input AND instr(data_json,$upload)>0 AND NOT (${removed})`;
@@ -5437,7 +5490,9 @@ export class NativeStore {
       for (const record of records) {
         if (record.kind !== "agent-stream" || canonical.has(record.value.parentRequestId)) continue;
         const id = record.value.id;
+        const discarded = thread.deleted ? [] : yield* this.agentStreamTurns(record.value);
         this.db.query("DELETE FROM native_records WHERE thread_id=?").run(id);
+        for (const turn of discarded) yield* this.releaseLinkedFiles(turn.projection);
         this.writeRecord(
           id,
           {
@@ -5506,19 +5561,28 @@ function withScheduleCard<
   };
 }
 
-function clearEditedTextSegments(
+function updateEditedMessageProjection(
   projection: NativeOutputProjectionState | undefined,
   messageId: string,
   previous: DisplayMessage | undefined,
   next: DisplayMessage | null,
 ): NativeOutputProjectionState | undefined {
-  if (!projection || !previous || !next) return projection;
+  if (!projection || !previous) return projection;
+  if (!next)
+    return {
+      ...projection,
+      messages: projection.messages.filter((entry) => entry.messageId !== messageId),
+    };
+  const text = messageText(next);
   return {
     ...projection,
     messages: projection.messages.map((entry) => {
       if (entry.messageId !== messageId) return entry;
       return {
         ...entry,
+        ...(entry.linkedUploads
+          ? { linkedUploads: entry.linkedUploads.filter(({ id }) => text.includes(id)) }
+          : {}),
         parts: entry.parts.map((part) => {
           if (part.kind !== "text" || !part.segments) return part;
           const prevPart = previous.parts[part.partIndex];

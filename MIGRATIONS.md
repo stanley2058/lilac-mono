@@ -54,6 +54,15 @@ output.
 
 ## Changes
 
+### Native linked files
+
+Native text events can now include `linkedUploadIds`, and the native turn projection can store
+`linkedUploads` on each message and `completedRun` for ordered replay. Staged uploads can store
+`pendingOutput` with the destination turn ID and run number. Existing events and turns remain
+readable. Update Core producers and consumers together. Older strict decoders reject these fields,
+so restore the pre-upgrade backup for rollback. Previously published local links still require
+the original files.
+
 ### Upgrades from before 2026-11-30 (breaking)
 
 Core no longer contains the upgrades that release `build-36f8bfddc577-46383573740-1` and later releases have

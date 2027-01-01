@@ -492,7 +492,28 @@ function recordProjection(
         : message,
     );
   }
-  return { version: 1, messages };
+  return {
+    ...prior,
+    ...(event.payload.type === "terminal" ? { completedRun: event.run ?? 0 } : {}),
+    messages: recordLinkedUploads(messages, event),
+  };
+}
+
+function recordLinkedUploads(
+  messages: NativeOutputProjectionState["messages"],
+  event: NativeOutputEvent,
+) {
+  const { payload, ordinal } = event;
+  if (payload.type !== "text" || !payload.linkedUploadIds?.length) return messages;
+  const messageId = messageIdentity(event, payload);
+  const ids = payload.linkedUploadIds;
+  return messages.map((entry) => {
+    if (entry.messageId !== messageId) return entry;
+    const previous = entry.linkedUploads ?? [];
+    const known = new Set(previous.map((link) => link.id));
+    const added = ids.filter((id) => !known.has(id));
+    return { ...entry, linkedUploads: [...previous, ...added.map((id) => ({ id, ordinal }))] };
+  });
 }
 
 function retainedPart(
@@ -617,7 +638,15 @@ function rollbackToFrontier(
       ...(provenance.initialPhase ? { phase: provenance.initialPhase } : {}),
       incomplete: parts.some((part) => part.kind === "text" && part.incomplete === true),
     });
-    messages.push({ ...provenance, parts });
+    messages.push({
+      ...provenance,
+      parts,
+      ...(provenance.linkedUploads
+        ? {
+            linkedUploads: provenance.linkedUploads.filter((link) => link.ordinal <= ordinal),
+          }
+        : {}),
+    });
   }
   if (requestCanceled) {
     const { turnId, position, settledAt } = slot;
@@ -627,7 +656,7 @@ function rollbackToFrontier(
         ...output.changes,
         { kind: "turn-state", turnId, position, state: "canceled", settledAt },
       ],
-      projection: { version: 1, messages },
+      projection: { ...prior, messages },
     };
   }
   const { settledAt: _settledAt, ...runningSlot } = output.slot;
@@ -637,7 +666,7 @@ function rollbackToFrontier(
       ...output.changes,
       { kind: "turn-state", turnId: slot.turnId, position: slot.position, state: "running" },
     ],
-    projection: { version: 1, messages },
+    projection: { ...prior, messages },
   };
 }
 
@@ -745,7 +774,12 @@ export function projectNativeOutput(
 ): NativeOutputProjection {
   if (slot.turnId !== event.turnId) return { slot, changes: [], projection: prior };
   if (event.payload.type === "reset" && event.payload.retainThroughOrdinal !== undefined)
-    return rollbackToFrontier(slot, prior, event.payload.retainThroughOrdinal, requestCanceled);
+    return rollbackToFrontier(
+      slot,
+      requestCanceled ? { ...prior, completedRun: event.run ?? 0 } : prior,
+      event.payload.retainThroughOrdinal,
+      requestCanceled,
+    );
   if (event.payload.type === "text" && event.payload.text.length === 0)
     return { slot, changes: [], projection: prior };
   let output = projectEvent(slot, event);

@@ -1,7 +1,8 @@
 import { parseReferenceHref } from "@stanley2058/lilac-client-protocol";
 import { nativeSessionId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import type { Root, RootContent } from "mdast";
+import { markdownDestinations } from "./readable-files";
+import type { NativeResourceService } from "./resources";
+import type { NativeOutputEvent } from "./output";
 import { realpath } from "node:fs/promises";
 import { basename, posix } from "node:path";
 import type { FileSystem } from "@stanley2058/lilac-fs";
@@ -397,7 +398,81 @@ export class NativeLiveFileService {
   }
 }
 
-/** Markdown that would stall Core to parse stays as written. */
+function localFileLinks(text: string) {
+  const { nodes, destinations } = markdownDestinations(text);
+  const links: { start: number; end: number; path: string }[] = [];
+  for (const node of nodes) {
+    if (node.type !== "link" && node.type !== "image") continue;
+    const span = destinations.get(node);
+    const path = publishedFilesystemPath(node.url);
+    if (span && path !== null) links.push({ ...span, path });
+  }
+  return links.sort((a, b) => a.start - b.start);
+}
+
+/** Stage the bytes before the event goes to the bus. Replaying it never reads the source again. */
+export function createOutputFileSnapshots(input: {
+  files: Pick<NativeLiveFileService, "readRunFile">;
+  resources: Pick<NativeResourceService, "ingest">;
+  threadId: string;
+  starterId: () => string | undefined;
+  sessionId: string;
+  getSafetyMode: () => SessionSafetyMode | undefined;
+}) {
+  const prefixes = new Map<number, string>();
+  const captured = new Map<string, string>();
+  const destinations = new Map<string, string>();
+  async function capture(event: NativeOutputEvent, position: number, path: string) {
+    const actorId = input.starterId();
+    if (!actorId) return;
+    const run = { sessionId: input.sessionId, safetyMode: input.getSafetyMode() ?? "restricted" };
+    const file = (
+      await input.files.readRunFile(actorId, input.threadId, path, run, RESOURCE_MAX_BYTES)
+    ).unwrapOr(null);
+    if (!file || file.bytes.byteLength > RESOURCE_MAX_BYTES) return;
+    const key = JSON.stringify([event.attemptId, position, file.path]);
+    const known = captured.get(key);
+    if (known) return known;
+    const filename = basename(file.path);
+    const upload = await input.resources.ingest(actorId, input.threadId, {
+      filename,
+      mediaType: inferMimeTypeFromFilename(filename),
+      bytes: file.bytes,
+      pendingOutput: { turnId: event.turnId, run: event.run ?? 0 },
+    });
+    const id = upload.unwrapOr(null)?.id;
+    if (id) captured.set(key, id);
+    return id;
+  }
+  return async (event: NativeOutputEvent): Promise<NativeOutputEvent> => {
+    const { payload } = event;
+    if (payload.type !== "text") return event;
+    // Only the full Markdown prefix can distinguish a link from a continuation of a code example.
+    const prefix = prefixes.get(payload.position) ?? "";
+    const source = prefix + payload.text;
+    prefixes.set(payload.position, source);
+    if (!payload.text.includes("](")) return event;
+    const linkedUploadIds = new Set<string>();
+    let text = "";
+    let offset = prefix.length;
+    for (const link of localFileLinks(source)) {
+      if (link.start < prefix.length) continue;
+      const key = JSON.stringify([event.attemptId, payload.position, link.path]);
+      const id = destinations.get(key) ?? (await capture(event, payload.position, link.path));
+      if (id) {
+        destinations.set(key, id);
+        linkedUploadIds.add(id);
+      }
+      // Never let a missing file point at a future file with the same path.
+      text += source.slice(offset, link.start) + "/api/resources/" + (id ?? "unavailable");
+      offset = link.end;
+    }
+    text += source.slice(offset);
+    return { ...event, payload: { ...payload, text, linkedUploadIds: [...linkedUploadIds] } };
+  };
+}
+
+/** Events written before file snapshots carry only the original Markdown. */
 export function rewriteNativePublishedFileLinks(input: {
   text: string;
   threadId: string;
@@ -411,32 +486,18 @@ export function rewriteNativePublishedFileLinks(input: {
   ) => NativeFileResult<PublishedNativePath>;
 }): NativeFileResult<string> {
   if (!input.text.includes("](") || isCostlyMarkdown(input.text)) return Result.ok(input.text);
-  const links: { start: number; end: number; marker: number; path: string }[] = [];
-  function inspect(node: Root | RootContent): void {
-    if (node.type === "link" || node.type === "image") {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      const path = publishedFilesystemPath(node.url);
-      if (start !== undefined && end !== undefined && path !== null) {
-        const marker = input.text.slice(start, end).lastIndexOf("](");
-        if (marker >= 0) links.push({ start, end, marker, path });
-      }
-    }
-    if ("children" in node) for (const child of node.children) inspect(child);
-  }
-  inspect(fromMarkdown(input.text));
   return Result.gen(function* () {
     let text = input.text;
-    for (const link of links.toReversed()) {
+    for (const link of localFileLinks(input.text).toReversed()) {
       const reference = yield* input.register(input.actorId, input.threadId, link.path, input.cwd);
-      const prefix = input.text.slice(link.start, link.start + link.marker + 2);
-      text = `${text.slice(0, link.start)}${prefix}/api/files/${reference.id})${text.slice(link.end)}`;
+      text = `${text.slice(0, link.start)}/api/files/${reference.id}${text.slice(link.end)}`;
     }
     return Result.ok(text);
   });
 }
 
 function publishedFilesystemPath(url: string): string | null {
+  if (url.startsWith("/api/resources/") || url.startsWith("/api/files/")) return null;
   if (url.startsWith("/?") && parseReferenceHref(url)) return null;
   if (url.startsWith("/") && !url.startsWith("//")) return url;
   if (url.startsWith("./") || url.startsWith("../")) return url;

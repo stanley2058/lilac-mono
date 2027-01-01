@@ -117,6 +117,7 @@ export const nativeUploadRecordSchema = z.strictObject({
   attempt: revision,
   revision,
   published: z.boolean(),
+  pendingOutput: z.strictObject({ turnId: id, run: revision }).optional(),
 });
 export const nativeHtmlPreviewRecordSchema = z.strictObject({
   id,

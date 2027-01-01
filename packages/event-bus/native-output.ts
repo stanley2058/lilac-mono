@@ -31,6 +31,7 @@ export const nativeOutputPayloadSchema = z.discriminatedUnion("type", [
     phase: z.enum(["commentary", "final_answer", "unspecified"]),
     text: z.string(),
     incomplete: z.boolean(),
+    linkedUploadIds: z.array(id).optional(),
   }),
   z.strictObject({
     type: z.literal("input"),

@@ -80,7 +80,11 @@ import { createNativeOutputPublisher, createNativeBusOutputSink } from "./output
 import { projectNativeOutput } from "./output-projection";
 import { HtmlPreviewReply, NativeHtmlPreviews } from "./html-preview";
 import { NativeResourceService } from "./resources";
-import { NativeLiveFileService, rewriteNativePublishedFileLinks } from "./resources-live";
+import {
+  createOutputFileSnapshots,
+  NativeLiveFileService,
+  rewriteNativePublishedFileLinks,
+} from "./resources-live";
 import { createNativeRpcServices } from "./rpc-services";
 import { createNativeSurfaceRuntimeDescriptor } from "./runtime-descriptor";
 import { createNativeThreadControl } from "./thread-control";
@@ -687,14 +691,19 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
               const payload = { ...event.payload, state };
               return Result.ok(projectNativeOutput(slot, { ...event, payload }, projection));
             }
-            if (event.payload.type === "resource") {
+            if (event.payload.type !== "text" && event.payload.type !== "resource")
+              return Result.ok(projectNativeOutput(slot, event, projection));
+            const uploads =
+              event.payload.type === "resource"
+                ? [event.payload.resourceId]
+                : event.payload.linkedUploadIds;
+            if (uploads?.length) {
               const thread = yield* store.getDisplayThread(event.threadId);
               // projectTurn has already refused the output of discarded turns.
-              yield* store.publishUpload(thread.starterId, event.payload.resourceId, {
-                turnKept: true,
-              });
+              for (const id of uploads)
+                yield* store.publishUpload(thread.starterId, id, { turnKept: true });
             }
-            if (event.payload.type !== "text")
+            if (event.payload.type !== "text" || uploads || !event.payload.text.includes("]("))
               return Result.ok(projectNativeOutput(slot, event, projection));
             const thread = yield* store.getDisplayThread(event.threadId);
             const text = yield* rewriteNativePublishedFileLinks({
@@ -915,11 +924,19 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     if (!preparedAttempt) return undefined;
     const attempt = preparedAttempt;
     const mode = deployment().outputStreaming;
+    const snapshotFiles = createOutputFileSnapshots({
+      files: liveFiles,
+      resources,
+      threadId: attempt.parentThreadId,
+      starterId: () => store.getThreadRecord(attempt.parentThreadId).unwrapOr(null)?.starterId,
+      sessionId: input.sessionId,
+      getSafetyMode: input.getSafetyMode,
+    });
     const publisher = createNativeOutputPublisher({
       ...attempt,
       requestId: input.requestId,
       mode,
-      publish: publishDurableOutput,
+      publish: async (event) => publishDurableOutput(await snapshotFiles(event)),
       recoveryFrontier: input.recoveryOutputFrontier,
     });
     const active = {

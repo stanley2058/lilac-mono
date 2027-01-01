@@ -1,6 +1,10 @@
 import type { DisplayMessage } from "@stanley2058/lilac-client-protocol";
 import type { Nodes } from "mdast";
 import { fromMarkdown, type CompileContext, type Token } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { mathFromMarkdown } from "mdast-util-math";
+import { gfm } from "micromark-extension-gfm";
+import { math } from "micromark-extension-math";
 import { isCostlyMarkdown } from "./markdown-cost";
 
 type Span = { readonly start: number; readonly end: number };
@@ -36,12 +40,48 @@ function uploadIdOf(url: string): string | undefined {
   return /^\/api\/resources\/([0-9a-f-]{36})$/u.exec(url)?.[1];
 }
 
-/**
- * Markdown that would stall Core to parse reports none, so its links stay as written and its files
- * are listed.
- */
-function uploadLinks(text: string): UploadLink[] {
-  if (!text.includes("/api/resources/") || isCostlyMarkdown(text)) return [];
+const extensions = [gfm(), math()];
+const mdastExtensions = [gfmFromMarkdown(), mathFromMarkdown()];
+
+// Only the content of a confirmed top-level code block can be omitted from the parse
+// budget. Keep offsets intact and check every proposed opener against the resulting tree.
+function compactExamples(text: string) {
+  const openers = new Set<number>();
+  let open: { marker: string; start: number; body: number } | undefined;
+  let offset = 0;
+  let source = "";
+  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gmu)) {
+    const [, marker = "", rest = ""] = match;
+    if (!open) {
+      if (marker.startsWith("`") && rest.includes("`")) continue;
+      open = {
+        marker,
+        start: match.index + match[0].indexOf(marker),
+        body: match.index + match[0].length,
+      };
+      continue;
+    }
+    if (!marker.startsWith(open.marker) || /[^ \t]/u.test(rest)) continue;
+    openers.add(open.start);
+    const size = match.index - open.body;
+    source +=
+      text.slice(offset, open.body) + (size < 2 ? "\n" : "\n" + "x".repeat(size - 2) + "\n");
+    offset = match.index;
+    open = undefined;
+  }
+  if (!openers.size) return;
+  source += text.slice(offset);
+  if (isCostlyMarkdown(source)) return;
+  return { source, openers };
+}
+
+function confirmedExamples(tree: Extract<Nodes, { type: "root" }>, openers: Set<number>) {
+  for (const node of tree.children)
+    if (node.type === "code") openers.delete(node.position?.start.offset ?? -1);
+  return openers.size === 0;
+}
+
+export function markdownDestinations(text: string) {
   const destinations = new Map<object, Span>();
   // Does what the parser does with a URL, and keeps its position, which the tree leaves out.
   function readDestination(this: CompileContext, token: Token): undefined {
@@ -51,8 +91,12 @@ function uploadLinks(text: string): UploadLink[] {
     node.url = url;
     destinations.set(node, { start: token.start.offset, end: token.end.offset });
   }
-  const tree = fromMarkdown(text, {
+  const bounded = isCostlyMarkdown(text) ? compactExamples(text) : { source: text };
+  if (!bounded) return { nodes: [], destinations };
+  const tree = fromMarkdown(bounded.source, {
+    extensions,
     mdastExtensions: [
+      ...mdastExtensions,
       {
         exit: {
           definitionDestinationString: readDestination,
@@ -61,7 +105,18 @@ function uploadLinks(text: string): UploadLink[] {
       },
     ],
   });
-  const nodes = nodesUnder(tree);
+  if ("openers" in bounded && !confirmedExamples(tree, bounded.openers))
+    return { nodes: [], destinations };
+  return { nodes: nodesUnder(tree), destinations };
+}
+
+/**
+ * Markdown that would stall Core to parse reports none, so its links stay as written and its files
+ * are listed.
+ */
+function uploadLinks(text: string): UploadLink[] {
+  if (!text.includes("/api/resources/")) return [];
+  const { nodes, destinations } = markdownDestinations(text);
   const definitions = new Map<string, string>();
   for (const node of nodes)
     if (node.type === "definition" && !definitions.has(node.identifier))

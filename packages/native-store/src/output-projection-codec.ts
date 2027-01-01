@@ -26,10 +26,14 @@ const partProvenanceSchema = z.discriminatedUnion("kind", [
 ]);
 export const nativeOutputProjectionStateSchema = z.strictObject({
   version: z.literal(1),
+  completedRun: revisionSchema.optional(),
   messages: z.array(
     z.strictObject({
       messageId: identitySchema,
       createdOrdinal: revisionSchema,
+      linkedUploads: z
+        .array(z.strictObject({ id: identitySchema, ordinal: revisionSchema }))
+        .optional(),
       initialPhase: z.enum(["commentary", "final"]).optional(),
       unspecifiedPhase: z.boolean().optional(),
       parts: z.array(partProvenanceSchema),

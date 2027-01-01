@@ -832,3 +832,26 @@ test("coalescing starts a new text part instead of mutating a trailing non-text 
   expect(next.slot.messages[1]?.parts[2]).toEqual({ type: "text", text: " world" });
   expect(next.changes.some((change) => change.kind === "append-text")).toBe(false);
 });
+
+test("rollback keeps only the file snapshots in the retained paragraphs", () => {
+  const first = projectNativeOutput(
+    slot(),
+    event({ ...text(1, "[A](/api/resources/a)"), linkedUploadIds: ["a"] }),
+  );
+  const next = projectNativeOutput(
+    first.slot,
+    event({ ...text(1, "[B](/api/resources/b)"), linkedUploadIds: ["a", "b"] }, "attempt", 2),
+    first.projection,
+  );
+  expect(next.projection.messages[0]?.linkedUploads).toEqual([
+    { id: "a", ordinal: 1 },
+    { id: "b", ordinal: 2 },
+  ]);
+  const reset = projectNativeOutput(
+    next.slot,
+    event({ type: "reset", previousAttemptId: "attempt", retainThroughOrdinal: 1 }, "retry", 3),
+    next.projection,
+  );
+  expect(reset.projection.messages[0]?.linkedUploads).toEqual([{ id: "a", ordinal: 1 }]);
+  expect(outputText(reset.slot)).not.toContain("/api/resources/b");
+});

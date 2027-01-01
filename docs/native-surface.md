@@ -282,6 +282,12 @@ retained edits. Attachment bytes are not fetched by reference expansion.
 
 ## Rich content and previews
 
+In new agent replies, Core saves local Markdown images and file links as native uploads when
+publishing the text. For example, `![Chart](/tmp/chart.png)` and `[Report](./report.pdf)` keep
+their original contents after the file changes or disappears. The run must be allowed to read the
+file and it must fit the upload size limit. A failed snapshot stays unavailable. Inline code paths
+such as `/workspace/app.ts:42` and links in older replies still read the live file.
+
 Select assistant text to create an `lilac-citation://v1/quote` reference with an optional comment.
 Core expands valid citations into quoted context for prompts, follow-ups, and steering. The quote and
 comment remain usable if the source changes or disappears. Encoded and expanded inputs must each

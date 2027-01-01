@@ -101,6 +101,9 @@ export interface NativeUploadStore {
     threadId: string,
     edit?: boolean,
   ): NativeStateResult<NativeThreadRecord>;
+  hasPendingOutput(
+    output: NonNullable<NativeUploadRecord["pendingOutput"]>,
+  ): NativeStateResult<boolean>;
   reserveUpload(
     actorId: string,
     input: {
@@ -109,6 +112,7 @@ export interface NativeUploadStore {
       mediaType: string;
       size: number;
       commandId?: string;
+      pendingOutput?: NativeUploadRecord["pendingOutput"];
     },
   ): NativeStateResult<NativeUploadRecord>;
   getUpload(uploadId: string): NativeStateResult<NativeUploadRecord>;
@@ -177,6 +181,7 @@ export class NativeResourceService {
       mediaType: string;
       size: number;
       commandId?: string;
+      pendingOutput?: NativeUploadRecord["pendingOutput"];
     },
   ): NativeResult<NativeUploadRecord> {
     if (this.#stopped) return Result.err(nativeFailure("stale", "Uploads are shutting down"));
@@ -201,13 +206,19 @@ export class NativeResourceService {
   async ingest(
     actorId: string,
     threadId: string,
-    input: { filename: string; mediaType: string; bytes: Uint8Array },
+    input: {
+      filename: string;
+      mediaType: string;
+      bytes: Uint8Array;
+      pendingOutput?: NativeUploadRecord["pendingOutput"];
+    },
   ): Promise<NativeResult<NativeUploadRecord>> {
     const reservation = this.reserve(actorId, {
       threadId,
       filename: input.filename,
       mediaType: input.mediaType,
       size: input.bytes.byteLength,
+      pendingOutput: input.pendingOutput,
     });
     const upload = reservation.unwrapOr(null);
     if (!upload) return reservation;
@@ -1037,6 +1048,13 @@ export class NativeResourceService {
           active &&
           ((upload.state === "ready" && (upload.published || withinStagingLifetime)) ||
             (upload.state === "pending" && sameGeneration && withinStagingLifetime))
+        )
+          continue;
+        if (
+          active &&
+          upload.state === "ready" &&
+          upload.pendingOutput &&
+          (yield* this.dependencies.native.hasPendingOutput(upload.pendingOutput))
         )
           continue;
         yield* this.dependencies.resources

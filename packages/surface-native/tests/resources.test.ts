@@ -19,6 +19,9 @@ import {
   ResourceNotFound,
 } from "@stanley2058/lilac-transcript/resource/errors";
 import { Result } from "better-result";
+import { event, text } from "./helpers/native-output";
+import { createOutputFileSnapshots } from "../src/resources-live";
+import { projectNativeOutput } from "../src/output-projection";
 import { NativeStore } from "@stanley2058/lilac-native-store/store";
 import { NativeResourceService, NativeUploadSettlementFailed } from "../src/resources";
 import {
@@ -111,7 +114,150 @@ async function fixture() {
   };
 }
 
+async function snapshotFixture() {
+  const f = await fixture();
+  const reads: string[] = [];
+  const snapshot = createOutputFileSnapshots({
+    files: {
+      readRunFile: async (_actor, _thread, path) => {
+        reads.push(path);
+        return Result.ok({
+          path: path === "./file.txt" ? "/workspace/file.txt" : path,
+          bytes: Buffer.from(f.bytes),
+        });
+      },
+    },
+    resources: f.service,
+    threadId: f.thread.id,
+    starterId: () => "alice",
+    sessionId: "session",
+    getSafetyMode: () => "trusted",
+  });
+  return { reads, snapshot };
+}
+
 describe("native resources", () => {
+  test("a split code example stays literal and equivalent destinations share a snapshot", async () => {
+    const { reads, snapshot } = await snapshotFixture();
+    for (const [index, marker] of ["> ~~~", "    ~~~", "- ~~~", "\t~~~", "~~~extra"].entries()) {
+      const position = index + 1;
+      await snapshot(
+        event(text(position, "~~~md\n" + "x".repeat(8200) + "\n\n" + marker + "\n\n")),
+      );
+      const example = "![Example](./example.png)\n~~~\n";
+      const result = await snapshot(
+        event(text(position, example + "[A](./file.txt) [B](/workspace/file.txt)"), "attempt", 2),
+      );
+      if (result.payload.type !== "text") throw new Error("Expected text");
+      expect(reads).not.toContain("./example.png");
+      expect(result.payload.linkedUploadIds).toHaveLength(1);
+      const href = "/api/resources/" + result.payload.linkedUploadIds![0];
+      expect(result.payload.text).toBe(example + "[A](" + href + ") [B](" + href + ")");
+    }
+    await snapshot(event(text(6, "    ~~~\n\n")));
+    await snapshot(event(text(6, "[Real](./real.txt)"), "attempt", 2));
+    expect(reads).toContain("./real.txt");
+  });
+
+  test.each([
+    [
+      "a table with backticks in separate cells",
+      "| Name | Report |\n| --- | --- |\n| ` | [B](./file.txt) |\n| ` | x |",
+    ],
+    ["math", "$$\n![Example](./ignored.png)\n$$\n\n[B](./file.txt)"],
+    ["a bracket-heavy example", "~~~\n" + "]".repeat(2001) + "\n~~~\n\n[B](./file.txt)"],
+    ["a long example", "```ts\n" + "line\n".repeat(5001) + "```\n\n[B](./file.txt)"],
+  ])("captures only rendered links in %s", async (_name, source) => {
+    const { reads, snapshot } = await snapshotFixture();
+    const result = await snapshot(event(text(1, source)));
+    expect(reads).toEqual(["./file.txt"]);
+    if (result.payload.type !== "text") throw new Error("Expected text");
+    expect(result.payload.text).toBe(
+      source.replace("./file.txt", "/api/resources/" + result.payload.linkedUploadIds![0]),
+    );
+  });
+
+  test("delegated files survive delayed replay and expire after parent rewind", async () => {
+    const { native, thread, service, bytes, advanceClock } = await fixture();
+    const receipt = native
+      .acceptInput("alice", {
+        threadId: thread.id,
+        commandId: "parent",
+        historyGeneration: 0,
+        mode: "prompt",
+        text: "Research",
+        attachmentIds: [],
+        skillIds: [],
+      })
+      .unwrap();
+    const input = native.prepareInput(receipt.inputId).unwrap()!;
+    native.settleInput(input.id, "admitted").unwrap();
+    const stream = native
+      .ensureAgentStream({
+        parentThreadId: thread.id,
+        parentRequestId: input.requestId,
+        requestId: "child",
+        runId: "job",
+        messages: [],
+        state: "running",
+        startedAt: 1,
+      })
+      .unwrap();
+    const pendingOutput = { turnId: stream.turnId, run: 1 };
+    const stage = async () =>
+      (
+        await service.ingest("alice", thread.id, {
+          filename: "file.txt",
+          mediaType: "text/plain",
+          bytes,
+          pendingOutput,
+        })
+      ).unwrap();
+    const upload = await stage();
+    await stage();
+    native.settleAgentStream(stream, "complete").unwrap();
+    advanceClock(25 * 60 * 60_000);
+    expect(service.reconcileReferences().unwrap()).toBe(0);
+    const link = {
+      ...text(1, "[A](/api/resources/" + upload.id + ")"),
+      linkedUploadIds: [upload.id],
+    };
+    const output = { ...event(link), ...pendingOutput, threadId: stream.id };
+    native
+      .projectTurn(stream.id, 0, output.eventId, stream.turnId, (slot, prior) =>
+        native
+          .publishUpload("alice", upload.id, { turnKept: true })
+          .map(() => projectNativeOutput(slot, output, prior)),
+      )
+      .unwrap();
+    const end = {
+      ...event({ type: "terminal", state: "complete" }, "attempt", 2),
+      ...pendingOutput,
+      threadId: stream.id,
+    };
+    native
+      .projectTurn(stream.id, 0, end.eventId, stream.turnId, (slot, prior) =>
+        Result.ok(projectNativeOutput(slot, end, prior)),
+      )
+      .unwrap();
+    expect(service.reconcileReferences().unwrap()).toBe(1);
+    expect(service.authorize("bob", upload.resourceUri!).isOk()).toBe(true);
+    native.markInputCompleted(input.id).unwrap();
+    const rewind = native
+      .beginRewind("alice", {
+        threadId: thread.id,
+        commandId: "rewind",
+        turnId: input.turnId!,
+        historyGeneration: 0,
+        revision: native.getThreadRecord(thread.id).unwrap().revision,
+      })
+      .unwrap();
+    native.finishMutation(thread.id, rewind.historyGeneration!).unwrap();
+    expect(native.getUpload(upload.id).unwrap().published).toBe(false);
+    expect(service.reconcileReferences().unwrap()).toBe(1);
+    expect(service.authorize("alice", upload.resourceUri!).isErr()).toBe(true);
+  });
+
   test("rejects first admission of an expired upload and preserves an accepted command retry", async () => {
     const f = await fixture();
     const acceptedUpload = (await f.service.upload("alice", f.reserve().id, f.source())).unwrap();
