@@ -41,7 +41,20 @@ type SimulationEvent = {
   readonly owner: Generation | undefined;
   /** The direction of a connection that it arrives over. */
   readonly channel?: string;
+  /** A timer of the process, which the host of the process runs. Everything else reaches it from outside. */
+  readonly isTimer?: boolean;
+  /** What a process is late with goes before what comes only then. */
+  late?: Lateness;
   readonly run: () => void;
+};
+
+/** Where an event goes among all that a process could not do while it was busy or stood still. */
+export type Lateness = {
+  readonly group: number;
+  /** When it should have happened. */
+  readonly due: number;
+  /** The process runs the timers together that were due at this moment, before it looks at anything else. */
+  readonly timersUntil?: number;
 };
 
 /** Thrown to end a case. It never travels through application code as a simulated failure. */
@@ -78,6 +91,8 @@ export class Simulation {
   #faults = true;
   /** The event that runs, or the last one. */
   event = "the start";
+  /** While a timer runs, until when those were due that run together with it. */
+  timersUntil: number | undefined;
   readonly #kinds = new Map<string, boolean>();
   #variant: number | undefined;
   /** Whether the code of a process may be running. */
@@ -276,6 +291,7 @@ export class Simulation {
       const event = this.#earliest();
       const until = event?.owner?.alive ? event.owner.blockedUntil : 0;
       if (!event || until <= event.at) return event;
+      event.late = event.owner!.lateness(event.late?.due ?? event.at, event.isTimer === true);
       event.at = until;
       this.#events.push(event);
     }
@@ -305,6 +321,7 @@ export class Simulation {
     this.#executed += 1;
     this.#cut = false;
     this.event = event.id;
+    this.timersUntil = event.isTimer ? (event.late?.timersUntil ?? event.at) : undefined;
     if (event.owner && !event.owner.alive) {
       this.note(`${event.id} dropped, its instance has ended`);
       return event.id;
@@ -367,9 +384,20 @@ export class Simulation {
   }
 }
 
+const IN_TIME = 3;
+
+/** The host runs timers by the time at which they are due. Arrivals keep the order in which they were sent. */
+function dueOf(event: SimulationEvent): number {
+  return event.isTimer ? (event.late?.due ?? event.at) : event.at;
+}
+
 function precedes(a: SimulationEvent, b: SimulationEvent): boolean {
   if (a.at !== b.at) return a.at < b.at;
+  const [lateA, lateB] = [a.late?.group ?? IN_TIME, b.late?.group ?? IN_TIME];
+  if (lateA !== lateB) return lateA < lateB;
   if (a.priority !== b.priority) return a.priority < b.priority;
+  const [dueA, dueB] = [dueOf(a), dueOf(b)];
+  if (dueA !== dueB) return dueA < dueB;
   return a.sequence < b.sequence;
 }
 

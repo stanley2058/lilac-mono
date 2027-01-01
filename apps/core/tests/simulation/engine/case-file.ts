@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { CaseResult } from "./run-case";
 
 /** Raise it when a change to the simulator gives old decisions another meaning. */
-export const SIMULATOR_VERSION = 2;
+export const SIMULATOR_VERSION = 3;
 
 const caseFileSchema = z.strictObject({
   simulator: z.number().int(),

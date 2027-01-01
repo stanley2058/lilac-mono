@@ -164,7 +164,7 @@ class VirtualTimer {
   }
 
   private arm(): void {
-    this.handle = this.generation.after(this.repeats ? "interval" : "timeout", this.delay, () => {
+    this.handle = this.generation.timer(this.repeats ? "interval" : "timeout", this.delay, () => {
       this.handle = undefined;
       if (this.repeats) this.arm();
       this.callback();
@@ -256,7 +256,7 @@ function virtualAbortTimeout(ms: number): AbortSignal {
   const generation = owner("AbortSignal.timeout");
   if (!generation) return host.abortTimeout.call(AbortSignal, ms);
   const controller = new AbortController();
-  generation.after("abort", Math.max(0, Math.trunc(ms)), () =>
+  generation.timer("abort", Math.max(0, Math.trunc(ms)), () =>
     controller.abort(new DOMException("The operation timed out.", "TimeoutError")),
   );
   return controller.signal;
@@ -267,7 +267,7 @@ function virtualSleep(ms: number | Date): Promise<void> {
   if (!generation) return host.sleep(ms);
   const delay = typeof ms === "number" ? ms : ms.getTime() - generation.wallNow();
   return new Promise((resolve) => {
-    generation.after("sleep", Math.max(0, Math.trunc(delay)), resolve);
+    generation.timer("sleep", Math.max(0, Math.trunc(delay)), resolve);
   });
 }
 

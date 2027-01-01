@@ -184,6 +184,134 @@ describe("simulated lifetimes", () => {
     expect(received).toEqual(["first", "second"]);
   });
 
+  describe("a process that is late runs its timers as Bun does", () => {
+    type Program = {
+      readonly generation: Generation;
+      readonly say: (word: string) => void;
+      /** Something reaches the process over a connection. */
+      readonly arrives: (name: string, at: number, then?: () => void) => void;
+    };
+
+    async function said(start: (program: Program) => void): Promise<string> {
+      const words: string[] = [];
+      const scenario = scenarioOf((simulation) => {
+        const boot = (generation: Generation): void => {
+          const say = (word: string): void => void words.push(word);
+          const arrives = (name: string, at: number, then = () => {}): void => {
+            const receive = (): void => {
+              say(name);
+              then();
+            };
+            simulation.schedule({
+              id: `sends ${name}`,
+              at,
+              owner: undefined,
+              run: () => generation.deliver(name, "<", "message", receive),
+            });
+          };
+          generation.task("program", async () => start({ generation, say, arrives }));
+        };
+        const process = new SimulatedProcess(simulation, "core", boot);
+        process.startAfter(0);
+        return {
+          processes: [process],
+          outstanding: () => (simulation.idle ? [] : ["the program"]),
+        };
+      });
+      const { outcome } = await run(scenario);
+      expect(outcome).toEqual({ kind: "passed" });
+      return words.join(" ");
+    }
+
+    test("by the time at which they are due, and else in the order in which they were set", async () => {
+      const order = await said(({ generation, say }) => {
+        for (const ms of [80, 20, 50]) setTimeout(say, ms, `${ms}`);
+        setTimeout(say, 50, "50-again");
+        generation.spend(10);
+        setTimeout(say, 40, "50-set-later");
+        generation.spend(110);
+      });
+      expect(order).toBe("20 50 50-again 50-set-later 80");
+    });
+
+    test("an interval once, and then from the start of its callback", async () => {
+      const order = await said(({ generation, say }) => {
+        let left = 2;
+        const interval = setInterval(() => {
+          say("interval");
+          left -= 1;
+          if (left === 0) return clearInterval(interval);
+          setTimeout(say, 29, "before");
+          setTimeout(say, 31, "after");
+          generation.spend(20);
+        }, 30);
+        for (const ms of [70, 20, 40]) setTimeout(say, ms, `${ms}`);
+        generation.spend(120);
+      });
+      expect(order).toBe("20 interval 40 70 before interval after");
+    });
+
+    test("with all microtasks between two of them", async () => {
+      const order = await said(({ generation, say }) => {
+        for (const [name, ms] of [
+          ["b", 30],
+          ["a", 20],
+        ] as const) {
+          setTimeout(() => {
+            say(name);
+            queueMicrotask(() => {
+              say(`${name}1`);
+              void Promise.resolve().then(() => say(`${name}2`));
+            });
+          }, ms);
+        }
+        generation.spend(100);
+      });
+      expect(order).toBe("a a1 a2 b b1 b2");
+    });
+
+    test("those that one of them sets after all that were due", async () => {
+      const order = await said(({ generation, say }) => {
+        setTimeout(say, 90, "b");
+        setTimeout(() => {
+          say("a");
+          setTimeout(say, 1, "new");
+          generation.spend(50);
+        }, 20);
+        generation.spend(100);
+      });
+      expect(order).toBe("a b new");
+    });
+
+    test("before what has arrived, after a turn that was no timer or a pause", async () => {
+      const busy = await said(({ generation, say, arrives }) => {
+        arrives("first", 10, () => generation.spend(100));
+        arrives("second", 15);
+        for (const ms of [50, 20]) setTimeout(say, ms, `${ms}`);
+      });
+      const paused = await said(({ generation, say, arrives }) => {
+        arrives("message", 15);
+        for (const ms of [50, 20]) setTimeout(say, ms, `${ms}`);
+        generation.pause(100);
+      });
+      expect([busy, paused]).toEqual(["first 20 50 second", "20 50 message"]);
+    });
+
+    test("after what has arrived, if they fell due while a timer kept the process busy", async () => {
+      const order = await said(({ generation, say, arrives }) => {
+        setTimeout(say, 150, "c");
+        setTimeout(say, 30, "b");
+        setTimeout(() => {
+          say("a");
+          generation.spend(100);
+        }, 20);
+        arrives("message", 110);
+        generation.spend(100);
+      });
+      expect(order).toBe("a b message c");
+    });
+  });
+
   test("a wait that nothing can end is reported", async () => {
     const result = await run(
       scenarioOf((simulation) => {

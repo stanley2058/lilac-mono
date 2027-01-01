@@ -1,0 +1,55 @@
+{
+  "simulator": 3,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 1,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "preview",
+    "extra": "tools",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "anytime",
+    "users": "anytime",
+    "watchdog": "on",
+    "heartbeat": "off",
+    "settings": "edited",
+    "clock": "steady",
+    "editing": "anchors",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole"
+  },
+  "decisions": {
+    "talk:talk-1": "burst",
+    "sqlite:core#1!transcripts.db CREATE core_primary_claude_bindings": "ioerr/5000",
+    "cpu:core#6@core starts (6)": 7,
+    "cpu:core#6@core#6<discord/set-guilds.response arrives": 7,
+    "send:core#6>redis.maintain-subscription(evt.adapter:subscription-owner:uuid:uuid)": 700,
+    "talk:talk-2": "other-model",
+    "talk:talk-3": "want-file",
+    "talk:talk-4": "guest-mention",
+    "reply:core#6>redis/11.begin-fresh(evt.adapter 1798761605742-1)": 29999,
+    "crash:core@core#6>redis/3 waited 500 ms~9": 100,
+    "send:core#7>redis.xpending(cmd.request)~2": 40,
+    "sqlite:core#7!request-delivery.db INSERT request_delivery_input_messages": "full/60000",
+    "reply:core#67>redis/18.xgroup-create(cmd.request)": 30001,
+    "stop:core@core#67>redis/14.xreadgroup(cmd.surface)~8 executed": 0,
+    "blob:core#68!blobs.startUpload transfer": "slow/40000",
+    "pause:core@core#68>redis/20.xread(evt.request)~19 answered": 61000
+  },
+  "observed": {
+    "revision": "1dba6a5ac737adfbfb2b6fb72243c3865ea6147e",
+    "violation": {
+      "invariant": "answer-is-exact",
+      "operation": "chat",
+      "detail": "reply-6 says \"read channel-1/message-31 channel-1/message-32\\n\\nCould not attach `for-channel-1-message-32.pdf`.\", but the runner has published [\"read channel-1/message-31 channel-1/message-32\"]"
+    },
+    "traceHash": "a73b08839255b039"
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "simulator": 2,
+  "simulator": 3,
   "scenario": "native",
   "parameters": {
     "turns": 0,
@@ -12,21 +12,21 @@
     "conduct": "plain"
   },
   "decisions": {
-    "cpu:core#1@core#1>redis.maintain-subscription(cmd.request:subscription-owner:uuid:uuid) answered": 7,
-    "send:core#1>redis/12.xread(evt.request)~5": 40,
     "wait:action-1": 1000,
-    "stall:core@core#1>redis/12.xread(evt.request)~17 answered": ">5000",
-    "stop:core@core#1>redis/11.commit(cmd.request 1798761606747-0) executed": 1000,
     "time:core#1>model-1": 1000,
-    "cpu:core#1@core#1>model.part~2 answered": 900
+    "stall:core@core#1>redis/2.xreadgroup(evt.native.output)~5 executed": "<5000",
+    "stop:core@core#1>redis/2.xreadgroup(evt.native.output)~5 executed": 1000,
+    "cpu:core#1@core#1>redis/5.xreadgroup(evt.request)~6 executed": 900,
+    "cpu:core#1@core#1>redis/2 closed here": 60,
+    "cpu:core#1@core#1>redis/4 closed here": 900
   },
   "observed": {
-    "revision": "fd8cf65de8d8a28b5aaecdc8144e2919018dc6c1",
+    "revision": "61880dea2551fba1d61ad735101b822c8e273ded",
     "violation": {
       "invariant": "core-does-not-panic",
       "operation": "generator body threw",
       "detail": "generator body threw: Panic: generator body threw"
     },
-    "traceHash": "bc4ab55f561e3035"
+    "traceHash": "847547939279ab79"
   }
 }

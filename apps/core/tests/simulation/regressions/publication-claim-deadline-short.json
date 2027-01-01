@@ -1,5 +1,5 @@
 {
-  "simulator": 2,
+  "simulator": 3,
   "scenario": "publication",
   "parameters": {
     "requests": 2,

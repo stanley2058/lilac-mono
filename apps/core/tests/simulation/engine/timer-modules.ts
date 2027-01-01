@@ -24,7 +24,7 @@ function wait<T>(
       timer.cancel();
       reject(abortError(signal!));
     };
-    const timer = generation.after(label, ms, () => {
+    const timer = generation[label === "immediate" ? "after" : "timer"](label, ms, () => {
       signal?.removeEventListener("abort", abort);
       resolve(value);
     });

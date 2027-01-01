@@ -1,6 +1,6 @@
 import { seededRandom, type Domain } from "./decisions";
 import { running } from "./globals";
-import type { Simulation } from "./simulation";
+import type { Lateness, Simulation } from "./simulation";
 
 const LOST_CONNECTION = "Connection is closed.";
 
@@ -29,6 +29,14 @@ const CUTS: Domain = [
 
 /** One direction of a connection. What it carries arrives in the order it was sent. */
 type Channel = { at: number; priority: number };
+
+type Turn = {
+  event: number;
+  spent: number;
+  looks: number;
+  cost: number;
+  readonly timersUntil: number | undefined;
+};
 
 /**
  * Ends the work of a life that was cut off inside an event. Its `catch` and `finally` blocks still run, because
@@ -108,7 +116,7 @@ export class Generation {
   #pausedUntil = 0;
   #turnEnd = 0;
   /** The event whose turn has cost time, how much, and what its looks at a clock cost. */
-  #turn = { event: 0, spent: 0, looks: 0, cost: 0 };
+  #turn: Turn = { event: 0, spent: 0, looks: 0, cost: 0, timersUntil: undefined };
   readonly #stalledUntil = { ">": 0, "<": 0 };
   readonly #outages = new Map<string, Outage>();
   /** What waits for an answer, with what to do when its connection is gone. */
@@ -149,6 +157,18 @@ export class Generation {
   /** Until when no event of this process can run, because it stands still or its last turn goes on. */
   get blockedUntil(): number {
     return Math.max(this.#pausedUntil, this.#turnEnd);
+  }
+
+  /**
+   * What Bun does first after a time in which it could do nothing: the timers that are due, by their time, and then
+   * what has arrived. Only if a timer kept it busy, it first ends the timers that were due before that one ran, and
+   * those that fell due meanwhile wait until after the arrivals. Measured with Bun 1.5.0.
+   */
+  lateness(due: number, isTimer: boolean): Lateness {
+    const timersUntil = this.#turnEnd > this.#pausedUntil ? this.#turn.timersUntil : undefined;
+    if (!isTimer) return { group: 1, due };
+    if (timersUntil === undefined) return { group: 0, due };
+    return due <= timersUntil ? { group: 0, due, timersUntil } : { group: 2, due };
   }
 
   /** The moment that this process has reached. It is behind `simulation.now` for nobody else. */
@@ -197,9 +217,9 @@ export class Generation {
 
   /** The turn that runs takes this long, during which its process does nothing else. */
   spend(ms: number): void {
-    const { now, executed } = this.simulation;
+    const { now, executed, timersUntil } = this.simulation;
     if (this.#turn.event !== executed)
-      this.#turn = { event: executed, spent: 0, looks: 0, cost: 0 };
+      this.#turn = { event: executed, spent: 0, looks: 0, cost: 0, timersUntil };
     this.#turn.spent += ms;
     this.#turnEnd = now + this.#turn.spent;
   }
@@ -319,16 +339,26 @@ export class Generation {
     this.#reclaim.push(reclaim);
   }
 
+  /** What comes after a time without being a timer, such as the work of something outside this process. */
   after(label: string, delay: number, run: () => void): { cancel(): void } {
+    return this.#later(label, delay, run, false);
+  }
+
+  /** A timer that the code of this process sets. */
+  timer(label: string, delay: number, run: () => void): { cancel(): void } {
+    return this.#later(label, delay, run, true);
+  }
+
+  #later(label: string, delay: number, run: () => void, isTimer: boolean): { cancel(): void } {
     if (this.fading) return { cancel() {} };
     const id = this.simulation.uniqueId(`${this.id}/${label}(${delay})`);
     const late = Number(this.simulation.choose(`late:${id}`, [0, 1, 250, 5_000]));
     if (late > 0) this.simulation.disturb(late);
-    return this.wait(id, delay + late, run);
+    return this.wait(id, delay + late, run, isTimer);
   }
 
   /** An event of this life that is certain to come after `delay`, so whoever waits for it is not stuck. */
-  wait(id: string, delay: number, run: () => void): { cancel(): void } {
+  wait(id: string, delay: number, run: () => void, isTimer = false): { cancel(): void } {
     if (this.fading) return { cancel() {} };
     this.#waits += 1;
     let waiting = true;
@@ -342,6 +372,7 @@ export class Generation {
       id,
       at: this.time + delay,
       owner: this,
+      isTimer,
       run: () => {
         if (settle()) run();
       },
