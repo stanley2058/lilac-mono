@@ -46,6 +46,8 @@ export class RequestChecks implements Check {
   #requireReason(request: Request): void {
     const { state, input } = this;
     if (request.outcome!.kind !== "failed" || input.hasOutages) return;
+    // The checks of its workflow know why an agent without a conversation can fail.
+    if (request.inputId === undefined) return;
     if (state.isGivenUp(request) || state.core!.failedStatements.length > 0) return;
     // The next life of Core can be the one that ends a request that the database has refused.
     if (this.#refusedAt >= request.recordedAt) return;

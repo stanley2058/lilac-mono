@@ -6,6 +6,7 @@ import type { ClientSession } from "../../models/native-client";
 import { SimulatedPosts } from "../../models/native-posts";
 import { loadQuestions, SimulatedQuestions } from "../../models/questions";
 import type { Production } from "../../production";
+import type { Actions } from "../client/actions";
 import type { Scene } from "../client/scene";
 import { jobChecks } from "../core/job-checks";
 import type { Check } from "../core/state";
@@ -14,9 +15,22 @@ import { Regrets } from "./regrets";
 import { PostChecks } from "./post-checks";
 import { QuestionUsers } from "./question-users";
 import type { NativeState } from "./state";
+import { runExtra } from "./run-extra";
+import { subagentExtra } from "./subagent-extra";
+import { toolExtra } from "./tool-extra";
 
 /** What the model of a case can do besides its answers. Most cases have none of it, so that they stay fast. */
-export const EXTRAS = ["none", "none", "none", "jobs", "questions", "posts"] as const;
+export const EXTRAS = [
+  "none",
+  "none",
+  "none",
+  "jobs",
+  "questions",
+  "posts",
+  "tools",
+  "subagents",
+  "runs",
+] as const;
 
 export type Extra = Check & {
   readonly extendCore: ExtendCore;
@@ -37,9 +51,10 @@ export type Extra = Check & {
 export type Users = {
   readonly scene: () => Scene;
   readonly rewind: (session: ClientSession, target: number) => void;
+  readonly actions: () => Actions;
 };
 
-const NONE: Extra = {
+export const NONE: Extra = {
   extendCore: () => ({}),
   check() {},
   hasNews: () => false,
@@ -150,6 +165,12 @@ export async function extraOf(
       return questionExtra(state, production, people.scene);
     case "posts":
       return postExtra(state);
+    case "tools":
+      return toolExtra(state, production, people);
+    case "subagents":
+      return subagentExtra(state, production, people);
+    case "runs":
+      return runExtra(state, production, people);
     default:
       return NONE;
   }

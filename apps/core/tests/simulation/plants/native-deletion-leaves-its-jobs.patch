@@ -1,0 +1,18 @@
+scenario: native
+cases: 600
+parameters: extra=tools
+The jobs of a conversation go on when a user deletes it. `closed-conversation-ends-its-jobs` must notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index a7cc16ab6..1a62687cd 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -1061,6 +1061,6 @@ export function createNativeExecution(options: {
+ 
+   async function stopJobsOfDeleted(threadId: string): Promise<ResultType<void, Error>> {
+-    const stopped = await options.jobs?.stopSession(nativeSessionId(threadId), "thread_deleted");
+-    return stopped ?? Result.ok(undefined);
++    void threadId;
++    return Result.ok(undefined);
+   }
+ 

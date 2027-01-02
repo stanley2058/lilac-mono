@@ -1,0 +1,23 @@
+scenario: native
+cases: 600
+parameters: extra=tools
+A message that the agent sends with a tool waits for its request for good. `work-settles-in-one-life` must notice.
+
+diff --git a/packages/surface-native/src/deferred-sends.ts b/packages/surface-native/src/deferred-sends.ts
+index bcf766476..0874f91c1 100644
+--- a/packages/surface-native/src/deferred-sends.ts
++++ b/packages/surface-native/src/deferred-sends.ts
+@@ -26,5 +26,5 @@ export function subscribeNativeDeferredSends(options: {
+           return Result.ok(undefined);
+         const requestId = message.headers?.request_id;
+-        if (requestId) yield* options.store.settleSurfaceSends(requestId, true);
++        if (requestId && state !== "resolved") yield* options.store.settleSurfaceSends(requestId, true);
+         yield* options.flush();
+         return Result.ok(undefined);
+@@ -46,5 +46,5 @@ export function reconcileNativeDeferredSends(
+         nativeFailure("sqlite", "Deferred send origin could not be read"),
+       );
+-      if (state === "owned" || state === "missing") continue;
++      if (state !== "failed" && state !== "cancelled") continue;
+       yield* store.settleSurfaceSends(group.requestId);
+     }

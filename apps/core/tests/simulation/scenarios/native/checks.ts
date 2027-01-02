@@ -7,8 +7,10 @@ import { settlingChecks } from "../core/settling";
 import { failsWithoutText } from "../core/speech-checks";
 import type { Check } from "../core/state";
 import { stepChecks } from "../core/step-checks";
+import { ActivityChecks } from "./activity-checks";
 import type { AgentAnswers } from "./answers";
 import type { Extra } from "./extras";
+import { FileChecks } from "./file-checks";
 import { noteEndless } from "./losses";
 import { PromptChecks } from "./prompt-checks";
 import { RequestChecks } from "./request-checks";
@@ -45,14 +47,15 @@ export function nativeChecks(
   const hangs = new HangChecks(state);
   const retries = new RetryChecks(state);
   const stops = new StoppedTurns(state, answers);
+  state.mayFail = (request) =>
+    hangs.mayFail(request) ||
+    retries.mayFail(request) ||
+    failsWithoutText(answers.callsOf(request.requestId).filter(({ complete }) => complete));
   const requests = new RequestChecks(state, {
     agreesWith: (requestId, turn) => answers.agreesWith(requestId, turn),
     isStoppedLate: (requestId) => stops.isLate(requestId),
     hasOutages: input.hasOutages,
-    mayFail: (request) =>
-      hangs.mayFail(request) ||
-      retries.mayFail(request) ||
-      failsWithoutText(answers.callsOf(request.requestId).filter(({ complete }) => complete)),
+    mayFail: (request) => state.mayFail(request),
   });
   let known: readonly string[] = [];
   let askedAt = 0;
@@ -70,6 +73,8 @@ export function nativeChecks(
     undisturbedLogChecks(state, ({ message }) => message === FORCED_EXIT),
     stops,
     requests,
+    new ActivityChecks(state, answers),
+    new FileChecks(state),
     extra,
   ];
   return {

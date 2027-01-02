@@ -64,11 +64,25 @@ export const RATES: Readonly<Record<string, readonly number[]>> = {
   job: [0.5, 0.8],
   mishap: [0, 0.2],
   interrupt: [0.5, 0.9],
-  regret: [0.6, 0.9],
+  regret: [0.4, 0.7],
   runner: [0, 0, 0.02, 0.1],
   question: [0.5],
   answers: [0.5, 0.9],
   ...CONDUCT_RATES,
+  tool: [0.5, 0.9],
+  work: [0, 0, 0.02, 0.1],
+  quit: [0.5],
+  works: [0, 0.3],
+  least: [0, 0.5],
+  word: [0.2, 0.6],
+  starts: [0.8],
+  plan: [0.8],
+  limit: [0, 0.6],
+  policy: [0.7],
+  gap: [0.7],
+  cancel: [0, 0, 0.4],
+  hold: [0, 0, 0.5],
+  resume: [0.5],
 };
 
 export function parametersOf(random: () => number): Parameters {
@@ -85,6 +99,7 @@ export function parametersOf(random: () => number): Parameters {
     extra,
     // The tools of the others have a time and an end of their own.
     conduct: extra === "none" ? pick<Conduct>(plain, pick(...habits)) : plain,
+    ...(extra === "tools" ? { editing: pick("patch", "edit", "anchors") } : {}),
   };
 }
 
@@ -103,4 +118,4 @@ export function simplerThan(parameters: Parameters): readonly Parameters[] {
 export const TOOLS: Domain = [0, 1, 2, 3];
 /** The same where the case is about what a tool begins. */
 export const STEPS: Domain = [1, 2, 3, 0];
-export const WISHES: Domain = ["none", "at length"];
+export const WISHES: Domain = ["none", "at length", "with a file"];

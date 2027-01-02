@@ -4,6 +4,8 @@ import type {
   NativeInput,
   NativeQuestion,
   NativeThread,
+  ScheduleSummary,
+  SecretRequestAnswer,
   TurnSlot,
 } from "@stanley2058/lilac-client-protocol";
 import type { NativeStore } from "@stanley2058/lilac-native-store/store";
@@ -72,6 +74,25 @@ export type ClientRpc = {
     }): Promise<NativeThread>;
     delete(input: ThreadCommand): Promise<unknown>;
     sync(input: { readonly threadId: string }): Promise<{ readonly checkpoint: Checkpoint }>;
+  };
+  readonly users: {
+    setToolMode(input: {
+      readonly userId: string;
+      readonly toolMode: "restricted" | "full";
+    }): Promise<unknown>;
+  };
+  readonly schedules: {
+    list(input: object): Promise<{ readonly items: readonly ScheduleSummary[] }>;
+    update(input: { readonly scheduleId: string; readonly enabled: boolean }): Promise<unknown>;
+    run(input: { readonly scheduleId: string }): Promise<unknown>;
+    delete(input: { readonly scheduleId: string }): Promise<unknown>;
+  };
+  readonly secrets: {
+    answer(input: {
+      readonly threadId: string;
+      readonly messageId: string;
+      readonly answer: SecretRequestAnswer;
+    }): Promise<unknown>;
   };
   readonly questions: {
     pending(input: { readonly threadId: string }): Promise<readonly NativeQuestion[]>;

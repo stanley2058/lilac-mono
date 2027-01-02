@@ -1,0 +1,27 @@
+scenario: native
+cases: 600
+parameters: extra=tools
+A file that the agent sends is stored, and its answer does not have it. `file-is-in-its-answer` must notice.
+
+diff --git a/packages/surface-native/src/runtime.ts b/packages/surface-native/src/runtime.ts
+index 12a03ebfc..a43eef15b 100644
+--- a/packages/surface-native/src/runtime.ts
++++ b/packages/surface-native/src/runtime.ts
+@@ -875,15 +875,6 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+       if (activeOutputs.get(context.requestId ?? "") !== active)
+         return Result.err(failure("Native response changed while uploading the attachment"));
+-      yield* Result.await(
+-        active.publisher
+-          .resource({
+-            stepId,
+-            resourceId: upload.id,
+-            filename: upload.filename,
+-            mediaType: upload.mediaType,
+-            size: upload.size,
+-          })
+-          .then((result) => result.mapError((error) => failure(error.message))),
+-      );
++      void stepId;
++      void upload;
+       return Result.ok(undefined);
+     });

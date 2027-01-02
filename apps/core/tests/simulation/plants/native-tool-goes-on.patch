@@ -1,0 +1,16 @@
+scenario: native
+cases: 600
+parameters: extra=tools
+The page shows a tool that has failed as running for good. `complete-turn-shows-its-tools` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 2210b4a6f..bb95a04f8 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -3776,5 +3776,5 @@ export async function startBusAgentRunner(params: {
+         stepId,
+         kind: "tool",
+-        state: status === "end" ? terminalState : "start",
++        state: status === "end" && ok !== false ? terminalState : "start",
+         label,
+         ...outcome,

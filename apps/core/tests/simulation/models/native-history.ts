@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { TurnSlot } from "@stanley2058/lilac-client-protocol";
 import type { Database } from "bun:sqlite";
 import type { ClientThread } from "../native-production";
@@ -14,7 +15,24 @@ export type HistoryTurn = {
   readonly authors: ReadonlyMap<string, string | undefined>;
   /** All text of the agent. */
   readonly answer: string;
+  /** What the agent does, as readers see it. */
+  readonly activities: readonly Activity[];
+  /** The names of the files that the agent has sent. */
+  readonly files: readonly string[];
 };
+
+export type Activity = {
+  /** Stands for the call of a tool. See {@link activityOf}. */
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly state: string;
+};
+
+/** What a turn calls the activity of this call, as in output-projection.ts. */
+export function activityOf(toolCallId: string): string {
+  return createHash("sha256").update(toolCallId).digest("hex").slice(0, 24);
+}
 
 export type History = {
   readonly generation: number;
@@ -43,6 +61,13 @@ export type StoredThread = {
   readonly historyGeneration: number;
   readonly revision: number;
   readonly updatedAt: number;
+};
+
+/** The work of a subagent, as a page of its own shows it. */
+export type StoredAgent = {
+  readonly runId: string;
+  readonly parentThreadId: string;
+  readonly state: "running" | "complete" | "failed" | "canceled";
 };
 
 export type StoredInput = {
@@ -96,12 +121,18 @@ export type Discarding = {
   readonly turns: readonly HistoryTurn[];
 };
 
+/** How the line of a message shows the card of a workflow run in this state. */
+export function cardOf(status: string): string {
+  return `[workflow ${status}]`;
+}
+
 /** Large texts of activities leave out what a client loads on request, so only their outline counts. */
 function describePart(part: Message["parts"][number]): string {
   if (part.type === "text") return part.text;
   if (part.type === "data-activity")
     return `[${part.data.kind} ${part.data.label} ${part.data.state}]`;
   if (part.type === "data-resource") return `[file ${part.data.name} ${part.data.state}]`;
+  if (part.type === "data-workflow") return cardOf(part.data.status);
   return `[${part.type}]`;
 }
 
@@ -120,6 +151,24 @@ function describeMessage({ role, parts }: Message): string {
 
 function messagesOf(messages: readonly Message[]): ReadonlyMap<string, string> {
   return new Map(messages.map((message) => [message.id, describeMessage(message)]));
+}
+
+function activitiesIn(messages: readonly Message[]): readonly Activity[] {
+  return messages.flatMap(({ parts }) =>
+    parts.flatMap((part) => {
+      if (part.type !== "data-activity") return [];
+      const { kind, label, state } = part.data;
+      return [{ id: part.id ?? "", kind, label, state }];
+    }),
+  );
+}
+
+function sentFilesIn(messages: readonly Message[]): readonly string[] {
+  return messages
+    .filter(({ role }) => role === "assistant")
+    .flatMap(({ parts }) =>
+      parts.flatMap((part) => (part.type === "data-resource" ? [part.data.name] : [])),
+    );
 }
 
 function answerOf(messages: readonly Message[]): string {
@@ -241,7 +290,14 @@ export class AuthoritativeHistory {
     return new Set(rows.map(({ thread_id: threadId }) => threadId));
   }
 
-  #records<T>(kind: "thread" | "input" | "upload"): T[] {
+  /** What the pages of the subagents show. */
+  agents(): readonly StoredAgent[] {
+    return this.#records<StoredAgent & { readonly deleted?: boolean }>("agent-stream").filter(
+      ({ deleted }) => !deleted,
+    );
+  }
+
+  #records<T>(kind: "thread" | "input" | "upload" | "agent-stream"): T[] {
     return this.database
       .query<{ data_json: string }, [string]>(
         "SELECT data_json FROM native_records WHERE kind=? ORDER BY json_extract(data_json,'$.value.createdAt'),position,rowid",
@@ -285,7 +341,16 @@ export class AuthoritativeHistory {
     const { position, state, messages } = value;
     const answer = answerOf(messages);
     const authors = new Map(messages.map((message) => [message.id, message.metadata?.authorId]));
-    const turn = { id, position, state, messages: messagesOf(messages), authors, answer };
+    const turn = {
+      id,
+      position,
+      state,
+      messages: messagesOf(messages),
+      authors,
+      answer,
+      activities: activitiesIn(messages),
+      files: sentFilesIn(messages),
+    };
     this.#turns.set(id, { json, turn });
     return turn;
   }

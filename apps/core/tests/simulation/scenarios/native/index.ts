@@ -1,10 +1,13 @@
+import { simulateSpawn } from "../../engine/globals";
 import { Database } from "bun:sqlite";
+import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Scenario, World } from "../../engine/run-case";
 import { HANG_MS, SimulatedBlobs } from "../../models/blob-store";
 import { configFile, MODELS, takeDataDirectory } from "../../models/core-settings";
-import { instruction, SimulatedModel, type Wish } from "../../models/language-model";
+import { fileText } from "../../models/discord/cdn";
+import { fileFor, instruction, SimulatedModel, type Wish } from "../../models/language-model";
 import { ModelConduct, type Conduct } from "../../models/model-conduct";
 import { createLogs } from "../../models/logs";
 import { withNativeSurface } from "../../models/native-core";
@@ -23,6 +26,7 @@ import {
   type NativeProduction,
 } from "../../native-production";
 import { loadCoreProduction, loadWorkflowProduction, type Production } from "../../production";
+import { loadWorkflowSandbox } from "../../models/workflow-sandbox";
 import { ViewChecks } from "../client/checks";
 import { Closing } from "../client/closing";
 import { MessageFate } from "../client/fate";
@@ -79,7 +83,8 @@ export const native: Scenario = {
     const core = await loadCoreProduction(production);
     const workflow = await loadWorkflowProduction(production);
     const conduct = parameters.conduct as Conduct;
-    const seed = await seedNativeDatabase(production, surface, [Number(parameters.turns), 2]);
+    const turns = [Number(parameters.turns), 2];
+    const seed = await seedNativeDatabase(production, surface, turns);
     for (const [name, content] of seed.files) await writeFile(path.join(directory, name), content);
     const reader = new Database(path.join(directory, DATABASES.native), { readonly: true });
     const history = new AuthoritativeHistory(reader, [...seed.threads]);
@@ -94,7 +99,8 @@ export const native: Scenario = {
     );
     const blobs = SimulatedBlobs.inMemory(simulation);
     const model = new SimulatedModel(simulation, false, new ModelConduct(simulation, conduct));
-    const state = new NativeState(simulation, model, redis, history, directory);
+    const state = new NativeState(simulation, parameters, model, redis, history, directory);
+    state.blobs = blobs;
     const extra = await extraOf(
       String(parameters.extra),
       state,
@@ -102,10 +108,12 @@ export const native: Scenario = {
       {
         scene: () => scene,
         rewind: (session, target) => workload.rewind(session, target),
+        actions: () => workload.actions,
       },
       () => life.process.restart(),
     );
     const answers = new AgentAnswers(state, model);
+    const sandbox = await loadWorkflowSandbox(workflow.sandboxChild);
     const giveDataDirectoryBack = takeDataDirectory(core, directory);
     const config = withNativeSurface(
       core.config.parseCoreConfigV2ToUniversal(
@@ -115,14 +123,14 @@ export const native: Scenario = {
           discord: {},
           heartbeat: undefined,
           hasGate: false,
-          hasAnchors: false,
+          hasAnchors: parameters.editing === "anchors",
           conduct,
         }),
       ),
     );
     const life = new CoreLife(state, {
       production: core,
-      prepare() {},
+      prepare: (generation) => simulateSpawn(generation, sandbox(generation)),
       outages: redisOutages(parameters.redis === "outages", false),
       isStoppedAnytime: parameters.stops === "anytime",
       onMoment() {},
@@ -176,8 +184,13 @@ export const native: Scenario = {
           ? simulation.choose(`tools:${name}`, TOOLS)
           : simulation.choose(`steps:${name}`, STEPS),
       );
-    const wishesOf = (name: string): readonly Wish[] =>
-      simulation.choose(`wish:${name}`, WISHES) === "none" ? [] : ["at length"];
+    const wishesOf = (name: string): readonly Wish[] => {
+      const wish = simulation.choose(`wish:${name}`, WISHES);
+      if (wish === "none") return [];
+      if (wish === "with a file")
+        writeFileSync(path.join(directory, fileFor(name)), fileText(fileFor(name)));
+      return [wish as Wish];
+    };
     const pages = new PageChecks(scene, people.profile, true);
     const workload: Workload = new Workload(scene, people.all, {
       actions: Number(parameters.actions),

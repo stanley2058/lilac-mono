@@ -26,13 +26,16 @@ type End = { readonly at: number; readonly state: string; readonly by: Generatio
 
 export type SubagentCheck = Check & { unfinished(): readonly string[] };
 
+/** Core calls its database `workflow.db` without the native surface, and `workflows.db` with it. */
+const WORKFLOW_STATEMENT = /^workflows?\.db /u;
+
 /** From when on a parent that has ended has no subagents. The database can refuse to cancel them right away. */
 export function subagentsStopFrom(
   endedAt: number,
   disturbedUntil: number,
   failedStatements: readonly string[],
 ): number {
-  if (!failedStatements.some((label) => label.startsWith("workflow.db "))) return endedAt;
+  if (!failedStatements.some((label) => WORKFLOW_STATEMENT.test(label))) return endedAt;
   return Math.max(endedAt, disturbedUntil) + LOOKS_AGAIN_EVERY_MS;
 }
 

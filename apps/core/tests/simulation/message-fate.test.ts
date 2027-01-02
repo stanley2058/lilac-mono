@@ -55,7 +55,16 @@ function world(state: WrittenAnswer["state"]) {
     shows(shown: string, answer: string) {
       const messages = new Map([["message-1", "user: ask-1"]]);
       const authors = new Map([["message-1", user]]);
-      turns[0] = { id: "turn-1", position: 0, state: shown, messages, authors, answer };
+      turns[0] = {
+        id: "turn-1",
+        position: 0,
+        state: shown,
+        messages,
+        authors,
+        answer,
+        activities: [],
+        files: [],
+      };
       fate.check();
     },
     read: () =>

@@ -1,0 +1,15 @@
+scenario: native
+cases: 600
+parameters: extra=tools
+The jobs of a conversation go on when a user archives it. `closed-conversation-ends-its-jobs` must notice.
+
+diff --git a/packages/surface-native/src/rpc-services.ts b/packages/surface-native/src/rpc-services.ts
+index c39d5d154..11873abee 100644
+--- a/packages/surface-native/src/rpc-services.ts
++++ b/packages/surface-native/src/rpc-services.ts
+@@ -922,5 +922,4 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
+           });
+           if (input.archived === true) {
+-            void options.jobs?.stopSession(nativeSessionId(input.threadId), "thread_archived");
+             options.schedules?.endThread(input.threadId);
+           }

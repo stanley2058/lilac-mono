@@ -23,6 +23,7 @@ function world(kind: "completed" | "failed" | "cancelled" | undefined, ...said: 
   const model = new SimulatedModel(simulation, false);
   const state = new NativeState(
     simulation,
+    {},
     model,
     redis,
     {} as AuthoritativeHistory,

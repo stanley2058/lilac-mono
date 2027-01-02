@@ -1,6 +1,7 @@
 import type { Generation } from "../../engine/simulation";
 import type {
   Act,
+  Call,
   ModelCall,
   ModelExtension,
   Prompt,
@@ -27,6 +28,7 @@ const FAILED = "Error: ";
 class Listener implements ModelExtension {
   constructor(
     private readonly hear: (call: ModelCall, prompt: Prompt) => void,
+    private readonly answered: (call: ModelCall, act: Act) => void,
     private readonly next: ModelExtension | undefined,
   ) {}
 
@@ -36,7 +38,9 @@ class Listener implements ModelExtension {
 
   act(call: ModelCall, prompt: Prompt, usual: UsualAct): Act {
     this.hear(call, prompt);
-    return this.next?.act(call, prompt, usual) ?? usual;
+    const act = this.next?.act(call, prompt, usual) ?? usual;
+    this.answered(call, act);
+    return act;
   }
 
   doneIn(prompt: Prompt): readonly string[] {
@@ -48,14 +52,27 @@ class Listener implements ModelExtension {
 export class AgentAnswers implements AnswerSource {
   /** By call, and then by the message of a user, the texts of the agent that follow it in the prompt. */
   readonly #following = new WeakMap<ModelCall, ReadonlyMap<string, readonly string[]>>();
+  /** By the call of a tool, the delivery whose agent has asked for it. */
+  readonly #askers = new Map<string, string>();
 
   constructor(
     private readonly state: NativeState,
     private readonly model: SimulatedModel,
   ) {
-    model.extension = new Listener((call, prompt) => {
-      this.#following.set(call, followingIn(prompt));
-    }, model.extension);
+    model.extension = new Listener(
+      (call, prompt) => {
+        this.#following.set(call, followingIn(prompt));
+      },
+      ({ deliveryId }, act) => {
+        for (const { toolCallId } of callsOf(act)) this.#askers.set(toolCallId, deliveryId);
+      },
+      model.extension,
+    );
+  }
+
+  /** The request whose run has used the tool. */
+  askerOf(toolCallId: string): string | undefined {
+    return this.state.requests.get(this.#askers.get(toolCallId) ?? "")?.requestId;
   }
 
   callsOf(requestId: string): readonly ModelCall[] {
@@ -91,7 +108,7 @@ export class AgentAnswers implements AnswerSource {
       state: outcome ? (STATES[outcome.kind] ?? "failed") : "running",
       text: calls.map((call) => this.textAt(call, owner)).at(-1) ?? "",
       versions: calls.map((call) => this.textAt(call, owner)),
-      heard: new Set(heard.map(({ inputId }) => inputId)),
+      heard: new Set(heard.flatMap(({ inputId }) => inputId ?? [])),
     };
   }
 
@@ -158,6 +175,11 @@ export class AgentAnswers implements AnswerSource {
     const own = call.answer === NO_REPLY ? undefined : call.answer;
     return this.#textBefore(call, owner) + (own ?? call.aside ?? "");
   }
+}
+
+function callsOf(act: Act): readonly Pick<Call, "toolCallId">[] {
+  if ("calls" in act) return act.calls;
+  return "toolCallId" in act ? [act] : [];
 }
 
 function followingIn(prompt: Prompt): ReadonlyMap<string, readonly string[]> {

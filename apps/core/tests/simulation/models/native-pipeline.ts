@@ -1,7 +1,10 @@
 import path from "node:path";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
-import type { NativeRuntimeOptions } from "@stanley2058/lilac-surface-native/runtime";
+import type {
+  NativeRuntime,
+  NativeRuntimeOptions,
+} from "@stanley2058/lilac-surface-native/runtime";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import { Database } from "bun:sqlite";
@@ -9,9 +12,11 @@ import type { RequestPipelineParts } from "../../../src/runtime/request-pipeline
 import type { Generation } from "../engine/simulation";
 import { DATABASES, OWNER, type NativeProduction } from "../native-production";
 import type { CoreProduction, Production, WorkflowProduction } from "../production";
-import { openAuthority } from "./core-authority";
+import { agentSelection } from "./agent-selection";
+import { openAuthority, type Authority } from "./core-authority";
 import { openCoreBase, RUNNER_SUBSCRIPTION, type SimulatedCore } from "./core-base";
 import type { ExtendCore } from "./core-extension";
+import { fileSender } from "./file-sender";
 import type { SimulatedModel } from "./language-model";
 import { absentParts } from "./native-core";
 import type { SimulatedRedis } from "./redis";
@@ -44,7 +49,7 @@ function deliveryStateIn(
 }
 
 /** Tells the trace which message a request is about. The IDs of requests are random. */
-function named(bus: LilacBus, requestType: string, names: Map<string, string>): LilacBus {
+export function named(bus: LilacBus, requestType: string, names: Map<string, string>): LilacBus {
   const publish = (type: string, data: unknown, options: unknown): unknown => {
     if (type === requestType) {
       const { requestDeliveryId, messages } = data as {
@@ -80,12 +85,105 @@ export type NativePipelineInput = {
   readonly extend?: ExtendCore;
 };
 
+type RunnerInput = Parameters<CoreProduction["runner"]["startBusAgentRunner"]>[0];
+
+/**
+ * The native surface of one life of Core as create-core-runtime.ts puts it together, for a Core with this surface
+ * alone and for one that also has Discord.
+ */
+export async function openNativePart(
+  input: Pick<
+    NativePipelineInput,
+    | "generation"
+    | "production"
+    | "core"
+    | "native"
+    | "directory"
+    | "blobStore"
+    | "web"
+    | "config"
+    | "fatal"
+  > &
+    Pick<
+      Parameters<ExtendCore>[0],
+      "pipeline" | "bus" | "transcripts" | "workflows" | "requests" | "closing" | "logger"
+    > & {
+      readonly authority: Authority;
+      /** Where the agent works. */
+      readonly workspace: () => string;
+    },
+) {
+  const { generation, production, core, native, directory, blobStore, config, fatal } = input;
+  const { pipeline, bus, transcripts, workflows, logger } = input;
+  const { Result } = production;
+  const database = new Database(path.join(directory, DATABASES.native));
+  const close = input.closing(database);
+  const store = new native.nativeStore.NativeStore(database);
+  store.initialize().unwrap();
+  const authority = input.authority(generation, store, database);
+  const customCommands = new native.commands.CustomCommandManager(directory);
+  (await customCommands.init()).unwrap();
+  return {
+    close,
+    async create(): Promise<NativeRuntime> {
+      const created = await native.runtime.createNativeRuntime({
+        ...absentParts(Result),
+        ...(pipeline.jobs ? { jobs: pipeline.jobs } : {}),
+        installation: { database, store, ...authority },
+        bus,
+        blobs: blobStore,
+        transcript: transcripts,
+        resourceAccess: pipeline.resources!,
+        getConfig: () => config,
+        resolveRunModel: core.runner.resolveAgentRunModelResult,
+        dataDir: directory,
+        workspaceRoot: input.workspace(),
+        denyPaths: [],
+        subscriptionPrefix: "core",
+        customCommands,
+        adapters: {
+          registeredPlatforms: () =>
+            pipeline.surfaces?.adapterResolver().registeredPlatforms() ?? [],
+          resolve: (platform) => pipeline.surfaces?.adapterResolver().resolve(platform) ?? null,
+        },
+        conversationThreads: () => undefined,
+        runner: () => pipeline.agentRunner ?? undefined,
+        workflows,
+        deliveryState: deliveryStateIn({ store: input.requests }, Result),
+        reportFatalError: fatal,
+        // Only subagents have no title of their own here.
+        generateTitle: () => Promise.resolve(Result.ok({ title: "Work", needsRefinement: false })),
+        warn: (message, error) => logger.warn(message, { error: error.message }),
+      });
+      input.web.host(generation);
+      return created.unwrap();
+    },
+    /** What the agent runner gets of it. */
+    runner(): Partial<RunnerInput> {
+      const surface = pipeline.native!;
+      return {
+        customCommands,
+        nativeExecution: surface.execution.runnerLifecycle,
+        createNativeOutput: surface.createOutput,
+        nativeResourceAccess: surface.scopedResources,
+        nativeConversationThreads: surface.scopedThreads,
+        onRequestSettled() {
+          surface.flushSurfaceSends().match({
+            ok: () => undefined,
+            err: ({ message }) => logger.warn("Native deferred sends delayed", { error: message }),
+          });
+        },
+      };
+    },
+  };
+}
+
 /**
  * One life of Core whose only surface is the native one: its web server, request delivery, agent runner and journal
  * over their real SQLite files. The browser, the model with its tools, and Redis are services of the simulation.
  */
 export async function startNativePipeline(input: NativePipelineInput): Promise<SimulatedCore> {
-  const { generation, production, core, workflow, native, directory, blobStore } = input;
+  const { generation, production, core, workflow, directory, blobStore } = input;
   const { config, fatal, model } = input;
   const { Result, eventBus } = production;
   const logger = input.logs(generation);
@@ -109,13 +207,20 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
   });
   const { pipeline, coordinator, transcripts, workflows } = base;
   const bus = named(base.bus, eventBus.lilacEventTypes.CmdRequestMessage, base.publications);
-  const database = new Database(path.join(directory, DATABASES.native));
-  const closeInstallation = base.closing(database);
-  const store = new native.nativeStore.NativeStore(database);
-  store.initialize().unwrap();
-  const authority = openAuthority(production, OWNER)(generation, store, database);
-  const customCommands = new native.commands.CustomCommandManager(directory);
-  (await customCommands.init()).unwrap();
+  const part = await openNativePart({
+    ...input,
+    pipeline,
+    bus,
+    transcripts,
+    workflows,
+    requests: base.store,
+    closing: base.closing,
+    authority: openAuthority(production, OWNER),
+    workspace: () => workspace,
+    logger,
+  });
+  // Core reads its file when it starts. Plugins read it later, and would otherwise find that of an earlier case.
+  if (input.extend) await core.config.getCoreConfig({ forceReload: true });
   const extension =
     (await input.extend?.({
       generation,
@@ -129,9 +234,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
       blobStore,
       config,
       fixedConfig: config,
-      get adapter() {
-        return generation.unsupported("a Core without Discord");
-      },
+      adapter: undefined,
       coordinator,
       requests: base.store,
       directory,
@@ -142,6 +245,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
       isRouterHealthy: base.isRouterHealthy,
     })) ?? {};
   const own = { bus, store: workflows };
+  const workspace = extension.workspace ?? directory;
 
   const parts: RequestPipelineParts = {
     ...base.parts,
@@ -152,61 +256,36 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         originAdapters: new core.resources.ResourceOriginAdapterRegistry([]),
         logger,
       }),
-    async createNative() {
-      const created = await native.runtime.createNativeRuntime({
-        ...absentParts(Result),
-        ...(pipeline.jobs ? { jobs: pipeline.jobs } : {}),
-        installation: { database, store, ...authority },
-        bus,
-        blobs: blobStore,
-        transcript: transcripts,
-        resourceAccess: pipeline.resources!,
-        getConfig: () => config,
-        resolveRunModel: core.runner.resolveAgentRunModelResult,
-        dataDir: directory,
-        workspaceRoot: directory,
-        denyPaths: [],
-        subscriptionPrefix: "core",
-        customCommands,
-        adapters: {
-          registeredPlatforms: () =>
-            pipeline.surfaces?.adapterResolver().registeredPlatforms() ?? [],
-          resolve: (platform) => pipeline.surfaces?.adapterResolver().resolve(platform) ?? null,
-        },
-        conversationThreads: () => undefined,
-        runner: () => pipeline.agentRunner ?? undefined,
-        workflows,
-        deliveryState: deliveryStateIn(base, Result),
-        reportFatalError: fatal,
-        warn: (message, error) => logger.warn(message, { error: error.message }),
-      });
-      input.web.host(generation);
-      return created.unwrap();
-    },
+    createNative: part.create,
     composeSurfaces: () =>
       Result.ok(
         core.surfaces.SurfaceRuntimeRegistry.create([pipeline.native!.descriptor]).unwrap(),
       ),
     createTriggers: () =>
-      new workflow.triggers.WorkflowTriggerScheduler({ ...own, reportFatalPanic: fatal }),
+      new workflow.triggers.WorkflowTriggerScheduler({
+        ...own,
+        reportFatalPanic: fatal,
+        progressCards: pipeline.workflowProgress ?? undefined,
+      }),
     startAgentRunner({ surfaces, journal }) {
       const surface = pipeline.native!;
-      const sendFile = (): never => generation.unsupported("a file from a tool");
-      const tools = model.toolSet(generation, sendFile);
+      const tools = model.toolSet(
+        generation,
+        fileSender({
+          core,
+          bus,
+          blobStore,
+          coordinator,
+          directory,
+          Result,
+          nativeOutput: surface.attachmentOutput,
+        }),
+      );
       return core.runner.startBusAgentRunner({
         bus,
         blobStore,
         requestDelivery: coordinator,
-        nativeExecution: surface.execution.runnerLifecycle,
-        createNativeOutput: surface.createOutput,
-        nativeResourceAccess: surface.scopedResources,
-        nativeConversationThreads: surface.scopedThreads,
-        onRequestSettled() {
-          surface.flushSurfaceSends().match({
-            ok: () => undefined,
-            err: ({ message }) => logger.warn("Native deferred sends delayed", { error: message }),
-          });
-        },
+        ...part.runner(),
         resubmitMissedInput: async () => "deferred",
         ...(journal ? { agentRunJournal: journal } : {}),
         transcriptStore: transcripts,
@@ -217,10 +296,9 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         subscriptionId: RUNNER_SUBSCRIPTION,
         startPaused: true,
         config,
-        customCommands,
         resourceAccess: pipeline.resources!,
         pluginManager: model.pluginManager(tools, Result),
-        cwd: directory,
+        cwd: workspace,
         surfaceProtocolResolver: surfaces.protocolResolver(),
         issueControlCapability: ({ authenticatedOrigin = null }) => ({
           capability: "simulated",
@@ -233,17 +311,18 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         ...extension.equip?.(tools),
       });
     },
-    // No request of a case starts a workflow.
     createEngine: () =>
       new workflow.engine.WorkflowEngine({
         ...own,
+        bus: base.engineBus,
         dataDir: directory,
         blobStore,
         subscriptionId: "engine",
-        loadSnapshot: () => generation.unsupported("a workflow"),
+        loadSnapshot: async (revision) =>
+          (await extension.loadSnapshot?.(revision)) ??
+          generation.unsupported("a workflow of no extra"),
         reportFatalError: fatal,
-        validateAgentSelection: () => generation.unsupported("a workflow"),
-        resolveAgentFallbacks: () => generation.unsupported("a workflow"),
+        ...agentSelection(core, () => Promise.resolve(config)),
       }),
     ...extension.parts,
   };
@@ -251,7 +330,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
     parts,
     releases: {
       ...base.releases,
-      "nativeInstallation.close": closeInstallation,
+      "nativeInstallation.close": part.close,
       ...extension.releases,
     },
     ...(extension.prepare ? { prepare: () => extension.prepare!() } : {}),

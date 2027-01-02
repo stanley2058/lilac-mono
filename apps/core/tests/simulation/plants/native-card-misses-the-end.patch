@@ -1,0 +1,16 @@
+scenario: native
+cases: 600
+parameters: extra=runs
+An edit of a card in a conversation leaves what the card showed. `card-ends-with-its-run` must notice.
+
+diff --git a/packages/surface-native/src/adapter.ts b/packages/surface-native/src/adapter.ts
+index 9a158aa92..e3e803af8 100644
+--- a/packages/surface-native/src/adapter.ts
++++ b/packages/surface-native/src/adapter.ts
+@@ -666,5 +666,5 @@ export class NativeSurfaceAdapter implements SurfaceAdapter {
+           type: "data-workflow",
+           id: `workflow_${ref.messageId}`,
+-          data: content.workflow,
++          data: found.message.parts.find((part) => part.type === "data-workflow")?.data ?? content.workflow,
+         });
+       if (content.text !== undefined) parts.unshift({ type: "text", text: content.text });

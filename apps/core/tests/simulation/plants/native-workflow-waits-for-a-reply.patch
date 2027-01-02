@@ -1,0 +1,16 @@
+scenario: native
+cases: 600
+parameters: extra=runs
+A workflow of the native surface may wait for a reply, which nobody can write there. `only-discord-has-replies` must
+notice.
+
+diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/workflow-engine.ts
+--- a/packages/workflow/src/workflow-engine.ts
++++ b/packages/workflow/src/workflow-engine.ts
+@@ -1455,5 +1455,5 @@ export class WorkflowEngine {
+         }
+         if (
+-          platform !== "discord" ||
++          platform === "github" ||
+           platform !== run.origin.client ||
+           channelId !== run.origin.sessionId ||

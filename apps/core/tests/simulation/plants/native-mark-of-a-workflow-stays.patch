@@ -1,0 +1,15 @@
+scenario: native
+cases: 600
+parameters: extra=runs
+The list goes on marking a conversation whose workflow has ended. `mark-of-a-workflow-is-true` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..f7f6b8591 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -403,5 +403,4 @@ export class NativeStore {
+     if (active === runs.has(runId)) return;
+     if (active) runs.add(runId);
+-    else runs.delete(runId);
+     if (runs.size) this.activeWorkflows.set(threadId, runs);
+     else this.activeWorkflows.delete(threadId);

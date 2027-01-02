@@ -394,6 +394,10 @@ to read:
 | `conduct`                  | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
 | `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes as one without `appendfsync always` does, or is `full`             |
 
+In `native`, `extra` adds background `jobs`, `questions`, `posts` from other conversations, real `tools`, real `subagents`,
+or `runs` of workflows that users and triggers start. In some of these cases a user stops the run, takes the message back,
+or archives or deletes the conversation while what the agent has begun still works.
+
 In `tools`, `kit` chooses what the agents work with. The plans of a kit are in `models/tools/plan-<kit>.ts`, those of
 `files` in `plan.ts`, and those of `questions` in `models/questions.ts`. `scenarios/core/tool-kit-checks.ts` names the
 checks of each kit, and `question-checks.ts` has those of `questions`:
@@ -418,8 +422,7 @@ turns fail or take time. A scenario turns these on in its `rates`: `cut`, `sqlit
 `skew`, `cpu` and `rows`.
 
 The simulator starts and stops Core with `request-pipeline-start.ts` and `request-pipeline-stop.ts`, as `main.ts` does.
-It leaves out GitHub, plugins, MCP, the search and summary workers, the native output of subagents, title generation, and
-the rendering of the web client.
+It leaves out GitHub, plugins, MCP, the search and summary workers, title generation, and the rendering of the web client.
 
 To run a campaign, or to triage and fix its findings, follow the `lilac-simulator` skill in
 [.agents/skills/lilac-simulator](.agents/skills/lilac-simulator/SKILL.md). Real faults that are accepted are in

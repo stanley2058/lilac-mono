@@ -1,6 +1,8 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import path from "node:path";
+import type { Parameters } from "../../engine/run-case";
 import type { Generation, Simulation } from "../../engine/simulation";
+import type { SimulatedBlobs } from "../../models/blob-store";
 import type { SimulatedCore } from "../../models/core-base";
 import { namesIn, type SimulatedModel } from "../../models/language-model";
 import type { LogEntry } from "../../models/logs";
@@ -12,7 +14,7 @@ import type { RedisKeyspace } from "../../models/redis-commands";
 import { StoredRows } from "../../models/sqlite-rows";
 import { DATABASES } from "../../native-production";
 import type { LifeState } from "../core/life";
-import type { JobState, Outcome } from "../core/state";
+import type { Outcome, RunRequest, WorkState } from "../core/state";
 
 type Row = {
   readonly id: string;
@@ -34,8 +36,8 @@ export type Request = {
   /** The ID of the delivery. */
   readonly id: string;
   readonly requestId: string;
-  /** The message of a user or of Core that it brings. */
-  readonly inputId: string;
+  /** The message of a user or of Core that it brings. The agents of workflows have none. */
+  readonly inputId: string | undefined;
   /** What its conversation is called in reports. */
   readonly channel: string;
   readonly queue: string;
@@ -54,7 +56,7 @@ export type Request = {
 };
 
 /** What a case knows of its Core, besides the history that the clients see. */
-export class NativeState implements LifeState, JobState {
+export class NativeState implements LifeState, WorkState {
   readonly logs: LogEntry[] = [];
   core: Generation | undefined;
   live: SimulatedCore | undefined;
@@ -69,12 +71,17 @@ export class NativeState implements LifeState, JobState {
   readonly requests = new Map<string, Request>();
   /** The runs of whose output Redis has lost something. */
   readonly lostOutputs = new Set<string>();
+  /** The blob storage, once the case has one. */
+  blobs: SimulatedBlobs | undefined;
+  /** Whether the model of this request has given Core a reason to fail it. */
+  mayFail: (request: RunRequest) => boolean = () => false;
   readonly records: StoredRows;
   readonly #transcripts: StoredRows;
   #version = -1;
 
   constructor(
     readonly simulation: Simulation,
+    readonly parameters: Parameters,
     readonly model: SimulatedModel,
     readonly redis: SimulatedRedis,
     readonly history: AuthoritativeHistory,
@@ -100,6 +107,15 @@ export class NativeState implements LifeState, JobState {
 
   get isBusy(): boolean {
     return this.open.length > 0;
+  }
+
+  /** Core names its requests and sessions itself, as far as they are not random. */
+  named(id: string): string {
+    return id;
+  }
+
+  rows(): readonly Request[] {
+    return [...this.requests.values()];
   }
 
   readonly cancelled = {
@@ -158,7 +174,7 @@ export class NativeState implements LifeState, JobState {
   }
 
   /** Core gives up on a request after five deliveries, and asks its user to send it again. */
-  isGivenUp({ streamId }: Request): boolean {
+  isGivenUp({ streamId }: Pick<Row, "streamId">): boolean {
     return streamId !== null && this.interrupted.has(streamId);
   }
 
@@ -240,7 +256,7 @@ export class NativeState implements LifeState, JobState {
     );
     if (!stored?.envelope) return this.simulation.defect(`${row.requestId} was accepted unseen`);
     const { data, headers } = (JSON.parse(stored.envelope) as StoredEnvelope).json;
-    const raw = data.raw as { readonly native: { readonly inputId: string } };
+    const raw = data.raw as { readonly native?: { readonly inputId: string } } | undefined;
     const written = data.messages.map(({ role, content }) => {
       if (role !== "user") return [];
       if (typeof content === "string") return [content];
@@ -250,7 +266,7 @@ export class NativeState implements LifeState, JobState {
     const request: Request = {
       id: row.id,
       requestId: row.requestId,
-      inputId: raw.native.inputId,
+      inputId: raw?.native?.inputId,
       channel: headers.session_id ?? "",
       queue: data.queue,
       texts,
