@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 A search within a channel finds messages of every channel.
 `search-finds-its-words` must notice.
 

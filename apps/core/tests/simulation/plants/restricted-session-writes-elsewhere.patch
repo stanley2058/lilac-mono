@@ -1,0 +1,19 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A restricted session can send messages to other conversations.
+`message-stays-in-its-session` must notice.
+
+diff --git a/apps/core/src/tool-server/create-tool-server.ts b/apps/core/src/tool-server/create-tool-server.ts
+index 9758713dd..483bb19de 100644
+--- a/apps/core/src/tool-server/create-tool-server.ts
++++ b/apps/core/src/tool-server/create-tool-server.ts
+@@ -399,7 +399,7 @@ function isCurrentSessionScopedSurfaceCall(params: {
+   if (params.requestClient === "native" && params.sessionId.startsWith("native:")) {
+     return inputSessionId === params.sessionId || inputSessionId === params.sessionId.slice(7);
+   }
+-  return inputSessionId === params.sessionId;
++  return true;
+ }
+ 
+ function isRestrictedCallableAllowed(params: {

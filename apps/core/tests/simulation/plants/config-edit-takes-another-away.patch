@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=config, settings=fixed
+parameters: kit=config, safety=trusted, settings=fixed
 Each edit begins from the file as the first edit found it, so it takes the ones between away.
 `settings-keep-edits` must notice.
 

@@ -12,7 +12,7 @@ export type GuestShell = {
 export async function loadGuestShell(from: string): Promise<GuestShell> {
   const shell = (await import(Bun.resolveSync("just-bash", from))) as typeof import("just-bash");
   await new shell.Bash({ defenseInDepth: false }).exec(
-    "echo 1 | head -n 1; sleep 0; echo 1 > file",
+    "echo 1 | head -n 1; sleep 0; echo 1 > file; cat file | tail -n 1; ln -s file link; printf '%.0s' $(seq 1 2)",
   );
   return shell;
 }

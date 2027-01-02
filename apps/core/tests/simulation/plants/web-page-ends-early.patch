@@ -1,6 +1,6 @@
 scenario: tools
 cases: 400
-parameters: kit=web, settings=fixed
+parameters: kit=web, safety=trusted, settings=fixed
 A page whose connection breaks seems to be whole.
 `page-is-true` must notice.
 

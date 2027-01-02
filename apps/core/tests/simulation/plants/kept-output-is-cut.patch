@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=media, talk=lively
+parameters: kit=media, safety=trusted, talk=lively
 A file that an agent takes out of its conversation has only the beginning.
 `kept-file-is-whole` must notice.
 

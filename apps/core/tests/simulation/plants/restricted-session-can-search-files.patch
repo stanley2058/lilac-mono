@@ -1,0 +1,19 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A restricted session gets `grep`, which reads all files of the host.
+`restricted-session-has-no-tools-for-files` must notice.
+
+diff --git a/apps/core/src/plugins/builtin/local-tools.ts b/apps/core/src/plugins/builtin/local-tools.ts
+index 09dd2686b..7aa580064 100644
+--- a/apps/core/src/plugins/builtin/local-tools.ts
++++ b/apps/core/src/plugins/builtin/local-tools.ts
+@@ -251,7 +251,7 @@ export const BUILTIN_LEVEL1_TOOLS = {
+   ),
+   grep: defineLevel1Tool("bounded-and-aggregate-exempt", {
+     name: "grep",
+-    isEnabled: (context) => context.requestContext?.safetyMode !== "restricted",
++    isEnabled: () => true,
+     formatArgs: formatGrepToolArgs,
+     summarizeFailure: ({ result }) => summarizeSearchFailure(result, "grep"),
+     createTool: (context) => getFsReadOnlyTool("grep", context),

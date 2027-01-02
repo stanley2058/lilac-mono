@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 An agent can ask for the tool calls of a channel that is not its own.
 `activity-stays-hidden` must notice.
 

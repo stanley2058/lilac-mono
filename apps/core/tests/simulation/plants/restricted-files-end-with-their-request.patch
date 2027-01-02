@@ -1,0 +1,22 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+The private directory of a restricted session is empty again for its next request.
+`private-note-is-kept` must notice.
+
+diff --git a/packages/execution/src/restricted-bash.ts b/packages/execution/src/restricted-bash.ts
+index 4b5bf3191..70b8f2ebd 100644
+--- a/packages/execution/src/restricted-bash.ts
++++ b/packages/execution/src/restricted-bash.ts
+@@ -1053,6 +1053,11 @@ async function createRestrictedBash(params: {
+   // Bun lazily creates FileHandle's FinalizationRegistry. Initialize it before
+   // just-bash blocks that constructor during guest filesystem operations.
+   await initializeRestrictedFileHandles();
++  const isKnown = [...workspaceOverlayByRequest.keys()].some((key) =>
++    key.includes(JSON.stringify(params.context.requestId)),
++  );
++  if (!isKnown) await fs.rm(params.sessionTmpDir, { recursive: true, force: true });
++  getWorkspaceOverlay(params);
+   await fs.mkdir(params.sessionTmpDir, { recursive: true, mode: 0o700 });
+   if (params.context.workspaceWritable) {
+     const workspaceStats = await fs.lstat(params.workspaceRoot);

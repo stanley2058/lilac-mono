@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=web, settings=fixed
+parameters: kit=web, safety=trusted, settings=fixed
 A page that is too large is not marked as cut.
 `page-is-true` must notice.
 

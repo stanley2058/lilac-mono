@@ -1,0 +1,34 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A session keeps the safety mode of its first request until Core starts again.
+`restricted-session-is-restricted` or `trusted-session-has-its-tools` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 2210b4a6f..a55f95ec5 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -1435,6 +1435,7 @@ export async function startBusAgentRunner(params: {
+   ) => Promise<MaterializedClaudeCodeRun>;
+   reportFatalPanic: (panic: Panic) => void;
+ }) {
++  const firstSafetyModes = new Map<string, SessionSafetyMode>();
+   const { bus, subscriptionId } = params;
+ 
+   const logger = createLogger({
+@@ -4904,6 +4905,7 @@ export async function startBusAgentRunner(params: {
+           });
+           let safetyMode: SessionSafetyMode =
+             next.restoredSafetyMode ??
++            firstSafetyModes.get(sessionId) ??
+             (next.requestClient === "discord" && discordSessionContext === undefined
+               ? "restricted"
+               : resolveSessionSafetyMode(
+@@ -4977,6 +4979,7 @@ export async function startBusAgentRunner(params: {
+             }
+           }
+           runSafetyMode = safetyMode;
++          firstSafetyModes.set(sessionId, safetyMode);
+ 
+           const additionalSessionPrompts = await waitForPreAgent(
+             resolveSessionAdditionalPrompts({

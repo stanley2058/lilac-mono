@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A restricted command that neither waits nor calls a tool begins again after it has ended.
+`private-note-is-written-once` must notice.
+
+diff --git a/packages/execution/src/restricted-bash.ts b/packages/execution/src/restricted-bash.ts
+index 4b5bf3191..7044372d5 100644
+--- a/packages/execution/src/restricted-bash.ts
++++ b/packages/execution/src/restricted-bash.ts
+@@ -1232,6 +1232,7 @@ export async function executeRestrictedBash(
+       replaceEnv: false,
+       signal: controller.signal,
+     });
++    if (!/tools |sleep/u.test(command)) await bash.exec(command, { cwd: restrictedCwd });
+     clearTimeout(timeout);
+     options.abortSignal?.removeEventListener("abort", abortListener);
+     const executionError = toRestrictedTerminationError(termination, wallClockTimeoutMs);

@@ -8,11 +8,14 @@ export const FORCED_EXIT = "Process force exit after shutdown deadline";
 
 export function logChecks(state: CoreState): Check {
   const { parameters, chat } = state;
+  const hasRestrictions = (parameters.safety ?? "trusted") !== "trusted";
   return undisturbedLogChecks(
     state,
     ({ message, context }) =>
       parameters.model === "outages" ||
       chat.server.unsteadyAt >= 0 ||
+      // A restricted session tries to send files that it may not read.
+      (hasRestrictions && message === "tool.call.result") ||
       // A user can write while Core connects.
       message === "receives messages that no gateway session told of" ||
       (REFUSALS.includes(message) && REFUSING_KITS.includes(parameters.kit)) ||

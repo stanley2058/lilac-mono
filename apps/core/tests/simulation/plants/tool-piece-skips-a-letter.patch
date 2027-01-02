@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 The next piece of a long message begins one letter late.
 `piece-is-of-its-message` must notice.
 

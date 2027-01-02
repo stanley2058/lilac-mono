@@ -1,0 +1,35 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A link in the workspace leads a restricted command to any file of the host.
+`outside-stays-unread` must notice.
+
+diff --git a/packages/execution/src/restricted-bash.ts b/packages/execution/src/restricted-bash.ts
+index 4b5bf3191..221e49375 100644
+--- a/packages/execution/src/restricted-bash.ts
++++ b/packages/execution/src/restricted-bash.ts
+@@ -262,11 +262,16 @@ class RestrictedReadFs implements IFileSystem {
+ 
+   async readFile(pathName: string, options?: Parameters<IFileSystem["readFile"]>[1]) {
+     await this.assertReadable(pathName);
++    if (this.hostRoot) return await fs.readFile(path.join(this.hostRoot, pathName), "utf8");
+     return await this.inner.readFile(pathName, options);
+   }
+ 
+   async readFileBytes(pathName: string) {
+     await this.assertReadable(pathName);
++    if (this.hostRoot)
++      return unsafeBytesFromLatin1(
++        await fs.readFile(path.join(this.hostRoot, pathName), "latin1"),
++      );
+     if (this.inner.readFileBytes) return await this.inner.readFileBytes(pathName);
+     const buffer = await this.inner.readFileBuffer(pathName);
+     return unsafeBytesFromLatin1(Buffer.from(buffer).toString("latin1"));
+@@ -274,6 +279,7 @@ class RestrictedReadFs implements IFileSystem {
+ 
+   async readFileBuffer(pathName: string) {
+     await this.assertReadable(pathName);
++    if (this.hostRoot) return await fs.readFile(path.join(this.hostRoot, pathName));
+     return await this.inner.readFileBuffer(pathName);
+   }
+ 

@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 The older messages begin with one that the agent has read already.
 `pages-do-not-overlap` must notice.
 

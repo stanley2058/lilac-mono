@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=config, settings=fixed
+parameters: kit=config, safety=trusted, settings=fixed
 The tool describes the configuration as it was when Core read it first.
 `agent-sees-its-change` must notice.
 

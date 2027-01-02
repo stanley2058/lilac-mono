@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=media, talk=lively
+parameters: kit=media, safety=trusted, talk=lively
 The frames that a model has watched stay on the disk.
 `no-temporary-file-stays` must notice.
 

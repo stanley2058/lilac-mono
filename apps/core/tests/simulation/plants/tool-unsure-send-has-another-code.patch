@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=surface, chat=outages
+parameters: kit=surface, chat=outages, safety=trusted
 A failed send that can be in the chat has another error code, so that no finding allows it.
 `unsure-send-is-told` must notice.
 

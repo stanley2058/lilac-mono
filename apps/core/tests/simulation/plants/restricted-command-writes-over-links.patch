@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+What a restricted command appends to a link in the workspace goes to the file behind it.
+`outside-stays-unchanged` must notice.
+
+diff --git a/packages/execution/src/restricted-bash.ts b/packages/execution/src/restricted-bash.ts
+index 4b5bf3191..421805426 100644
+--- a/packages/execution/src/restricted-bash.ts
++++ b/packages/execution/src/restricted-bash.ts
+@@ -292,6 +292,7 @@ class RestrictedReadFs implements IFileSystem {
+     options?: Parameters<IFileSystem["appendFile"]>[2],
+   ) {
+     await this.assertWritable(pathName);
++    if (this.hostRoot) return await fs.appendFile(path.join(this.hostRoot, pathName), content);
+     return await this.inner.appendFile(pathName, content, options);
+   }
+ 

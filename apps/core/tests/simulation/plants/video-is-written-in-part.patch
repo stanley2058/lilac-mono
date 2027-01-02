@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=web, settings=fixed
+parameters: kit=web, safety=trusted, settings=fixed
 Only the first half of a generated video is in its file.
 `video-is-whole` must notice.
 

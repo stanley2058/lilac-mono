@@ -3,6 +3,7 @@ import path from "node:path";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { CoreProduction } from "../production";
 import { settingsFor, type Conduct } from "./model-conduct";
+import type { Safety } from "./tools/safety";
 import { heartbeatConfig, type HeartbeatPlan } from "./core-heartbeat";
 
 /** The one that Core takes by itself, and one that a user can ask for. */
@@ -21,12 +22,15 @@ export type Settings = {
   /** A line in the instructions of the agent. Empty as long as Core has only its own templates. */
   readonly instruction: string;
   readonly routing: "mention" | "active";
+  readonly safety?: Safety;
 };
 
 /** What the configuration file of a case says. */
 export function configFile(input: {
   readonly model: string;
   readonly routing: Settings["routing"];
+  /** By the ID of the session. */
+  readonly safety?: Safety;
   readonly discord: object;
   readonly heartbeat: HeartbeatPlan | undefined;
   readonly hasGate: boolean;
@@ -34,7 +38,16 @@ export function configFile(input: {
   readonly hasAnchors: boolean;
   readonly conduct?: Conduct;
 }): object {
-  const { model, routing, discord, heartbeat, hasGate, hasAnchors, conduct = "plain" } = input;
+  const {
+    model,
+    routing,
+    safety = {},
+    discord,
+    heartbeat,
+    hasGate,
+    hasAnchors,
+    conduct = "plain",
+  } = input;
   const { idleTimeoutMs, limit, fallback } = settingsFor(conduct);
   const capability = { ...CAPABILITY, limit };
   return {
@@ -56,6 +69,9 @@ export function configFile(input: {
       router: {
         defaultMode: routing,
         ...(hasGate ? { activeGate: { enabled: true } } : {}),
+        sessionModes: Object.fromEntries(
+          Object.entries(safety).map(([session, safetyMode]) => [session, { safetyMode }]),
+        ),
       },
       discord,
       ...(heartbeat ? { heartbeat: heartbeatConfig(heartbeat) } : {}),
@@ -127,7 +143,11 @@ export class CoreSettings {
     if (settings.instruction !== before?.instruction && settings.instruction)
       this.#replace(path.join(prompts, "USER.md"), `${settings.instruction}\n${padding}\n`);
     // Somebody who edits a prompt does not touch the configuration.
-    if (settings.model === before?.model && settings.routing === before.routing) return;
+    const isOnlyPrompt =
+      settings.model === before?.model &&
+      settings.routing === before.routing &&
+      settings.safety === before.safety;
+    if (isOnlyPrompt) return;
     this.#replace(
       path.join(this.directory, "core-config.yaml"),
       `${JSON.stringify(this.configure(settings))}\n${padding}\n`,

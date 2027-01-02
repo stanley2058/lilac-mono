@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=config, settings=fixed
+parameters: kit=config, safety=trusted, settings=fixed
 An edit changes a file that is newer than the one that the agent has seen.
 `stale-edit-is-refused` must notice.
 

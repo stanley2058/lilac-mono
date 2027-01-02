@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 The list of skills misses those of the data directory.
 `skill-is-listed` must notice.
 

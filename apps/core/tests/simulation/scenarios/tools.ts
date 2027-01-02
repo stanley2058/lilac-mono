@@ -1,8 +1,8 @@
 import type { Scenario } from "../engine/run-case";
 import { KITS } from "../models/tools/kit-names";
-import { core } from "./core";
+import { core, safetyFor } from "./core";
 
-/** Files and commands have the most to go wrong with. */
+/** Files and commands have the most to go wrong with, and only they meet restricted sessions. */
 const USED_KITS = [...KITS, "files", "files", "files", "files"];
 
 /** `config` and `web` have a configuration file of their own, and in `media` users send files. */
@@ -30,6 +30,7 @@ export const tools: Scenario = {
     order: [0],
     act: [0.6, 0.9],
     wants: [0.9],
+    tune: [0.5],
     tool: [0.95],
     runner: [0, 0.05, 0.2],
     work: [0, 0.05, 0.2],
@@ -43,8 +44,9 @@ export const tools: Scenario = {
   },
   parameters(random) {
     const pick = <T>(...values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const drawn = core.parameters(random);
     const parameters = {
-      ...core.parameters(random),
+      ...drawn,
       extra: "tools",
       editing: pick("patch", "edit", "anchors"),
       workflow: "none",
@@ -54,7 +56,8 @@ export const tools: Scenario = {
       conduct: "plain",
     };
     const kit = pick(...USED_KITS);
-    return { ...parameters, kit, ...NEEDS[kit] };
+    if (kit !== "files") return { ...parameters, safety: "trusted", kit, ...NEEDS[kit] };
+    return { ...parameters, ...safetyFor(Number(drawn.channels), pick), kit };
   },
   simpler: (parameters) => [
     ...core.simpler(parameters),

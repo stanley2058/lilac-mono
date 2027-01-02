@@ -388,6 +388,7 @@ to read:
 | `users: anytime`           | People write while Core is down, starts or stops                                                                                                       |
 | `watchdog`, `heartbeat`    | The health watchdog and the heartbeat run                                                                                                              |
 | `settings: edited`         | Somebody edits the configuration                                                                                                                       |
+| `safety`                   | With real `tools`: channels are `restricted`, one is beside a trusted one (`mixed`), or somebody `changes` the setting                                 |
 | `clock`                    | The clock `jumps`, or `days` pass between messages                                                                                                     |
 | `conduct`                  | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
 | `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes as one without `appendfsync always` does, or is `full`             |

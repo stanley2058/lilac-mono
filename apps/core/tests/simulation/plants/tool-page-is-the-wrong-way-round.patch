@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 An agent reads the newest message of a page first.
 `page-is-in-order` must notice.
 

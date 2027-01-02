@@ -6,6 +6,7 @@ import { EFFECT, LONG_SERVICE } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
 import { callsNamedIn, type AskedCall } from "../../models/tools/steps";
 import { linesOf, LOG, madeIn, notedIn, NOTES } from "../../models/tools/workspace";
+import { judgeRestricted } from "./restricted-results";
 import type { Check, WorkState } from "./state";
 import { artifactsIn, judge, type Artifacts } from "./tool-results";
 
@@ -48,7 +49,6 @@ export function toolChecks(
   const judged = new Set<string>();
   const running = new Set<Started>();
   let checkedPrompts = 0;
-  let checkedRuns = 0;
   let checkedCommands = 0;
   let checkedStops = 0;
 
@@ -67,7 +67,7 @@ export function toolChecks(
     if (output === undefined || call.isInterrupted || toolName === EFFECT) return;
     if (Buffer.byteLength(output) > LONGEST_RESULT)
       violate("output-is-limited", toolName, `${id} gave ${Buffer.byteLength(output)} bytes`);
-    const verdict = judge(call, asked, artifacts);
+    const verdict = judgeRestricted(call, asked) ?? judge(call, asked, artifacts);
     // Core keeps what does not fit into a result in the blob storage.
     const isUnreadable = asked.kind === "floods" && (state.blobs?.failures ?? 0) > 0;
     if (verdict.fault && !isUnreadable)
@@ -215,15 +215,6 @@ export function toolChecks(
 
   return {
     check() {
-      for (const run of steps.runs.slice(checkedRuns)) {
-        checkedRuns += 1;
-        if (!run.isRestricted) continue;
-        violate(
-          "trusted-session-has-its-tools",
-          "run",
-          `${run.requestId} runs without the tools for files`,
-        );
-      }
       for (const prompt of prompts.slice(checkedPrompts)) {
         checkedPrompts += 1;
         requirePrompt(prompt);

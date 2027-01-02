@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=surface
+parameters: kit=surface, safety=trusted
 An edit of a message drops its first letter.
 `change-is-in-the-chat` must notice.
 

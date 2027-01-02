@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=surface
+parameters: kit=surface, safety=trusted
 The tool that removes a reaction adds it again.
 `agent-sees-its-change` must notice.
 

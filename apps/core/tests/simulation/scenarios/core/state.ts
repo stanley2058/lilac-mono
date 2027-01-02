@@ -6,6 +6,7 @@ import type { SimulatedChat } from "../../models/chat";
 import type { SimulatedProcesses } from "../../models/child-processes";
 import { REQUEST_DB, TRANSCRIPT_DB, WORKFLOW_DB, type SimulatedCore } from "../../models/core";
 import type { CoreSettings } from "../../models/core-settings";
+import type { Safety } from "../../models/tools/safety";
 import type { ModelCall, SimulatedModel } from "../../models/language-model";
 import type { LogEntry } from "../../models/logs";
 import type { SimulatedRedis } from "../../models/redis";
@@ -193,6 +194,8 @@ export class CoreState {
   mayFail: (request: Request) => boolean = () => false;
   /** The configuration, if it is a file that somebody edits. */
   settings: CoreSettings | undefined;
+  /** What the configuration first says of the safety mode of each channel. */
+  safety: Safety = {};
   /** The present or last life of Core, whether it has started or not. */
   core: Generation | undefined;
   /** The last life of Core that has started. */

@@ -15,6 +15,8 @@ import {
   type Conduct,
 } from "../models/model-conduct";
 import { createLogs, keepLogs } from "../models/logs";
+import { installPrivateDirectories } from "../models/runner/private-directories";
+import { firstSafety, SAFETIES } from "../models/tools/safety";
 import { SimulatedRedis } from "../models/redis";
 import { redisOutages } from "../models/redis-client";
 import { RedisFaults, type RedisFaultOptions } from "../models/redis-faults";
@@ -86,7 +88,17 @@ const SIMPLEST = {
   server: "steady",
   conduct: "plain",
   stored: "whole",
+  safety: "trusted",
 };
+/** A case with the tools of Core also has the safety modes of its channels. */
+export function safetyFor(
+  channels: number,
+  pick: <T>(...values: readonly T[]) => T,
+): { readonly safety: string; readonly channels: number } {
+  const safety = pick(...SAFETIES);
+  return { safety, channels: safety === "mixed" ? 2 : channels };
+}
+
 /** How long the work takes that is under way when Core ends. The second is longer than a stop may take. */
 const LAST_WORK: Domain = [0, 8_000];
 /** What can go wrong with Redis itself. */
@@ -132,6 +144,7 @@ export const core: Scenario = {
     hurry: [0.3, 0.7],
     settings: [0.001, 0.005],
     tune: [0, 0.6],
+    safety: [0.5],
     jump: [0.0005, 0.002],
     idle: [0.5, 0.9],
     tools: [0.5],
@@ -230,7 +243,8 @@ export const core: Scenario = {
     const drawn = { ...equipped, server, conduct, stored: rarely("whole", "damaged") };
     // Its card is first drawn when it has ended already.
     const isQuick = drawn.extra === "cards" && drawn.workflow === "none" && random() < 0.5;
-    return isQuick ? { ...drawn, workflow: "quick" } : drawn;
+    const timed = isQuick ? { ...drawn, workflow: "quick" } : drawn;
+    return timed.extra === "tools" ? { ...timed, ...safetyFor(timed.channels, pick) } : timed;
   },
   exhaustive: ["none", "agent"].map((plan) => ({ ...SIMPLEST, workflow: plan })),
   simpler: (parameters) =>
@@ -278,6 +292,7 @@ export const core: Scenario = {
     ]);
     state.unreadable = damage.ids;
     const giveDataDirectoryBack = takeDataDirectory(modules, directory);
+    const privateDirectories = installPrivateDirectories(directory);
     const calendar = new Calendar(state, () => unfinished().length === 0);
     const heartbeat = HEARTBEAT_PLANS.find((name) => name === parameters.heartbeat);
     const heartbeats = heartbeatChecks(state);
@@ -286,11 +301,20 @@ export const core: Scenario = {
       model: MODELS[0],
       instruction: "",
       routing: parameters.mode === "active" ? "active" : "mention",
+      safety: firstSafety(
+        String(parameters.safety ?? "trusted"),
+        Number(parameters.channels),
+        (key, domain) => simulation.choose(key, domain),
+      ),
     };
-    const configure = ({ model, routing }: Settings): object =>
+    state.safety = first.safety ?? {};
+    const configure = ({ model, routing, safety = {} }: Settings): object =>
       configFile({
         model,
         routing,
+        safety: Object.fromEntries(
+          Object.entries(safety).map(([channel, mode]) => [chat.server.idOf(channel), mode]),
+        ),
         discord: chatConfig(chat, directory),
         heartbeat,
         hasGate: parameters.gate === "on",
@@ -298,7 +322,7 @@ export const core: Scenario = {
         conduct,
       });
     const editor =
-      parameters.settings === "edited"
+      parameters.settings === "edited" || parameters.safety === "changes"
         ? new SettingsEditor(state, { production: modules, directory, first, configure })
         : undefined;
     state.settings = editor?.settings;
@@ -564,6 +588,7 @@ export const core: Scenario = {
       close() {
         state.close();
         extra.close();
+        privateDirectories[Symbol.dispose]();
         giveDataDirectoryBack();
       },
     };

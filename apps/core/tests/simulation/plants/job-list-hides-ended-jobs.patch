@@ -1,6 +1,6 @@
 scenario: core
 cases: 1500
-parameters: extra=tools
+parameters: extra=tools, safety=trusted
 `job` lists only what still runs, so an agent cannot find the output of a job that has ended. `job-list-is-true` must
 notice.
 

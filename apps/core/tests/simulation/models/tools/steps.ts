@@ -1,3 +1,4 @@
+import type { Domain } from "../../engine/decisions";
 import type { Generation, Simulation } from "../../engine/simulation";
 import type { PromptedCall } from "./prompt";
 import { finishedStages, type Kit } from "./kits";
@@ -11,6 +12,7 @@ import {
   type Maker,
   type PlannedCall,
 } from "./plan";
+import { goOnRestricted, planRestricted, RESTRICTED_STEPS, type Place } from "./restricted-plan";
 
 /** A step for a message of a chat or of a web client. */
 const STEP = String.raw`(?:channel-\d+\/message-\d+|ask-\w+)\/tool-\d+`;
@@ -24,6 +26,8 @@ export type AskedCall = PlannedCall & {
   readonly kind: string;
   readonly generation: Generation;
   readonly deliveryId: string;
+  /** Whether its run had only what a restricted session may use. */
+  readonly isRestricted: boolean;
   readonly askedAt: number;
   /** The event in which the model asked, which tells the order of what happens at one moment. */
   readonly askedIn: number;
@@ -45,6 +49,8 @@ export type EquippedRun = {
 export type Surroundings = {
   /** What it works with, besides files and commands. */
   readonly kit?: Kit;
+  /** Where a restricted session is. */
+  readonly placeOf?: (sessionId: string) => Place;
 };
 
 /** Differs between two runs of one case. */
@@ -68,7 +74,10 @@ export class ToolSteps {
   readonly runs: EquippedRun[] = [];
   /** Whether the model has asked for a command in the background. */
   hasJobs = false;
+  /** What the model last wanted to do in a step. */
   readonly #kinds = new Map<string, string>();
+  /** By the key of the decision. */
+  readonly #decided = new Map<string, string>();
   readonly #noted = new Set<string>();
 
   constructor(
@@ -78,6 +87,10 @@ export class ToolSteps {
     private readonly unanswered: Set<string>,
     private readonly surroundings: Surroundings = {},
   ) {}
+
+  #goOn(call: PromptedCall): ReturnType<typeof goOn> {
+    return this.asked.get(call.id)?.isRestricted ? goOnRestricted(call) : goOn(call);
+  }
 
   /** What a step with a script asks for next, or nothing when it is done. */
   #scripted(step: string, calls: readonly PromptedCall[]): readonly Maker[] | undefined {
@@ -98,7 +111,7 @@ export class ToolSteps {
       const isDone = called.every(
         ({ output, isInterrupted }) => output !== undefined && !isInterrupted,
       );
-      return isDone && !goOn(called.at(-1)!) ? [step] : [];
+      return isDone && !this.#goOn(called.at(-1)!) ? [step] : [];
     });
     return [...new Set(done)];
   }
@@ -121,23 +134,49 @@ export class ToolSteps {
     turn: number,
     calls: readonly PromptedCall[],
   ): readonly AskedCall[] {
-    const domain = this.surroundings.kit?.steps ?? STEPS;
-    const kind = this.#kinds.get(step) ?? String(this.simulation.choose(`tool:${step}`, domain));
+    const run = this.runs.findLast(
+      (equipped) => equipped.deliveryId === deliveryId && equipped.generation === generation,
+    );
+    const isRestricted = run?.isRestricted ?? false;
+    const kind = this.#kindOf(step, isRestricted);
     this.#kinds.set(step, kind);
     const id = `${step}/${turn}`;
     const last = calls.findLast((call) => stepOf(call.id) === step && !call.isInterrupted);
-    const further = last && goOn(last);
-    const makers = this.#scripted(step, calls) ?? (further ? [further] : plan(kind, this.editing));
+    const further = last && this.#goOn(last);
+    const usual = (): readonly Maker[] =>
+      run && isRestricted
+        ? planRestricted(kind, this.#placeOf(run.sessionId))
+        : plan(kind, this.editing);
+    const makers = this.#scripted(step, calls) ?? (further ? [further] : usual());
     return makers.map((make, index) => {
       const ownId = index === 0 ? id : `${id}+${index}`;
       const { now: askedAt, executed: askedIn } = this.simulation;
       const place = { generation, deliveryId, askedAt, askedIn };
-      const asked = { ...make(ownId), id: ownId, kind, ...place };
+      const asked = { ...make(ownId), id: ownId, kind, isRestricted, ...place };
       this.asked.set(ownId, asked);
       // Core also makes a job of a command that takes longer than the model waits for it.
       this.hasJobs ||= asked.toolName === "bash";
       if (asked.toolName === SKIP_REPLY) for (const name of messages) this.unanswered.add(name);
       return asked;
     });
+  }
+
+  /** An interrupted step can go on in a run with other tools, and then the model does something else. */
+  #kindOf(step: string, isRestricted: boolean): string {
+    const key = isRestricted ? `tool:${step} restricted` : `tool:${step}`;
+    const known = this.#decided.get(key);
+    if (known !== undefined) return known;
+    const kind = String(this.simulation.choose(key, this.#stepsFor(isRestricted)));
+    this.#decided.set(key, kind);
+    return kind;
+  }
+
+  #stepsFor(isRestricted: boolean): Domain {
+    if (isRestricted) return RESTRICTED_STEPS;
+    return this.surroundings.kit?.steps ?? STEPS;
+  }
+
+  #placeOf(sessionId: string): Place {
+    return this.surroundings.placeOf?.(sessionId) ?? { outside: "", others: [] };
   }
 }

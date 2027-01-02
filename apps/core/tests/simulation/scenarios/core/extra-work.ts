@@ -29,6 +29,7 @@ import type { Check, CoreState } from "./state";
 import { runWork } from "./run-work";
 import { scheduleWork } from "./schedule-work";
 import { subagentWork } from "./subagent-work";
+import { createOutside, placeOf, safetyChecks } from "./safety-checks";
 import { toolChecks } from "./tool-checks";
 import { toolJobChecks } from "./tool-job-checks";
 import { toolKitChecks } from "./tool-kit-checks";
@@ -158,6 +159,7 @@ async function toolWork(
   const tools = await loadToolProduction(production);
   const editing = String(state.parameters.editing ?? "patch") as Editing;
   const workspace = createWorkspace(directory);
+  const outside = createOutside(directory, workspace);
   const kitName = String(state.parameters.kit ?? "files") as KitName;
   const kit = { name: kitName, production: await loadKitProduction(production) };
   const giveBack = prepareKit(kitName, directory, kit.production);
@@ -175,6 +177,7 @@ async function toolWork(
   });
   const agent: ToolAgent = new ToolAgent(simulation, editing, state.unanswered, onCall, {
     kit: usedKit,
+    placeOf: (sessionId) => placeOf(state, outside, sessionId),
   });
   const asking = kitName === "questions" ? await questionWork(state, production, users) : undefined;
   model.extension = asking ? asking.with(agent) : agent;
@@ -211,6 +214,7 @@ async function toolWork(
       };
     },
     checks: [
+      safetyChecks(state, agent, outside),
       toolChecks(state, agent, host, workspace),
       toolStatusChecks(state),
       served,

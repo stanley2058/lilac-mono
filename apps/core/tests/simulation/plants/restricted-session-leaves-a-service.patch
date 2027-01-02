@@ -1,0 +1,19 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+A restricted session can start a job that outlives its request.
+`result-is-of-its-call` must notice.
+
+diff --git a/apps/core/src/plugins/builtin/job.ts b/apps/core/src/plugins/builtin/job.ts
+index 751eb8dd9..f7acaa9ec 100644
+--- a/apps/core/src/plugins/builtin/job.ts
++++ b/apps/core/src/plugins/builtin/job.ts
+@@ -40,7 +40,7 @@ export function resolveBackgroundJobModes({
+   ) {
+     return null;
+   }
+-  if (requestContext.safetyMode === "restricted" || !canWakeJobPlatform(client)) return ["await"];
++  if (!canWakeJobPlatform(client)) return ["await"];
+   return ["await", "service"];
+ }
+ 

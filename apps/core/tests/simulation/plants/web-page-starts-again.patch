@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=web, settings=fixed
+parameters: kit=web, safety=trusted, settings=fixed
 A fetch gives the beginning of the page for each offset.
 `page-is-true` must notice.
 

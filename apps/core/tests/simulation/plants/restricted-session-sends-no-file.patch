@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+The tool server refuses a restricted session the tool that attaches files.
+`result-is-of-its-call` must notice.
+
+diff --git a/apps/core/src/tool-server/create-tool-server.ts b/apps/core/src/tool-server/create-tool-server.ts
+index 9758713dd..8c71d2576 100644
+--- a/apps/core/src/tool-server/create-tool-server.ts
++++ b/apps/core/src/tool-server/create-tool-server.ts
+@@ -366,7 +366,6 @@ const RESTRICTED_LEVEL2_ALLOWED = new Set([
+   "search",
+   "discovery.search",
+   "generate.video",
+-  "attachment.add_files",
+   "resource.materialize",
+   "skills.list",
+   "skills.read",

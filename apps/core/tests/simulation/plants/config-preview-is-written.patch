@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=config, settings=fixed
+parameters: kit=config, safety=trusted, settings=fixed
 A dry run changes the configuration.
 `settings-have-only-edits` must notice.
 

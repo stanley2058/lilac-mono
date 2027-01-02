@@ -1,0 +1,24 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+The safety mode of a channel in the configuration has no effect.
+`restricted-session-is-restricted` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+index 2210b4a6f..b0c341771 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -4906,12 +4906,7 @@ export async function startBusAgentRunner(params: {
+             next.restoredSafetyMode ??
+             (next.requestClient === "discord" && discordSessionContext === undefined
+               ? "restricted"
+-              : resolveSessionSafetyMode(
+-                  cfg,
+-                  sessionId,
+-                  discordSessionContext?.parentChannelId ?? undefined,
+-                  discordSessionContext?.guildId ?? undefined,
+-                ));
++              : "trusted");
+           const heartbeatAuthority = workflowPolicy
+             ? workflowPolicy.originSession.client === "unknown" &&
+               workflowPolicy.originSession.userId === null &&

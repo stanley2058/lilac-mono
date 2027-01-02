@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=config, settings=fixed
+parameters: kit=config, safety=trusted, settings=fixed
 An edit of the configuration leaves its temporary file.
 `no-temporary-file-stays` must notice.
 

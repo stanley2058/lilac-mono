@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=media, talk=lively
+parameters: kit=media, safety=trusted, talk=lively
 The next part of a video begins too late.
 `video-page-is-true` must notice.
 

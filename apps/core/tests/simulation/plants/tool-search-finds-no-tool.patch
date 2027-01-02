@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 An agent cannot find a tool by its exact name.
 `deferred-tool-is-found` must notice.
 

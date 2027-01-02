@@ -1,9 +1,12 @@
 import type { DecisionValue, Domain } from "../../engine/decisions";
 import { CoreSettings, MODELS, SPARE_MODEL, type Settings } from "../../models/core-settings";
+import { opposite } from "../../models/tools/safety";
 import type { CoreProduction } from "../../production";
 import type { Check, CoreState } from "./state";
 
 const CHANGES: Domain = ["none", "model", "instruction", "mode"];
+/** Where only the safety mode of the channels changes. */
+const SAFETY_CHANGES: Domain = ["none", "safety"];
 const MOST_CHANGES = 3;
 /** How long the watcher of create-core-runtime.ts waits. A run or a message that comes before looks for itself. */
 const WATCHER_MS = 200;
@@ -18,6 +21,9 @@ export class SettingsEditor implements Check {
   /** By request, which entry of the history was the newest before it. */
   readonly #begins = new Map<string, number>();
   #newest = 0;
+  readonly #domain: Domain;
+  /** The last life of Core after whose end somebody could change the safety mode. */
+  #endedCore = "";
 
   constructor(
     private readonly state: CoreState,
@@ -33,19 +39,34 @@ export class SettingsEditor implements Check {
     const { production, directory, first, configure } = input;
     const now = (): number => state.simulation.now;
     this.settings = new CoreSettings(production, directory, configure, first, now);
+    const { settings, safety } = state.parameters;
+    const isOnlySafety = safety === "changes" && settings !== "edited";
+    const all: Domain = safety === "changes" ? [...CHANGES, "safety"] : CHANGES;
+    this.#domain = isOnlySafety ? SAFETY_CHANGES : all;
   }
 
   /** The scenario asks this after each event, as it asks for crashes. */
   disturbAround(event: string): void {
     const { state } = this;
     if (this.#changes === MOST_CHANGES || !state.live) return;
-    this.#change(state.simulation.choose(`settings:core@${event}`, CHANGES));
+    this.#change(state.simulation.choose(`settings:core@${event}`, this.#domain));
+    this.#changeWhileDown();
+  }
+
+  /** What was under way then begins again with another setting than it had. */
+  #changeWhileDown(): void {
+    const { simulation, live, parameters } = this.state;
+    const { generation } = live!;
+    if (parameters.safety !== "changes" || generation.alive || generation.id === this.#endedCore)
+      return;
+    this.#endedCore = generation.id;
+    this.#change(simulation.choose(`safety:after ${generation.id}`, SAFETY_CHANGES));
   }
 
   /** An edit just before a message, which then comes before the watcher. */
   before(message: string): void {
     if (this.#changes === MOST_CHANGES || !this.state.live) return;
-    this.#change(this.state.simulation.choose(`tune:${message}`, CHANGES));
+    this.#change(this.state.simulation.choose(`tune:${message}`, this.#domain));
   }
 
   #change(change: DecisionValue): void {
@@ -67,6 +88,8 @@ export class SettingsEditor implements Check {
         return { model: `openai/other-${this.#changes}` };
       case "instruction":
         return { instruction: `instruction-${this.#changes}` };
+      case "safety":
+        return { safety: opposite(this.settings.current.safety ?? {}) };
       default:
         return { routing: "active" };
     }

@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=lookup
+parameters: kit=lookup, safety=trusted
 A page of a channel leaves its first message out.
 `page-has-no-gap` must notice.
 

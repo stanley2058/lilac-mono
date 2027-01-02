@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=files
+The tool server serves a restricted session what it has for trusted ones.
+`result-is-of-its-call` must notice.
+
+diff --git a/apps/core/src/tool-server/create-tool-server.ts b/apps/core/src/tool-server/create-tool-server.ts
+index 9758713dd..07aa063bb 100644
+--- a/apps/core/src/tool-server/create-tool-server.ts
++++ b/apps/core/src/tool-server/create-tool-server.ts
+@@ -407,7 +407,6 @@ function isRestrictedCallableAllowed(params: {
+   input?: unknown;
+   ctx: RequestContext;
+ }): boolean {
+-  if (!RESTRICTED_LEVEL2_ALLOWED.has(params.callableId)) return false;
+   return isCurrentSessionScopedSurfaceCall({
+     callableId: params.callableId,
+     input: params.input,

@@ -1,6 +1,6 @@
 scenario: tools
 cases: 200
-parameters: kit=media, talk=lively
+parameters: kit=media, safety=trusted, talk=lively
 A model gets a picture or a document without its first bytes.
 `media-is-true` must notice.
 
