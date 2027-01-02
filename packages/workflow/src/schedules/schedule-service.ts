@@ -726,7 +726,10 @@ export class ScheduleService {
 
   #retryLater(schedule: Schedule, run: ScheduledRun, detail: string): void {
     const attempt = this.#retries.get(run.wakeId)?.attempt ?? 0;
-    const delayMs = this.#retryDelaysMs[attempt];
+    const leftMs = retriesUntil(schedule, run) - this.#now();
+    const delayMs =
+      this.#retryDelaysMs[attempt] ??
+      (leftMs > 0 ? Math.min(leftMs, this.#retryDelaysMs.at(-1) ?? leftMs) : undefined);
     logger.warn("schedule run could not start", {
       scheduleId: schedule.scheduleId,
       sessionId: schedule.sessionId,
@@ -879,6 +882,19 @@ function lastRunAfterExpiry(schedule: Schedule, run: ScheduledRun, now: number) 
     updatedAt: now,
     pendingRun: { ...run, reason: "expired" as const, dueAt: expiresAt },
   };
+}
+
+/**
+ * How long a run is worth more tries than usual. Only that of a one-time schedule is, because no other run makes up for
+ * it. It cannot wait for ever, because a deleted Discord channel only looks unavailable.
+ */
+function retriesUntil(
+  { timing, nextRunAt, expiresAt }: Schedule,
+  { reason, dueAt }: ScheduledRun,
+): number {
+  if (timing.kind !== "at" || nextRunAt !== null) return 0;
+  if (reason === "requested" || reason === "expired") return 0;
+  return expiresAt ?? dueAt + SCHEDULE_LIMITS.endedRetentionMs;
 }
 
 /** Commands such as `grep` exit with 1 when they find nothing, and with another code when they fail. */

@@ -358,6 +358,76 @@ describe("schedule service", () => {
     expect(read(scheduleId)).toMatchObject({ lastError: null });
   });
 
+  it("keeps trying the only run of a schedule until the conversation takes it", async () => {
+    const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR } });
+    delivery = new Error("connection lost");
+    await tick(HOUR);
+    for (let minute = 0; minute < 60; minute += 1) await tick(MINUTE);
+    expect(delivered).toHaveLength(61);
+    expect(new Set(delivered.map(({ wakeId, text }) => `${wakeId} ${text}`)).size).toBe(1);
+    expect(read(scheduleId)).toMatchObject({ state: "ended", lastError: "connection lost" });
+    delivery = "accepted";
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(delivered).toHaveLength(62);
+    expect(read(scheduleId)).toMatchObject({ pendingRun: null, lastError: null });
+  });
+
+  it.each([
+    { expiresAt: START + 2 * HOUR, lastTryAt: START + 2 * HOUR },
+    { expiresAt: undefined, lastTryAt: START + HOUR + SCHEDULE_LIMITS.endedRetentionMs },
+  ])("gives up the only run of a schedule in the end", async ({ expiresAt, lastTryAt }) => {
+    const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR }, expiresAt });
+    delivery = "unavailable";
+    await tick(HOUR);
+    for (let attempt = 0; attempt < 3; attempt += 1) await tick(MINUTE);
+    await tick(lastTryAt - MINUTE - now);
+    expect(read(scheduleId).pendingRun).not.toBeNull();
+    await tick(MINUTE);
+    expect(read(scheduleId)).toMatchObject({
+      pendingRun: null,
+      lastError: "The conversation cannot start a turn",
+    });
+  });
+
+  it("tries the only run of a schedule for the last time when it expires", async () => {
+    const expiresAt = START + HOUR + 2.5 * MINUTE;
+    const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR }, expiresAt });
+    delivery = "unavailable";
+    await tick(HOUR);
+    await tick(MINUTE);
+    await tick(MINUTE);
+    expect(delivered).toHaveLength(3);
+    await tick(MINUTE / 2);
+    expect(delivered).toHaveLength(4);
+    expect(read(scheduleId)).toMatchObject({ pendingRun: null });
+  });
+
+  it("tries no longer than usual to tell that a one-time schedule is over", async () => {
+    const expiresAt = START + 2 * HOUR;
+    const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR }, expiresAt });
+    delivery = "unavailable";
+    await tick(3 * HOUR);
+    for (let minute = 0; minute < 30; minute += 1) await tick(MINUTE);
+    expect(delivered).toHaveLength(3);
+    expect(read(scheduleId)).toMatchObject({ endReason: "expired", pendingRun: null });
+  });
+
+  it("tries the last run of a recurring schedule no longer than the others", async () => {
+    const { scheduleId } = create({
+      timing: { kind: "every", minutes: 60 },
+      expiresAt: START + 90 * MINUTE,
+    });
+    await tick(HOUR);
+    await tick(MINUTE);
+    delivered = [];
+    delivery = "unavailable";
+    await tick(29 * MINUTE);
+    for (let minute = 0; minute < 30; minute += 1) await tick(MINUTE);
+    expect(delivered).toHaveLength(3);
+    expect(read(scheduleId)).toMatchObject({ state: "ended", pendingRun: null });
+  });
+
   it("repeats the text of a delivery with an unknown outcome, but not of one that was refused", async () => {
     const { scheduleId } = create({ timing: { kind: "every", minutes: 60 } });
     const editNote = (revision: number, text: string) =>
