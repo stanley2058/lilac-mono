@@ -21,9 +21,11 @@ const ENDS_ELSEWHERE = /^subagent \(/u;
 
 /**
  * A known defect: when the agent goes on without a tool that did not stop, its prompts keep the call, but the runner
- * resets the whole step of the page, and the call is gone from it.
+ * resets the whole step of the page, and the call is gone from it. So is one that had ended beside an interrupted one.
  */
 const LOST_WITH_ITS_STEP = /^This tool call was told to stop but did not/u;
+/** The calls of one step differ in what follows the plus sign. */
+const stepOf = (id: string): string => id.replace(/\+\d+$/u, "");
 
 /**
  * A complete turn shows each tool of its run once, and as the agent knows it: none still works. What a stopped or
@@ -72,10 +74,14 @@ export class ActivityChecks implements Check {
       );
   }
 
+  #lastPromptOf(requestId: string): readonly PromptedCall[] {
+    const last = this.answers.callsOf(requestId).findLast(({ complete }) => complete);
+    return last?.prompted ?? [];
+  }
+
   /** What the last prompt of the run has of its own calls. */
   #callsOf(requestId: string): readonly PromptedCall[] {
-    const last = this.answers.callsOf(requestId).findLast(({ complete }) => complete);
-    return (last?.prompted ?? []).filter(
+    return this.#lastPromptOf(requestId).filter(
       ({ id, toolName, output, isInterrupted }) =>
         output !== undefined &&
         !NEVER_BEGUN.test(output) &&
@@ -86,9 +92,12 @@ export class ActivityChecks implements Check {
   }
 
   #requireAll(turn: HistoryTurn, requestId: string): void {
+    const interrupted = this.#lastPromptOf(requestId).filter((call) => call.isInterrupted);
+    const resetSteps = new Set(interrupted.map(({ id }) => stepOf(id)));
     for (const { id, toolName, output = "", isError } of this.#callsOf(requestId)) {
       const shown = turn.activities.filter((activity) => activity.id === activityOf(id));
-      if (shown.length === 0 && LOST_WITH_ITS_STEP.test(output)) continue;
+      const isLost = LOST_WITH_ITS_STEP.test(output) || resetSteps.has(stepOf(id));
+      if (shown.length === 0 && isLost) continue;
       if (shown.length !== 1)
         this.#violation(toolName, turn, `shows ${id} ${shown.length} times, which its agent used`);
       if (isError && shown[0]!.state !== "failed")

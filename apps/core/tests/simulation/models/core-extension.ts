@@ -25,6 +25,8 @@ export type CoreExtension = {
   /** Where the agent works, if not in the directory of Core. */
   readonly workspace?: string;
   readonly parts?: Partial<RequestPipelineParts>;
+  /** What the periodic maintenance does besides. */
+  readonly maintenance?: Partial<RequestPipelineParts["maintenance"]>;
   readonly releases?: Partial<RequestPipelineReleases>;
   /** The schedules as the pages of the native surface get them. */
   readonly schedules?: ScheduleService;

@@ -9,11 +9,6 @@ import { scenarioNamed } from "./scenarios";
 
 setDefaultTimeout(60_000);
 
-/** Tools that other cases cover than those of this file. Each one names its reason. */
-const COVERED_ELSEWHERE: Readonly<Record<string, string>> = {
-  schedule: "Scheduled runs have cases of their own",
-  request_secret: "Only the native surface has private cards",
-};
 const STEP = "channel-1/message-1/tool-1";
 const SAYS = /^\d+ core#\d+ (?<tool>\w+) \S+ (?<how>gives|fails) (?<text>.*)$/u;
 /** As the command `tools` prints the failure of a tool. */
@@ -28,18 +23,25 @@ async function play(
   parameters: Readonly<Record<string, string | number>>,
   decisions: Decisions,
 ): Promise<readonly Said[]> {
-  const scenario = scenarioNamed("tools");
   const base = { ...scenarioNamed("core").exhaustive[0]!, messages: 1, workflow: "none" };
-  const chooser = new RecordedChooser({ "wants:message-1": 1, ...decisions });
-  const run = await runCase({
-    scenario,
-    production,
-    parameters: { ...base, ...parameters },
-    chooser,
-    sharedHost: true,
-  });
+  const wants = { "wants:message-1": 1, ...decisions };
+  return saidIn(await traceOf("tools", { ...base, ...parameters }, wants));
+}
+
+async function traceOf(
+  name: string,
+  parameters: Readonly<Record<string, string | number>>,
+  decisions: Decisions,
+): Promise<readonly string[]> {
+  const scenario = scenarioNamed(name);
+  const chooser = new RecordedChooser(decisions);
+  const run = await runCase({ scenario, production, parameters, chooser, sharedHost: true });
   expect(run.outcome).toEqual({ kind: "passed" });
-  return run.trace.flatMap((line) => {
+  return run.trace;
+}
+
+function saidIn(trace: readonly string[]): readonly Said[] {
+  return trace.flatMap((line) => {
     const { tool, how, text } = SAYS.exec(line)?.groups ?? {};
     return tool ? [{ tool, isRefused: how === "fails" || text!.includes(FAILURE) }] : [];
   });
@@ -114,6 +116,26 @@ test("an agent with a subagent", async () => {
   credit(said);
 });
 
+test("a schedule", async () => {
+  const parameters = { ...scenarioNamed("core").exhaustive[0]!, messages: 1, extra: "schedules" };
+  const creates = { "wants:message-1": 1, [`uses:${STEP}/1`]: "create" };
+  const trace = await traceOf("core", parameters, creates);
+  expect(trace).toContain("0 core#1 create schedule-1");
+  used.add("schedule");
+});
+
+test("a secret that only the native surface can ask for", async () => {
+  const parameters = { ...scenarioNamed("native").exhaustive[0]!, extra: "secrets" };
+  const asks = { "tool:ask-1/tool-1": "asks-and-uses" };
+  const said = saidIn(await traceOf("native", parameters, asks));
+  const tools = ["find_tools", "request_secret", "bash"].map((tool) => ({
+    tool,
+    isRefused: false,
+  }));
+  expect(said).toEqual(tools);
+  credit(said);
+});
+
 /** Has every service that a plugin may ask for, so that none leaves its tools out. */
 const everyService = new Proxy({}, { get: () => ({}) });
 
@@ -129,9 +151,7 @@ async function level1Names() {
 /** Comes last, when the cases above have shown which tools they use. */
 test("every tool of production that a model has is used in some case", async () => {
   const names = await level1Names();
-  const covered = [...used, ...Object.keys(COVERED_ELSEWHERE)];
-  expect(names.filter((name) => !covered.includes(name))).toEqual([]);
-  expect(Object.keys(COVERED_ELSEWHERE).filter((name) => !names.includes(name))).toEqual([]);
+  expect(names.filter((name) => !used.has(name))).toEqual([]);
   // The manager adds it to those of the plugins.
-  expect(covered).toContain("find_tools");
+  expect(used).toContain("find_tools");
 });

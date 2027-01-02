@@ -1,0 +1,15 @@
+scenario: native
+cases: 600
+parameters: extra=secrets
+A page that is open shows the card of a secret request for good. `one-checkpoint-has-one-content` must notice.
+
+diff --git a/packages/client/src/thread-store.ts b/packages/client/src/thread-store.ts
+--- a/packages/client/src/thread-store.ts
++++ b/packages/client/src/thread-store.ts
+@@ -648,5 +648,5 @@
+       if (change.partIndex > message.parts.length) return undefined;
+       const parts = [...message.parts];
+-      parts[change.partIndex] = change.part;
++      if (change.part.type !== "data-secret-request") parts[change.partIndex] = change.part;
+       return { ...message, parts };
+     }

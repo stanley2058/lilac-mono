@@ -1,0 +1,15 @@
+scenario: native
+cases: 600
+parameters: extra=secrets
+The agent hears that a request was cancelled, and it has expired. `an-outcome-is-true` must notice.
+
+diff --git a/packages/surface-native/src/secret-requests.ts b/packages/surface-native/src/secret-requests.ts
+--- a/packages/surface-native/src/secret-requests.ts
++++ b/packages/surface-native/src/secret-requests.ts
+@@ -76,5 +76,5 @@
+         return;
+       }
+-      answered.resolve({ status: "expired" });
++      answered.resolve({ status: "cancelled" });
+     };
+     let timeout = setTimeout(expire, QUESTION_INACTIVITY_TIMEOUT_MS);

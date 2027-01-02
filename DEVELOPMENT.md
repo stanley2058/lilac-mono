@@ -395,9 +395,10 @@ to read:
 | `conduct`                  | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
 | `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes as one without `appendfsync always` does, or is `full`             |
 
-In `native`, `extra` adds background `jobs`, `questions`, `posts` from other conversations, real `tools`, real `subagents`,
-or `runs` of workflows that users and triggers start. In some of these cases a user stops the run, takes the message back,
-or archives or deletes the conversation while what the agent has begun still works.
+In `native`, `extra` adds background `jobs`, `questions`, `posts` from other conversations, real `tools`, real
+`subagents`, `runs` of workflows that users and triggers start, or `secrets` that the agent asks a user for. In some of
+these cases a user stops the run, takes the message back, or archives or deletes the conversation while what the agent
+has begun still works.
 
 `schedules` lets its agents make real schedules, which users also see and change on a page. With `lookups: fail`, Core can
 fail to look up their conversation for long, which also delays the last run. With real `tools`, `safety` gives

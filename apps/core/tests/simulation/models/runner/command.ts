@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Clock } from "./clock";
@@ -27,12 +28,16 @@ export type Surroundings = {
   ): () => void;
 };
 
+/** Prints the file, its digest, or what a server that it signs in to says. That server knows a digest too. */
+type FileUse = "prints" | "digests" | "signs in";
+
 type Step =
   | { readonly kind: "print"; readonly stream: StreamName; readonly text: string }
   | { readonly kind: "append"; readonly file: string; readonly text: string }
   | { readonly kind: "repeat"; readonly text: string; readonly times: number }
   | { readonly kind: "sleep"; readonly ms: number; readonly behind: boolean }
   | { readonly kind: "ignore" }
+  | { readonly kind: "file"; readonly file: string; readonly how: FileUse }
   | { readonly kind: "tools"; readonly callable: string; readonly input: string }
   | { readonly kind: "exit"; readonly code: number };
 
@@ -55,6 +60,12 @@ const FORMS: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) => Step]> 
   [
     /^tools (\S+) --input='([^']*)'$/u,
     ([, callable, input]) => ({ kind: "tools", callable: callable!, input: input! }),
+  ],
+  [/^cat ([^\s'"]+)$/u, ([, file]) => ({ kind: "file", file: file!, how: "prints" })],
+  [/^sha256sum < (\S+)$/u, ([, file]) => ({ kind: "file", file: file!, how: "digests" })],
+  [
+    /^curl -sH "Authorization: Bearer \$\(cat (\S+)\)" https:\/\/\S+$/u,
+    ([, file]) => ({ kind: "file", file: file!, how: "signs in" }),
   ],
   [/^exit (\d+)$/u, ([, code]) => ({ kind: "exit", code: Number(code) })],
 ];
@@ -125,6 +136,9 @@ export class Command {
         case "ignore":
           this.#ignoresTerm = true;
           break;
+        case "file":
+          this.#useFile(step.file, step.how);
+          break;
         case "tools":
           this.#cancelStep = this.surroundings.tools(step, (answer) => this.#hear(answer));
           return;
@@ -143,6 +157,21 @@ export class Command {
           return;
       }
     }
+  }
+
+  #useFile(file: string, how: FileUse): void {
+    const { cwd } = this.surroundings;
+    const place = path.resolve(cwd, file);
+    if (!fs.existsSync(place)) {
+      const missing = `bash: ${file}: No such file or directory\n`;
+      this.#code = how === "signs in" ? 0 : 1;
+      return this.listener.output("stderr", Buffer.from(missing));
+    }
+    const content = fs.readFileSync(place);
+    if (how === "prints") return this.listener.output("stdout", content);
+    const digest = createHash("sha256").update(content).digest("hex");
+    const said = how === "digests" ? `${digest}  -\n` : `{"account":"${digest}"}\n`;
+    this.listener.output("stdout", Buffer.from(said));
   }
 
   signal(name: "SIGTERM" | "SIGKILL"): void {

@@ -18,6 +18,8 @@ const UNFOLLOWED_STREAMS = new Set(["createReadStream", "createWriteStream", "re
 const CHUNK_BYTES = 64 * 1_024;
 const BLOB_READS = ["text", "json", "bytes", "arrayBuffer", "exists", "stat", "write", "delete"];
 
+/** The one of the host, which no case follows. */
+const { utimes } = fs;
 /** One queue for the host, so that the outcome never depends on which of two reads the disk serves first. */
 let previous: Promise<unknown> = Promise.resolve();
 let outstanding = 0;
@@ -36,19 +38,24 @@ export async function followHostWork(work: () => Promise<void>): Promise<void> {
 }
 
 /** An operation of production. It can take time, and the life can end right before or after it. */
-function perform(generation: Generation, name: string, work: () => unknown): Promise<unknown> {
+function perform(
+  generation: Generation,
+  name: string,
+  work: () => unknown,
+  kind: "file" | "new-file" = "file",
+): Promise<unknown> {
   if (generation.fading) return new Promise(() => {});
   const { simulation } = generation;
   const changes = CHANGES.test(name) && generation.canBeCut;
-  if (!changes && !simulation.includes("file")) return execute(generation, work);
+  if (!changes && !simulation.includes(kind)) return execute(generation, work);
   const start = (): Promise<unknown> => {
     const cut = changes ? generation.cutAt(name) : undefined;
     if (!cut?.before) return execute(generation, work, cut?.end);
     cut.end();
     return new Promise(() => {});
   };
-  if (!simulation.includes("file")) return start();
-  const id = simulation.uniqueId(`file:${generation.id}!${name}`);
+  if (!simulation.includes(kind)) return start();
+  const id = simulation.uniqueId(`${kind}:${generation.id}!${name}`);
   const delay = Number(simulation.choose(id, FILE_DELAYS));
   if (delay === 0) return start();
   simulation.disturb(delay);
@@ -122,21 +129,30 @@ function followHandle(generation: Generation, handle: FileHandle): FileHandle {
   return followedHandle;
 }
 
+function isNewFile(name: string, options: unknown): boolean {
+  if (name !== "fs.writeFile" || typeof options !== "object" || options === null) return false;
+  return Reflect.get(options, "flag") === "wx";
+}
+
 function followed(name: string, method: Method): Method {
   return function (this: unknown, ...args) {
     const generation = running.getStore();
     if (!generation) return Reflect.apply(method, this, args);
     generation.requireLive(name);
     if (UNFOLLOWED.has(name)) return generation.unsupported(name);
-    return perform(generation, name, async () => {
+    const isNew = isNewFile(name, args[2]);
+    const work = async () => {
       const value = await Reflect.apply(method, this, args);
+      // Production compares the age of a lock, and of a secret from a user, with its own clock.
+      const time = generation.wallNow() / 1_000;
+      if (isNew) await utimes(String(args[0]), time, time);
       if (name !== "fs.open") return value;
       const handle = value as FileHandle;
-      // Production compares the age of a lock with its own clock.
-      const time = generation.wallNow() / 1_000;
       if (args[1] === "wx") await handle.utimes(time, time);
       return followHandle(generation, handle);
-    });
+    };
+    const isSlow = isNew && generation.simulation.includes("new-file");
+    return perform(generation, name, work, isSlow ? "new-file" : "file");
   };
 }
 

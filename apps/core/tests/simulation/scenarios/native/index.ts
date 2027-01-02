@@ -98,7 +98,7 @@ export const native: Scenario = {
     const hasGuest = safety !== "trusted";
     const turns = [Number(parameters.turns), 2];
     const seed = await seedNativeDatabase(production, surface, turns, {
-      hasGuest,
+      hasGuest: hasGuest || parameters.extra === "secrets",
       ...(hasGuest ? { starters: startersFor(String(safety)) } : {}),
     });
     for (const [name, content] of seed.files) await writeFile(path.join(directory, name), content);

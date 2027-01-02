@@ -17,6 +17,7 @@ import { QuestionUsers } from "./question-users";
 import type { NativeState } from "./state";
 import { runExtra } from "./run-extra";
 import { scheduleExtra } from "./schedule-extra";
+import { secretExtra } from "./secret-extra";
 import { subagentExtra } from "./subagent-extra";
 import { toolExtra } from "./tool-extra";
 
@@ -32,6 +33,7 @@ export const EXTRAS = [
   "subagents",
   "runs",
   "schedules",
+  "secrets",
 ] as const;
 
 export type Extra = Check & {
@@ -171,6 +173,8 @@ export async function extraOf(
       return toolExtra(state, production, people);
     case "subagents":
       return subagentExtra(state, production, people);
+    case "secrets":
+      return secretExtra(state, production, people);
     case "runs":
       return runExtra(state, production, people);
     case "schedules":

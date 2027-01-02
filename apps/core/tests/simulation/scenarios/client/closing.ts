@@ -96,7 +96,9 @@ export class Closing {
       this.#stage = "reloaded";
       for (const session of scene.live) {
         this.#left.add(session.generation);
-        input.workload.reload(session);
+        // It is there already if the conversation was deleted after the first look at it.
+        if (session.name === input.cold.name) input.cold.restart();
+        else input.workload.reload(session);
       }
       if (input.cold.starts === 0) input.cold.startAfter(0);
       return;

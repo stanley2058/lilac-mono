@@ -254,6 +254,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
 
   const parts: RequestPipelineParts = {
     ...base.parts,
+    maintenance: { ...base.parts.maintenance, ...extension.maintenance },
     createResources: () =>
       new core.resources.CoreResourceService({
         store: transcripts,

@@ -139,6 +139,7 @@ function describePart(part: Message["parts"][number]): string {
   if (part.type === "data-activity")
     return `[${part.data.kind} ${part.data.label} ${part.data.state}]`;
   if (part.type === "data-resource") return `[file ${part.data.name} ${part.data.state}]`;
+  if (part.type === "data-secret-request") return `[secret ${part.data.view.state}]`;
   if (part.type === "data-workflow") return cardOf(part.data.status);
   if (part.type === "data-schedule") return scheduleCardOf(part.data.title, part.data.note);
   return `[${part.type}]`;

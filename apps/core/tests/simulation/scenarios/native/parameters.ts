@@ -92,6 +92,12 @@ export const RATES: Readonly<Record<string, readonly number[]>> = {
   silence: [0.9],
   page: [0.5, 0.8],
   safety: [0.5],
+  secret: [0.5, 0.9],
+  // Two users, or a user and the end of a run, meet while Core writes the value.
+  "new-file": [0, 0.5],
+  "secret-wait": [0.5],
+  "secret-guest": [0, 0.5],
+  age: [0.3, 0.9],
 };
 
 export function parametersOf(random: () => number): Parameters {
