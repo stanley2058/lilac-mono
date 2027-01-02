@@ -13,6 +13,12 @@ export type ToolAnswer =
   | { readonly status: "error"; readonly error: { readonly message: string } };
 type Handler = (request: Request) => Promise<Response>;
 
+/** The servers of other people. */
+export type Internet = {
+  serves(url: string): boolean;
+  fetch(generation: Generation, request: Request): Promise<Response>;
+};
+
 const LINK = "tools";
 /** `TOOL_SERVER_BACKEND_URL` in restricted-bash.ts */
 const LOCAL_SERVER = "localhost:8080";
@@ -44,8 +50,12 @@ export class ToolClient {
     });
   }
 
-  /** What Core itself asks its server, for a command of a restricted session. */
+  /** The other servers that Core can ask, if the case has any. */
+  internet: Internet | undefined;
+
+  /** What Core itself asks: its own server, for a command of a restricted session, or one on the internet. */
   fetch(generation: Generation, request: Request): Promise<Response> {
+    if (this.internet?.serves(request.url)) return this.internet.fetch(generation, request);
     const { host } = new URL(request.url);
     const handler = host === LOCAL_SERVER ? this.#servers.get(generation) : undefined;
     return handler ? handler(request) : generation.unsupported(`a request to ${host}`);

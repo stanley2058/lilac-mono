@@ -1,6 +1,7 @@
+import { valueOf } from "../../models/tools/answers";
 import type { PromptedCall } from "../../models/tools/prompt";
 import { ARTIFACT } from "../../models/tools/plan";
-import type { AskedCall } from "../../models/tools/steps";
+import { callsNamedIn, type AskedCall } from "../../models/tools/steps";
 
 type Written = "notes" | "log" | "made";
 
@@ -20,7 +21,6 @@ type Command = {
   readonly executionError?: { readonly type: string; readonly code: string };
 };
 
-const CALL = /channel-\d+\/message-\d+\/tool-\d+\/\d+(?:\+\d+)?/gu;
 /** The product itself says that it cannot tell. */
 const UNSURE = /may have|may or may not|may still|did not confirm/iu;
 /** What each command prints when nothing stops it, after its ID, and how it exits. */
@@ -31,7 +31,7 @@ const OUTPUTS: Readonly<Record<string, readonly [stdout: string, exitCode: numbe
   "runs-and-writes": ["", 0],
 };
 
-function commandOf(output: string): Command | undefined {
+export function commandOf(output: string): Command | undefined {
   try {
     const { value } = JSON.parse(output) as { value: Command };
     return typeof value.exitCode === "number" ? value : undefined;
@@ -41,7 +41,7 @@ function commandOf(output: string): Command | undefined {
 }
 
 function judgeCommand({ id, output = "" }: PromptedCall, { kind, input }: AskedCall): Verdict {
-  const other = output.match(CALL)?.find((name) => name !== id);
+  const other = callsNamedIn(output).find((name) => name !== id);
   const fault = other && `Its output has ${other}`;
   const writes = String(Reflect.get(input, "command")).includes(">>")
     ? (["log"] as const)
@@ -106,10 +106,25 @@ function judgeChange(
   return { writes, effect: UNSURE.test(output) ? "unknown" : "none" };
 }
 
+/** The lines of the notes that nobody changes and that the pattern of a search is in. */
+const FOUND = ["line 1", "line 10", "line 11", "line 12"];
+
+function judgeSearch(call: PromptedCall, { input }: AskedCall): Verdict {
+  const value = valueOf<{ results: readonly { text: string }[]; error: unknown }>(call);
+  if (Reflect.get(input, "pattern") !== FOUND[0] || !value || value.error)
+    return { effect: "done" };
+  const texts = value.results?.map(({ text }) => text.trimEnd());
+  const isWhole = FOUND.every((line) => texts?.includes(line));
+  const fault = isWhole ? undefined : `It gave ${call.output?.slice(0, 300)}`;
+  return { fault, effect: "done" };
+}
+
 export function judge(call: PromptedCall, asked: AskedCall, artifacts: Artifacts): Verdict {
   switch (call.toolName) {
     case "bash":
       return judgeCommand(call, asked);
+    case "grep":
+      return judgeSearch(call, asked);
     case "read":
       return judgeRead(call, asked, artifacts);
     case "edit":

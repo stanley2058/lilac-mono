@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+The list of skills misses those of the data directory.
+`skill-is-listed` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/skills.ts b/apps/core/src/tool-server/tools/skills.ts
+index 5bd7b0f..3d5d21b 100644
+--- a/apps/core/src/tool-server/tools/skills.ts
++++ b/apps/core/src/tool-server/tools/skills.ts
+@@ -163,5 +163,5 @@ export class Skills extends DefinedServerTool {
+         async run(input, opts) {
+           return (await loadSkillsForToolHost(opts)).map(({ skills, warnings }) => {
+-            let filtered = skills;
++            let filtered = skills.filter((skill) => !skill.location.startsWith(process.env.DATA_DIR!));
+             if (input.sources && input.sources.length > 0) {
+               const allowed = new Set(input.sources);

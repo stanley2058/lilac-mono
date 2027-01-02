@@ -1,17 +1,14 @@
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { Domain } from "../../engine/decisions";
 import type { Generation } from "../../engine/simulation";
-import { BOT, USER } from "../../models/chat";
 import type { SimulatedCore } from "../../models/core";
-import { instruction } from "../../models/language-model";
 import type { Plan } from "../workflow/plans";
 import { unfinished as isActive, type Schedule } from "../workflow/schedule";
 import { WorkflowTables } from "../workflow/tables";
-import { Users as WorkflowUsers, type Core } from "../workflow/users";
+import { Users as WorkflowUsers, type Asker, type Core } from "../workflow/users";
 import { workflowLimitsOf } from "../../models/model-conduct";
-import type { CoreState } from "./state";
-import { GUEST } from "./talk";
-import { GAPS, type Users } from "./users";
+import type { WorkState } from "./state";
+import { GAPS } from "./users";
 
 const MINUTE_MS = 60_000;
 /**
@@ -25,34 +22,35 @@ const TIMESTAMP_MS = 20_000;
 const LAST_TIMES_MS = 100_000;
 /** After so many times, a cron trigger shows nothing new. */
 const ENOUGH_TIMES = 4;
-/** Apart from the messages of the case and of its talk. */
-const FIRST_MESSAGE = 61;
 /** Apart from the run that a case can have without the tool. */
 export const FIRST_RUN = 11;
 
 /** What starts the runs of a case. */
 const STARTS: Domain = ["users", "timestamp", "cron", "all"];
 const POLICIES: Domain = ["skip coalesce", "each coalesce", "skip parallel", "each parallel"];
-/** When a user writes something after a run has begun to wait for a reply. The wait ends after a minute. */
-const ANSWERS: Domain = ["never", 2_000, 59_700, 60_000, 60_300];
-/** The same for somebody that the run does not wait for, or for the user in another channel. */
-const STRANGERS: Domain = ["never", 1_000, 59_900, 60_100];
+/** What a user of the surface does. */
+export type RunPeople = {
+  readonly asker: Asker;
+  /** Acts on a Core that is ready. */
+  act(what: string, delay: number, act: (core: SimulatedCore) => void): void;
+  /** A run has begun to wait for a reply. This is the `index`th one of the case. */
+  hear(index: number): void;
+};
 
-/** People who start workflows, let a clock start them, stop them and go on with them, and answer what they ask. */
+/** People who start workflows, let a clock start them, stop them and go on with them. */
 export class RunUsers {
   readonly people: WorkflowUsers;
   readonly #cores = new Map<Generation, Core>();
   readonly #seen = new Set<string>();
   readonly #asked = new Set<string>();
-  #written = FIRST_MESSAGE;
   /** The cron triggers that somebody has ended. */
   readonly #ended = new Set<string>();
   /** When users want no more runs. */
   #isLate = false;
 
   constructor(
-    private readonly state: CoreState,
-    private readonly users: Users,
+    private readonly state: WorkState & { readonly directory: string },
+    private readonly users: RunPeople,
     private readonly tables: WorkflowTables,
     input: {
       readonly plan: Plan;
@@ -61,7 +59,7 @@ export class RunUsers {
       readonly schedules: Map<string, Schedule>;
     },
   ) {
-    const { simulation, directory, parameters, chat } = state;
+    const { simulation, directory, parameters } = state;
     this.people = new WorkflowUsers({
       ...input,
       simulation,
@@ -70,7 +68,7 @@ export class RunUsers {
         (workflowLimitsOf(state.model.conduct.kind).idleTimeoutMs ?? IDLE_TIMEOUT_MS) + 1_000,
       outages: parameters.redis === "outages" || parameters.server === "full",
       blobFailures: () => 0,
-      asker: { sessionId: chat.withIds("channel-1"), userId: chat.server.idOf(USER) },
+      asker: users.asker,
       runs() {
         tables.refresh();
         return tables.runs();
@@ -167,28 +165,7 @@ export class RunUsers {
 
   #hear(run: string): void {
     this.#asked.add(run);
-    const { simulation, parameters } = this.state;
-    const name = this.#asked.size;
-    const answer = simulation.choose(`answer:wait-${name}`, ANSWERS);
-    if (answer !== "never") this.#write(`answers wait-${name}`, Number(answer), "channel-1", USER);
-    const other = simulation.choose(`stranger:wait-${name}`, STRANGERS);
-    if (other === "never") return;
-    const place = Number(parameters.channels) > 1 ? ["channel-2", USER] : ["channel-1", GUEST];
-    this.#write(`writes beside wait-${name}`, Number(other), place[0]!, place[1]!);
-  }
-
-  #write(what: string, delay: number, channel: string, user: string): void {
-    const index = this.#written;
-    this.#written += 1;
-    this.users.act(what, delay, () =>
-      this.users.say({
-        index,
-        channel,
-        user,
-        text: `@${BOT} ${instruction(`${channel}/message-${index}`, 0)}`,
-        addressed: true,
-      }),
-    );
+    this.users.hear(this.#asked.size);
   }
 }
 

@@ -25,6 +25,7 @@ export function createCoreWatchdog(
 ): CoreExtension {
   const { generation, production, pipeline, redis, adapter, logger, fatal } = context;
   const { isFullyStarted, isRouterHealthy } = context;
+  if (!adapter) return generation.unsupported("the watchdog of a Core without Discord");
   const { health, redisPing, discordHealth } = production.process;
   const ping = redisPing.createRedisHealthPing(redis);
   const discord = discordHealth.createDiscordRuntimeHealthPort(adapter);

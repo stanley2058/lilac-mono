@@ -13,6 +13,7 @@ import {
   files,
   INPUT,
   interruptedCalls,
+  isJobOutput,
   namesIn,
   texts,
   toolResults,
@@ -33,7 +34,7 @@ import {
 } from "./model-summaries";
 import { callsIn, type PromptedCall } from "./tools/prompt";
 
-export { fileFor, instruction, namesIn, type Prompt, type Wish } from "./model-prompt";
+export { fileFor, instruction, isJobOutput, namesIn, type Prompt, type Wish } from "./model-prompt";
 export type { Act, Call } from "./model-speech";
 export { deliveryOf, type ToolRun } from "./model-tools";
 
@@ -115,6 +116,8 @@ export class SimulatedModel {
   readonly begunFiles: string[] = [];
   /** Those among them that the tool knows to be sent. */
   readonly sentFiles: string[] = [];
+  /** The files whose last try has succeeded. A restart can undo an earlier one, and then the agent tries again. */
+  readonly filesInPlace = new Set<string>();
 
   constructor(
     readonly simulation: Simulation,
@@ -220,7 +223,8 @@ export class SimulatedModel {
   ) {
     const { prompt, abortSignal } = options;
     const all = texts(prompt);
-    const written = withoutRepetition(all).map((text) => text.replace(EARLIER_ANSWER, ""));
+    const known = withoutRepetition(all).map((text) => text.replace(EARLIER_ANSWER, ""));
+    const written = known.filter((text) => !isJobOutput(text));
     const inputs = written.flatMap(namesIn);
     const results = toolResults(prompt);
     const answers = answersIn(prompt);
@@ -262,7 +266,7 @@ export class SimulatedModel {
       answered,
       answers,
       model,
-      texts: written,
+      texts: known,
       files: files(prompt),
       answer: undefined,
       aside: undefined,

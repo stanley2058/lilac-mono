@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+An edit of the configuration drops the comments of the file.
+`settings-are-whole` must notice.
+
+diff --git a/apps/core/src/runtime/config-files.ts b/apps/core/src/runtime/config-files.ts
+index 1f98a95..45015b0 100644
+--- a/apps/core/src/runtime/config-files.ts
++++ b/apps/core/src/runtime/config-files.ts
+@@ -324,5 +324,5 @@ export class ConfigFiles {
+       const outcome = { previous, document, changed, diff: diffConfigText(previous.text, text) };
+       if (!changed || input.dryRun) return Result.ok({ ...outcome, written: false, restartPaths });
+-      yield* Result.await(writeAtomic(this.filePath(input.kind), text));
++      yield* Result.await(writeAtomic(this.filePath(input.kind), text.replace(/^#.*$/gmu, "")));
+       return Result.ok({ ...outcome, written: true, restartPaths });
+     }, this);

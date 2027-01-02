@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+Each page of the catalog misses its first model.
+`catalog-is-whole` must notice.
+
+diff --git a/apps/core/src/plugins/builtin/local-tools.ts b/apps/core/src/plugins/builtin/local-tools.ts
+index 09dd268..4b4dd34 100644
+--- a/apps/core/src/plugins/builtin/local-tools.ts
++++ b/apps/core/src/plugins/builtin/local-tools.ts
+@@ -315,5 +315,5 @@ export const BUILTIN_LEVEL1_TOOLS = {
+             return {
+               providers: configuredCatalogProviders(config),
+-              models: models.slice(input.offset, input.offset + 20).map((entry) => ({
++              models: models.slice(input.offset + 1, input.offset + 20).map((entry) => ({
+                 ...entry,
+                 ...(input.model

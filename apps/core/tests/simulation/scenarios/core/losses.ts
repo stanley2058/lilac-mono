@@ -1,5 +1,5 @@
 import { leftovers } from "../../models/redis-leftovers";
-import type { CoreState, Row } from "./state";
+import type { CoreState, Row, WorkState } from "./state";
 
 /** By what Redis has held, the rows and the answer of {@link leftInRedis}. Core polls for long and changes neither. */
 const looked = new WeakMap<object, { readonly rows: readonly Row[]; readonly left: string[] }>();
@@ -30,13 +30,13 @@ export function isUnread(state: CoreState, requestId: string): boolean {
 }
 
 /** Whether the storage has refused something, or a stored request is damaged. An agent can then end as failed. */
-export function hasLostItsStorage({ simulation, redis, blobs, unreadable }: CoreState): boolean {
-  if (unreadable.size > 0) return true;
+export function hasLostItsStorage({ simulation, redis, blobs, unreadable }: WorkState): boolean {
+  if (unreadable && unreadable.size > 0) return true;
   return simulation.databaseErrors.size > 0 || redis.refusals > 0 || (blobs?.failures ?? 0) > 0;
 }
 
 /** Whether an agent of the workflow run has said the same twice, because it went on with its prompt. */
-export function isSaidTwice(state: CoreState, result: string, expected: string): boolean {
+export function isSaidTwice(state: WorkState, result: string, expected: string): boolean {
   const ofRun = [...state.requests.values()].filter(({ requestId }) =>
     requestId.startsWith("wfr:"),
   );

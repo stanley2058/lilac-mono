@@ -23,7 +23,14 @@ import {
 } from "./edit";
 import { applyPatch, describePatch, type PatchRequest } from "./patch";
 import { aborted, RunnerError } from "./paths";
-import { grep, readFile, type GrepRequest, type ReadRequest } from "./read";
+import {
+  grep,
+  readFile,
+  readFileBytes,
+  type GrepRequest,
+  type ReadBytesRequest,
+  type ReadRequest,
+} from "./read";
 import type { ToolAnswer, ToolUse } from "./tool-client";
 
 /** How long the host needs. A cancelled change is given up after 10 s, and a silent runner after 30 to 40 s. */
@@ -167,9 +174,13 @@ export class RunnerSession {
     if (!this.#isGone) this.wire.send(`${kind} ${id}`, encodeServerFrame(kind, id, payload));
   }
 
-  #reply(id: number, reply: { readonly value: unknown } | { readonly error: object }): void {
+  #reply(
+    id: number,
+    reply: { readonly value: unknown } | { readonly error: object },
+    bytes?: Uint8Array,
+  ): void {
     this.#calls.delete(id);
-    this.#send("replyPart", id, encodeReply(reply));
+    this.#send("replyPart", id, encodeReply(reply, bytes));
     this.#send("replyEnd", id);
   }
 
@@ -197,9 +208,9 @@ export class RunnerSession {
     this.#calls.set(id, call);
     const fate = this.#choose("runner", id, FATES);
     if (fate === "dies-before") return this.die();
-    const reply = (value: unknown): void => {
+    const reply = (value: unknown, bytes?: Uint8Array): void => {
       if (fate === "dies-after") this.die();
-      else this.#reply(id, { value });
+      else this.#reply(id, { value }, bytes);
     };
     this.#work(id, "", () => {
       if (call.isCancelled) return this.#fail(id, aborted());
@@ -207,12 +218,21 @@ export class RunnerSession {
     });
   }
 
-  #operate(id: number, call: FileCall, request: Request, reply: (value: unknown) => void): void {
+  #operate(
+    id: number,
+    call: FileCall,
+    request: Request,
+    reply: (value: unknown, bytes?: Uint8Array) => void,
+  ): void {
     const { unsupported } = this.host;
     const fields: unknown = request;
     switch (request.op) {
       case "read_file":
         return reply(readFile(fields as ReadRequest, unsupported));
+      case "read_file_bytes": {
+        const { value, bytes } = readFileBytes(fields as ReadBytesRequest);
+        return reply(value, bytes);
+      }
       case "grep":
         return reply(grep(fields as GrepRequest, unsupported));
       case "parse_patch":

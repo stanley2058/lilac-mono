@@ -1,5 +1,6 @@
 scenario: tools
 cases: 300
+parameters: kit=files
 A change of a file is sent again when the runner ends before it answers.
 `change-is-made-once` must notice the second one.
 

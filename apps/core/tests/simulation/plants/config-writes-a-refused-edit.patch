@@ -1,0 +1,23 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+An edit that conflicts is refused, but written all the same.
+`refused-edit-changes-nothing` must notice.
+
+diff --git a/apps/core/src/runtime/config-files.ts b/apps/core/src/runtime/config-files.ts
+index 1f98a95..1a4e0a4 100644
+--- a/apps/core/src/runtime/config-files.ts
++++ b/apps/core/src/runtime/config-files.ts
+@@ -307,8 +307,11 @@ export class ConfigFiles {
+     return Result.gen(async function* (this: ConfigFiles) {
+       const previous = yield* Result.await(this.read(input.kind));
+-      if (input.expectedRevision !== undefined && previous.revision !== input.expectedRevision)
++      if (input.expectedRevision !== undefined && previous.revision !== input.expectedRevision) {
++        const late = applyConfigPatch(previous.text, input.operations);
++        if (late.isOk()) await writeAtomic(this.filePath(input.kind), late.value);
+         return Result.err(
+           failure("conflict", "Configuration changed since it was loaded", previous.revision),
+         );
++      }
+       const invalid = (error: { message: string }) => failure("invalid", error.message);
+       const before = yield* parseConfigYaml(previous.text).mapError(invalid);

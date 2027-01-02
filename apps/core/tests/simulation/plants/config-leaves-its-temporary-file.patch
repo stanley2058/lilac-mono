@@ -1,0 +1,24 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+An edit of the configuration leaves its temporary file.
+`no-temporary-file-stays` must notice.
+
+diff --git a/packages/utils/atomic-file.ts b/packages/utils/atomic-file.ts
+index d555d70..394e639 100644
+--- a/packages/utils/atomic-file.ts
++++ b/packages/utils/atomic-file.ts
+@@ -94,5 +94,5 @@ export async function writeFileAtomic(
+       : undefined;
+     const replaced = await attempt("replace", async () => {
+-      await fs.rename(temporaryPath, filePath);
++      await fs.copyFile(temporaryPath, filePath);
+       await directoryHandle?.sync();
+     });
+@@ -100,5 +100,5 @@ export async function writeFileAtomic(
+     return replaced;
+   });
+-  await cleanUp("remove", () => fs.rm(temporaryPath, { force: true }));
++  await cleanUp("remove", () => Promise.resolve());
+ 
+   return finish(written.match({ ok: () => undefined, err: (failure) => failure }));

@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+Each edit begins from the file as the first edit found it, so it takes the ones between away.
+`settings-keep-edits` must notice.
+
+diff --git a/apps/core/src/runtime/config-files.ts b/apps/core/src/runtime/config-files.ts
+--- a/apps/core/src/runtime/config-files.ts
++++ b/apps/core/src/runtime/config-files.ts
+@@ -305,6 +305,6 @@ export class ConfigFiles {
+     input: ConfigPatchInput,
+   ): Promise<ResultType<ConfigPatchOutcome, ConfigFileError>> {
+-    return Result.gen(async function* (this: ConfigFiles) {
+-      const previous = yield* Result.await(this.read(input.kind));
++    return Result.gen(async function* (this: ConfigFiles & { first?: ConfigFileDocument }) {
++      const previous = (this.first ??= yield* Result.await(this.read(input.kind)));
+       if (input.expectedRevision !== undefined && previous.revision !== input.expectedRevision)
+         return Result.err(

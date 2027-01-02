@@ -4,6 +4,11 @@ import { filesIn } from "./discord/cdn";
 export type CallOptions = Parameters<MockLanguageModelV4["doStream"]>[0];
 export type Prompt = CallOptions["prompt"];
 
+/** The output of a job comes as a text of a user, and can have what users have written. */
+export function isJobOutput(text: string): boolean {
+  return text.startsWith('{"type":"tool_output"');
+}
+
 /** What a scenario calls a message: one of a channel, or one of the web client. */
 const NAME = String.raw`channel-\d+\/message-\d+(?!\d)|ask-\w+`;
 /** What else a user can ask for, right behind the rest of the instruction. */

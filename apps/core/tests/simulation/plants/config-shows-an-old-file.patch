@@ -1,0 +1,19 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+The tool describes the configuration as it was when Core read it first.
+`agent-sees-its-change` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/config.ts b/apps/core/src/tool-server/tools/config.ts
+index 3a6b81c..caa1d93 100644
+--- a/apps/core/src/tool-server/tools/config.ts
++++ b/apps/core/src/tool-server/tools/config.ts
+@@ -220,5 +220,7 @@ export class ConfigManagement extends DefinedServerTool {
+     const files = this.params.files;
+     return Result.gen(async function* () {
+-      const document = yield* (await files.read(input.file)).mapError(fromFileError);
++      const document = ((files as { first?: ConfigFileDocument }).first ??= yield* (
++        await files.read(input.file)
++      ).mapError(fromFileError));
+       const schema = yield* configFileSchema(input.file).mapError(fromFileError);
+       const value = parseConfigYaml(document.text).match({

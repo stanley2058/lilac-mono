@@ -1,4 +1,5 @@
 import type { MockLanguageModelV4 } from "ai/test";
+import { markOf } from "./media";
 
 export type Prompt = Parameters<MockLanguageModelV4["doStream"]>[0]["prompt"];
 
@@ -23,10 +24,18 @@ type ToolResult = Extract<
   { type: "tool-result" }
 >;
 
+type Part = Extract<ToolResult["output"], { type: "content" }>["value"][number];
+
+function textOfPart(part: Part): string {
+  if (part.type === "text") return part.text;
+  if (part.type !== "file" || part.data.type !== "data") return part.type;
+  const { data } = part.data;
+  return markOf(part.mediaType, typeof data === "string" ? Buffer.from(data, "base64") : data);
+}
+
 function textOf(output: ToolResult["output"]): string {
   if (output.type === "text" || output.type === "error-text") return output.value;
-  if (output.type === "content")
-    return output.value.map((part) => (part.type === "text" ? part.text : part.type)).join("\n");
+  if (output.type === "content") return output.value.map(textOfPart).join("\n");
   return JSON.stringify(output);
 }
 

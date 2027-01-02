@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=media, talk=lively
+A model gets a picture or a document without its first bytes.
+`media-is-true` must notice.
+
+diff --git a/packages/execution/src/fs/fs.ts b/packages/execution/src/fs/fs.ts
+index b5fa88a..bee019b 100644
+--- a/packages/execution/src/fs/fs.ts
++++ b/packages/execution/src/fs/fs.ts
+@@ -1625,5 +1625,5 @@ export function fsTool(
+             value: "Cannot verify this Ogg file as audio-only. Use read_video for video.",
+           };
+-        const base64 = Buffer.from(attachmentBytes).toString("base64");
++        const base64 = Buffer.from(attachmentBytes).subarray(8).toString("base64");
+ 
+         const intro = `Attached file from read: ${filename} (${mimeType}, ${output.bytes} bytes).`;

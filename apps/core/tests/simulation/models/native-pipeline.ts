@@ -122,6 +122,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
       production: core,
       pipeline,
       bus,
+      publications: base.publications,
       redis: base.redis,
       workflows,
       transcripts,

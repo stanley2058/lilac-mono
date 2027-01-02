@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=surface, chat=outages
+A failed send that can be in the chat has another error code, so that no finding allows it.
+`unsure-send-is-told` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/surface.ts b/apps/core/src/tool-server/tools/surface.ts
+index 7782b1e..a1ee7a3 100644
+--- a/apps/core/src/tool-server/tools/surface.ts
++++ b/apps/core/src/tool-server/tools/surface.ts
+@@ -81,5 +81,5 @@ function surfaceFailure(kind: ServerToolFailure["kind"], message: string): Serve
+   return serverToolFailure({
+     kind,
+-    code: `surface_${kind}`,
++    code: `${kind}_surface`,
+     message,
+     retryable: kind === "unavailable" || kind === "timeout",

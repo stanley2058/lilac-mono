@@ -1,17 +1,23 @@
 import type { LogEntry } from "../../models/logs";
 import type { Check, CoreState } from "./state";
 
+/** Their agents also ask for what the tool server refuses, or end a call before its answer. It logs both. */
+const REFUSING_KITS: readonly unknown[] = ["config", "web"];
+const REFUSALS = ["tool.call.result", "tool plugin operation failed"];
 export const FORCED_EXIT = "Process force exit after shutdown deadline";
 
 export function logChecks(state: CoreState): Check {
   const { parameters, chat } = state;
   return undisturbedLogChecks(
     state,
-    ({ message }) =>
+    ({ message, context }) =>
       parameters.model === "outages" ||
       chat.server.unsteadyAt >= 0 ||
       // A user can write while Core connects.
       message === "receives messages that no gateway session told of" ||
+      (REFUSALS.includes(message) && REFUSING_KITS.includes(parameters.kit)) ||
+      // A request for several messages has no message of its own for a reaction.
+      context.errorCode === "surface_usage" ||
       (parameters.gate === "on" && /router gate failed/iu.test(message)),
   );
 }

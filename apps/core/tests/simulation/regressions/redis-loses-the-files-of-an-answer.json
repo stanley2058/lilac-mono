@@ -1,5 +1,5 @@
 {
-  "simulator": 3,
+  "simulator": 4,
   "scenario": "core",
   "parameters": {
     "channels": 2,

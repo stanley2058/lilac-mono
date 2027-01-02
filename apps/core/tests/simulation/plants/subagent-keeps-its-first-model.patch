@@ -1,0 +1,15 @@
+scenario: workers
+cases: 400
+A subagent goes on with its first model although its agent has chosen another one.
+`subagent-has-its-model` must notice.
+
+diff --git a/apps/core/src/tools/orchestrate.ts b/apps/core/src/tools/orchestrate.ts
+index 5884b92..01886b7 100644
+--- a/apps/core/src/tools/orchestrate.ts
++++ b/apps/core/src/tools/orchestrate.ts
+@@ -316,5 +316,4 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
+         targetReasoning: target.reasoning,
+         requested: {
+-          ...(input.model !== undefined ? { model: input.model } : {}),
+           ...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+           ...(input.options !== undefined ? { options: input.options } : {}),

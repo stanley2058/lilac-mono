@@ -1,5 +1,5 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
-import { namesIn } from "../../models/language-model";
+import { isJobOutput, namesIn } from "../../models/language-model";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -25,8 +25,11 @@ export function requestChecks(state: CoreState): Check {
     const { headers, data } = (JSON.parse(stored.envelope) as StoredEnvelope).json;
     const texts = data.messages.map(({ role, content }) => {
       if (role !== "user") return [];
-      if (typeof content === "string") return [content];
-      return content.map((part) => (part.type === "text" ? part.text : ""));
+      const parts =
+        typeof content === "string" ? [{ type: "text" as const, text: content }] : content;
+      return parts.flatMap((part) =>
+        part.type === "text" && !isJobOutput(part.text) ? [part.text] : [],
+      );
     });
     const named = texts.map((parts) => parts.flatMap(namesIn));
     const start = data.corePrimaryLineage?.currentCanonicalStart ?? 0;

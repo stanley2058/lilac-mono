@@ -87,6 +87,7 @@ export class Disturbances {
 function canFail(key: string, value: DecisionValue): boolean {
   switch (key.slice(0, key.indexOf(":"))) {
     case "net":
+    case "post":
       return value !== "resent";
     case "outage":
     case "redis-down":

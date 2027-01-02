@@ -1,9 +1,21 @@
 import type { Generation, Simulation } from "../../engine/simulation";
 import type { PromptedCall } from "./prompt";
-import { EFFECT, goOn, plan, SKIP_REPLY, STEPS, type Editing, type PlannedCall } from "./plan";
+import { finishedStages, type Kit } from "./kits";
+import {
+  EFFECT,
+  goOn,
+  plan,
+  SKIP_REPLY,
+  STEPS,
+  type Editing,
+  type Maker,
+  type PlannedCall,
+} from "./plan";
 
+/** A step for a message of a chat or of a web client. */
+const STEP = String.raw`(?:channel-\d+\/message-\d+|ask-\w+)\/tool-\d+`;
 /** `channel-1/message-1/tool-1/4+2` is the third call of the fourth prompt, for the first step. */
-const CALL = /^(channel-\d+\/message-\d+\/tool-\d+)\/\d+/u;
+const CALL = new RegExp(String.raw`(${STEP})\/\d+(?:\+\d+)?`, "gu");
 
 /** A call that a model has asked for. */
 export type AskedCall = PlannedCall & {
@@ -12,21 +24,41 @@ export type AskedCall = PlannedCall & {
   readonly kind: string;
   readonly generation: Generation;
   readonly deliveryId: string;
+  readonly askedAt: number;
+  /** The event in which the model asked, which tells the order of what happens at one moment. */
+  readonly askedIn: number;
 };
 
 /** A request for which Core has put tools together. */
 export type EquippedRun = {
   readonly requestId: string;
+  readonly deliveryId: string | undefined;
+  readonly sessionId: string;
   readonly generation: Generation;
+  readonly at: number;
   readonly isRestricted: boolean;
+  /** The names of its tools. */
+  readonly tools: readonly string[];
+};
+
+/** What the model finds around it. */
+export type Surroundings = {
+  /** What it works with, besides files and commands. */
+  readonly kit?: Kit;
 };
 
 /** Differs between two runs of one case. */
 const DIRECTORY = /[^\s"']*\/lilac-simulation-\w+/gu;
 const NOTED_CHARACTERS = 160;
 
+/** The calls that a text names. */
+export function callsNamedIn(text: string): readonly string[] {
+  return text.match(CALL) ?? [];
+}
+
 function stepOf(id: string): string | undefined {
-  return CALL.exec(id)?.[1];
+  const [match] = id.matchAll(CALL);
+  return match?.index === 0 ? match[1] : undefined;
 }
 
 /** Decides what the model does in each step, and tells from a prompt which steps are done. */
@@ -44,7 +76,16 @@ export class ToolSteps {
     private readonly editing: Editing,
     /** The messages that the model has decided not to answer. */
     private readonly unanswered: Set<string>,
+    private readonly surroundings: Surroundings = {},
   ) {}
+
+  /** What a step with a script asks for next, or nothing when it is done. */
+  #scripted(step: string, calls: readonly PromptedCall[]): readonly Maker[] | undefined {
+    const script = this.surroundings.kit?.scripts[this.#kinds.get(step) ?? ""];
+    if (!script) return undefined;
+    const stages = finishedStages(calls.filter(({ id }) => stepOf(id) === step));
+    return script[stages.length]?.(stages.flat()) ?? [];
+  }
 
   /** The steps whose results are all in the prompt. The effect is not among them, as its text says that. */
   doneIn(calls: readonly PromptedCall[]): readonly string[] {
@@ -52,6 +93,8 @@ export class ToolSteps {
     const done = [...attempts].flatMap(([attempt, called]) => {
       const step = stepOf(attempt);
       if (!step || this.#kinds.get(step) === EFFECT) return [];
+      const scripted = this.#scripted(step, calls);
+      if (scripted) return scripted.length === 0 ? [step] : [];
       const isDone = called.every(
         ({ output, isInterrupted }) => output !== undefined && !isInterrupted,
       );
@@ -78,14 +121,18 @@ export class ToolSteps {
     turn: number,
     calls: readonly PromptedCall[],
   ): readonly AskedCall[] {
-    const known = this.#kinds.get(step) ?? String(this.simulation.choose(`tool:${step}`, STEPS));
-    this.#kinds.set(step, known);
+    const domain = this.surroundings.kit?.steps ?? STEPS;
+    const kind = this.#kinds.get(step) ?? String(this.simulation.choose(`tool:${step}`, domain));
+    this.#kinds.set(step, kind);
     const id = `${step}/${turn}`;
     const last = calls.findLast((call) => stepOf(call.id) === step && !call.isInterrupted);
     const further = last && goOn(last);
-    return (further ? [further] : plan(known, this.editing)).map((make, index) => {
+    const makers = this.#scripted(step, calls) ?? (further ? [further] : plan(kind, this.editing));
+    return makers.map((make, index) => {
       const ownId = index === 0 ? id : `${id}+${index}`;
-      const asked = { ...make(ownId), id: ownId, kind: known, generation, deliveryId };
+      const { now: askedAt, executed: askedIn } = this.simulation;
+      const place = { generation, deliveryId, askedAt, askedIn };
+      const asked = { ...make(ownId), id: ownId, kind, ...place };
       this.asked.set(ownId, asked);
       // Core also makes a job of a command that takes longer than the model waits for it.
       this.hasJobs ||= asked.toolName === "bash";

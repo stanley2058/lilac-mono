@@ -2,7 +2,13 @@ import type { NativeStore } from "@stanley2058/lilac-native-store/store";
 import type { Database } from "bun:sqlite";
 import type { Generation } from "../engine/simulation";
 import type { Production } from "../production";
-import type { Installation, Principal, ResolveUser, SignInProduction } from "../sign-in-production";
+import type {
+  Clerk,
+  Installation,
+  Principal,
+  ResolveUser,
+  SignInProduction,
+} from "../sign-in-production";
 import type { IdentityProvider } from "./identity-provider";
 import { ORIGIN } from "./web-server";
 
@@ -13,7 +19,22 @@ export type Authority = (
   core: Generation,
   store: NativeStore,
   database: Database,
-) => Pick<Installation, "auth" | "webSessions">;
+) => Pick<Installation, "auth" | "webSessions" | "clerk">;
+
+/** The same, where the users can have accounts of other services with the provider. */
+export function linkedAuthority(
+  production: Production,
+  { auth }: SignInProduction,
+  provider: IdentityProvider,
+  owner: string,
+): Authority {
+  const open = openAuthority(production, owner);
+  return (core, store, database) => ({
+    ...open(core, store, database),
+    // Core asks it for nothing but the accounts, because no session is one of the provider.
+    clerk: provider.directoryFor(core, production, auth) as Clerk,
+  });
+}
 
 /** Everybody is who the client says, without a session. */
 export function openAuthority({ Result }: Production, owner: string): Authority {

@@ -124,6 +124,7 @@ export type CoreProduction = {
   readonly router: typeof import("@stanley2058/lilac-surface-discord/discord-request-router");
   readonly publish: typeof import("@stanley2058/lilac-surface-discord/discord-request-router/publish");
   readonly eventDeadLetters: typeof import("@stanley2058/lilac-surface-discord/discord-request-router/dead-letters");
+  readonly subagentView: typeof import("@stanley2058/lilac-surface-native/subagents");
   readonly suppression: typeof import("@stanley2058/lilac-workflow/workflow-router-suppression");
   readonly agent: typeof import("@stanley2058/lilac-agent");
   readonly config: typeof import("@stanley2058/lilac-utils");
@@ -131,6 +132,7 @@ export type CoreProduction = {
   readonly ingress: typeof import("../../src/surface/bridge/publish-to-bus");
   readonly relay: typeof import("../../src/surface/bridge/subscribe-from-bus");
   readonly attachment: typeof import("../../src/tool-server/tools/attachment");
+  readonly toolPaths: typeof import("@stanley2058/lilac-fs/attachment-utils");
   readonly startup: typeof import("../../src/runtime/agent-run-startup");
   readonly bus: typeof import("../../src/runtime/core-event-bus");
   readonly cleanup: typeof import("../../src/runtime/core-runtime-cleanup");
@@ -163,6 +165,7 @@ export async function loadCoreProduction({ root }: Production): Promise<CoreProd
     eventDeadLetters: await dependency(
       "@stanley2058/lilac-surface-discord/discord-request-router/dead-letters",
     ),
+    subagentView: await dependency("@stanley2058/lilac-surface-native/subagents"),
     suppression: await dependency("@stanley2058/lilac-workflow/workflow-router-suppression"),
     agent: await dependency("@stanley2058/lilac-agent"),
     config: await dependency("@stanley2058/lilac-utils"),
@@ -170,6 +173,7 @@ export async function loadCoreProduction({ root }: Production): Promise<CoreProd
     ingress: await import(path.join(core, "src/surface/bridge/publish-to-bus.ts")),
     relay: await import(path.join(core, "src/surface/bridge/subscribe-from-bus.ts")),
     attachment: await import(path.join(core, "src/tool-server/tools/attachment.ts")),
+    toolPaths: await dependency("@stanley2058/lilac-fs/attachment-utils"),
     startup: await import(startup),
     bus: await import(path.join(core, "src/runtime/core-event-bus.ts")),
     cleanup: await import(path.join(core, "src/runtime/core-runtime-cleanup.ts")),

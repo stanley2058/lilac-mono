@@ -2,6 +2,7 @@ import { BOT } from "../../models/chat";
 import { DIVIDER } from "../../models/discord/view";
 import { namesIn } from "../../models/language-model";
 import { mentionsBesideAReply } from "./blocks";
+import { isOfTool } from "../../models/tools/plan-surface";
 import type { Check, CoreState, Message, Request } from "./state";
 import type { Fate, Talk, Version } from "./talk";
 
@@ -124,11 +125,12 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
     const versions = fate?.versions ?? [];
     if (versions.length > 0 && !versions.some((version) => hasSaid(version, quoted.saying)))
       complain("prompt-has-what-was-said", "text", `${quoted.name} never said ${quoted.saying}`);
-    if (quoted.reactions.length > 0 && fate?.reactedAt === undefined)
+    const ofUsers = quoted.reactions.filter((emoji) => !isOfTool(emoji));
+    if (ofUsers.length > 0 && fate?.reactedAt === undefined)
       complain(
         "prompt-has-what-was-said",
         "reaction",
-        `Nobody has put ${quoted.reactions.join(" ")} on ${quoted.name}`,
+        `Nobody has put ${ofUsers.join(" ")} on ${quoted.name}`,
       );
     if (!fate || request.inputs.includes(quoted.name)) return;
     requireNews(quoted, fate, request);

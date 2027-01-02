@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=web, settings=fixed
+A fetch gives the beginning of the page for each offset.
+`page-is-true` must notice.
+
+diff --git a/packages/web-tools/src/web/page-content.ts b/packages/web-tools/src/web/page-content.ts
+index 472a1ae..c148884 100644
+--- a/packages/web-tools/src/web/page-content.ts
++++ b/packages/web-tools/src/web/page-content.ts
+@@ -245,5 +245,5 @@ export function slicePageContent(params: {
+     isError: false,
+     title: params.content.title,
+-    content: value.slice(params.startOffset, params.startOffset + params.maxCharacters),
++    content: value.slice(0, params.maxCharacters),
+     length: value.length,
+     rearTruncated: value.length > params.startOffset + params.maxCharacters,

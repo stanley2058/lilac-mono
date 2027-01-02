@@ -22,7 +22,7 @@ export type ConsumerGroupView = {
   readonly pending: readonly Readonly<PendingEntry>[];
   readonly consumers: ReadonlyMap<string, number>;
 };
-export type StreamView = Pick<SimulatedStream, "entries" | "after"> & {
+export type StreamView = Pick<SimulatedStream, "entries" | "after" | "hasTrimmedAfter"> & {
   readonly lastId: StreamId;
   readonly groups: ReadonlyMap<string, ConsumerGroupView>;
 };
@@ -88,6 +88,8 @@ export class SimulatedStream {
   #shown: readonly StreamEntry[] | undefined;
   readonly groups = new Map<string, ConsumerGroup>();
   lastId: StreamId = LOWEST;
+  /** The last entry that was trimmed. */
+  #lastTrimmed: StreamId = LOWEST;
 
   /** The same array until an entry comes or goes, so that a reader can keep what it has made of it. */
   get entries(): readonly StreamEntry[] {
@@ -98,6 +100,7 @@ export class SimulatedStream {
   copy(): SimulatedStream {
     const copy = new SimulatedStream();
     copy.lastId = this.lastId;
+    copy.#lastTrimmed = this.#lastTrimmed;
     copy.#entries.push(...this.#entries);
     for (const [name, { lastDelivered, pending, consumers }] of this.groups) {
       copy.groups.set(name, {
@@ -154,7 +157,14 @@ export class SimulatedStream {
     const first = parseStreamId(minimum);
     const count = firstPast(this.#entries, (id) => compareStreamIds(id, first) >= 0);
     if (count > 0) this.#shown = undefined;
-    return this.#entries.splice(0, count).length;
+    const trimmed = this.#entries.splice(0, count);
+    if (trimmed.length > 0) this.#lastTrimmed = parseStreamId(trimmed.at(-1)!.id);
+    return trimmed.length;
+  }
+
+  /** Whether an entry after this one was trimmed, so that nobody who reads on from here gets it. */
+  hasTrimmedAfter(offset: string): boolean {
+    return offset !== "$" && compareStreamIds(this.#lastTrimmed, parseStreamId(offset)) > 0;
   }
 
   createGroup(name: string, start: string): void {

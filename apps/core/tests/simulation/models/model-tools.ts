@@ -37,6 +37,7 @@ export function modelTools(
     readonly tools: ToolRun[];
     readonly begunFiles: string[];
     readonly sentFiles: string[];
+    readonly filesInPlace: Set<string>;
   },
   generation: Generation,
   sendFile: (file: string, context: unknown) => Promise<void>,
@@ -86,9 +87,11 @@ export function modelTools(
     }),
     execute: async ({ file }, { toolCallId, context }) => {
       model.begunFiles.push(file);
+      model.filesInPlace.delete(file);
       try {
         await sendFile(file, context);
         model.sentFiles.push(file);
+        model.filesInPlace.add(file);
       } catch (error) {
         // A real model says so in its answer. This one goes on, so the answer comes without the file.
         generation.note(`cannot send ${file}: ${error instanceof Error ? error.message : ""}`);

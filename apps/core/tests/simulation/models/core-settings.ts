@@ -7,6 +7,8 @@ import { heartbeatConfig, type HeartbeatPlan } from "./core-heartbeat";
 
 /** The one that Core takes by itself, and one that a user can ask for. */
 export const MODELS = ["openai/simulated", "openai/other"] as const;
+/** The name under which an agent can take the second one for a subagent. */
+export const AGENT_MODEL = "other";
 /** The one that Core takes when the first one fails, if the case has it. */
 export const SPARE_MODEL = "openai/spare";
 const CAPABILITY = {
@@ -41,6 +43,7 @@ export function configFile(input: {
     tools: { editFile: { hashline: hasAnchors } },
     models: {
       main: { model, ...(fallback ? { fallback } : {}) },
+      def: { [AGENT_MODEL]: { model: MODELS[1], agentCanSelect: true } },
       // Otherwise each instance reads a catalog from the network.
       capability: {
         forceUnknownProviders: ["openai"],

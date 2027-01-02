@@ -6,7 +6,7 @@ import { unfinished as isActive, type TriggerRules } from "../workflow/schedule"
 import { Deadlines, mustHaveStopped } from "./deadline";
 import { hasLostItsStorage } from "./losses";
 import { isFromTool, type RunUsers } from "./run-users";
-import { isLeftByItsModel, type Check, type CoreState } from "./state";
+import { isLeftByItsModel, type Check, type WorkState } from "./state";
 import {
   isSaidAgain,
   isTakenForIdle,
@@ -36,7 +36,7 @@ export type RunsCheck = Check & {
  * ends once, with what its plan returns, and only a user cancels it. Its agents stop when it does.
  */
 export function runChecks(
-  state: CoreState,
+  state: WorkState,
   tables: WorkflowTables,
   input: {
     readonly plan: Plan;
@@ -96,9 +96,7 @@ export function runChecks(
     if (parameters.redis === "outages" || parameters.model === "outages") return;
     const isGivenUp = state
       .rows()
-      .some(({ requestId, ...row }) =>
-        requestId.startsWith("wfr:") ? state.isGivenUp({ requestId, ...row }) : false,
-      );
+      .some((row) => row.requestId.startsWith("wfr:") && state.isGivenUp(row));
     if (isGivenUp || isTakenForIdle(state, run)) return;
     if (hasLostItsStorage(state) || isLeftByItsModel(state, agentsOf(run.id))) return;
     violation(

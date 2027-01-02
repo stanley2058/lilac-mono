@@ -2,8 +2,9 @@ import type { ToolSet } from "ai";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
+import type { DiscordSearchStore } from "@stanley2058/lilac-discord-store/discord-search-store";
 import type { DiscordAdapter } from "@stanley2058/lilac-surface-discord/discord-adapter";
-import type { TranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
+import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transcript-store";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowRevision } from "@stanley2058/lilac-workflow/workflow-domain";
@@ -20,6 +21,8 @@ type RunnerInput = Parameters<typeof startBusAgentRunner>[0];
 
 /** What only some cases give to Core: more parts of its pipeline, and how to release what they leave open. */
 export type CoreExtension = {
+  /** Where the agent works, if not in the directory of Core. */
+  readonly workspace?: string;
   readonly parts?: Partial<RequestPipelineParts>;
   readonly releases?: Partial<RequestPipelineReleases>;
   /** Runs before Core opens its pipeline, as its connection to Redis does. */
@@ -37,14 +40,19 @@ export type ExtendCore = (input: {
   readonly pipeline: RequestPipeline;
   /** The bus that keeps the requests that are published on it. */
   readonly bus: LilacBus;
+  /** By the ID of a publication, what the trace calls its request. */
+  readonly publications: Map<string, string>;
   readonly redis: Redis;
   readonly workflows: DurableWorkflowStore;
-  readonly transcripts: TranscriptStore;
+  readonly transcripts: SqliteTranscriptStore;
   readonly blobStore: BlobStore;
   readonly config: CoreConfig;
   /** Missing if somebody edits the configuration, so that Core has to look at the file. */
   readonly fixedConfig: CoreConfig | undefined;
-  readonly adapter: DiscordAdapter;
+  /** Missing in a Core without Discord. */
+  readonly adapter: DiscordAdapter | undefined;
+  /** The messages of Discord that it has indexed, where it has that surface. */
+  readonly searchStore?: DiscordSearchStore;
   readonly coordinator: ReturnType<typeof createCoreRequestDelivery>["coordinator"];
   readonly requests: ReturnType<typeof createCoreRequestDelivery>["store"];
   readonly directory: string;

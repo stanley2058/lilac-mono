@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+An agent cannot find a tool by its exact name.
+`deferred-tool-is-found` must notice.
+
+diff --git a/apps/core/src/plugins/tool-catalog.ts b/apps/core/src/plugins/tool-catalog.ts
+index 280da6c..bb4ac25 100644
+--- a/apps/core/src/plugins/tool-catalog.ts
++++ b/apps/core/src/plugins/tool-catalog.ts
+@@ -209,5 +209,5 @@ function parseToolSearchQuery(query: string): ParsedToolSearchQuery {
+   const trimmed = query.trim();
+   if (/^select:/i.test(trimmed)) {
+-    const names = trimmed.slice(trimmed.indexOf(":") + 1).split(",");
++    const names = trimmed.slice(trimmed.indexOf(":")).split(",");
+     return { type: "select", names: uniqueNormalizedTerms(names) };
+   }

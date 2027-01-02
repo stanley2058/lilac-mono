@@ -5,6 +5,7 @@ import {
   failureOf,
   hashOf,
   isDenied,
+  readBytes,
   readText,
   resolveExisting,
   RunnerError,
@@ -104,6 +105,39 @@ export function readFile(request: ReadRequest, unsupported: Unsupported): object
     },
     realPath: real,
   };
+}
+
+export type ReadBytesRequest = Target & {
+  readonly maxBytes?: number;
+  readonly prefixBytes?: number;
+};
+
+/** `read_file_bytes` in src/files/read.rs. The bytes follow the value of the reply. */
+export function readFileBytes(request: ReadBytesRequest): {
+  readonly value: object;
+  readonly bytes?: Uint8Array;
+} {
+  const { path, maxBytes = Number.POSITIVE_INFINITY, prefixBytes } = request;
+  try {
+    const real = resolveExisting(request, "readFile");
+    const whole = readBytes(real);
+    if (whole.byteLength > maxBytes) {
+      const message = `File is too large to inline (${whole.byteLength} bytes; maximum ${maxBytes} bytes): ${path}`;
+      const error = { code: "MEDIA_TOO_LARGE", message };
+      return { value: { result: { success: false, resolvedPath: path, error } } };
+    }
+    const bytes = whole.subarray(0, prefixBytes);
+    const result = {
+      success: true,
+      resolvedPath: path,
+      fileHash: hashOf(bytes),
+      bytesLength: bytes.byteLength,
+      ...(prefixBytes === undefined ? {} : { totalBytes: whole.byteLength }),
+    };
+    return { value: { result, realPath: real }, bytes };
+  } catch (error) {
+    return { value: { result: failureOf(path, error) } };
+  }
 }
 
 export type GrepRequest = Target & {

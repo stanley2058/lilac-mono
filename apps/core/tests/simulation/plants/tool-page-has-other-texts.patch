@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+A message in a page has lost its first letter.
+`page-has-real-messages` must notice.
+
+diff --git a/packages/surface-contracts/src/thread-control.ts b/packages/surface-contracts/src/thread-control.ts
+index da450fb..ee70e40 100644
+--- a/packages/surface-contracts/src/thread-control.ts
++++ b/packages/surface-contracts/src/thread-control.ts
+@@ -125,5 +125,5 @@ export function boundTimelineText(
+   const end = textOffset + maxChars;
+   const offset = textOffset > 0 ? { textOffset } : {};
+-  if (text.length <= end) return { text: text.slice(textOffset), truncated: false, ...offset };
++  if (text.length <= end) return { text: text.slice(textOffset || 1), truncated: false, ...offset };
+   return { text: text.slice(textOffset, end), truncated: true, ...offset, nextTextOffset: end };
+ }

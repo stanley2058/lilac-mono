@@ -1,8 +1,9 @@
-import type { Domain } from "../engine/decisions";
+import type { DecisionValue, Domain } from "../engine/decisions";
 import type { Generation, Simulation } from "../engine/simulation";
 import type { Production } from "../production";
 import type {
   Principal,
+  Clerk,
   ProviderAuthenticator,
   ResolveUser,
   SignInProduction,
@@ -18,6 +19,9 @@ const FAR_FUTURE_SECONDS = 4_000_000_000;
 /** What the provider does with a request. A number is how long it is down from now on. */
 const FATES: Domain = ["answers", "fails", 20_000, 600_000];
 const DOWN = "The provider is down";
+/** The same for a question about the accounts of a user, which can also take its time. */
+const LOOKUP_FATES: Domain = ["answers", "slow", "fails", 20_000, 600_000];
+const SLOW_MS = 8_000;
 
 type ProviderSession = {
   readonly id: string;
@@ -26,9 +30,25 @@ type ProviderSession = {
   endedAt: number | undefined;
 };
 
+/** What the provider has told a Core of the accounts of a user, or undefined if it was down. */
+export type Lookup = {
+  readonly user: string;
+  readonly core: Generation;
+  readonly at: number;
+  readonly accounts: readonly string[] | undefined;
+};
+
 /** A client that is no browser shows this token of its user, which lives longer than a case. */
 export function accessTokenOf(user: string): string {
   return `access.${user}`;
+}
+
+function profile(user: string, accounts: readonly string[]) {
+  return {
+    providerUserId: user,
+    displayName: user,
+    ...(accounts.length > 0 ? { discordUserIds: accounts } : {}),
+  };
 }
 
 /**
@@ -38,11 +58,15 @@ export function accessTokenOf(user: string): string {
 export class IdentityProvider {
   readonly #sessions = new Map<string, ProviderSession>();
   readonly #browsers = new Map<string, ProviderSession>();
+  readonly #accounts = new Map<string, readonly string[]>();
+  readonly lookups: Lookup[] = [];
   #downUntil = 0;
 
   constructor(
     private readonly simulation: Simulation,
     private readonly isUnplugged: (process: string) => boolean,
+    /** Whether it answers every question about the accounts of a user at once. */
+    private readonly isSteady = false,
   ) {}
 
   /** The user signs in with this browser. */
@@ -113,6 +137,54 @@ export class IdentityProvider {
       if (typeof fate === "number") this.#downUntil = simulation.now + fate;
       if (fate !== "answers") return answer({ error: new Error(DOWN) });
       answer({ value: execute() });
+    }).answer;
+  }
+
+  /** From now on, these are all accounts of Discord that the user has linked. */
+  link(user: string, accounts: readonly string[]): void {
+    this.#accounts.set(user, accounts);
+  }
+
+  accountsOf(user: string): readonly string[] {
+    return this.#accounts.get(user) ?? [];
+  }
+
+  /** `lookupUser` of `auth-clerk.ts`, which waits for as long as the provider takes. */
+  directoryFor(
+    core: Generation,
+    { Result }: Production,
+    { authFailure }: SignInProduction["auth"],
+  ): Pick<Clerk, "lookupUser"> {
+    const unavailable = () => authFailure("unavailable", "Provider user is unavailable");
+    return {
+      lookupUser: (user) =>
+        Result.tryPromise({ try: () => this.#lookUp(core, user), catch: unavailable }),
+    };
+  }
+
+  #fateOf(lookup: string): DecisionValue {
+    if (this.isSteady) return "answers";
+    const { simulation } = this;
+    if (simulation.now < this.#downUntil) return "fails";
+    return simulation.choose(`link:${lookup}`, LOOKUP_FATES);
+  }
+
+  #lookUp(core: Generation, user: string) {
+    const { simulation } = this;
+    const id = simulation.uniqueId(`${core.id} accounts of ${user}`);
+    return core.exchange<ReturnType<typeof profile>>("provider", id, (answer) => {
+      const fate = this.#fateOf(id);
+      if (typeof fate === "number") this.#downUntil = simulation.now + fate;
+      if (fate !== "answers") simulation.disturb(fate === "slow" ? SLOW_MS : 0);
+      const tell = (): void => {
+        const accounts = this.accountsOf(user);
+        this.lookups.push({ user, core, at: simulation.now, accounts });
+        answer({ value: profile(user, accounts) });
+      };
+      if (fate === "answers") return tell();
+      if (fate === "slow") return void core.after(id, SLOW_MS, tell);
+      this.lookups.push({ user, core, at: simulation.now, accounts: undefined });
+      answer({ error: new Error(DOWN) });
     }).answer;
   }
 

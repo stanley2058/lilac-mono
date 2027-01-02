@@ -1,8 +1,13 @@
 import path from "node:path";
 import type { ToolSet } from "ai";
 import type { CoreToolPluginManager } from "../../../../src/plugins";
+import type { RequestPipeline } from "../../../../src/runtime/request-pipeline";
 import type { Generation } from "../../engine/simulation";
+import { followHostWork } from "../../engine/host-files";
 import type { CoreExtension, ExtendCore } from "../core-extension";
+import type { SimulatedQuestions } from "../questions";
+import type { KitName } from "./kit-names";
+import { openKitServices, type KitProduction } from "./kit-services";
 import type { Editing } from "./plan";
 import type { ToolProduction } from "./production";
 import { attachmentLifecycle, startToolServer, type ToolServer } from "./server";
@@ -11,28 +16,62 @@ import { createSubagentParts, type SubagentSetup } from "./subagents";
 
 export const JOB_DB = "background-jobs.db";
 
+/** `read_video` runs `ffmpeg` in a way that is not simulated, so that this takes no time. */
+function followed(tools: ToolSet): ToolSet {
+  const video = tools.read_video;
+  if (!video?.execute) return tools;
+  const { execute } = video;
+  return {
+    ...tools,
+    read_video: {
+      ...video,
+      async execute(input, options) {
+        let result: unknown;
+        await followHostWork(async () => {
+          result = await execute(input, options);
+        });
+        return result;
+      },
+    },
+  };
+}
+
 /** Adds the simulated tools to those of Core, and chooses how the model changes files. */
 function withSimulated(
   manager: CoreToolPluginManager,
   simulated: ToolSet,
   editing: Editing,
-  onRun: (run: Omit<EquippedRun, "generation">) => void,
+  onRun: (run: Omit<EquippedRun, "generation" | "at">) => void,
+  watch: (tools: ToolSet, deliveryId: string | undefined) => ToolSet,
 ): CoreToolPluginManager {
   const names = Object.keys(simulated);
   return {
     ...manager,
     async buildLevel1ToolsetResult(params) {
-      const { requestId, safetyMode } = params.requestContext ?? {};
-      if (requestId) onRun({ requestId, isRestricted: safetyMode === "restricted" });
+      const {
+        requestId,
+        requestDeliveryId,
+        sessionId = "",
+        safetyMode,
+      } = params.requestContext ?? {};
       const built = await manager.buildLevel1ToolsetResult({
         ...params,
         ...(params.editingToolMode === "none"
           ? {}
           : { editingToolMode: editing === "patch" ? "apply_patch" : "edit_file" }),
       });
+      if (built.isErr()) return built;
+      if (requestId)
+        onRun({
+          requestId,
+          deliveryId: requestDeliveryId,
+          sessionId,
+          isRestricted: safetyMode === "restricted",
+          tools: Object.keys(built.value.tools),
+        });
       return built.map((toolset) => ({
         ...toolset,
-        tools: { ...toolset.tools, ...simulated },
+        tools: { ...watch(followed(toolset.tools), requestDeliveryId), ...simulated },
         directToolNames: new Set([...toolset.directToolNames, ...names]),
         genericOutputNormalizerBypassTools: new Set([
           ...toolset.genericOutputNormalizerBypassTools,
@@ -40,6 +79,17 @@ function withSimulated(
         ]),
       }));
     },
+  };
+}
+
+/** What the surface of web clients gives to the tools, where Core has one. */
+function nativePortsOf({ native }: RequestPipeline) {
+  return {
+    nativeSearch: native?.search,
+    nativeAdapterForContext: native?.nativeAdapterForContext,
+    resourceAccessForContext: native?.resourceAccessForContext,
+    nativeAttachmentOutput: native?.attachmentOutput,
+    requestNativeSecret: native?.requestSecret,
   };
 }
 
@@ -56,6 +106,10 @@ export async function startCoreTools(
     readonly listen: (generation: Generation, handle: ToolServer["handle"]) => void;
     /** Its agents can delegate work to others. */
     readonly subagents?: SubagentSetup;
+    /** What the agent works with besides files and commands. */
+    readonly kit?: { readonly name: KitName; readonly production: KitProduction };
+    /** Questions to users, if its agents ask any. */
+    readonly questions?: SimulatedQuestions;
   },
 ): Promise<CoreExtension> {
   const { generation, pipeline, directory, blobStore, config, fatal } = core;
@@ -78,26 +132,35 @@ export async function startCoreTools(
   if (opened.isErr()) throw opened.error;
   const cache = production.requestCache.createRequestMessageCache();
   pipeline.requestMessageCache = cache;
+  const services = input.kit && openKitServices(input.kit.name, core, input.kit.production);
   let manager!: CoreToolPluginManager;
   let server!: ToolServer;
   return {
+    workspace,
     parts: {
       toolServer: {
         port: 0,
         create(surfaces) {
           manager = production.plugins.createCoreToolPluginManager({
             dataDir: directory,
+            nativeOwnerId: config.surface.native.auth.ownerId,
             runtime: {
               bus: core.bus,
               blobStore,
               config,
               toolResultArtifacts,
+              resourceAccess: pipeline.resources ?? undefined,
               jobs,
               transcriptStore: core.transcripts,
               durableWorkflowStore: core.workflows,
               surfaceAdapterResolver: surfaces.adapterResolver(),
+              threadControl: surfaces.threadControlResolver(),
+              ...nativePortsOf(pipeline),
+              ...(pipeline.questions ? { questions: pipeline.questions } : {}),
+              workflowProgressCards: pipeline.workflowProgress ?? undefined,
               subagentSnapshots: () => pipeline.agentRunner ?? undefined,
               attachmentOutputLifecycle: attachmentLifecycle(production, core.coordinator),
+              ...services?.runtime,
             },
           });
           server = startToolServer({
@@ -120,25 +183,18 @@ export async function startCoreTools(
     releases: {
       "temporaryFiles.remove": () => production.temporaryFiles.removeToolTemporaryFiles(),
       "jobStore.close": closeJobs,
+      ...services?.releases,
     },
     equip: (simulated) => ({
-      pluginManager: withSimulated(manager, simulated, editing, (run) =>
-        input.runs.push({ ...run, generation }),
+      pluginManager: withSimulated(
+        manager,
+        simulated,
+        editing,
+        (run) => input.runs.push({ ...run, generation, at: generation.simulation.now }),
+        (built, deliveryId) => input.questions?.watch(generation, built, deliveryId) ?? built,
       ),
       toolResultArtifacts,
       cwd: workspace,
-      resolveDiscordSessionContext(sessionId) {
-        const sessions = Reflect.get(core.adapter, "store") as {
-          getSession(id: string): {
-            readonly parent_channel_id: string | null;
-            readonly guild_id: string | null;
-          } | null;
-        };
-        const session = sessions.getSession(sessionId);
-        return session
-          ? { parentChannelId: session.parent_channel_id, guildId: session.guild_id }
-          : undefined;
-      },
       ...server.authority,
       workflowSubagentDispatcher: pipeline.subagentDispatcher ?? undefined,
     }),

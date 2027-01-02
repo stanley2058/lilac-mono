@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+An agent reads the newest message of a page first.
+`page-is-in-order` must notice.
+
+diff --git a/packages/surface-discord/src/discord-thread-control.ts b/packages/surface-discord/src/discord-thread-control.ts
+index 90c3505..4e0a24e 100644
+--- a/packages/surface-discord/src/discord-thread-control.ts
++++ b/packages/surface-discord/src/discord-thread-control.ts
+@@ -325,5 +325,5 @@ export function createDiscordThreadControl(input: {
+         const self = yield* Result.await(selfUserId());
+         // Discord returns pages newest first; agents read oldest first, as on native.
+-        const ordered = [...messages].sort(bySnowflake);
++        const ordered = [...messages].sort(bySnowflake).toReversed();
+         const items = await Promise.all(
+           ordered.map((message) => readableItem(message, config, self, read.maxCharsPerItem)),

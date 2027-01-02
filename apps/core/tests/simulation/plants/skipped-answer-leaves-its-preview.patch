@@ -1,5 +1,6 @@
 scenario: tools
 cases: 300
+parameters: kit=files
 A model decides that nobody needs an answer, and Core leaves the preview in the chat, both when the decision comes and
 at the end of the run. `work-settles-in-one-life` must notice, with a reply that is left over.
 

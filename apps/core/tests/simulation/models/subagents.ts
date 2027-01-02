@@ -1,5 +1,6 @@
 import type { ToolSet } from "ai";
 import type { Domain } from "../engine/decisions";
+import { AGENT_MODEL } from "./core-settings";
 import type { Generation, Simulation } from "../engine/simulation";
 import type { Act, Call, ModelCall, ModelExtension, Prompt, UsualAct } from "./language-model";
 import { reportsIn, textsOf, type Report } from "./subagent-prompt";
@@ -8,6 +9,7 @@ import { EFFECT, SKIP_REPLY } from "./tools/plan";
 
 const DELEGATE = "subagent_delegate";
 const ORCHESTRATE = "orchestrate";
+const CONTEXT = "context";
 /** An agent gets the tool that controls its subagents only when it has looked for it. */
 const FIND = "find_tools";
 /** As production's configuration has it: a primary agent has children, and those can have children too. */
@@ -22,7 +24,17 @@ const USES: Domain = [
   "queue",
   "auto",
   "interrupt",
+  "resettle",
+  "reads",
+  "reads-all",
+  "lists",
 ];
+/** Uses that look at the runs of its subagents and change nothing. */
+const LOOKS: Readonly<Record<string, (runId: string) => object>> = {
+  reads: (ref) => ({ action: "read", ref, limit: 20 }),
+  "reads-all": (ref) => ({ action: "read", ref, limit: 20, view: "activity" }),
+  lists: () => ({ action: "list" }),
+};
 /** What an agent does before it waits for its subagents. */
 const WORDS: Domain = ["none", "steer", "auto"];
 const ORDER = /\b((?:child|note)-\d+) has work\b/gu;
@@ -45,10 +57,21 @@ export type Order = {
   readonly prompts: number;
   /** The run that a note is for. */
   readonly runId: string | undefined;
+  /** Whether the run gets another model from here on. */
+  readonly hasNewModel?: boolean;
 };
 
 /** A run that its agent has stopped. */
 export type Interruption = { readonly runId: string; readonly at: number };
+
+/** A question of an agent about a run that it has started. */
+export type Look = {
+  readonly toolCallId: string;
+  readonly runId: string;
+  readonly input: object;
+  /** How many prompts there were by then. */
+  readonly prompts: number;
+};
 
 /** What one prompt says of the subagents of its agent. */
 export type SubagentPrompt = {
@@ -88,6 +111,7 @@ export class SubagentModel implements ModelExtension {
   readonly orders = new Map<string, Order>();
   readonly prompts: SubagentPrompt[] = [];
   readonly interruptions: Interruption[] = [];
+  readonly looks: Look[] = [];
   /** How many steps each order takes. */
   readonly #steps = new Map<string, number>();
   /** What each step is for. */
@@ -137,7 +161,10 @@ export class SubagentModel implements ModelExtension {
   /** Writes down what a model reads for the first time. */
   #note(generation: Generation, calls: readonly PromptedCall[]): void {
     for (const { id, toolName, output = "nothing", isError } of calls) {
-      if (![DELEGATE, ORCHESTRATE, FIND].includes(toolName) || this.#noted.has(`${id}: ${output}`))
+      if (
+        ![DELEGATE, ORCHESTRATE, FIND, CONTEXT].includes(toolName) ||
+        this.#noted.has(`${id}: ${output}`)
+      )
         continue;
       this.#noted.add(`${id}: ${output}`);
       const text = output.replace(RANDOM, "").slice(0, NOTED_CHARACTERS);
@@ -174,7 +201,7 @@ export class SubagentModel implements ModelExtension {
   /** Orders of a child name the tool call that they come from, which begins with the name of its parent. */
   #depthOf(name: string): number {
     const { toolCallId } = this.orders.get(name) ?? this.simulation.defect(`Nobody gave ${name}`);
-    return toolCallId.startsWith("channel-") ? 1 : 2;
+    return /^(?:child|note)-/u.test(toolCallId) ? 2 : 1;
   }
 
   /** Whether the agent has children at work. It then says nothing until it hears of them, or answers meanwhile. */
@@ -215,6 +242,7 @@ export class SubagentModel implements ModelExtension {
     mode: Order["kind"],
     runId: string,
     calls: readonly PromptedCall[],
+    settings: { readonly model?: string } = {},
   ): Call {
     if (!hasControl(calls)) return this.#find();
     const name = `note-${(this.#notes += 1)}`;
@@ -226,8 +254,9 @@ export class SubagentModel implements ModelExtension {
       generation: call.generation,
       prompts: this.prompts.length,
       runId,
+      hasNewModel: settings.model !== undefined,
     });
-    const input = { action: "send", ref: runId, message: `${name} has work`, mode };
+    const input = { action: "send", ref: runId, message: `${name} has work`, mode, ...settings };
     return { toolCallId, toolName: ORCHESTRATE, input };
   }
 
@@ -256,13 +285,23 @@ export class SubagentModel implements ModelExtension {
     this.#uses.set(step, wanted);
     if (wanted === EFFECT) return usual;
     const runId = lastRunIn(calls);
+    const look = LOOKS[wanted];
+    if (look) {
+      if (!runId) return usual;
+      const input = look(runId);
+      this.looks.push({ toolCallId, runId, input, prompts: this.prompts.length });
+      return { toolCallId, toolName: CONTEXT, input };
+    }
     const isControl = !["deferred", "sync"].includes(wanted);
     if (runId && isControl && !hasControl(calls)) return this.#find();
     if (wanted === "interrupt" && runId) {
       this.interruptions.push({ runId, at: this.simulation.now });
       return { toolCallId, toolName: ORCHESTRATE, input: { action: "interrupt", ref: runId } };
     }
-    const kind = wanted === "interrupt" ? "deferred" : (wanted as Order["kind"]);
+    if (wanted === "resettle" && runId)
+      return this.#send(call, toolCallId, "auto", runId, calls, { model: AGENT_MODEL });
+    const isNew = wanted === "interrupt" || wanted === "resettle";
+    const kind = isNew ? "deferred" : (wanted as Order["kind"]);
     if (runId && isControl) return this.#send(call, toolCallId, kind, runId, calls);
     // The tool of the deepest agent is missing.
     if (depth >= DEEPEST) return usual;

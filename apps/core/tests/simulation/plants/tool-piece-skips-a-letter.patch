@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+The next piece of a long message begins one letter late.
+`piece-is-of-its-message` must notice.
+
+diff --git a/packages/surface-contracts/src/thread-control.ts b/packages/surface-contracts/src/thread-control.ts
+index da450fb..2774b6a 100644
+--- a/packages/surface-contracts/src/thread-control.ts
++++ b/packages/surface-contracts/src/thread-control.ts
+@@ -126,5 +126,5 @@ export function boundTimelineText(
+   const offset = textOffset > 0 ? { textOffset } : {};
+   if (text.length <= end) return { text: text.slice(textOffset), truncated: false, ...offset };
+-  return { text: text.slice(textOffset, end), truncated: true, ...offset, nextTextOffset: end };
++  return { text: text.slice(textOffset, end), truncated: true, ...offset, nextTextOffset: end + 1 };
+ }
+ 

@@ -1,6 +1,9 @@
-import type { ToolAgent } from "../../models/tools/agent";
+import type { ToolAgent, ToolPrompt } from "../../models/tools/agent";
+import { valueOf } from "../../models/tools/answers";
+import type { PromptedCall } from "../../models/tools/prompt";
+import type { AskedCall } from "../../models/tools/steps";
 import { JobRows, type JobRow } from "./job-rows";
-import type { Check, CoreState } from "./state";
+import type { Check, WorkState } from "./state";
 
 /** Within this time, a job can still end by itself before Core stops it. */
 const STOP_MS = 10_000;
@@ -11,12 +14,21 @@ export type ToolJobCheck = Check & {
   close(): void;
 };
 
+/** As `list` of job-service.ts limits it. */
+const MOST_LISTED = 50;
+
+/** What `job` says when a model asks for the jobs of its session. */
+type JobList = { readonly jobs: readonly { readonly jobId: string; readonly label: string }[] };
+
 /** A command in the background ends once, and the session that started it hears of its end. */
-export function toolJobChecks(state: CoreState, agent: ToolAgent): ToolJobCheck {
+export function toolJobChecks(state: WorkState, agent: ToolAgent): ToolJobCheck {
   const { simulation } = state;
   const stored = new JobRows(state);
   const ends = new Map<string, string>();
   const reported = new Set<string>();
+  const listed = new Set<string>();
+  /** By the ID of each job that Core has ever stored, its session and the event that stored it. */
+  const owners = new Map<string, { readonly session: string; readonly storedIn: number }>();
   const unawaitedSince = new Map<string, number>();
   let prompts = 0;
 
@@ -36,10 +48,43 @@ export function toolJobChecks(state: CoreState, agent: ToolAgent): ToolJobCheck 
       violate("job-ends-with-its-request", job, `ran on for ${simulation.now - since} ms`);
   };
 
+  /** A list has the jobs of its session, also those that have ended, and no others. */
+  const requireList = (listing: PromptedCall, { deliveryId, askedIn }: AskedCall): void => {
+    const list = valueOf<JobList>(listing);
+    const session = agent.steps.runs.findLast((run) => run.deliveryId === deliveryId)?.sessionId;
+    if (!list || session === undefined || listed.has(listing.id)) return;
+    listed.add(listing.id);
+    const names = new Set(list.jobs?.map(({ jobId }) => jobId));
+    const wrong = [...names].find((name) => owners.get(name)?.session !== session);
+    const missing = stored
+      .all()
+      .find(
+        ({ id, session: owner }) =>
+          owner === session && owners.get(id)!.storedIn < askedIn && !names.has(id),
+      );
+    if (list.jobs && !wrong && (!missing || names.size === MOST_LISTED)) return;
+    simulation.violation({
+      invariant: "job-list-is-true",
+      operation: missing ? "missing" : "wrong",
+      detail: `${listing.id} is wrong about ${missing?.id ?? wrong}: ${listing.output?.slice(0, 300)}`,
+    });
+  };
+
+  const requireLists = ({ calls }: ToolPrompt): void => {
+    for (const call of calls) {
+      const asked = agent.steps.asked.get(call.id);
+      if (asked?.kind === "lists-jobs") requireList(call, asked);
+    }
+  };
+
   return {
     check() {
-      for (const { endedJobs } of agent.prompts.slice(prompts))
-        for (const id of endedJobs) reported.add(id);
+      for (const { id, session } of jobs())
+        if (!owners.has(id)) owners.set(id, { session, storedIn: simulation.executed });
+      for (const prompt of agent.prompts.slice(prompts)) {
+        for (const id of prompt.endedJobs) reported.add(id);
+        requireLists(prompt);
+      }
       prompts = agent.prompts.length;
       for (const job of jobs()) {
         const end = ends.get(job.id);

@@ -3,7 +3,7 @@ import type { PromptedCall } from "./prompt";
 import { END, LOG, madeFile, NOTES } from "./workspace";
 
 export const EFFECT = "effect";
-const STOPPED = "a job to stop";
+export const STOPPED = "a job to stop";
 const JOB = new RegExp(`"jobId":"([^"]+)","label":"${STOPPED}"`, "u");
 const ABSENT = "no such line";
 export const SKIP_REPLY = "skip_reply";
@@ -16,18 +16,18 @@ export type PlannedCall = { readonly toolName: string; readonly input: object };
 /** Which tool changes files: `patch`, or `edit` with the old text or with the anchors of lines. */
 export type Editing = "patch" | "edit" | "anchors";
 /** Makes one call from its ID. */
-type Maker = (id: string) => PlannedCall;
+export type Maker = (id: string) => PlannedCall;
 /** What the model does in a step before it reads any result. */
 type Plan = (editing: Editing) => readonly Maker[];
 
-const bash = (command: string, options: object = {}): PlannedCall => ({
+export const bash = (command: string, options: object = {}): PlannedCall => ({
   toolName: "bash",
   input: { command, ...options },
 });
 /** Calls a tool of the tool server with the `tools` program. */
-const server = (callable: string, input: object): PlannedCall =>
+export const server = (callable: string, input: object): PlannedCall =>
   bash(`tools ${callable} --input='${JSON.stringify(input)}'`);
-const read = (path: string, options: object = {}): PlannedCall => ({
+export const read = (path: string, options: object = {}): PlannedCall => ({
   toolName: "read",
   input: { path, ...options },
 });
@@ -84,6 +84,9 @@ function changeInVain(editing: Editing, id: string): PlannedCall {
 
 const writes: Maker = (id) => bash(`echo '${id}' >> ${LOG}; echo '${id}'`);
 
+/** A service that still runs when a short fault is over. No other surface draws it. */
+export const LONG_SERVICE = "leaves-a-long-service";
+
 /** What the model can do in one step besides the effect that it had at first. */
 const PLANS: Readonly<Record<string, Plan>> = {
   effect: () => [() => effect],
@@ -125,6 +128,9 @@ const PLANS: Readonly<Record<string, Plan>> = {
   "leaves-a-service": () => [
     (id) => bash(`echo '${id}'; sleep 25; echo 'at last'`, { background: "service" }),
   ],
+  [LONG_SERVICE]: () => [
+    (id) => bash(`echo '${id}'; sleep 150; echo 'at last'`, { background: "service" }),
+  ],
   "sends-a-message": () => [(id) => server("surface.messages.send", { text: noteOf(id) })],
   "attaches-a-file": () => [
     (id) => server("attachment.add_files", { paths: [NOTES], filenames: [attachedName(id)] }),
@@ -146,16 +152,16 @@ const PLANS: Readonly<Record<string, Plan>> = {
   ],
 };
 
-const KINDS = Object.keys(PLANS);
+export const KINDS = Object.keys(PLANS).filter((kind) => kind !== LONG_SERVICE);
 const CHANGES = KINDS.filter((kind) => kind.startsWith("changes"));
 /** What a call sends to the chat. */
 export function noteOf(id: string): string {
   return `note ${id.replace(/\W+/gu, "-")}`;
 }
 
-/** A name that tells which call has attached a file. */
+/** Tells which call has attached a file, and does not read as the name of a message. */
 export function attachedName(id: string): string {
-  return `${id.replace(/\W+/gu, "-")}.txt`;
+  return `${id.replace(/\W+/gu, "_")}.txt`;
 }
 
 /** Jobs are drawn more often, because few of them still run when their request is cancelled or Core ends. */
@@ -163,18 +169,27 @@ const JOBS = ["starts-a-job", "starts-a-job", "leaves-a-service"];
 /** Changes of files are drawn three times as often, because most faults of a runner matter to them alone. */
 export const STEPS = [...KINDS, ...CHANGES, ...CHANGES, ...JOBS] as unknown as Domain;
 
+/** For cases about users who do not wait for the end of a job. Only a service outlives its turn. */
+export const STEPS_WITH_JOBS = [
+  ...STEPS,
+  ...Array.from({ length: 4 }, () => [...JOBS, LONG_SERVICE, LONG_SERVICE]).flat(),
+] as unknown as Domain;
+
 export function plan(kind: string, editing: Editing): readonly Maker[] {
   return PLANS[kind]!(editing);
 }
 
 /** What the model does with its last result: it reads the rest of a cut output, stops a job, or uses an anchor. */
-export function goOn({ toolName, output = "" }: PromptedCall): Maker | undefined {
+export function goOn(
+  { toolName, output = "" }: PromptedCall,
+  floodLines = FLOOD_LINES,
+): Maker | undefined {
   if (toolName === "bash") {
     const jobId = JOB.exec(output)?.[1];
     if (jobId) return () => ({ toolName: "job", input: { action: "stop", jobId } });
     const uri = ARTIFACT.exec(output)?.[0];
     return uri
-      ? () => read(uri, { start: { type: "line", line: FLOOD_LINES - 1 }, maxLines: 20 })
+      ? () => read(uri, { start: { type: "line", line: floodLines - 1 }, maxLines: 20 })
       : undefined;
   }
   const anchor = toolName === "read" ? ANCHOR.exec(output)?.[1] : undefined;

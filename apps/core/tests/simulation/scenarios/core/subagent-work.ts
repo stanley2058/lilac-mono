@@ -12,6 +12,7 @@ import { WorkflowTables } from "../workflow/tables";
 import type { CoreState } from "./state";
 import { NO_EXTRA, type ExtraWork } from "./extra-work";
 import { subagentChecks } from "./subagent-checks";
+import { subagentLookChecks } from "./subagent-look-checks";
 import type { Users } from "./users";
 
 /** How many runs Core allows at once: more than a case has, or so few that an agent is told to wait. */
@@ -67,7 +68,7 @@ export async function subagentWork(
         },
       };
     },
-    checks: [check],
+    checks: [check, subagentLookChecks(state, agent)],
     unfinished: () => check.unfinished(),
     close: () => tables.close(),
   };

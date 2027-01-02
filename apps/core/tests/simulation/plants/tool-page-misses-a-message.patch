@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+A page of a channel leaves its first message out.
+`page-has-no-gap` must notice.
+
+diff --git a/packages/surface-discord/src/discord-thread-control.ts b/packages/surface-discord/src/discord-thread-control.ts
+index 90c3505..7fd6c13 100644
+--- a/packages/surface-discord/src/discord-thread-control.ts
++++ b/packages/surface-discord/src/discord-thread-control.ts
+@@ -335,5 +335,5 @@ export function createDiscordThreadControl(input: {
+           activeRunId: input.router?.activeRequest(channelId)?.requestId ?? null,
+           // Discord keeps only posted messages, so both views return the same text items.
+-          items: items.flatMap((item) => item ?? []),
++          items: items.slice(1).flatMap((item) => item ?? []),
+           hasMore: Boolean(first && hasMore),
+           ...(first && hasMore ? { before: first } : {}),

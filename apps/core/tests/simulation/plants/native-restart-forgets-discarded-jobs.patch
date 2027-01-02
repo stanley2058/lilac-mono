@@ -1,5 +1,6 @@
 scenario: native
 cases: 600
+parameters: extra=jobs
 A Core that starts in the middle of a rewind finishes it, but leaves the jobs of the discarded turns.
 `a-rewind-takes-its-jobs` must notice.
 

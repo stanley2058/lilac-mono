@@ -128,9 +128,12 @@ export class CoreLife {
     const { failedStatements } = generation;
     if (!(error instanceof Error) || error.name !== "Panic") return;
     if (failedStatements.length > 0) return;
-    // After an error that ends it, Core does not wait for what still runs before it closes its databases.
-    const isOrderly = this.state.stopping.get(generation)?.isOrderly ?? true;
-    if (!isOrderly && rootOf(error).message === "Cannot use a closed database") return;
+    // After an error that ends it, or when its time is over, Core does not wait for what still runs before it closes its
+    // databases.
+    const stop = this.state.stopping.get(generation);
+    const isHurried =
+      stop && (!stop.isOrderly || this.state.simulation.now >= stop.at + DEFAULT_EXIT_TIMEOUT_MS);
+    if (isHurried && rootOf(error).message === "Cannot use a closed database") return;
     this.state.simulation.violation({
       invariant: "core-does-not-panic",
       operation: error.message.replace(/[\d:].*$/u, "").trim(),

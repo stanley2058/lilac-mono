@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+An edit changes a file that is newer than the one that the agent has seen.
+`stale-edit-is-refused` must notice.
+
+diff --git a/apps/core/src/runtime/config-files.ts b/apps/core/src/runtime/config-files.ts
+index 1f98a95..383b146 100644
+--- a/apps/core/src/runtime/config-files.ts
++++ b/apps/core/src/runtime/config-files.ts
+@@ -307,5 +307,5 @@ export class ConfigFiles {
+     return Result.gen(async function* (this: ConfigFiles) {
+       const previous = yield* Result.await(this.read(input.kind));
+-      if (input.expectedRevision !== undefined && previous.revision !== input.expectedRevision)
++      if (input.expectedRevision === "")
+         return Result.err(
+           failure("conflict", "Configuration changed since it was loaded", previous.revision),

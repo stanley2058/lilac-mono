@@ -2,11 +2,11 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { CommandHost, StartedCommand } from "../../models/runner/process";
 import type { ToolAgent, ToolPrompt } from "../../models/tools/agent";
-import { EFFECT } from "../../models/tools/plan";
+import { EFFECT, LONG_SERVICE } from "../../models/tools/plan";
 import type { PromptedCall } from "../../models/tools/prompt";
-import type { AskedCall } from "../../models/tools/steps";
-import { linesOf, LOG, madeIn, notedIn } from "../../models/tools/workspace";
-import type { Check, CoreState } from "./state";
+import { callsNamedIn, type AskedCall } from "../../models/tools/steps";
+import { linesOf, LOG, madeIn, notedIn, NOTES } from "../../models/tools/workspace";
+import type { Check, WorkState } from "./state";
 import { artifactsIn, judge, type Artifacts } from "./tool-results";
 
 /** 40 KiB of output, with what describes it. */
@@ -17,19 +17,32 @@ const LONGEST_RESULT = 48 * 1024;
  */
 const COMMAND_ENDS_MS = 45_000;
 
-type ToolStatus = { readonly toolCallId: string; readonly status: string; readonly run?: number };
 type Started = StartedCommand & { readonly startedAt: number };
 
-function callOf(script: string): string {
-  return /channel-\d+\/message-\d+\/tool-\d+\/\d+(?:\+\d+)?/u.exec(script)?.[0] ?? "";
+export function callOf(script: string): string {
+  return callsNamedIn(script)[0] ?? "";
+}
+
+/** Some commands name no channel. */
+function channelIn(script: string): string | undefined {
+  return /channel-\d+/u.exec(script)?.[0];
 }
 
 /** What the tools of an agent tell its model, and what they do to files and processes. */
 export function toolChecks(
-  state: CoreState,
+  state: WorkState,
   { steps, prompts }: ToolAgent,
   host: CommandHost,
   workspace: string,
+  {
+    placesOf = () => [workspace],
+    conversationOf = channelIn,
+  }: {
+    /** The directories in which a call can have worked, where that is not always the workspace. */
+    readonly placesOf?: (asked: AskedCall) => readonly string[];
+    /** The conversation that a command works for. */
+    readonly conversationOf?: (script: string) => string | undefined;
+  } = {},
 ): Check {
   const { simulation, model } = state;
   const judged = new Set<string>();
@@ -60,11 +73,19 @@ export function toolChecks(
     if (verdict.fault && !isUnreadable)
       violate("result-is-of-its-call", `${toolName} ${asked.kind}`, `${id}: ${verdict.fault}`);
     if (!verdict.writes || verdict.effect === "unknown") return;
-    const found = verdict.writes.map((file) => {
-      if (file === "notes") return notedIn(workspace).filter((line) => line === id).length;
-      if (file === "log") return linesOf(workspace, LOG).filter((line) => line === id).length;
-      return madeIn(workspace, id) === `${id}\n` ? 1 : 0;
-    });
+    const countIn = (place: string, file: string): number => {
+      if (file === "notes") {
+        // What must not be there can also be outside the part for changes.
+        const lines = verdict.effect === "done" ? notedIn(place) : linesOf(place, NOTES);
+        return lines.filter((line) => line === id).length;
+      }
+      if (file === "log") return linesOf(place, LOG).filter((line) => line === id).length;
+      return madeIn(place, id) === `${id}\n` ? 1 : 0;
+    };
+    const places = placesOf(asked);
+    const found = verdict.writes.map((file) =>
+      places.reduce((times, place) => times + countIn(place, file), 0),
+    );
     const expected = verdict.effect === "done" ? 1 : 0;
     if (found.every((times) => times === expected)) return;
     violate(
@@ -132,8 +153,7 @@ export function toolChecks(
   };
 
   const isAwaited = ({ command }: StartedCommand): boolean => {
-    // Some commands name no channel.
-    const channel = /channel-\d+/u.exec(command.script)?.[0];
+    const channel = conversationOf(command.script);
     const states = new Map(state.rows().map((row) => [row.id, row.state]));
     return [...state.requests].some(
       ([id, request]) =>
@@ -148,6 +168,9 @@ export function toolChecks(
     if (timeoutMs === undefined) return Number.POSITIVE_INFINITY;
     return Math.max(startedAt + timeoutMs, generation.pausedUntil) + COMMAND_ENDS_MS;
   };
+  /** Only the end of its conversation ends it early, and `closed-conversation-ends-its-jobs` looks after that. */
+  const isLongService = (script: string): boolean =>
+    steps.asked.get(callOf(script))?.kind === LONG_SERVICE;
   const unawaitedSince = new Map<StartedCommand, number>();
   const requireNoStrays = (): void => {
     for (const started of running) {
@@ -163,7 +186,7 @@ export function toolChecks(
           "timeout",
           `${command.script} still runs ${simulation.now - started.startedAt} ms after its start`,
         );
-      if (isAwaited(started)) {
+      if (isAwaited(started) || isLongService(command.script)) {
         unawaitedSince.delete(started);
         continue;
       }
@@ -177,50 +200,6 @@ export function toolChecks(
       );
     }
   };
-
-  /**
-   * A reply shows a tool as running from its start in the output of the request until its end there. The first event of
-   * a later run ends the tools of the one before. A run without a number, which the answer store has refused, takes back
-   * text first when it goes on after a crash, and that ends them too.
-   */
-  const requireToolEnds = (): void => {
-    for (const { id, requestId, outcome } of state.requests.values()) {
-      if (outcome?.kind !== "completed" || ended.has(id)) continue;
-      ended.add(id);
-      // A cancel of a queued message is a delivery of its request too, and ends before the run.
-      const isGoingOn = [...state.requests.values()].some(
-        (other) => other.requestId === requestId && !other.outcome,
-      );
-      if (isGoingOn) continue;
-      const running = new Set<string>();
-      let newest = 0;
-      for (const { fields } of state.outputEvents(requestId)) {
-        const {
-          run = 0,
-          toolCallId,
-          status,
-        } = (JSON.parse(fields.data!) as { json: ToolStatus }).json;
-        if (run > newest || (run === 0 && fields.type === "evt.agent.output.text.reset"))
-          running.clear();
-        newest = Math.max(newest, run);
-        if (fields.type !== "evt.agent.output.toolcall" || run < newest) continue;
-        if (status === "end") running.delete(toolCallId);
-        else running.add(toolCallId);
-      }
-      const [unended] = running;
-      // Without Redis nothing can say that a tool has ended. The last text replaces what the reply shows of it.
-      const isUnsent = simulation.unsentCalls.some((call) =>
-        call.includes(`publish-output(out.req.${requestId})`),
-      );
-      if (unended === undefined || isUnsent) continue;
-      violate(
-        "tool-status-ends",
-        "finish-output",
-        `The reply for ${requestId} ends while it shows that ${unended} runs`,
-      );
-    }
-  };
-  const ended = new Set<string>();
 
   /** The files that tools made for themselves. */
   const requireNoTemporaryFiles = (when: string): void => {
@@ -261,7 +240,6 @@ export function toolChecks(
         // A command takes the time that it has been told to take.
         model.busyUntil = Math.max(model.busyUntil, simulation.now);
       }
-      requireToolEnds();
       if (state.stopped.size === checkedStops) return;
       checkedStops = state.stopped.size;
       requireNoTemporaryFiles("stop");

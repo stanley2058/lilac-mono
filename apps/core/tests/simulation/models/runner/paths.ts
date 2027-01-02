@@ -62,13 +62,17 @@ export function resolveExisting(target: Target, operation: string): string {
   return real;
 }
 
-export function readText(file: string): string {
+export function readBytes(file: string): Buffer {
   const descriptor = refusable("open", file, () => fs.openSync(file, "r"));
   try {
-    return refusable("read", undefined, () => fs.readFileSync(descriptor, "utf8"));
+    return refusable("read", undefined, () => fs.readFileSync(descriptor));
   } finally {
     fs.closeSync(descriptor);
   }
+}
+
+export function readText(file: string): string {
+  return readBytes(file).toString("utf8");
 }
 
 export function writeText(file: string, text: string, createParents = false): void {
@@ -77,7 +81,7 @@ export function writeText(file: string, text: string, createParents = false): vo
   refusable("open", file, () => fs.writeFileSync(file, text));
 }
 
-export function hashOf(text: string): string {
+export function hashOf(text: string | Uint8Array): string {
   return createHash("sha256").update(text).digest("hex");
 }
 

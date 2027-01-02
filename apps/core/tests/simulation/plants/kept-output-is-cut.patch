@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=media, talk=lively
+A file that an agent takes out of its conversation has only the beginning.
+`kept-file-is-whole` must notice.
+
+diff --git a/packages/transcript/src/resource/transient.ts b/packages/transcript/src/resource/transient.ts
+index 44b40e8..de1e9d5 100644
+--- a/packages/transcript/src/resource/transient.ts
++++ b/packages/transcript/src/resource/transient.ts
+@@ -249,5 +249,5 @@ async function materializeTransientResource(input: {
+     try: () =>
+       opened.value.writeFile(
+-        content.value.data,
++        content.value.data.subarray(0, 1_000),
+         input.signal ? { signal: input.signal } : undefined,
+       ),

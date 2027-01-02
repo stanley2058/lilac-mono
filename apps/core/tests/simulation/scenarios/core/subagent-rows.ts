@@ -1,5 +1,5 @@
 import { TERMINAL, type WorkflowTables } from "../workflow/tables";
-import type { CoreState } from "./state";
+import type { WorkState } from "./state";
 
 /** A run that works for an agent. The IDs of requests are those of the checks. */
 export type SubagentRow = {
@@ -51,7 +51,7 @@ export class SubagentRows {
   #rows: readonly SubagentRow[] = [];
 
   constructor(
-    private readonly state: CoreState,
+    private readonly state: WorkState,
     private readonly tables: WorkflowTables,
   ) {}
 
@@ -64,14 +64,14 @@ export class SubagentRows {
     this.tables.refresh();
     if (this.tables.commits === this.#commits) return this.#rows;
     this.#commits = this.tables.commits;
-    const { chat } = this.state;
+    const { state } = this;
     this.#rows = this.tables.read<StoredRow>(ALL).map(({ task, deferred, ...row }) => ({
       ...row,
       name: task.split(" ")[0]!,
       isSync: deferred === 0,
-      parent: chat.named(row.parent),
-      session: chat.named(row.session),
-      request: row.request === null ? undefined : chat.named(row.request),
+      parent: state.named(row.parent),
+      session: state.named(row.session),
+      request: row.request === null ? undefined : state.named(row.request),
     }));
     return this.#rows;
   }

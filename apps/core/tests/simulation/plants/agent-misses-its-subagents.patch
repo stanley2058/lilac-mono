@@ -1,0 +1,16 @@
+scenario: workers
+cases: 400
+The list of subagents misses those that have ended.
+`agent-sees-its-subagents` must notice.
+
+diff --git a/apps/core/src/tools/context.ts b/apps/core/src/tools/context.ts
+index 34cab47..fae619e 100644
+--- a/apps/core/src/tools/context.ts
++++ b/apps/core/src/tools/context.ts
+@@ -676,5 +676,5 @@ export function createContextTool(options: ContextToolOptions) {
+         .listSubagentRuns(root, 0, { ...page, throughWorkflows: true })
+         .mapError(storeFailure);
+-      return runRows(runs, page.limit);
++      return runRows(runs.filter((run) => !TERMINAL_RUN_STATES.has(run.state)), page.limit);
+     });
+   }

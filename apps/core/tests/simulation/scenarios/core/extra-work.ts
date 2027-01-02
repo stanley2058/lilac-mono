@@ -6,9 +6,15 @@ import { loadJobs, SimulatedJobs } from "../../models/jobs";
 import { installRunner } from "../../models/runner/install";
 import { CommandHost } from "../../models/runner/process";
 import { ToolAgent } from "../../models/tools/agent";
+import type { ModelExtension, UsualAct } from "../../models/language-model";
 import type { Editing } from "../../models/tools/plan";
+import { kitNamed, type KitName } from "../../models/tools/kit-names";
+import { loadKitProduction, prepareKit } from "../../models/tools/kit-services";
 import { loadToolProduction } from "../../models/tools/production";
+import { createMedia } from "../../models/tools/media";
+import type { AskedCall } from "../../models/tools/steps";
 import { startCoreTools } from "../../models/tools/toolset";
+import { WebService } from "../../models/tools/web-service";
 import { createWorkspace } from "../../models/tools/workspace";
 import { loadQuestions, SimulatedQuestions } from "../../models/questions";
 import { extendWithCards, loadCards, runWithCard } from "../../models/workflow-cards";
@@ -24,7 +30,9 @@ import { runWork } from "./run-work";
 import { subagentWork } from "./subagent-work";
 import { toolChecks } from "./tool-checks";
 import { toolJobChecks } from "./tool-job-checks";
+import { toolKitChecks } from "./tool-kit-checks";
 import { toolServerChecks } from "./tool-server-checks";
+import { toolStatusChecks } from "./tool-status-checks";
 import type { Users } from "./users";
 
 /** Work that a case has besides its messages. Most have none, so that they stay fast. */
@@ -75,11 +83,17 @@ async function jobWork(state: CoreState, production: Production, users: Users): 
   };
 }
 
+type QuestionWork = ExtraWork & {
+  readonly questions: SimulatedQuestions;
+  /** An agent that asks its user in some of its steps, and uses its other tools in the rest. */
+  with(agent: ToolAgent): ModelExtension;
+};
+
 async function questionWork(
   state: CoreState,
   production: Production,
   users: Users,
-): Promise<ExtraWork> {
+): Promise<QuestionWork> {
   const loaded = await loadQuestions(production);
   const { simulation, model } = state;
   const { Result } = production;
@@ -88,6 +102,13 @@ async function questionWork(
   const check = questionChecks(state, questions, people);
   return {
     ...NO_EXTRA,
+    questions,
+    with: (agent) => ({
+      tools: () => ({}),
+      doneIn: (prompt) => agent.doneIn(prompt),
+      act: (call, prompt, usual) =>
+        agent.act(call, prompt, questions.act(call, prompt, usual) as UsualAct),
+    }),
     extendCore: questions.extendCore,
     checks: [check],
     unfinished: () => check.unfinished(),
@@ -120,20 +141,35 @@ async function toolWork(
   production: Production,
   users: Users,
 ): Promise<ExtraWork> {
-  const { simulation, directory, requests, model } = state;
+  const { simulation, directory, requests, model, chat } = state;
   const tools = await loadToolProduction(production);
   const editing = String(state.parameters.editing ?? "patch") as Editing;
-  const agent = new ToolAgent(simulation, editing, state.unanswered, (job, deliveryId) => {
-    const after = Number(simulation.choose(`quit:${job.id}`, [0, 3_000, 30_000]));
+  const workspace = createWorkspace(directory);
+  const kitName = String(state.parameters.kit ?? "files") as KitName;
+  const kit = { name: kitName, production: await loadKitProduction(production) };
+  const giveBack = prepareKit(kitName, directory, kit.production);
+  const onCall = ({ id, kind, deliveryId }: AskedCall): void => {
+    if (kind !== "starts-a-job") return;
+    const after = Number(simulation.choose(`quit:${id}`, [0, 3_000, 30_000]));
     if (after === 0) return;
-    users.act(`quits ${job.id}`, after, (core) => {
+    users.act(`quits ${id}`, after, (core) => {
       if (!requests.get(deliveryId)?.outcome) users.cancelDelivery(core, deliveryId);
     });
+  };
+  const usedKit = kitNamed(kitName, {
+    idOf: (name) => chat.server.idOf(name),
+    attached: () => agent.attached.at(-1),
   });
-  model.extension = agent;
-  const workspace = createWorkspace(directory);
+  const agent: ToolAgent = new ToolAgent(simulation, editing, state.unanswered, onCall, {
+    kit: usedKit,
+  });
+  const asking = kitName === "questions" ? await questionWork(state, production, users) : undefined;
+  model.extension = asking ? asking.with(agent) : agent;
+  if (kitName === "media") createMedia(workspace, production.root);
   const host = new CommandHost(simulation, directory);
   state.host = host;
+  const web = new WebService(simulation);
+  host.tools.internet = web;
   const runner = installRunner({
     host,
     directory,
@@ -144,18 +180,40 @@ async function toolWork(
   const jobs = toolJobChecks(state, agent);
   return {
     ...NO_EXTRA,
-    extendCore: (core) =>
-      startCoreTools(core, {
+    async extendCore(core) {
+      const questions = await asking?.extendCore(core);
+      const extension = await startCoreTools(core, {
         production: tools,
         workspace,
         editing,
+        kit,
         runs: agent.steps.runs,
         listen: (generation, handle) => host.tools.listen(generation, handle),
-      }),
-    checks: [toolChecks(state, agent, host, workspace), served, jobs],
-    unfinished: () => [...jobs.unfinished(), ...served.unfinished()],
+        questions: asking?.questions,
+      });
+      return {
+        ...extension,
+        parts: { ...questions?.parts, ...extension.parts },
+        releases: { ...questions?.releases, ...extension.releases },
+      };
+    },
+    checks: [
+      toolChecks(state, agent, host, workspace),
+      toolStatusChecks(state),
+      served,
+      jobs,
+      ...(asking?.checks ?? []),
+      ...toolKitChecks(kitName, { state, agent, web, workspace }),
+    ],
+    unfinished: () => [
+      ...jobs.unfinished(),
+      ...served.unfinished(),
+      ...(asking?.unfinished() ?? []),
+    ],
+    afterFaults: () => asking?.afterFaults(),
     close() {
       jobs.close();
+      giveBack();
       runner[Symbol.dispose]();
     },
   };

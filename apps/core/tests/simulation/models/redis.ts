@@ -137,6 +137,8 @@ export class SimulatedRedis implements RedisServer {
   };
   /** In the order in which Redis ran them. What a restart loses stays here. */
   readonly acknowledgements: Acknowledgement[] = [];
+  /** When somebody without a group has read on, by stream, although an entry in between was trimmed. */
+  readonly gaps: Array<{ readonly key: string; readonly at: number }> = [];
   restarts = 0;
   /** How many writes it has refused because it was full. */
   refusals = 0;
@@ -423,12 +425,21 @@ export class SimulatedRedis implements RedisServer {
     }
   }
 
+  #noteGap(command: RedisCommand): void {
+    if (command[0] !== "XREAD") return;
+    const { key, offset } = readOptions(command);
+    // Who begins at the beginning has not missed what was there before.
+    if (/^0(?:-0)?$/u.test(offset) || !this.keyspace.stream(key)?.hasTrimmedAfter(offset)) return;
+    this.gaps.push({ key, at: this.simulation.now });
+  }
+
   #read(
     connection: RedisConnection,
     command: RedisCommand,
     answer: (result: RedisAnswer) => void,
   ): void {
     let read: BlockedRead | undefined;
+    this.#noteGap(command);
     const first = this.#answer(() => {
       read = this.#blockedRead(command);
       return read.attempt();

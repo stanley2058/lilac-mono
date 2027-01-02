@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+The older messages begin with one that the agent has read already.
+`pages-do-not-overlap` must notice.
+
+diff --git a/packages/surface-discord/src/discord-thread-control.ts b/packages/surface-discord/src/discord-thread-control.ts
+index 90c3505..739448e 100644
+--- a/packages/surface-discord/src/discord-thread-control.ts
++++ b/packages/surface-discord/src/discord-thread-control.ts
+@@ -337,5 +337,5 @@ export function createDiscordThreadControl(input: {
+           items: items.flatMap((item) => item ?? []),
+           hasMore: Boolean(first && hasMore),
+-          ...(first && hasMore ? { before: first } : {}),
++          ...(first && hasMore ? { before: ordered[1]?.ref.messageId ?? first } : {}),
+           ...(last ? { after: last } : {}),
+         });

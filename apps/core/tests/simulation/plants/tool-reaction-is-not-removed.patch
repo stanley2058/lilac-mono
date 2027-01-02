@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=surface
+The tool that removes a reaction adds it again.
+`agent-sees-its-change` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/surface.ts b/apps/core/src/tool-server/tools/surface.ts
+index 7782b1e..bd3b9ea 100644
+--- a/apps/core/src/tool-server/tools/surface.ts
++++ b/apps/core/src/tool-server/tools/surface.ts
+@@ -2046,5 +2046,5 @@ export class Surface extends DefinedServerTool {
+       const target = yield* Result.await(resolveMessageTarget({ resolved, sessionId, messageId }));
+       yield* surfaceOperationResult(
+-        await target.resolved.adapter.removeReaction(target.msgRef, input.reaction),
++        await target.resolved.adapter.addReaction(target.msgRef, input.reaction),
+       );
+       return Result.ok({ ok: true as const });

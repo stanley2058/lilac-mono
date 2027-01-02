@@ -25,6 +25,8 @@ type QuestionProduction = {
   readonly tool: typeof import("../../../src/tools/question");
 };
 
+type QuestionTool = ReturnType<QuestionProduction["tool"]["createQuestionTool"]>;
+
 /** What the tool gets to know of the people whose request it works on. */
 type Asker = {
   readonly currentTurnUserId?: string;
@@ -92,6 +94,8 @@ export class SimulatedQuestions implements ModelExtension {
   readonly news: QuestionNews[] = [];
   /** By the call of the tool, the ID of the only user who may answer. */
   readonly #askers = new Map<string, string>();
+  /** The deliveries whose runs have the tool, if it comes from its plugin. */
+  #askable: Set<string> | undefined;
   /** The latest life of Core, also while it starts. */
   core: Generation | undefined;
   /** A Core that fails while it starts forgets its own, although the start goes on. */
@@ -190,6 +194,7 @@ export class SimulatedQuestions implements ModelExtension {
   #use(call: ModelCall, usual: Call): Act {
     const { simulation } = this;
     const { toolCallId } = usual;
+    if (this.#askable?.has(call.deliveryId) === false) return usual;
     const wanted = simulation.choose(`uses:${toolCallId}`, ["effect", "deferred", "sync"]);
     if (wanted === "effect") return usual;
     const mode = wanted === "sync" ? "sync" : "deferred";
@@ -208,7 +213,22 @@ export class SimulatedQuestions implements ModelExtension {
   tools(generation: Generation): ToolSet {
     const service =
       this.#services.get(generation) ?? generation.unsupported("a runner without its questions");
-    const ask = this.production.tool.createQuestionTool(service, this.platform);
+    return this.#watched(
+      generation,
+      this.production.tool.createQuestionTool(service, this.platform),
+    );
+  }
+
+  /** For an agent that has the tool from its plugin. A run without it asks nothing. */
+  watch(generation: Generation, tools: ToolSet, deliveryId: string | undefined): ToolSet {
+    this.#askable ??= new Set();
+    const ask = tools[ASK];
+    if (!ask || !deliveryId) return tools;
+    this.#askable.add(deliveryId);
+    return { ...tools, ...this.#watched(generation, ask as QuestionTool) };
+  }
+
+  #watched(generation: Generation, ask: QuestionTool): ToolSet {
     const { execute } = ask;
     return {
       [ASK]: tool({

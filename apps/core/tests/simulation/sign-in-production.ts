@@ -6,7 +6,7 @@ import type { SimulatedClient } from "./native-production";
 
 export type Installation = NativeRuntimeOptions["installation"];
 type Authenticator = Installation["auth"];
-type Clerk = NonNullable<Installation["clerk"]>;
+export type Clerk = NonNullable<Installation["clerk"]>;
 type Authenticated = Awaited<ReturnType<Authenticator["authenticate"]>>;
 export type Principal = Parameters<Authenticator["checkSession"]>[0];
 export type AuthError = Extract<Authenticated, { readonly error: object }>["error"];

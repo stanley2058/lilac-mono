@@ -65,11 +65,12 @@ export function encodeHello(home: string): Buffer {
 /** The answer to a call: the length of its JSON, the JSON, and bytes that go with it. */
 export function encodeReply(
   reply: { readonly value: unknown } | { readonly error: object },
+  bytes: Uint8Array = new Uint8Array(),
 ): Buffer {
   const json = Buffer.from(JSON.stringify(reply));
   const length = Buffer.alloc(4);
   length.writeUInt32BE(json.byteLength);
-  return Buffer.concat([length, json]);
+  return Buffer.concat([length, json, bytes]);
 }
 
 export function decodeAck(payload: Buffer): {

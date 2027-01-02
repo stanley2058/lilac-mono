@@ -23,6 +23,15 @@ const REPEATS: Domain = ["never", 0, 200, 5_000, 70_000];
 const EDITS: Domain = [500, 0, 40_000];
 
 type Tool = InstanceType<WorkflowToolProduction["tool"]["ProgrammaticWorkflow"]>;
+/** A user, and the conversation that they ask in, by the IDs of their platform. */
+export type Asker = {
+  readonly platform: "discord" | "native";
+  readonly sessionId: string;
+  readonly userId: string;
+  /** Whether the conversation is deleted, so that it can have no card for a run. */
+  readonly isGone?: () => boolean;
+};
+const ON_DISCORD: Asker = { platform: "discord", sessionId: CHANNEL, userId: USER };
 export type Core = {
   readonly generation: Generation;
   readonly bus: LilacBus;
@@ -90,7 +99,7 @@ export class Users {
       /** How many operations of the blob storage have failed. */
       readonly blobFailures: () => number;
       /** Who asks, and where, by the IDs of the platform. */
-      readonly asker?: { readonly sessionId: string; readonly userId: string };
+      readonly asker?: Asker;
       readonly schedules?: Map<string, Schedule>;
     },
   ) {
@@ -175,15 +184,15 @@ export class Users {
       if (this.#failuresOf(core) > failures || message.startsWith(ARTIFACT_FAILED))
         throw new StorageFailed(message);
     };
-    const { sessionId, userId } = this.input.asker ?? { sessionId: CHANNEL, userId: USER };
+    const { platform, sessionId, userId } = this.input.asker ?? ON_DISCORD;
     const called = core.tool.call(id, input as Record<string, unknown>, {
       context: {
         requestId: origin,
         toolCallId: `call-${origin}`,
         sessionId,
         requestInitiatorSessionId: sessionId,
-        requestClient: "discord",
-        requestInitiator: { platform: "discord", userId },
+        requestClient: platform,
+        requestInitiator: { platform, userId },
         // A project of the same name in every case, because its path is part of what runs are named by.
         cwd: "/",
       },
@@ -299,9 +308,10 @@ export class Users {
     } else this.start(index, RETRY_MS);
   }
 
-  /** The run is there, but the lost reply of Redis kept Core from telling others about it. */
+  /** The run is there, but the lost reply of Redis, or a deletion, kept Core from telling others about it. */
   #names({ code, details }: Refusal, origin: string): boolean {
-    if (!this.input.outages || code !== "workflow_run_created_projection_failed") return false;
+    const canBeUntold = this.input.outages || this.input.asker?.isGone?.();
+    if (!canBeUntold || code !== "workflow_run_created_projection_failed") return false;
     return this.input.runs().some((run) => run.origin === origin && run.id === details?.runId);
   }
 

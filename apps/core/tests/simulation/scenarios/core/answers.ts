@@ -91,12 +91,22 @@ function untoldFailureOf(state: CoreState, request: Request) {
   return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
 }
 
+/** Who stops what has failed already has "Cancelled." in place of the notice. */
+function isStoppedLate(state: CoreState, requestId: string): boolean {
+  const isStopped = [...state.requests.values()].some(
+    (request) =>
+      request.requestId === requestId && request.outcome?.code === "control-target-absent",
+  );
+  return isStopped && CANCELLED.test(state.chat.finishedFor(requestId));
+}
+
 /** Core tells of a message in an answer of its own when its request has the ID of another one. */
 function hasOwnNotice(state: CoreState, { id, inputs }: Request): boolean {
   const answers = [`req:${id}`, ...inputs.map((name) => `discord:${name.replace("/", ":")}`)];
   return answers.some(
     (requestId) =>
       state.chat.finishedFor(requestId).includes(INTAKE_FAILED) ||
+      isStoppedLate(state, requestId) ||
       state.chat.harmed.has(requestId) ||
       isUnread(state, requestId),
   );

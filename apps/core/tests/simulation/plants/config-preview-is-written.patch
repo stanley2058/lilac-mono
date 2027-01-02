@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=config, settings=fixed
+A dry run changes the configuration.
+`settings-have-only-edits` must notice.
+
+diff --git a/apps/core/src/runtime/config-files.ts b/apps/core/src/runtime/config-files.ts
+index 1f98a95..0cda1b0 100644
+--- a/apps/core/src/runtime/config-files.ts
++++ b/apps/core/src/runtime/config-files.ts
+@@ -323,5 +323,5 @@ export class ConfigFiles {
+       const document = { kind: input.kind, text, revision: configRevision(text) };
+       const outcome = { previous, document, changed, diff: diffConfigText(previous.text, text) };
+-      if (!changed || input.dryRun) return Result.ok({ ...outcome, written: false, restartPaths });
++      if (!changed) return Result.ok({ ...outcome, written: false, restartPaths });
+       yield* Result.await(writeAtomic(this.filePath(input.kind), text));
+       return Result.ok({ ...outcome, written: true, restartPaths });

@@ -1,5 +1,16 @@
 import type { Scenario } from "../engine/run-case";
+import { KITS } from "../models/tools/kit-names";
 import { core } from "./core";
+
+/** Files and commands have the most to go wrong with. */
+const USED_KITS = [...KITS, "files", "files", "files", "files"];
+
+/** `config` and `web` have a configuration file of their own, and in `media` users send files. */
+const NEEDS: Readonly<Record<string, object>> = {
+  config: { settings: "fixed" },
+  web: { settings: "fixed" },
+  media: { talk: "lively" },
+};
 
 /** Core with agents that use many tools, on a host that often fails them. The rest of Core has fewer faults. */
 export const tools: Scenario = {
@@ -13,6 +24,7 @@ export const tools: Scenario = {
     stall: [0],
     outage: [0],
     net: [0, 0.002],
+    post: [0, 0.3, 0.8],
     send: [0, 0.01],
     reply: [0, 0.01],
     order: [0],
@@ -22,21 +34,31 @@ export const tools: Scenario = {
     runner: [0, 0.05, 0.2],
     work: [0, 0.05, 0.2],
     quit: [0.4],
-    cut: [0],
+    cut: [0, 0, 0.002],
+    web: [0, 0.2, 0.5],
     sqlite: [0],
     blob: [0],
     cpu: [0],
     skew: [0],
   },
-  parameters: (random) => ({
-    ...core.parameters(random),
-    extra: "tools",
-    editing: ["patch", "edit", "anchors"][Math.floor(random() * 3)]!,
-    workflow: "none",
-    redis: "blips",
-    model: "steady",
-    server: "steady",
-    conduct: "plain",
-  }),
+  parameters(random) {
+    const pick = <T>(...values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+    const parameters = {
+      ...core.parameters(random),
+      extra: "tools",
+      editing: pick("patch", "edit", "anchors"),
+      workflow: "none",
+      redis: "blips",
+      model: "steady",
+      server: "steady",
+      conduct: "plain",
+    };
+    const kit = pick(...USED_KITS);
+    return { ...parameters, kit, ...NEEDS[kit] };
+  },
+  simpler: (parameters) => [
+    ...core.simpler(parameters),
+    ...(parameters.kit === "files" ? [] : [{ ...parameters, kit: "files" }]),
+  ],
   exhaustive: [],
 };

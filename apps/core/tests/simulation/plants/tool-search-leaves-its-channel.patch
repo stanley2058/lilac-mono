@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+A search within a channel finds messages of every channel.
+`search-finds-its-words` must notice.
+
+diff --git a/apps/core/src/tools/context.ts b/apps/core/src/tools/context.ts
+index 34cab47..c3a8f58 100644
+--- a/apps/core/src/tools/context.ts
++++ b/apps/core/src/tools/context.ts
+@@ -818,6 +818,5 @@ export function createContextTool(options: ContextToolOptions) {
+           ...(input.about ? { about: input.about } : {}),
+           ...sources,
+-          ...(within ? { within: { client: within.kind, id: within.id } } : {}),
+-          ...(input.client ? { client: input.client } : {}),
++                    ...(input.client ? { client: input.client } : {}),
+           ...(since === undefined ? {} : { since }),
+           ...(until === undefined ? {} : { until }),

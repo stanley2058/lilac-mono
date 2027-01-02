@@ -20,7 +20,7 @@ export type PlayedRunner = {
     request: Request,
     schema: z.ZodType,
     options: { readonly effect: "read" | "write" },
-  ): Promise<Result<{ readonly value: unknown }, Failure>>;
+  ): Promise<Result<{ readonly value: unknown; readonly bytes: Uint8Array }, Failure>>;
   spawn(spec: object): Promise<Result<StartedCommand, Failure>>;
   close(): Promise<void>;
 };
@@ -58,6 +58,17 @@ function readOf(random: Random, file: string): Request {
     ...pick(random, [{}, {}, { maxBytes: 9 }, { maxBytes: 60 }]),
     format: pick(random, ["raw", "numbered", "hashline"]),
   };
+}
+
+function bytesOf(random: Random, file: string): Request {
+  const limits = [
+    {},
+    { maxBytes: 9 },
+    { maxBytes: 1_000 },
+    { prefixBytes: 4 },
+    { prefixBytes: 900 },
+  ];
+  return { op: "read_file_bytes", path: file, ...pick(random, limits) };
 }
 
 function searchOf(random: Random, directory: string): Request {
@@ -216,7 +227,8 @@ export async function playRunner(
   const call = async (request: Request, effect: "read" | "write"): Promise<unknown> => {
     const reply = await runner.call({ denyPaths, ...request }, z.unknown(), { effect });
     const answer = reply.isErr() ? { failure: failureOf(reply.error) } : reply.value.value;
-    trace.push(`${JSON.stringify(request)}\n    -> ${JSON.stringify(answer)}`);
+    const bytes = reply.isErr() ? "" : Buffer.from(reply.value.bytes).toString("hex");
+    trace.push(`${JSON.stringify(request)}\n    -> ${JSON.stringify(answer)} ${bytes}`);
     return answer;
   };
   const look = async (file: string, request: Request): Promise<void> => {
@@ -230,7 +242,8 @@ export async function playRunner(
     const file = path.join(directory, pick(random, [...NAMES, "denied/secret.txt", "sub"]));
     const drawn = random();
     if (drawn < 0.25) await look(file, readOf(random, file));
-    else if (drawn < 0.35) await call(searchOf(random, directory), "read");
+    else if (drawn < 0.3) await call(bytesOf(random, file), "read");
+    else if (drawn < 0.38) await call(searchOf(random, directory), "read");
     else if (drawn < 0.6) {
       const whole = { maxLines: 2_000, maxCharacters: 10_000, format: "hashline" };
       if (random() < 0.8)

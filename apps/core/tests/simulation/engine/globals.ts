@@ -271,10 +271,23 @@ function virtualSleep(ms: number | Date): Promise<void> {
   });
 }
 
+/** As `node:child_process` hands it over. */
+type HostCommand = Parameters<typeof Bun.spawn>[0] & { readonly cmd: string[] };
+
+/** Programs that only read their files. Whoever lets production start one makes the driver wait for its end. */
+const HOST_PROGRAMS = ["ffmpeg", "ffprobe"];
+
+function spawnForReal(generation: Generation, command: HostCommand): unknown {
+  const program = command.cmd[0]!.split("/").at(-1)!;
+  if (!HOST_PROGRAMS.includes(program)) return generation.unsupported(`the program ${program}`);
+  return host.spawn(command);
+}
+
 function virtualSpawn(command: readonly string[], options: object): unknown {
   const generation = owner("Bun.spawn");
   if (!generation) return host.spawn([...command], options);
   generation.requireRunning("Bun.spawn");
+  if (!Array.isArray(command)) return spawnForReal(generation, command as unknown as HostCommand);
   const program = programs.get(generation);
   if (!program) return generation.unsupported(`Bun.spawn of ${command.join(" ")}`);
   return program(command);

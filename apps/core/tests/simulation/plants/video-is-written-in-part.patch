@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=web, settings=fixed
+Only the first half of a generated video is in its file.
+`video-is-whole` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/generate.ts b/apps/core/src/tool-server/tools/generate.ts
+index f0da116..cbb1eb6 100644
+--- a/apps/core/src/tool-server/tools/generate.ts
++++ b/apps/core/src/tool-server/tools/generate.ts
+@@ -243,5 +243,5 @@ async function writeFileWithUniqueName(
+       const attempt = await Result.tryPromise({
+         try: async () => {
+-          await fs.writeFile(candidate, bytes, { flag: "wx" });
++          await fs.writeFile(candidate, bytes.subarray(0, bytes.length / 2), { flag: "wx" });
+           return Result.ok(candidate);
+         },

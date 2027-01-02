@@ -1,10 +1,11 @@
+import { isSummary } from "../../models/model-summaries";
 import type { Report } from "../../models/subagent-prompt";
 import type { Order, SubagentModel, SubagentPrompt } from "../../models/subagents";
 import type { Generation } from "../../engine/simulation";
 import type { WorkflowTables } from "../workflow/tables";
 import { Deadlines, mustHaveStopped } from "./deadline";
 import { hasLostItsStorage } from "./losses";
-import { isLeftByItsModel, type Check, type CoreState, type Request } from "./state";
+import { isLeftByItsModel, type Check, type RunRequest, type WorkState } from "./state";
 import { isOver, SubagentRows, type SubagentRow } from "./subagent-rows";
 
 /** How long a run that has ended may take to stop its agent. */
@@ -40,9 +41,10 @@ export function subagentsStopFrom(
  * parent does, also over a restart, and not longer.
  */
 export function subagentChecks(
-  state: CoreState,
+  state: WorkState,
   agent: SubagentModel,
   tables: WorkflowTables,
+  isLeftByAStop: (parent: string) => boolean = () => false,
 ): SubagentCheck {
   const { simulation, model, requests, cancelled, parameters } = state;
   const rows = new SubagentRows(state, tables);
@@ -64,7 +66,7 @@ export function subagentChecks(
   const violation = (invariant: string, operation: string, detail: string): never =>
     simulation.violation({ invariant, operation, detail });
 
-  const requestsOf = (requestId: string): readonly Request[] =>
+  const requestsOf = (requestId: string): readonly RunRequest[] =>
     [...requests.values()].filter((request) => request.requestId === requestId);
   const hasEnded = (requestId: string): boolean => {
     const own = requestsOf(requestId);
@@ -136,6 +138,8 @@ export function subagentChecks(
   const stopFrom = (parent: string): number | undefined => {
     const endedAt = parentEnds.get(parent);
     if (endedAt === undefined) return undefined;
+    if (isLeftByAStop(parent))
+      return Math.max(endedAt, simulation.disturbedUntil) + LOOKS_AGAIN_EVERY_MS;
     const { failedStatements } = state.live!.generation;
     return subagentsStopFrom(endedAt, simulation.disturbedUntil, failedStatements);
   };
@@ -213,16 +217,18 @@ export function subagentChecks(
   /** A prompt that has the result of a step is the reason for no other call of that step. */
   const requireNewOrder = (order: Order): void => {
     const step = order.toolCallId.slice(0, order.toolCallId.lastIndexOf("/") + 1);
-    const earlier = agent.prompts
+    const prompts = agent.prompts
       .slice(0, order.prompts)
-      .find(
-        ({ call, calls: known }) =>
-          call.deliveryId === order.deliveryId &&
-          call.generation === order.generation &&
-          known.some(
-            ({ id, output, isInterrupted }) => id.startsWith(step) && output && !isInterrupted,
-          ),
+      .filter(
+        ({ call }) => call.deliveryId === order.deliveryId && call.generation === order.generation,
       );
+    // The model of the simulation leaves the orders out of its summaries.
+    if (prompts.at(-1)?.call.texts.some(isSummary)) return;
+    const earlier = prompts.find(({ calls: known }) =>
+      known.some(
+        ({ id, output, isInterrupted }) => id.startsWith(step) && output && !isInterrupted,
+      ),
+    );
     if (earlier && agent.orders.get(order.name) === order)
       violation(
         "order-is-given-once",
@@ -264,7 +270,7 @@ export function subagentChecks(
       calls.some(({ id, isInterrupted }) => id === row.toolCallId && isInterrupted));
 
   /** An agent that has completed its work has heard how that of its subagents ended. */
-  const requireReports = (request: Request): void => {
+  const requireReports = (request: RunRequest): void => {
     const { id, requestId, outcome } = request;
     if (!outcome || finished.has(id)) return;
     finished.add(id);

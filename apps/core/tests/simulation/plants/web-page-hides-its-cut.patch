@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=web, settings=fixed
+A page that is too large is not marked as cut.
+`page-is-true` must notice.
+
+diff --git a/packages/web-tools/src/web/page-content.ts b/packages/web-tools/src/web/page-content.ts
+index 472a1ae..dbaa5d2 100644
+--- a/packages/web-tools/src/web/page-content.ts
++++ b/packages/web-tools/src/web/page-content.ts
+@@ -248,5 +248,5 @@ export function slicePageContent(params: {
+     length: value.length,
+     rearTruncated: value.length > params.startOffset + params.maxCharacters,
+-    sourceTruncated: params.sourceTruncated ?? false,
++    sourceTruncated: false,
+   } as const;
+ }

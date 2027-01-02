@@ -3,13 +3,12 @@ cases: 120
 A rewind also deletes the turn before its target. `a-rewind-takes-only-what-follows` must notice.
 
 diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
-index 3521eee..7028d3e 100644
 --- a/packages/native-store/src/store.ts
 +++ b/packages/native-store/src/store.ts
-@@ -3349,5 +3349,5 @@ export class NativeStore {
+@@ -3667,5 +3667,5 @@ export class NativeStore {
        this.db
          .query("DELETE FROM native_records WHERE kind='turn' AND thread_id=? AND position>=?")
 -        .run(thread.id, target.value.position);
 +        .run(thread.id, target.value.position - 1);
-       yield* this.cancelUnusedUploads(thread.id);
-       this.bump(
+       for (const turn of discarded) {
+         if (turn.kind === "turn") yield* this.releaseLinkedFiles(turn.projection);

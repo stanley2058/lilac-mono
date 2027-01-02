@@ -1,0 +1,16 @@
+scenario: core
+cases: 600
+parameters: extra=tools
+`grep` leaves out the last line that it has found, and says nothing of it. `result-is-of-its-call` must notice.
+
+diff --git a/packages/coding-tools/src/search-output.ts b/packages/coding-tools/src/search-output.ts
+--- a/packages/coding-tools/src/search-output.ts
++++ b/packages/coding-tools/src/search-output.ts
+@@ -62,5 +62,6 @@ function truncateEntry(entry: GrepOutputEntry, maxCharacters: number): GrepOutpu
+ export function boundGrepOutput<T extends BoundedGrepOutput>(output: T, maxBytes: number): T {
+   const configuredMaxBytes = Math.max(1, Math.floor(maxBytes));
+-  if (serializedBytes(output) <= configuredMaxBytes) return output;
++  if (serializedBytes(output) <= configuredMaxBytes)
++    return { ...output, results: output.results.slice(0, -1) };
+ 
+   const next = structuredClone(output);

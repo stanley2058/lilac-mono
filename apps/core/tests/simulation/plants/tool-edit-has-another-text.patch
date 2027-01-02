@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=surface
+An edit of a message drops its first letter.
+`change-is-in-the-chat` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/surface.ts b/apps/core/src/tool-server/tools/surface.ts
+index 7782b1e..8b97ec4 100644
+--- a/apps/core/src/tool-server/tools/surface.ts
++++ b/apps/core/src/tool-server/tools/surface.ts
+@@ -1905,5 +1905,5 @@ export class Surface extends DefinedServerTool {
+         await target.resolved.adapter.editMsg(
+           createSurfaceMessageRef(target.sessionRef, input.messageId),
+-          { text: input.text },
++          { text: input.text.slice(1) },
+         ),
+       );

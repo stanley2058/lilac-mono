@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=media, talk=lively
+The next part of a video begins too late.
+`video-page-is-true` must notice.
+
+diff --git a/packages/execution/src/fs/read-video.ts b/packages/execution/src/fs/read-video.ts
+index cf4dedf..d77a72a 100644
+--- a/packages/execution/src/fs/read-video.ts
++++ b/packages/execution/src/fs/read-video.ts
+@@ -347,5 +347,5 @@ async function readPage(
+     frameCount: sampled.frameTimestamps.length,
+     frameTimestamps: sampled.frameTimestamps,
+-    ...(sampled.end < requestedEnd ? { nextStart: sampled.end } : {}),
++    ...(sampled.end < requestedEnd ? { nextStart: sampled.end + 1 } : {}),
+   };
+   if (!audio) return page;

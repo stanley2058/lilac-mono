@@ -1,0 +1,21 @@
+scenario: tools
+cases: 200
+parameters: kit=media, talk=lively
+The frames that a model has watched stay on the disk.
+`no-temporary-file-stays` must notice.
+
+diff --git a/packages/execution/src/fs/read-video.ts b/packages/execution/src/fs/read-video.ts
+index cf4dedf..f872c48 100644
+--- a/packages/execution/src/fs/read-video.ts
++++ b/packages/execution/src/fs/read-video.ts
+@@ -309,7 +309,7 @@ async function readPage(
+     return { error: "This model cannot receive audio." };
+ 
+-  await using directory = await fs.mkdtempDisposable(
+-    path.join(await toolTemporaryDirectory(), "video-"),
+-  );
++  const directory = {
++    path: await fs.mkdtemp(path.join(await toolTemporaryDirectory(), "video-")),
++  };
+   const source = await videoPath(input.path, options, directory.path, signal);
+   if (typeof source !== "string") return source;

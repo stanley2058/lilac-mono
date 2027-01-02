@@ -125,6 +125,17 @@ export type JobState = RunState &
     readonly unreadable?: ReadonlySet<string>;
   };
 
+/** What the checks of tools, subagents and workflows have to know besides. */
+export type WorkState = JobState &
+  Pick<CoreState, "parameters" | "stopped" | "blobs"> & {
+    readonly requests: ReadonlyMap<string, RunRequest>;
+    rows(): readonly Pick<Row, "id" | "requestId" | "streamId" | "state">[];
+    isGivenUp(row: Pick<Row, "streamId">): boolean;
+    mayFail(request: RunRequest): boolean;
+    /** What reports call the one with this ID. */
+    named(id: string): string;
+  };
+
 /** Looks at the system after each event. */
 export interface Check {
   check(): void;
@@ -232,6 +243,10 @@ export class CoreState {
   /** Discord can fail requests without a disturbance of the simulation. */
   get troubledUntil(): number {
     return Math.max(this.simulation.disturbedUntil, this.chat.rest.troubledUntil);
+  }
+
+  named(id: string): string {
+    return this.chat.named(id);
   }
 
   messageNamed(name: string): Message | undefined {
@@ -438,7 +453,7 @@ export class CoreState {
   }
 
   /** Core gives up on a request after five deliveries, and asks its user to send it again. */
-  isGivenUp({ streamId }: Row): boolean {
+  isGivenUp({ streamId }: Pick<Row, "streamId">): boolean {
     return streamId !== null && this.interrupted.has(streamId);
   }
 
@@ -451,10 +466,10 @@ export class CoreState {
 
 /** Whether the model of one of these agents has left it nothing but to fail. */
 export function isLeftByItsModel(
-  { requests, mayFail }: CoreState,
+  state: Pick<WorkState, "requests" | "mayFail">,
   agents: readonly string[],
 ): boolean {
-  return [...requests.values()].some(
-    (request) => agents.includes(request.requestId) && mayFail(request),
+  return [...state.requests.values()].some(
+    (request) => agents.includes(request.requestId) && state.mayFail(request),
   );
 }

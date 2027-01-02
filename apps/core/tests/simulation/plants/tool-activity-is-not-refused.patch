@@ -1,0 +1,17 @@
+scenario: tools
+cases: 200
+parameters: kit=lookup
+An agent can ask for the tool calls of a channel that is not its own.
+`activity-stays-hidden` must notice.
+
+diff --git a/apps/core/src/tools/context.ts b/apps/core/src/tools/context.ts
+index 34cab47..c5d7cf7 100644
+--- a/apps/core/src/tools/context.ts
++++ b/apps/core/src/tools/context.ts
+@@ -408,5 +408,5 @@ export function createContextTool(options: ContextToolOptions) {
+       if (!reader) return denied(`This run cannot read ${formatThreadRef(ref.kind, ref.id)}`);
+       const namesActivity = read.item && timelineItemMessageId(read.item.id) !== read.item.id;
+-      if ((restricted || !reader.activity) && (read.view === "activity" || namesActivity))
++      if (restricted && (read.view === "activity" || namesActivity))
+         return denied("This run can read only the messages of this thread, not its tool calls");
+       const result = yield* Result.await(

@@ -1,5 +1,5 @@
 import { hasLostItsStorage, isSaidTwice } from "./losses";
-import type { Check, CoreState, RunRow } from "./state";
+import type { Check, CoreState, RunRow, WorkState } from "./state";
 
 const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "blocked", "paused"]);
 
@@ -7,7 +7,7 @@ const ACTIVE: ReadonlySet<string> = new Set(["queued", "running", "waiting", "bl
  * After a restart, the runner keeps what an agent had said before, and tells it to go on from there. This model begins
  * again, so both are in the result.
  */
-function withoutCutOff({ model, requests }: CoreState, result: string): string {
+function withoutCutOff({ model, requests }: WorkState, result: string): string {
   return model.calls
     .filter((call) => !call.complete && call.heard !== "" && !call.trouble)
     .filter(({ deliveryId }) => requests.get(deliveryId)?.inputs.length === 0)
@@ -18,7 +18,7 @@ function withoutCutOff({ model, requests }: CoreState, result: string): string {
 }
 
 /** Whether an agent has said again what it had said before. */
-export function isSaidAgain(state: CoreState, result: string, expected: string): boolean {
+export function isSaidAgain(state: WorkState, result: string, expected: string): boolean {
   return withoutCutOff(state, result) === expected || isSaidTwice(state, result, expected);
 }
 
@@ -38,18 +38,18 @@ const TAKEN_FOR_IDLE = [
 ];
 
 /** Whether an agent can seem to say nothing for long. A Core that stands still hears nothing either. */
-function canSeemIdle({ model, simulation }: CoreState): boolean {
+function canSeemIdle({ model, simulation }: WorkState): boolean {
   return model.conduct.kind === "slow" && simulation.disturbedUntil > Number.NEGATIVE_INFINITY;
 }
 
 /** Whether a run has failed because the engine takes its agent for idle. */
-export function isTakenForIdle(state: CoreState, { detail }: Pick<RunRow, "detail">): boolean {
+export function isTakenForIdle(state: WorkState, { detail }: Pick<RunRow, "detail">): boolean {
   return canSeemIdle(state) && TAKEN_FOR_IDLE.includes(detail ?? "");
 }
 
 /** Whether a run stops for a person because Core cannot know in time whether its agent is idle. */
 export function isUnclearWhetherIdle(
-  state: CoreState,
+  state: WorkState,
   { detail }: Pick<RunRow, "detail">,
 ): boolean {
   return canSeemIdle(state) && needsAttention(detail);

@@ -1,6 +1,7 @@
 import type { RESTPostAPIChannelMessageJSONBody } from "discord.js";
 import type { Domain } from "../../engine/decisions";
 import type { Generation } from "../../engine/simulation";
+import { botReacts, reactedWith } from "./bot-reactions";
 import type { NetworkRequest, NetworkResponse } from "./host-modules";
 import {
   refusal,
@@ -34,6 +35,8 @@ const OUTAGE_FATES: Domain = [...(FATES as ["ok"]), "down-30000", "down-150000"]
  * failed this often, whatever the network does.
  */
 const STEADY_FAILURES = 2;
+/** What an agent sends with a tool. It fails more often than other requests, because few cases have one. */
+const OF_TOOL = /"content":"(?:changed )?note /u;
 
 type Call = {
   readonly method: string;
@@ -128,8 +131,8 @@ export class DiscordRest {
       query: new URLSearchParams(query),
       ...readBody(options.body),
     };
-    const [kind, channel = "", , message] = call.parts;
-    if (call.method === "GET" && kind === "channels" && message)
+    const [root, channel = "", , message] = call.parts;
+    if (call.method === "GET" && root === "channels" && message)
       this.onAsk(this.server.named(channel), this.server.named(message));
     this.#requests += 1;
     const content = JSON.stringify([call.method, call.parts, call.body]);
@@ -140,9 +143,10 @@ export class DiscordRest {
     const link = simulation.uniqueId(subject).slice(generation.id.length + 1);
     const attempts = this.#failures.get(subject) ?? 0;
     const isCertain = !this.outages && attempts >= STEADY_FAILURES;
+    const kind = OF_TOOL.test(content) ? "post" : "net";
     const fate = isCertain
       ? "ok"
-      : String(simulation.choose(`net:${generation.id}>${link}`, this.#fates));
+      : String(simulation.choose(`${kind}:${generation.id}>${link}`, this.#fates));
     if (fate === "ok") this.#failures.delete(subject);
     else this.#failures.set(subject, attempts + 1);
     if (fate !== "ok") {
@@ -266,6 +270,7 @@ export class DiscordRest {
     const channel = this.server.named(id!);
     if (what === undefined) return `${verb}(${channel})`;
     if (what !== "messages") return `${what}(${channel})`;
+    if (parts[4] === "reactions") return `${verb}-reaction(${this.server.named(message!)})`;
     if (message !== undefined) return `${verb}(${this.server.named(message)})`;
     return `${method === "GET" ? "list" : verb}(${channel})`;
   }
@@ -331,6 +336,12 @@ export class DiscordRest {
         if (reply.status < 300) this.deleted.push(server.named(message));
         return reply;
       }
+    }
+    if (parts[4] === "reactions") {
+      const emoji = decodeURIComponent(parts[5]!);
+      return method === "GET"
+        ? reactedWith(server, message, emoji)
+        : botReacts(server, message, emoji, method === "PUT");
     }
     if (method === "POST" && parts[0] === "interactions")
       return server.interactions.answer(id, body);

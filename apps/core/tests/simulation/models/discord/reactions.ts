@@ -1,6 +1,20 @@
-import type { APIReaction } from "discord.js";
+import type { APIReaction, APIUser } from "discord.js";
 import { member } from "../../../helpers/discord-payloads";
 import type { DiscordServer } from "./server";
+
+/** By message and emoji, which a payload only counts. */
+const people = new WeakMap<DiscordServer, Map<string, APIUser[]>>();
+
+/** The users who have put an emoji on a message, without the bot. */
+export function reactedBy(server: DiscordServer, messageId: string, emoji: string) {
+  return people.get(server)?.get(`${messageId} ${emoji}`) ?? [];
+}
+
+function remember(server: DiscordServer, key: string, account: APIUser): void {
+  const known = people.get(server) ?? new Map<string, APIUser[]>();
+  people.set(server, known);
+  known.set(key, [...(known.get(key) ?? []), account]);
+}
 
 /** A user puts an emoji on a message, or adds to those that are there. */
 export function react(
@@ -20,9 +34,10 @@ export function react(
     count,
     count_details: { burst: 0, normal: count },
     burst_colors: [],
-    me: false,
+    me: known?.me ?? false,
     me_burst: false,
   };
+  remember(server, `${id} ${input.emoji}`, account);
   server.setReactions(id, [...reactions.filter((other) => other !== known), reaction]);
   server.tell({
     name: `react(${input.message})`,

@@ -1,13 +1,12 @@
-import path from "node:path";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
-import type { LilacBus } from "@stanley2058/lilac-event-bus";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
 import type { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import type { RequestPipelineParts } from "../../../src/runtime/request-pipeline-start";
 import type { Generation, Simulation } from "../engine/simulation";
 import type { CoreProduction, Production, WorkflowProduction } from "../production";
+import { agentSelection } from "./agent-selection";
 import {
   openCoreBase,
   ROUTER_SUBSCRIPTION,
@@ -18,12 +17,14 @@ import { createChatAdapter, type SimulatedChat } from "./chat";
 import type { keepLogs } from "./logs";
 import type { ExtendCore } from "./core-extension";
 import { CoreSettings } from "./core-settings";
+import { fileSender } from "./file-sender";
 import type { SimulatedModel } from "./language-model";
 import type { SimulatedRedis } from "./redis";
 
 export type { SimulatedCore } from "./core-base";
 /** How long a stopping Core waits for its runs and its last writes to the chat. */
 
+type RunnerInput = Parameters<CoreProduction["runner"]["startBusAgentRunner"]>[0];
 type Gate = NonNullable<
   Parameters<CoreProduction["router"]["startDiscordRequestRouter"]>[0]["routerGate"]
 >;
@@ -126,6 +127,7 @@ export async function startSimulatedCore(input: {
       production: core,
       pipeline,
       bus,
+      publications,
       redis: base.redis,
       workflows,
       transcripts,
@@ -133,6 +135,7 @@ export async function startSimulatedCore(input: {
       config,
       fixedConfig: fixed.config,
       adapter,
+      searchStore,
       coordinator,
       requests: base.store,
       directory,
@@ -154,7 +157,8 @@ export async function startSimulatedCore(input: {
     adapter,
     questionAnswers: adapter,
     getConfig,
-    projectDisplayMessages: () => generation.unsupported("the control of threads"),
+    projectDisplayMessages: core.subagentView.subagentMessages,
+    transcriptStore: () => transcripts,
     adapterIngress: {
       async start() {
         const ingress = await core.ingress.bridgeAdapterToBus({
@@ -268,6 +272,7 @@ export async function startSimulatedCore(input: {
         resourceAccess: pipeline.resources!,
         pluginManager: model.pluginManager(tools, Result),
         cwd: directory,
+        resolveDiscordSessionContext: sessionContexts(adapter),
         surfaceProtocolResolver: surfaces.protocolResolver(),
         issueControlCapability: ({ authenticatedOrigin = null }) => ({
           capability: "simulated",
@@ -290,34 +295,7 @@ export async function startSimulatedCore(input: {
         loadSnapshot: async (revision) =>
           (await extension.loadSnapshot?.(revision)) ?? input.workflowSource,
         reportFatalError: fatal,
-        async validateAgentSelection({ profile, model: override, reasoning, options }) {
-          const cfg = await getConfig();
-          const resolved = core.runner.resolveAgentRunModel({
-            cfg,
-            runProfile: profile,
-            ...(override ? { requestModelOverride: override } : {}),
-            ...(reasoning ? { reasoningOverride: reasoning } : {}),
-            ...(options ? { providerOptionsOverride: options } : {}),
-          });
-          return {
-            model: resolved.head.spec,
-            reasoning: resolved.head.reasoning ?? null,
-            request: core.config.toDurableResolvedModelPlan(resolved, cfg.agent.reasoningDisplay),
-          };
-        },
-        async resolveAgentFallbacks({ profile, model: override, reasoning }) {
-          const cfg = await getConfig();
-          return core.runner
-            .resolveAgentRunModelFallbacks({
-              cfg,
-              runProfile: profile,
-              ...(override ? { requestModelOverride: override } : {}),
-              ...(reasoning ? { reasoningOverride: reasoning } : {}),
-            })
-            .map((fallback) =>
-              core.config.toDurableResolvedModelRequest(fallback, cfg.agent.reasoningDisplay),
-            );
-        },
+        ...agentSelection(core, getConfig),
       }),
     ...extension.parts,
   };
@@ -329,39 +307,20 @@ export async function startSimulatedCore(input: {
   });
 }
 
-/** Sends a file as the tool `attachment.add_files` does, which an agent calls over the tool server. */
-function fileSender(input: {
-  readonly core: CoreProduction;
-  readonly bus: LilacBus;
-  readonly blobStore: BlobStore;
-  readonly coordinator: ReturnType<
-    CoreProduction["delivery"]["createCoreRequestDelivery"]
-  >["coordinator"];
-  readonly directory: string;
-  readonly Result: Production["Result"];
-}): (file: string, context: unknown) => Promise<void> {
-  const { core, bus, blobStore, coordinator, directory, Result } = input;
-  const tool = new core.attachment.Attachment({
-    bus,
-    blobStore,
-    outputLifecycle: {
-      registerOutputHandle({ requestDeliveryId, handle, mimeType, filename }) {
-        const registered = coordinator.registerOutputHandle({
-          requestDeliveryId: requestDeliveryId!,
-          handle,
-          metadata: { mimeType, ...(filename ? { filename } : {}) },
-        });
-        return registered.isErr() ? Result.err(registered.error as never) : Result.ok(undefined);
-      },
-    },
-  });
-  return async (file, context) => {
-    const sent = await tool.call(
-      "attachment.add_files",
-      { paths: [path.join(directory, file)] },
-      // A restricted session can send only files of its own directory, which is not simulated.
-      { context: { ...(context as object), cwd: directory, safetyMode: "trusted" } as never },
-    );
-    if (sent.isErr()) throw new Error(sent.error.message);
+/** As create-core-runtime.ts asks the adapter. A session that it does not know is restricted. */
+function sessionContexts(
+  adapter: SurfaceAdapter,
+): NonNullable<RunnerInput["resolveDiscordSessionContext"]> {
+  const sessions = Reflect.get(adapter, "store") as {
+    getSession(id: string): {
+      readonly parent_channel_id: string | null;
+      readonly guild_id: string | null;
+    } | null;
+  };
+  return (sessionId) => {
+    const session = sessions.getSession(sessionId);
+    return session
+      ? { parentChannelId: session.parent_channel_id, guildId: session.guild_id }
+      : undefined;
   };
 }

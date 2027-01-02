@@ -392,6 +392,22 @@ to read:
 | `conduct`                  | The model is slow or hangs, its provider fails, it has a spare model, calls several tools at once, varies how it speaks, or has a small context window |
 | `redis: outages`, `server` | Redis is away for longer than its client waits, `restarts`, `loses` its last writes as one without `appendfsync always` does, or is `full`             |
 
+In `tools`, `kit` chooses what the agents work with. The plans of a kit are in `models/tools/plan-<kit>.ts`, those of
+`files` in `plan.ts`, and those of `questions` in `models/questions.ts`. `scenarios/core/tool-kit-checks.ts` names the
+checks of each kit, and `question-checks.ts` has those of `questions`:
+
+| Kit         | What the agents do                                                                                |
+| ----------- | ------------------------------------------------------------------------------------------------- |
+| `files`     | Read, search, edit and patch files, run commands and jobs                                         |
+| `surface`   | Send, edit, delete and page Discord messages, and react to them                                   |
+| `lookup`    | Page and search earlier conversations, find tools, models and skills                              |
+| `config`    | Change `core-config.yaml` at the same time                                                        |
+| `web`       | Fetch pages, search and generate videos, from servers that are slow, fail or send half of a body  |
+| `media`     | Read pictures, documents and videos, and keep attachments and long outputs as files. Needs FFmpeg |
+| `questions` | Ask people with the real `question` tool                                                          |
+
+`tool-coverage.test.ts` fails when production has a tool for the model that no case uses.
+
 In `client`, `files`, `auth` and `people` add uploads, sessions with sign-out, and a second user. `storage`, `sockets` and
 `absence` make the browser storage fail, clients read slowly, and days pass.
 

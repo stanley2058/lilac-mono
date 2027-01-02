@@ -27,6 +27,8 @@ export function talkChecks(state: CoreState, talk: Talk): Check {
   /** A run has the model that one of its messages asks for, and otherwise the one of the configuration. */
   const requireModel = (call: ModelCall): void => {
     const asked = runOf(call).flatMap(({ inputs }) => inputs);
+    // An agent asks for the model of its subagent, which the checks of subagents judge.
+    if (asked.length === 0 && state.parameters.extra === "subagents") return;
     if (call.model === OTHER_MODEL && !asked.some((name) => talk.overrides.has(name)))
       complain(
         "model-is-as-asked",

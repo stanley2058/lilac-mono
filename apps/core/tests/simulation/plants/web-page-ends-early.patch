@@ -1,0 +1,21 @@
+scenario: tools
+cases: 400
+parameters: kit=web, settings=fixed
+A page whose connection breaks seems to be whole.
+`page-is-true` must notice.
+
+diff --git a/packages/web-tools/src/web/direct-http-page-acquisition.ts b/packages/web-tools/src/web/direct-http-page-acquisition.ts
+index 292b04e..5354162 100644
+--- a/packages/web-tools/src/web/direct-http-page-acquisition.ts
++++ b/packages/web-tools/src/web/direct-http-page-acquisition.ts
+@@ -217,9 +217,8 @@ async function readResponseTextWithLimit(params: {
+   const cancellationFailure = cancelPending ? directHttpCleanupFailure(await cancelPending) : null;
+   const releaseFailure = directHttpCleanupFailure(releaseResponseReader(reader));
+-  if (cancellationFailure) signalDirectHttpCleanupFailure(cancellationFailure);
+   if (releaseFailure) signalDirectHttpCleanupFailure(releaseFailure);
+ 
+   const readFailure = directHttpCleanupFailure(read);
+-  if (readFailure) signalDirectHttpCleanupFailure(readFailure);
++  if (readFailure) return { isError: false, text, bytesRead, truncated };
+   return read.match<BoundedResponseText>({
+     ok: (value) => value,

@@ -47,7 +47,15 @@ export async function startWorkflowTool(
   { production, maxActiveRuns }: WorkflowToolSetup,
 ): Promise<{ readonly tool: Tool; readonly parts: NonNullable<CoreExtension["parts"]> }> {
   const own = { bus, store: workflows, getMaxActiveRuns: () => maxActiveRuns };
-  const tool = new production.tool.ProgrammaticWorkflow({ ...own, dataDir: directory, blobStore });
+  const tool = new production.tool.ProgrammaticWorkflow({
+    ...own,
+    dataDir: directory,
+    blobStore,
+    // Core creates the cards after its tools.
+    get progressCards() {
+      return pipeline.workflowProgress ?? undefined;
+    },
+  });
   await tool.init();
   const createTriggers = () =>
     new production.triggers.WorkflowTriggerScheduler({
