@@ -1,0 +1,22 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+Core forgets a run that its conversation cannot take at the moment, unless the delivery fails.
+`scheduled-run-is-not-dropped` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+index d2eb79b82..f058822c0 100644
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -719,6 +719,10 @@ export class ScheduleService {
+         this.#endClosed(schedule);
+         return false;
+       case "unavailable":
++        if (delivered.retryText === null) {
++          this.#settleRun(schedule, run, { lastError: delivered.detail });
++          return false;
++        }
+         this.#retryLater(schedule, { ...run, text: delivered.retryText }, delivered.detail);
+         return false;
+     }

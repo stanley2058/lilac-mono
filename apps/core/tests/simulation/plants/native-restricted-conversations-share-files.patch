@@ -1,0 +1,19 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=restricted, actions=8
+
+All restricted conversations of the web client have one private directory. `sessions-do-not-mix` must notice.
+
+diff --git a/packages/fs/src/attachment-utils.ts b/packages/fs/src/attachment-utils.ts
+index f759fcaea..11b0051ca 100644
+--- a/packages/fs/src/attachment-utils.ts
++++ b/packages/fs/src/attachment-utils.ts
+@@ -35,7 +35,7 @@ export function isPathInside(parent: string, child: string): boolean {
+ }
+ 
+ export function resolveRestrictedSessionTmpDir(sessionId: string | undefined): string {
+-  return resolve(RESTRICTED_TMP_ROOT, restrictedSessionPathToken(sessionId));
++  return resolve(RESTRICTED_TMP_ROOT, restrictedSessionPathToken(sessionId && "shared"));
+ }
+ 
+ export function resolveToolPathForRequestContextResult(params: {

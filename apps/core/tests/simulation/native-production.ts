@@ -27,6 +27,7 @@ import {
   type WebProduction,
 } from "./web-production";
 
+export type { ScheduleSummary };
 export type Checkpoint = {
   readonly protocolVersion: 1;
   readonly historyGeneration: number;
@@ -405,6 +406,8 @@ type SeedOptions = {
   readonly retentionMs?: number;
   /** A second user can write in the first conversation and read the second one. */
   readonly hasGuest?: boolean;
+  /** Who begins each conversation, if not the owner. Then the guest may not use all tools, and can write in each. */
+  readonly starters?: readonly string[];
 };
 const seeds = new Map<string, Promise<NativeSeed>>();
 
@@ -415,7 +418,7 @@ export function seedNativeDatabase(
   turns: readonly number[],
   options: SeedOptions = {},
 ): Promise<NativeSeed> {
-  const key = `${root} ${turns.join(",")} ${options.retentionMs} ${options.hasGuest}`;
+  const key = `${root} ${turns.join(",")} ${options.retentionMs} ${options.hasGuest} ${options.starters}`;
   const seed = seeds.get(key) ?? buildSeed(production, Result, turns, options);
   seeds.set(key, seed);
   return seed;
@@ -456,7 +459,7 @@ function seedConversations(
   Result: Production["Result"],
   database: Database,
   turns: readonly number[],
-  { retentionMs, hasGuest }: SeedOptions,
+  { retentionMs, hasGuest, starters }: SeedOptions,
 ): readonly string[] {
   const store = new nativeStore.NativeStore(database);
   store.initialize().unwrap();
@@ -471,7 +474,7 @@ function seedConversations(
         providerId: role === "service" ? "service:lilac" : id,
         displayName: id,
         role,
-        toolMode: "full",
+        toolMode: id === GUEST && starters ? "restricted" : "full",
       })
       .unwrap();
   }
@@ -489,10 +492,12 @@ function seedConversations(
     .unwrap();
   return turns.map((count, index) => {
     const title = `Conversation ${index + 1}`;
-    const thread = store.createThread(OWNER, { commandId: `seed-${index}`, title }).unwrap();
+    const starter = starters?.[index] ?? OWNER;
+    const thread = store.createThread(starter, { commandId: `seed-${index}`, title }).unwrap();
     for (let turn = 1; turn <= count; turn += 1) seedTurn(store, Result, thread.id, `old-${turn}`);
-    const grant = hasGuest ? GRANTS[index] : undefined;
-    if (grant) store.shareThread(OWNER, { threadId: thread.id, userId: GUEST, grant }).unwrap();
+    const grant = hasGuest ? (starters ? "edit" : GRANTS[index]) : undefined;
+    if (grant && starter === OWNER)
+      store.shareThread(OWNER, { threadId: thread.id, userId: GUEST, grant }).unwrap();
     return thread.id;
   });
 }

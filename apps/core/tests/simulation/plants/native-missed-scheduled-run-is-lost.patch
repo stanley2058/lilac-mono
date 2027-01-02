@@ -1,0 +1,19 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+A scheduled run that misses the run that it was to join does not wait for the next one, and no agent reads it.
+`scheduled-run-reaches-a-model` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..53ba94143 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2813,6 +2813,7 @@ export class NativeStore {
+         const thread = yield* this.getThreadRecord(input.threadId);
+         if (
+           input.mode !== "steer" ||
++          input.scheduledRun ||
+           (scope === "unread" &&
+             input.state === "admitted" &&
+             !input.commandId.startsWith(NATIVE_AUTO_STEER_COMMAND_PREFIX) &&

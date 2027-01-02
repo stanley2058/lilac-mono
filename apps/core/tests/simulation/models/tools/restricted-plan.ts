@@ -134,8 +134,7 @@ const PLANS: Readonly<Record<string, (place: Place) => readonly Maker[]>> = {
 /** The private directory is drawn more often, because only it outlives a request. */
 export const RESTRICTED_STEPS = [
   ...Object.keys(PLANS),
-  "keeps-a-private-note",
-  "keeps-a-private-note",
+  ...Array<string>(4).fill("keeps-a-private-note"),
   "attaches-a-file",
 ] as unknown as Domain;
 

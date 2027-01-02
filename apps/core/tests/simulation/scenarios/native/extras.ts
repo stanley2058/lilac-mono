@@ -16,6 +16,7 @@ import { PostChecks } from "./post-checks";
 import { QuestionUsers } from "./question-users";
 import type { NativeState } from "./state";
 import { runExtra } from "./run-extra";
+import { scheduleExtra } from "./schedule-extra";
 import { subagentExtra } from "./subagent-extra";
 import { toolExtra } from "./tool-extra";
 
@@ -30,6 +31,7 @@ export const EXTRAS = [
   "tools",
   "subagents",
   "runs",
+  "schedules",
 ] as const;
 
 export type Extra = Check & {
@@ -171,6 +173,8 @@ export async function extraOf(
       return subagentExtra(state, production, people);
     case "runs":
       return runExtra(state, production, people);
+    case "schedules":
+      return scheduleExtra(state, production, people);
     default:
       return NONE;
   }

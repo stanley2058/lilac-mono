@@ -24,8 +24,12 @@ function mayRefuse({ input, startedOn, isHeartbeatEnabled }: ScheduleUse): boole
 }
 
 /** Each call of the schedule tool does what it was asked, and nothing else, and says so. */
-export function scheduleToolChecks(state: CoreState, schedules: SimulatedSchedules): Check {
-  const { simulation, chat } = state;
+export function scheduleToolChecks(
+  { simulation }: Pick<CoreState, "simulation">,
+  schedules: SimulatedSchedules,
+  /** The session that a message of a user is in. */
+  sessionOf: (message: string) => string | undefined,
+): Check {
   let checked = 0;
 
   const complain = ({ name, input, toolCallId }: ScheduleUse, what: string): never =>
@@ -53,8 +57,8 @@ export function scheduleToolChecks(state: CoreState, schedules: SimulatedSchedul
 
   const requireList = (use: ScheduleUse): void => {
     const listed = (use.result?.schedules ?? []) as readonly { readonly id: string }[];
-    const channel = chat.withIds(use.toolCallId.slice(0, use.toolCallId.indexOf("/")));
-    const expected = use.stored.filter(({ session }) => session === channel);
+    const own = sessionOf(use.toolCallId);
+    const expected = use.stored.filter(({ session }) => session === own);
     const isRight =
       listed.length === expected.length &&
       expected.every(({ id }) => listed.some((schedule) => schedule.id === id));

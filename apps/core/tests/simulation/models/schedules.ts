@@ -4,6 +4,7 @@ import type {
   RunScheduleCheck,
   ScheduleDelivery,
   SchedulePort,
+  ScheduleService,
 } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import type { ToolSet } from "ai";
 import { tool } from "ai";
@@ -57,10 +58,12 @@ const GOALS: Domain = [1, 2, 3];
 /** When the runner repeats a create whose result it did not store. A one-time run can be due by then. */
 const REPEATS: Domain = ["no", "at once", 25_000];
 const CHECKS: Domain = ["passes", "waits", "fails", "hangs"];
+/** Core took the check for a failed one without a try, because it could not look up the rights of the conversation. */
+export const NOT_TRIED = "is not tried";
 const CHECK_MS: Domain = [10, 3_000, 20_000];
 /** `checkTimeoutMs` in schedule-domain.ts. Core then ends the command. */
 const CHECK_TIMEOUT_MS = 60_000;
-/** How long Discord does not tell where a conversation is. */
+/** How long a conversation takes no run. */
 const LOOKUPS: Domain = ["answers", 40_000];
 /**
  * The same once in a case. Core tries again with growing pauses for less than this, so that only a run that must not be
@@ -76,6 +79,7 @@ type ScheduleProduction = {
 type ToolInput = Parameters<
   NonNullable<ReturnType<ScheduleProduction["tool"]["createScheduleTool"]>["execute"]>
 >[0];
+type Changed = ReturnType<ScheduleService["update"]>;
 
 /** A schedule that the model wanted. */
 export type SimulatedSchedule = {
@@ -163,6 +167,17 @@ function channelOf(message: string): string {
   return message.split("/")[0]!;
 }
 
+/** What the surface of a case knows about its conversations. */
+type SchedulePlace = {
+  areTogether(message: string, other: string): boolean;
+  /** The request at work in this session, where the router of Discord does not know it. */
+  workIn?(session: string): string | undefined;
+};
+
+const DISCORD: SchedulePlace = {
+  areTogether: (message, other) => channelOf(message) === channelOf(other),
+};
+
 /** The errors that production gives as a result. What ends the case or the life is another matter. */
 function refusalIn(error: unknown): string | undefined {
   // A panic is no answer of the tool, such as one after a commit that failed.
@@ -193,6 +208,7 @@ export class SimulatedSchedules implements ModelExtension {
     private readonly rows: ScheduleRows,
     private readonly hasHeartbeat: boolean,
     private readonly isLongSilent: boolean,
+    private readonly place = DISCORD,
   ) {
     model.extension = this;
   }
@@ -210,6 +226,7 @@ export class SimulatedSchedules implements ModelExtension {
       wrap: (port) => this.#watch(context, port),
     });
     const isHeartbeatEnabled = config.surface.heartbeat.enabled === true;
+    const forPages = this.#forPages(generation, pipeline.schedules!, isHeartbeatEnabled);
     this.#tools.set(generation, () => {
       const own = this.production.tool.createScheduleTool({
         service: pipeline.schedules!,
@@ -248,7 +265,7 @@ export class SimulatedSchedules implements ModelExtension {
         [SKIP_REPLY]: this.production.skip.skipReplyTool,
       };
     });
-    return extension;
+    return { ...extension, schedules: forPages };
   };
 
   tools(generation: Generation): ToolSet {
@@ -277,6 +294,35 @@ export class SimulatedSchedules implements ModelExtension {
       deliveryId: deliveryOf(context),
       generation,
       startedAt: this.simulation.now,
+    });
+  }
+
+  /** The service as the pages of users get it. What they change is a use like those of the model. */
+  #forPages(generation: Generation, service: ScheduleService, isHeartbeatEnabled: boolean) {
+    const follow = <T extends Changed>(input: ToolInput, change: () => T): T => {
+      const toolCallId = `page-${this.uses.length + 1}`;
+      const use = this.#begin(generation, toolCallId, input, isHeartbeatEnabled);
+      const changed = change();
+      if (changed.isErr()) use.refused = changed.error._tag;
+      this.#settle(use, input.id);
+      return changed;
+    };
+    const { update, requestRun, delete: remove } = service;
+    const changes = {
+      update: (...[owner, id, change]: Parameters<typeof update>) =>
+        follow({ action: "update", id, enabled: change.enabled }, () =>
+          service.update(owner, id, change),
+        ),
+      requestRun: (...[owner, id]: Parameters<typeof requestRun>) =>
+        follow({ action: "run_now", id }, () => service.requestRun(owner, id)),
+      delete: (...[owner, id]: Parameters<typeof remove>) =>
+        follow({ action: "delete", id }, () => service.delete(owner, id)),
+    };
+    return new Proxy(service, {
+      get(target, name) {
+        const own: unknown = Reflect.get(changes, name) ?? Reflect.get(target, name, target);
+        return typeof own === "function" ? own.bind(target) : own;
+      },
     });
   }
 
@@ -310,16 +356,11 @@ export class SimulatedSchedules implements ModelExtension {
   }
 
   #end(use: ScheduleUse): void {
-    const { input, name, generation, refused, result } = use;
+    const { input, name, refused, result } = use;
     const schedule = this.schedules.get(name);
     const made = (result?.schedule as { readonly id?: string } | undefined)?.id;
     if (schedule && input.action === "create") schedule.id ??= made;
-    const id = input.id ?? made;
-    use.after = id === undefined ? undefined : this.rows.find(id);
-    use.stored = this.rows.all();
-    use.isDone = true;
-    use.endedAt = this.simulation.now;
-    generation.note(`${input.action} ${name}${refused ? `: ${refused}` : ""}`);
+    this.#settle(use, input.id ?? made);
     if (!schedule) return;
     if (refused === "ScheduleConflict") schedule.isOutdated = true;
     if (!result || !use.after || input.action === "list" || input.action === "run_now") return;
@@ -328,12 +369,21 @@ export class SimulatedSchedules implements ModelExtension {
     schedule.isOutdated = false;
   }
 
+  #settle(use: ScheduleUse, id: string | undefined): void {
+    const { input, name, generation, refused } = use;
+    use.after = id === undefined ? undefined : this.rows.find(id);
+    use.stored = this.rows.all();
+    use.isDone = true;
+    use.endedAt = this.simulation.now;
+    generation.note(`${input.action} ${name}${refused ? `: ${refused}` : ""}`);
+  }
+
   /** Runs the command of a check. It fails or hangs as a page that cannot be read does. */
   #checkRunner(generation: Generation): RunScheduleCheck {
     const { simulation } = this;
     return ({ command }, signal) => {
       const name = command.slice(CHECK.length);
-      const id = `${name}.${this.checks.filter((check) => check.name === name).length + 1}`;
+      const id = `${name}.${this.checks.filter((check) => check.name === name && check.verdict !== NOT_TRIED).length + 1}`;
       const verdict = String(simulation.choose(`check:${id}`, CHECKS));
       const ms =
         verdict === "hangs"
@@ -375,13 +425,28 @@ export class SimulatedSchedules implements ModelExtension {
   #watch({ generation, pipeline }: Parameters<ExtendCore>[0], port: SchedulePort): SchedulePort {
     return {
       ...port,
+      allowsCheck: (schedule) => {
+        const failures = generation.failedStatements.length;
+        const isAllowed = port.allowsCheck(schedule);
+        if (!isAllowed && generation.failedStatements.length > failures)
+          this.checks.push({
+            name: schedule.title,
+            generation,
+            verdict: NOT_TRIED,
+            output: "",
+            at: this.simulation.now,
+            endedAt: this.simulation.now,
+            isStopped: false,
+          });
+        return isAllowed;
+      },
       deliver: async (run) => {
         if (run.schedule.scheduleId === DISCOVERY) return port.deliver(run);
-        const joins = pipeline.router?.activeRequest(run.schedule.sessionId)?.requestId;
+        const { sessionId } = run.schedule;
+        const joins =
+          this.place.workIn?.(sessionId) ?? pipeline.router?.activeRequest(sessionId)?.requestId;
         const attempt = this.#attempt(generation, run, joins);
-        const delivered = this.#isAway(attempt)
-          ? this.Result.err(new Error("Discord does not tell where the conversation is"))
-          : await port.deliver(run);
+        const delivered = this.#isAway(attempt) ? this.#refusal(attempt) : await port.deliver(run);
         attempt.endedAt = this.simulation.now;
         attempt.outcome = delivered.isOk() ? delivered.value : "failed";
         const why = delivered.isErr() ? `: ${delivered.error.message}` : "";
@@ -389,6 +454,12 @@ export class SimulatedSchedules implements ModelExtension {
         return delivered;
       },
     };
+  }
+
+  /** A conversation of the web client takes nothing while the configuration does not know its model. */
+  #refusal({ platform }: RunAttempt): Awaited<ReturnType<SchedulePort["deliver"]>> {
+    if (platform === "native") return this.Result.ok("unavailable");
+    return this.Result.err(new Error("Discord does not tell where the conversation is"));
   }
 
   #attempt(
@@ -435,10 +506,10 @@ export class SimulatedSchedules implements ModelExtension {
     return ids;
   }
 
-  /** Whether Discord leaves the question where the conversation is without an answer. */
+  /** Whether Discord does not say where the conversation is, or Core does not know its model. */
   #isAway({ wakeId, name, platform }: RunAttempt): boolean {
     const { simulation } = this;
-    if (platform !== "discord" || this.#areLookupsSteady) return false;
+    if (platform === "heartbeat" || this.#areLookupsSteady) return false;
     if (simulation.now < this.#lookupsFailUntil) return true;
     const earlier = this.attempts.slice(0, -1).filter((attempt) => attempt.name === name);
     if (earlier.some((attempt) => attempt.wakeId === wakeId)) return false;
@@ -530,7 +601,7 @@ export class SimulatedSchedules implements ModelExtension {
     const message = toolCallId.slice(0, toolCallId.indexOf("/tool-"));
     const known = [...this.schedules.values()].findLast(
       ({ id, message: other }) =>
-        id !== undefined && channelOf(other) === channelOf(message) && this.rows.find(id),
+        id !== undefined && this.place.areTogether(other, message) && this.rows.find(id),
     );
     if (!known || wanted === "create") return this.#create(message, toolCallId);
     return this.#callFor(wanted, known, toolCallId);

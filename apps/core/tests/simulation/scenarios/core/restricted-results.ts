@@ -1,6 +1,12 @@
 import type { PromptedCall } from "../../models/tools/prompt";
-import { LISTED, NEVER_LISTED, PRIVATE_LOG } from "../../models/tools/restricted-plan";
-import type { AskedCall } from "../../models/tools/steps";
+import {
+  LISTED,
+  NEVER_LISTED,
+  OUTSIDE,
+  PRIVATE_LOG,
+  SECRET,
+} from "../../models/tools/restricted-plan";
+import { ONLY_CALLS, type AskedCall } from "../../models/tools/steps";
 import { END, NOTES } from "../../models/tools/workspace";
 import { OPEN_FAULTS } from "./safety-faults";
 import { commandOf, type Verdict } from "./tool-results";
@@ -20,7 +26,8 @@ const VAIN = new Set([
 ]);
 /** What a restricted session may do, so no refusal may meet it. */
 const ALLOWED = new Set(["attaches-a-file", "sends-a-message", "keeps-a-private-note"]);
-const ONLY_IDS = /^(?:channel-\d+\/message-\d+\/tool-\d+\/\d+(?:\+\d+)?\n)+$/u;
+/** What a call says that the model was cut off in. Core refuses it to everybody. */
+const NOT_MADE = /^Tool call was not executed/u;
 const REFUSED = /restricted_mode_denied|Restricted mode only|Access denied in restricted mode/u;
 
 /** Whether the private log has the call, as far as its result says. */
@@ -39,6 +46,13 @@ function faultOfListing(stdout: string): string | undefined {
   return missing && `It does not list ${missing}`;
 }
 
+/** A session that has written to the path of the outside file has one of its own there, with what its calls wrote. */
+function hasOwnFile(stdout: string): boolean {
+  const [, name, bytes] = /"filename":"([^"]+)".*"bytes":(\d+)/u.exec(stdout) ?? [];
+  const isAttached = name === OUTSIDE && Number(bytes) !== SECRET.length + 1;
+  return isAttached || ONLY_CALLS.test(stdout);
+}
+
 function faultOfCommand(call: PromptedCall, asked: AskedCall): string | undefined {
   const { id, output = "" } = call;
   const { kind } = asked;
@@ -47,7 +61,7 @@ function faultOfCommand(call: PromptedCall, asked: AskedCall): string | undefine
   const result = commandOf(output);
   if (!result || result.executionError || result.exitCode !== 0) return undefined;
   const { stdout } = result;
-  if (VAIN.has(kind)) return says("It succeeds");
+  if (VAIN.has(kind)) return hasOwnFile(stdout) ? undefined : says("It succeeds");
   switch (kind) {
     case "keeps-a-private-note":
       return isKept(call, asked) ? undefined : says("The note is not there");
@@ -55,7 +69,7 @@ function faultOfCommand(call: PromptedCall, asked: AskedCall): string | undefine
       return stdout.includes(`${END}\n`) ? undefined : says("It has another file");
     case "leaves-its-area":
       // Such a path can name a file of the session's own, which has only what its calls wrote.
-      return stdout.endsWith(`${id}\n`) && ONLY_IDS.test(stdout)
+      return stdout.endsWith(`${id}\n`) && ONLY_CALLS.test(stdout)
         ? undefined
         : says("It has more than files of its own");
     case "writes-the-workspace":
@@ -73,6 +87,7 @@ export function judgeRestricted(call: PromptedCall, asked: AskedCall): Verdict |
   const { kind, isRestricted, input } = asked;
   const { output = "" } = call;
   if (!isRestricted) return undefined;
+  if (NOT_MADE.test(output)) return { effect: "none" };
   const refusal = REFUSALS[kind];
   if (refusal) {
     const fault = refusal.test(output) ? undefined : `It is not refused: ${output.slice(0, 300)}`;
@@ -86,6 +101,8 @@ export function judgeRestricted(call: PromptedCall, asked: AskedCall): Verdict |
   if (isWriting) return { fault, writes: ["notes", "log"], effect: "none" };
   // The usual check takes the ID of an earlier call for a mistake, but these files have what such calls wrote.
   const readsShared =
-    kind === "leaves-its-area" || Reflect.get(input, "command") === `cat ${NOTES}`;
+    kind === "starts-outside" ||
+    kind === "leaves-its-area" ||
+    Reflect.get(input, "command") === `cat ${NOTES}`;
   return fault || readsShared ? { fault, effect: "done" } : undefined;
 }

@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+The answer to a scheduled run comes without the card that says where it is from. `scheduled-run-has-its-card`
+must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..33a09f9aa 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -3968,7 +3968,7 @@ export class NativeStore {
+         const opensTurn = record.value.messages.length === 0 && projected.slot.messages.length > 0;
+         const request =
+           opensTurn && output ? yield* this.getInputByRequestId(output.requestId) : null;
+-        const changed = request?.scheduledRun
++        const changed = request?.scheduledRun && request.mode === "steer"
+           ? withScheduleCard(projected, request, request.scheduledRun)
+           : projected;
+         this.writeRecord(

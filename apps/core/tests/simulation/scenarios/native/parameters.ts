@@ -1,6 +1,7 @@
 import type { Domain } from "../../engine/decisions";
 import type { Parameters } from "../../engine/run-case";
 import { EXTRAS } from "./extras";
+import { SAFETIES } from "../../models/tools/safety";
 import { CONDUCT_RATES, CONDUCTS, type Conduct } from "../../models/model-conduct";
 import type { RedisFaultOptions } from "../../models/redis-faults";
 
@@ -83,6 +84,14 @@ export const RATES: Readonly<Record<string, readonly number[]>> = {
   cancel: [0, 0, 0.4],
   hold: [0, 0, 0.5],
   resume: [0.5],
+  schedule: [0.6],
+  hears: [0.3, 0.8],
+  repeats: [0, 0.3],
+  check: [0.3, 0.8],
+  lookup: [0.3, 0.6],
+  silence: [0.9],
+  page: [0.5, 0.8],
+  safety: [0.5],
 };
 
 export function parametersOf(random: () => number): Parameters {
@@ -99,7 +108,10 @@ export function parametersOf(random: () => number): Parameters {
     extra,
     // The tools of the others have a time and an end of their own.
     conduct: extra === "none" ? pick<Conduct>(plain, pick(...habits)) : plain,
-    ...(extra === "tools" ? { editing: pick("patch", "edit", "anchors") } : {}),
+    ...(extra === "tools"
+      ? { editing: pick("patch", "edit", "anchors"), safety: pick("trusted", ...SAFETIES) }
+      : {}),
+    ...(extra === "schedules" ? { lookups: pick("answer", "answer", "answer", "fail") } : {}),
   };
 }
 

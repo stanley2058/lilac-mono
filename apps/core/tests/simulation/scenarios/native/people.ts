@@ -6,13 +6,14 @@ import { CookieJar } from "../../models/browser-http";
 import { BrowserLocks } from "../../models/browser-locks";
 import { installPageGlobals, pageOf } from "../../models/browser-page";
 import { BrowserProfile } from "../../models/browser-storage";
+import { accessTokenOf } from "../../models/identity-provider";
 import {
   bootIndependent,
   bootTab,
   ClientSession,
   followAbortListeners,
 } from "../../models/native-client";
-import type { PendingEntry, SubmitOutcome } from "../../native-production";
+import { GUEST, OWNER, type PendingEntry, type SubmitOutcome } from "../../native-production";
 import type { Scene } from "../client/scene";
 
 const TABS = ["tab-1", "tab-2"];
@@ -33,7 +34,12 @@ export class People {
   constructor(
     private readonly scene: Scene,
     simulation: Simulation,
-    options: { readonly threadId: string; readonly caches: boolean },
+    options: {
+      readonly threadId: string;
+      readonly caches: boolean;
+      /** Whether the client of its own belongs to the guest. */
+      readonly hasGuest: boolean;
+    },
   ) {
     this.profile = new BrowserProfile(simulation, "none");
     this.#locks = new BrowserLocks(simulation);
@@ -50,9 +56,9 @@ export class People {
       ...TABS.map(
         (name) => new SimulatedProcess(simulation, name, (generation) => this.#openTab(generation)),
       ),
-      this.#independent("other", options.caches),
+      this.#independent("other", options.caches, options.hasGuest ? GUEST : OWNER),
     ];
-    this.cold = this.#independent("cold", false);
+    this.cold = this.#independent("cold", false, OWNER);
   }
 
   /** What a client opens when it starts again. */
@@ -60,10 +66,10 @@ export class People {
     this.#locations.get(name)!.threadId = threadId;
   }
 
-  #open(generation: Generation): ClientSession {
+  #open(generation: Generation, user = OWNER): ClientSession {
     const name = generation.process;
     const { native, web } = this.scene;
-    const session = new ClientSession(generation, name, this.#locations.get(name)!, native);
+    const session = new ClientSession(generation, name, this.#locations.get(name)!, native, user);
     this.scene.add(session);
     pageOf(generation).onLine = !web.isUnplugged(name);
     return session;
@@ -89,10 +95,12 @@ export class People {
     running.run(generation, () => bootTab(this.scene, this.#open(generation), options));
   }
 
-  #independent(name: string, caches: boolean): SimulatedProcess {
+  #independent(name: string, caches: boolean, user: string): SimulatedProcess {
+    const headers = { authorization: `Bearer ${accessTokenOf(user)}` };
+    const credentials = user === OWNER ? {} : { credentials: { headers, take() {} } };
     return new SimulatedProcess(this.scene.simulation, name, (generation) =>
       running.run(generation, () =>
-        bootIndependent(this.scene, this.#open(generation), { caches }),
+        bootIndependent(this.scene, this.#open(generation, user), { caches, ...credentials }),
       ),
     );
   }

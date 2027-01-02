@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=mixed
+
+A guest without all tools can write in a shared conversation of the owner, whose agent has them.
+`restricted-guest-stays-at-home` must notice.
+
+diff --git a/packages/native-store/src/authority.ts b/packages/native-store/src/authority.ts
+index f6882ae1e..0e0dccd97 100644
+--- a/packages/native-store/src/authority.ts
++++ b/packages/native-store/src/authority.ts
+@@ -15,7 +15,7 @@ export function nativeThreadCapabilities(
+   if (thread.starterId === user.id) return { read: true, edit: true, share: false };
+   return {
+     read: grant !== undefined,
+-    edit: grant === "edit" && user.toolMode === "full",
++    edit: grant === "edit",
+     share: false,
+   };
+ }

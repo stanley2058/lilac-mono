@@ -1,0 +1,21 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=changes
+
+A run asks again what its conversation may use, so one that a restart interrupted can go on with other tools
+than its message was prepared with. `restricted-session-is-restricted` or `trusted-session-has-its-tools` must
+notice.
+
+diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
+index a7cc16ab6..e1d0913de 100644
+--- a/packages/surface-native/src/execution.ts
++++ b/packages/surface-native/src/execution.ts
+@@ -160,7 +160,7 @@ export function createNativeExecution(options: {
+       return Result.ok({
+         ...(previous?.providerState ? { historyProviderState: previous.providerState } : {}),
+         safetyMode:
+-          input.pinnedToolMode === "full" ? ("trusted" as const) : ("restricted" as const),
++          starter.toolMode === "full" ? ("trusted" as const) : ("restricted" as const),
+         resolvedModelRequest: input.resolvedModelRequest,
+       });
+     });

@@ -21,6 +21,7 @@ import { watchDatabase } from "../../models/sqlite-rows";
 import { SimulatedWebServer } from "../../models/web-server";
 import {
   DATABASES,
+  GUEST,
   loadNativeProduction,
   seedNativeDatabase,
   type NativeProduction,
@@ -50,11 +51,14 @@ import {
   WISHES,
 } from "./parameters";
 import { People } from "./people";
+import { startersFor } from "./safety";
 import { NativeState } from "./state";
 
 const MINUTE_MS = 60_000;
 /** A case without an end goes on with its last part after this time. */
 const STUCK_MS = 5 * MINUTE_MS;
+/** Longer than Core tries to hand over a run that it may drop. */
+const SILENT_MS = 40 * MINUTE_MS;
 const loaded = new Map<string, Promise<NativeProduction>>();
 function nativeProduction(production: Production): Promise<NativeProduction> {
   const native = loaded.get(production.root) ?? loadNativeProduction(production);
@@ -64,6 +68,8 @@ function nativeProduction(production: Production): Promise<NativeProduction> {
 
 /** Only a message gives the runner something to do. */
 const MORE = { prompt: 12, steer: 8, stop: 12, rewind: 4 };
+/** What conversations must not share shows only when agents work in more than one. */
+const BETWEEN_CONVERSATIONS = { open: 8 };
 
 /**
  * The browser of `client` in front of the Core of `core`: users of the native surface, whose messages reach the real
@@ -73,6 +79,10 @@ export const native: Scenario = {
   name: "native",
   share: 4,
   limits: { events: 300_000, eventsPerInstant: 10_000, virtualMs: 60 * MINUTE_MS },
+  limitsFor: ({ lookups }) =>
+    lookups === "fail"
+      ? { ...native.limits, events: 900_000, virtualMs: 120 * MINUTE_MS }
+      : undefined,
   recoveryMs: 15 * MINUTE_MS,
   rates: RATES,
   parameters: parametersOf,
@@ -83,8 +93,14 @@ export const native: Scenario = {
     const core = await loadCoreProduction(production);
     const workflow = await loadWorkflowProduction(production);
     const conduct = parameters.conduct as Conduct;
+    // Only the tools of Core follow the safety mode.
+    const safety = parameters.extra === "tools" ? (parameters.safety ?? "trusted") : "trusted";
+    const hasGuest = safety !== "trusted";
     const turns = [Number(parameters.turns), 2];
-    const seed = await seedNativeDatabase(production, surface, turns);
+    const seed = await seedNativeDatabase(production, surface, turns, {
+      hasGuest,
+      ...(hasGuest ? { starters: startersFor(String(safety)) } : {}),
+    });
     for (const [name, content] of seed.files) await writeFile(path.join(directory, name), content);
     const reader = new Database(path.join(directory, DATABASES.native), { readonly: true });
     const history = new AuthoritativeHistory(reader, [...seed.threads]);
@@ -163,7 +179,14 @@ export const native: Scenario = {
     process.startAfter(0);
 
     const scene: Scene = new Scene(simulation, surface, history, answers, web, undefined);
-    const people = new People(scene, simulation, { threadId: seed.threads[0]!, caches: true });
+    // The guest has access to the conversations that the case begins with, and to those that it begins itself.
+    scene.isHidden = (user, id) =>
+      user === GUEST && !seed.threads.includes(id) && history.thread(id).starterId !== GUEST;
+    const people = new People(scene, simulation, {
+      threadId: seed.threads[0]!,
+      caches: true,
+      hasGuest,
+    });
     simulation.schedule({
       id: "the users come",
       at: 50,
@@ -199,7 +222,7 @@ export const native: Scenario = {
       isCutOff: (generation) => people.profile.isCutOff(generation),
       reloads: undefined,
       textOf,
-      more: MORE,
+      more: hasGuest ? { ...MORE, ...BETWEEN_CONVERSATIONS } : MORE,
     });
     simulation.schedule({
       id: "the pages are open",
@@ -235,6 +258,7 @@ export const native: Scenario = {
       extra,
       hasOutages: parameters.redis === "outages",
     });
+    const stuckMs = parameters.lookups === "fail" ? SILENT_MS : STUCK_MS;
     let doneAt: number | undefined;
 
     return {
@@ -263,7 +287,7 @@ export const native: Scenario = {
       },
       outstanding() {
         const waiting = [...checks.unfinished(), ...closing.outstanding()];
-        const isStuck = doneAt !== undefined && simulation.now - doneAt > STUCK_MS;
+        const isStuck = doneAt !== undefined && simulation.now - doneAt > stuckMs;
         return isStuck && !closing.active ? [] : waiting;
       },
       probe: () => closing.probe(),

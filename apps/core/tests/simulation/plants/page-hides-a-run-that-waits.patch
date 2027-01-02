@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+The list of schedules does not say that a run waits for its conversation. `page-lists-the-stored-schedules` must
+notice.
+
+diff --git a/packages/surface-native/src/schedules.ts b/packages/surface-native/src/schedules.ts
+index 8b6ff3937..155154034 100644
+--- a/packages/surface-native/src/schedules.ts
++++ b/packages/surface-native/src/schedules.ts
+@@ -52,7 +52,7 @@ function summarize(schedule: Schedule, { thread, canEdit }: Access): ScheduleSum
+     timezone: schedule.timezone,
+     ...(nextRunAt === null ? {} : { nextRunAt }),
+     ...(schedule.lastRunAt === null ? {} : { lastRunAt: schedule.lastRunAt }),
+-    ...(schedule.runRequestedAt !== null || schedule.pendingRun ? { starting: true as const } : {}),
++    ...(schedule.runRequestedAt !== null ? { starting: true as const } : {}),
+     ...(problem ? { problem } : {}),
+   };
+ }

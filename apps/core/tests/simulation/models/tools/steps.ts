@@ -19,6 +19,8 @@ import { goOnRestricted, planRestricted, RESTRICTED_STEPS, type Place } from "./
 const STEP = String.raw`(?:channel-\d+\/message-\d+|ask-\w+)\/tool-\d+`;
 /** `channel-1/message-1/tool-1/4+2` is the third call of the fourth prompt, for the first step. */
 const CALL = new RegExp(String.raw`(${STEP})\/\d+(?:\+\d+)?`, "gu");
+/** A text that only names calls, one on each line. */
+export const ONLY_CALLS = new RegExp(String.raw`^(?:${STEP}\/\d+(?:\+\d+)?\n)+$`, "u");
 
 /** A call that a model has asked for. */
 export type AskedCall = PlannedCall & {
@@ -143,7 +145,10 @@ export class ToolSteps {
       (equipped) => equipped.deliveryId === deliveryId && equipped.generation === generation,
     );
     const isRestricted = run?.isRestricted ?? false;
-    const kind = this.#kindOf(step, isRestricted);
+    const wanted = this.#kindOf(step, isRestricted);
+    // The last message of a case wants an answer, also when its run goes on with the work for an earlier one.
+    const isLast = this.simulation.faultsStopped;
+    const kind = isLast && wanted === "stays-silent" ? EFFECT : wanted;
     this.#kinds.set(step, kind);
     const id = `${step}/${turn}`;
     const last = calls.findLast((call) => stepOf(call.id) === step && !call.isInterrupted);

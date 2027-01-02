@@ -3,6 +3,7 @@ import { loadSchedules, SimulatedSchedules } from "../../models/schedules";
 import type { Production } from "../../production";
 import { NO_EXTRA, type ExtraWork } from "./extra-work";
 import { scheduleChecks } from "./schedule-checks";
+import { discordReach } from "./schedule-reach";
 import { scheduleToolChecks } from "./schedule-tool-checks";
 import type { CoreState } from "./state";
 
@@ -21,11 +22,14 @@ export async function scheduleWork(state: CoreState, production: Production): Pr
     hasHeartbeat,
     state.parameters.lookups === "fail",
   );
-  const check = scheduleChecks(state, schedules, rows);
+  const check = scheduleChecks(state, schedules, rows, discordReach(state, schedules));
   return {
     ...NO_EXTRA,
     extendCore: schedules.extendCore,
-    checks: [scheduleToolChecks(state, schedules), check],
+    checks: [
+      scheduleToolChecks(state, schedules, (message) => state.chat.withIds(message.split("/")[0]!)),
+      check,
+    ],
     awaited: () => check.awaited(),
     afterFaults: () => schedules.calm(),
     close: () => rows.close(),

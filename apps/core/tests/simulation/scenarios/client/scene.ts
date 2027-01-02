@@ -24,6 +24,8 @@ export class Scene {
   signOuts: SignOuts | undefined;
   /** Set when a second user takes part. */
   sharing: Sharing | undefined;
+  /** Set when some conversations are not for everybody, and nobody changes that. */
+  isHidden: ((user: string, threadId: string) => boolean) | undefined;
   busy = 0;
 
   constructor(

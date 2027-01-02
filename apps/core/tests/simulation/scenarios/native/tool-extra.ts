@@ -7,10 +7,13 @@ import { callsNamedIn, type AskedCall } from "../../models/tools/steps";
 import { startCoreTools } from "../../models/tools/toolset";
 import { createWorkspace } from "../../models/tools/workspace";
 import type { Production } from "../../production";
+import { installPrivateDirectories } from "../../models/runner/private-directories";
+import { createOutside, safetyChecks } from "../core/safety-checks";
 import { toolChecks } from "../core/tool-checks";
 import { toolJobChecks } from "../core/tool-job-checks";
 import { ClosedJobs } from "./closed-jobs";
 import { NONE, type Extra, type Users } from "./extras";
+import { NativeSafety } from "./safety";
 import { SecondThoughts } from "./second-thoughts";
 import type { NativeState } from "./state";
 import { ToolOutputChecks } from "./tool-output-checks";
@@ -33,15 +36,20 @@ export async function toolExtra(
   const { simulation, directory, model } = state;
   const tools = await loadToolProduction(production);
   const editing = String(state.parameters.editing ?? "patch") as Editing;
+  const workspace = createWorkspace(directory);
+  const hasGuest = (state.parameters.safety ?? "trusted") !== "trusted";
+  const safety = hasGuest ? new NativeSafety(state, users.scene) : undefined;
+  const outside = safety ? createOutside(directory, workspace) : "";
+  const privateDirectories = safety && installPrivateDirectories(directory);
   const thoughts = new SecondThoughts(state, users);
   const offer = ({ id, kind }: AskedCall): void => {
     if (LASTING.has(kind)) thoughts.offer(id, id.split("/")[0]!);
   };
   const agent = new ToolAgent(simulation, editing, new Set(), offer, {
     kit: { steps: STEPS_WITH_JOBS, scripts: {} },
+    ...(safety ? { placeOf: (sessionId: string) => safety.placeOf(outside, sessionId) } : {}),
   });
   model.extension = agent;
-  const workspace = createWorkspace(directory);
   const host = new CommandHost(simulation, directory);
   const { runner: module, guestShell } = tools;
   const runner = installRunner({ host, directory, module, guestShell });
@@ -56,6 +64,7 @@ export async function toolExtra(
   const output = new ToolOutputChecks(state, agent);
   const checks = [
     thoughts,
+    ...(safety ? [safety, safetyChecks(state, agent, outside, safety)] : []),
     toolChecks(state, agent, host, workspace, { conversationOf }),
     jobs,
     closed,
@@ -80,6 +89,8 @@ export async function toolExtra(
     close() {
       jobs.close();
       closed.close();
+      safety?.close();
+      privateDirectories?.[Symbol.dispose]();
       runner[Symbol.dispose]();
     },
   };

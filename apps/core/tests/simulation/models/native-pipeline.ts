@@ -15,7 +15,7 @@ import type { CoreProduction, Production, WorkflowProduction } from "../producti
 import { agentSelection } from "./agent-selection";
 import { openAuthority, type Authority } from "./core-authority";
 import { openCoreBase, RUNNER_SUBSCRIPTION, type SimulatedCore } from "./core-base";
-import type { ExtendCore } from "./core-extension";
+import type { CoreExtension, ExtendCore } from "./core-extension";
 import { fileSender } from "./file-sender";
 import type { SimulatedModel } from "./language-model";
 import { absentParts } from "./native-core";
@@ -111,6 +111,8 @@ export async function openNativePart(
       readonly authority: Authority;
       /** Where the agent works. */
       readonly workspace: () => string;
+      /** As the pages get them, if not as they are. */
+      readonly schedules?: () => CoreExtension["schedules"];
     },
 ) {
   const { generation, production, core, native, directory, blobStore, config, fatal } = input;
@@ -126,9 +128,11 @@ export async function openNativePart(
   return {
     close,
     async create(): Promise<NativeRuntime> {
+      const schedules = input.schedules?.() ?? pipeline.schedules;
       const created = await native.runtime.createNativeRuntime({
         ...absentParts(Result),
         ...(pipeline.jobs ? { jobs: pipeline.jobs } : {}),
+        ...(schedules ? { schedules } : {}),
         installation: { database, store, ...authority },
         bus,
         blobs: blobStore,
@@ -217,6 +221,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
     closing: base.closing,
     authority: openAuthority(production, OWNER),
     workspace: () => workspace,
+    schedules: () => extension.schedules,
     logger,
   });
   // Core reads its file when it starts. Plugins read it later, and would otherwise find that of an earlier case.

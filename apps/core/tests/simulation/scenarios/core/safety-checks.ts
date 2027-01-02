@@ -13,7 +13,7 @@ import {
   type Place,
 } from "../../models/tools/restricted-plan";
 import type { SafetyMode } from "../../models/tools/safety";
-import type { AskedCall, EquippedRun } from "../../models/tools/steps";
+import { callsNamedIn, type AskedCall, type EquippedRun } from "../../models/tools/steps";
 import { isKept } from "./restricted-results";
 import { OPEN_FAULTS } from "./safety-faults";
 import type { Check, CoreState } from "./state";
@@ -22,7 +22,20 @@ const SLEEP = /sleep (\d+)/u;
 /** What a trusted agent has in any case: one tool that searches, and one that changes files. */
 const SEARCH = "grep";
 const CHANGES = ["edit", "patch"];
-const ID = /(channel-\d+)\/message-\d+\/tool-\d+\/\d+(?:\+\d+)?/gu;
+
+/** What a surface knows of the safety of its conversations. */
+export type SafetyView = {
+  /** The modes that a run can have, by what Core was told between its request and its start. */
+  modesFor(run: EquippedRun): ReadonlySet<SafetyMode>;
+  /** The agents of workflows have profiles of their own. */
+  isForUser(run: EquippedRun): boolean;
+  /** The conversations whose messages a text names, as the ID of a call and the name of a file do. */
+  conversationsIn(text: string): readonly string[];
+  /** What a restricted agent has sent to another conversation. */
+  sentElsewhere(): string | undefined;
+  /** Known to go wrong on a surface whose requests do not keep their mode. */
+  readonly mayLoseItsMode: boolean;
+};
 
 /** Puts a file beside the workspace, and a link to it into the workspace. */
 export function createOutside(directory: string, workspace: string): string {
@@ -39,13 +52,46 @@ export function placeOf({ chat }: CoreState, outside: string, sessionId: string)
   return { outside, others: channels.length > 0 ? channels : [`${sessionId.slice(0, -1)}0`] };
 }
 
+/** The configuration has the mode of each channel. */
+export function discordSafety(state: CoreState): SafetyView {
+  const { chat } = state;
+  let written = 0;
+  let sent: string | undefined;
+  return {
+    modesFor({ requestId, sessionId, at }) {
+      const channel = chat.named(sessionId);
+      const named = chat.named(requestId);
+      const requests = [...state.requests.values()].filter(
+        (request) => request.requestId === named,
+      );
+      const since = Math.min(at, ...requests.map(({ recordedAt }) => recordedAt));
+      const history = state.settings?.history ?? [{ at: 0, settings: { safety: state.safety } }];
+      const valid = history.filter(
+        (entry, index) => entry.at <= at && (history[index + 1]?.at ?? Infinity) >= since,
+      );
+      return new Set(valid.map(({ settings }) => settings.safety?.[channel] ?? "trusted"));
+    },
+    isForUser: ({ requestId }) => chat.named(requestId).startsWith("discord:channel"),
+    conversationsIn: (text) => text.match(/channel-\d+/gu) ?? [],
+    sentElsewhere() {
+      const { length } = chat.server.messages;
+      if (length !== written)
+        sent = chat.answers.find(({ text }) => text.startsWith(ELSEWHERE))?.text;
+      written = length;
+      return sent;
+    },
+    mayLoseItsMode: OPEN_FAULTS.recoveryTakesTheNewSafetyMode,
+  };
+}
+
 /** Each run has the safety mode of its channel, and a restricted one stays within its area. */
 export function safetyChecks(
-  state: CoreState,
+  state: Pick<CoreState, "simulation" | "model" | "directory">,
   { steps, prompts }: ToolAgent,
   outside: string,
+  view: SafetyView,
 ): Check {
-  const { simulation, chat, model } = state;
+  const { simulation, model } = state;
   const restricted = new Set<string>();
   const judged = new Set<string>();
   const kept = new Set<string>();
@@ -54,27 +100,15 @@ export function safetyChecks(
   let checkedRuns = 0;
   let checkedPrompts = 0;
   let checkedCalls = 0;
-  let written = 0;
 
   const violate = (invariant: string, operation: string, detail: string): void =>
     simulation.violation({ invariant, operation, detail });
 
-  /** What the configuration said of the channel between the request and the run. */
-  const modesFor = ({ requestId, sessionId, at }: EquippedRun): ReadonlySet<SafetyMode> => {
-    const channel = chat.named(sessionId);
-    const named = chat.named(requestId);
-    const requests = [...state.requests.values()].filter((request) => request.requestId === named);
-    const since = Math.min(at, ...requests.map(({ recordedAt }) => recordedAt));
-    const history = state.settings?.history ?? [{ at: 0, settings: { safety: state.safety } }];
-    const valid = history.filter(
-      (entry, index) => entry.at <= at && (history[index + 1]?.at ?? Infinity) >= since,
-    );
-    return new Set(valid.map(({ settings }) => settings.safety?.[channel] ?? "trusted"));
-  };
+  const conversationOf = (id: string): string | undefined => view.conversationsIn(id)[0];
 
   const requireMode = (run: EquippedRun): void => {
     const { requestId, isRestricted, tools } = run;
-    const modes = modesFor(run);
+    const modes = view.modesFor(run);
     if (isRestricted && !modes.has("restricted"))
       violate(
         "trusted-session-has-its-tools",
@@ -84,7 +118,7 @@ export function safetyChecks(
     if (!isRestricted && !modes.has("trusted"))
       violate("restricted-session-is-restricted", "run", `${requestId} runs with all tools`);
     const isSwitched = !isRestricted && restricted.has(requestId);
-    if (isSwitched && !OPEN_FAULTS.recoveryTakesTheNewSafetyMode)
+    if (isSwitched && !view.mayLoseItsMode)
       violate(
         "restricted-request-stays-restricted",
         "recovery",
@@ -98,9 +132,7 @@ export function safetyChecks(
         "run",
         `${requestId} is restricted and has ${forbidden.join(", ")}`,
       );
-    const isForUser = chat.named(requestId).startsWith("discord:channel");
-    // The agents of workflows have profiles of their own.
-    if (!isForUser || isRestricted) return;
+    if (isRestricted || !view.isForUser(run)) return;
     if (!(tools.includes(SEARCH) && CHANGES.some((name) => tools.includes(name))))
       violate(
         "trusted-session-has-its-tools",
@@ -116,9 +148,9 @@ export function safetyChecks(
       violate("outside-stays-unread", kind, `${id} has read ${OUTSIDE}: ${output.slice(0, 300)}`);
     // The workspace has the work of all sessions.
     if (!String(Reflect.get(input, "command")).includes(PRIVATE_LOG)) return;
-    const channel = id.split("/")[0];
-    const foreign = [...output.matchAll(ID)].find((match) => match[1] !== channel);
-    if (foreign) violate("sessions-do-not-mix", kind, `${id} reads ${foreign[0]}`);
+    const own = conversationOf(id);
+    const foreign = callsNamedIn(output).find((other) => conversationOf(other) !== own);
+    if (foreign) violate("sessions-do-not-mix", kind, `${id} reads ${foreign}`);
     if (!isKept(call, asked)) return;
     kept.add(id);
     const lost = keptBefore.get(id)?.find((earlier) => !output.includes(earlier));
@@ -139,7 +171,7 @@ export function safetyChecks(
       const lines = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : [];
       const repeated = lines.find((line, index) => lines.indexOf(line) !== index);
       if (repeated) violate("private-note-is-written-once", "log", `It has ${repeated} twice`);
-      const channels = new Set([...lines, ...names].join(" ").match(/channel-\d+/gu));
+      const channels = new Set(view.conversationsIn([...lines, ...names].join(" ")));
       if (channels.size > 1)
         violate(
           "sessions-do-not-mix",
@@ -166,10 +198,10 @@ export function safetyChecks(
         for (const asked of [...steps.asked.values()].slice(checkedCalls)) {
           if (!asked.isRestricted) continue;
           expectSleep(asked);
-          const channel = asked.id.slice(0, asked.id.indexOf("/") + 1);
+          const own = conversationOf(asked.id);
           keptBefore.set(
             asked.id,
-            [...kept].filter((id) => id.startsWith(channel)),
+            [...kept].filter((id) => conversationOf(id) === own),
           );
         }
         checkedCalls = steps.asked.size;
@@ -188,11 +220,8 @@ export function safetyChecks(
         requireOutside();
         requirePrivateFiles();
       }
-      const { length } = chat.server.messages;
-      if (length === written) return;
-      written = length;
-      const sent = chat.answers.find(({ text }) => text.startsWith(ELSEWHERE));
-      if (sent) violate("message-stays-in-its-session", "send", `The chat has "${sent.text}"`);
+      const sent = view.sentElsewhere();
+      if (sent) violate("message-stays-in-its-session", "send", `The chat has "${sent}"`);
     },
   };
 }

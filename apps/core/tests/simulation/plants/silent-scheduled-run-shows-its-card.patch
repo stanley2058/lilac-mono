@@ -1,0 +1,24 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+A conversation shows the card of a scheduled run before its agent says anything, so a run with nothing to say
+leaves a trace. `silent-run-leaves-no-trace` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..b938dab6d 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2419,7 +2419,11 @@ export class NativeStore {
+       slotId: turnId,
+       turnId,
+       position: this.nextTurnPosition(thread.id),
+-      messages: input.commandId.startsWith(NATIVE_JOB_WAKE_COMMAND_PREFIX) ? [] : [message],
++      messages: input.scheduledRun
++        ? [scheduleCardMessage(input, input.scheduledRun)]
++        : input.commandId.startsWith(NATIVE_JOB_WAKE_COMMAND_PREFIX)
++          ? []
++          : [message],
+       state: "pending",
+     };
+     this.writeRecord(turnId, { kind: "turn", value: slot }, thread.id, slot.position);

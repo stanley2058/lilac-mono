@@ -8,6 +8,7 @@ import type { SqliteTranscriptStore } from "@stanley2058/lilac-transcript/transc
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { DurableWorkflowStore } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import type { WorkflowRevision } from "@stanley2058/lilac-workflow/workflow-domain";
+import type { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
 import type { Logger } from "@stanley2058/simple-module-logger";
 import type Redis from "ioredis";
 import type { RequestPipeline } from "../../../src/runtime/request-pipeline";
@@ -25,6 +26,8 @@ export type CoreExtension = {
   readonly workspace?: string;
   readonly parts?: Partial<RequestPipelineParts>;
   readonly releases?: Partial<RequestPipelineReleases>;
+  /** The schedules as the pages of the native surface get them. */
+  readonly schedules?: ScheduleService;
   /** Runs before Core opens its pipeline, as its connection to Redis does. */
   prepare?(): Promise<void>;
   /** What the runner gets in place of the simulated tools alone. */

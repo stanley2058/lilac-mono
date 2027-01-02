@@ -1,0 +1,19 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+The archive of a conversation does not end its schedules. They seem active until their next run.
+`schedule-ends-with-its-conversation` must notice.
+
+diff --git a/packages/surface-native/src/rpc-services.ts b/packages/surface-native/src/rpc-services.ts
+index c39d5d154..194876469 100644
+--- a/packages/surface-native/src/rpc-services.ts
++++ b/packages/surface-native/src/rpc-services.ts
+@@ -922,7 +922,6 @@ export function createNativeRpcServices(options: NativeRpcServiceOptions): Nativ
+           });
+           if (input.archived === true) {
+             void options.jobs?.stopSession(nativeSessionId(input.threadId), "thread_archived");
+-            options.schedules?.endThread(input.threadId);
+           }
+           return Result.ok(updated);
+         });

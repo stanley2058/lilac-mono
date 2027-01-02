@@ -2,8 +2,9 @@ import type { Generation } from "../../engine/simulation";
 import type { RunAttempt, SimulatedSchedules, ScheduleUse } from "../../models/schedules";
 import type { ScheduleRow, ScheduleRows } from "../../models/schedule-rows";
 import { Deadlines } from "./deadline";
-import { isRefusedForGood } from "./schedule-defects";
-import type { Check, CoreState, Request } from "./state";
+import { isFailedWithoutATry, isRefusedForGood } from "./schedule-defects";
+import type { RunReach } from "./schedule-reach";
+import type { Check, CoreState, RunState } from "./state";
 
 /** As `SCHEDULE_LIMITS` in schedule-domain.ts. Core looks this often for what is due. */
 const LOOKS_EVERY_MS = 5_000;
@@ -14,7 +15,6 @@ const LAST_RUN_IS_KEPT_MS = 7 * 24 * 60 * 60_000;
 /** The case waits for a run that comes within this time. */
 const WORTH_WAITING_MS = 150_000;
 
-const ENDED_LATE = "target-ended";
 const IN_TIME: ReadonlySet<string> = new Set(["due", "check_failing"]);
 
 export type ScheduleCheck = Check & {
@@ -23,7 +23,7 @@ export type ScheduleCheck = Check & {
 };
 
 /** What the checks know of one run, whatever becomes of its schedule. */
-type Wake = {
+export type Wake = {
   readonly id: string;
   readonly scheduleId: string;
   readonly name: string;
@@ -69,9 +69,10 @@ function startsAnew({ input, refused, isDone, after }: ScheduleUse): boolean {
  * latest note, and none comes after a pause, a deletion or the last run at the expiry.
  */
 export function scheduleChecks(
-  state: CoreState,
+  state: RunState & Pick<CoreState, "troubledUntil">,
   schedules: SimulatedSchedules,
   stored: ScheduleRows,
+  reach: RunReach,
 ): ScheduleCheck {
   const { simulation, requests } = state;
   const deadlines = new Deadlines(simulation);
@@ -79,8 +80,6 @@ export function scheduleChecks(
   /** By the ID of the schedule, the row before. */
   const known = new Map<string, ScheduleRow>();
   const epochs = new Map<string, number>();
-  const seen = new Set<string>();
-  const heard = new Set<string>();
   /** By wake. A one-time run is worth nothing any more after the expiry of its schedule. */
   const givenUp = new Set<string>();
   let attempted = 0;
@@ -234,10 +233,14 @@ export function scheduleChecks(
   const failuresOf = ({ attempts }: Wake, generation: Generation | undefined): number =>
     attempts.filter((attempt) => attempt.generation === generation && isFailed(attempt)).length;
 
+  const isPutAway = ({ endReason, session }: ScheduleRow): boolean =>
+    endReason === "conversation_closed" && reach.wasClosed(session);
+
   /** A run that Core no longer has to hand over was taken, or somebody has stopped its schedule. */
   const requireDelivered = (before: ScheduleRow, after: ScheduleRow | undefined): void => {
     const id = before.pending?.wakeId;
     if (id === undefined || !after || after.pending?.wakeId === id) return;
+    if (isPutAway(after)) return;
     const wake = wakes.get(id)!;
     const isPaused =
       after.state === "paused" &&
@@ -263,7 +266,7 @@ export function scheduleChecks(
 
   /** Nobody hears of an ended schedule again, so its last run must have told of that. */
   const requireLastRun = (row: ScheduleRow): void => {
-    if (row.state !== "ended" || row.pending) return;
+    if (row.state !== "ended" || row.pending || isPutAway(row)) return;
     // A check that waits leaves nothing to tell.
     if (row.endReason === "completed" && row.hasCheck && row.lastOutcome === "waiting") return;
     const epoch = epochs.get(row.id) ?? 0;
@@ -337,82 +340,6 @@ export function scheduleChecks(
     ({ attempts }: Wake): boolean =>
       attempts.some(({ generation, endedAt }) => generation === core && endedAt === undefined);
 
-  /** Work that the run has to join, because the router knew of it and a model had it by then. */
-  const workBeside = (wake: Wake): Request | undefined => {
-    const { joins, at, generation } = wake.attempts.at(-1)!;
-    if (joins === undefined) return undefined;
-    const work = [...requests.values()].find(
-      ({ requestId, queue, outcome }) =>
-        state.chat.withIds(requestId) === joins && queue === "prompt" && !outcome,
-    );
-    const isBegun = state.model.calls.some(
-      (call) =>
-        call.deliveryId === work?.id && call.generation === generation && call.startedAt < at,
-    );
-    return isBegun ? work : undefined;
-  };
-
-  /** One request has the run, and only when that comes too late for the work that it was to join, one more. */
-  const requireOneRequest = (request: Request): void => {
-    const text = request.texts.at(-1) ?? "";
-    const wake = [...wakes.values()].find(({ attempts }) =>
-      attempts.some((attempt) => text.includes(attempt.text)),
-    );
-    if (!wake) return;
-    if (!schedules.idsOf(wake.id, requests).includes(request.id))
-      violation(
-        "scheduled-run-comes-once",
-        request.queue,
-        `${request.requestId} has a run of ${wake.name} that has a request already`,
-      );
-    if (request.id !== wake.id || request.queue !== "prompt") return;
-    const work = workBeside(wake);
-    if (!work) return;
-    violation(
-      "scheduled-run-joins-the-work",
-      request.requestId.split(":")[0]!,
-      `The run of ${wake.name} has a request beside ${work.inputs.join(" ") || work.requestId}`,
-    );
-  };
-
-  const hasStopped = ({ requestId }: Request): boolean =>
-    state.cancelled.has(requestId) ||
-    [...requests.values()].some(
-      (other) =>
-        other.requestId === requestId &&
-        (other.outcome?.kind === "cancelled" || other.outcome?.kind === "failed"),
-    );
-
-  /** What a conversation has accepted reaches its model. */
-  const requireReader = (wake: Wake): void => {
-    if (heard.has(wake.id) || !isAccepted(wake)) return;
-    const request = schedules
-      .idsOf(wake.id, requests)
-      .flatMap((id) => requests.get(id) ?? [])
-      .at(-1);
-    const outcome = request?.outcome;
-    const isLeft = !request || outcome?.code === ENDED_LATE;
-    deadlines.require(
-      `${wake.id} has a request ${request?.id}`,
-      !isLeft || hasStopped(request!),
-      () =>
-        violation(
-          "scheduled-run-reaches-a-model",
-          request ? "late" : "lost",
-          `Nothing carries the run of ${wake.name} any more`,
-        ),
-    );
-    if (!outcome || isLeft) return;
-    heard.add(wake.id);
-    if (outcome.kind !== "completed" || hasStopped(request)) return;
-    if (schedules.readers.get(wake.id)?.some(({ complete }) => complete)) return;
-    violation(
-      "scheduled-run-reaches-a-model",
-      outcome.code ?? "completed",
-      `The request with the run of ${wake.name} is completed, but no model has read it`,
-    );
-  };
-
   const isForgotten = ({ state: at, updatedAt }: ScheduleRow): boolean =>
     at === "ended" && simulation.wallOf("core") - updatedAt >= LAST_RUN_IS_KEPT_MS;
 
@@ -454,11 +381,7 @@ export function scheduleChecks(
       }
       const rows = stored.all();
       followRows(rows);
-      for (const request of requests.values()) {
-        if (seen.has(request.id)) continue;
-        seen.add(request.id);
-        requireOneRequest(request);
-      }
+      reach.look([...wakes.values()]);
       if (!life?.alive) return;
       const core = life;
       const isHandingOver = [...wakes.values()].some(isOpenIn(core));
@@ -467,7 +390,7 @@ export function scheduleChecks(
         requireRun(row, core, isHandingOver);
         requireHandover(row, core, waiting);
       }
-      for (const wake of wakes.values()) requireReader(wake);
+      reach.requireReaders([...wakes.values()].filter(isAccepted));
     },
     awaited: () => {
       const now = simulation.wallOf("core");
@@ -485,5 +408,5 @@ export function scheduleChecks(
 }
 
 function isBroken(verdict: string): boolean {
-  return verdict === "fails" || verdict === "hangs";
+  return verdict === "fails" || verdict === "hangs" || isFailedWithoutATry(verdict);
 }

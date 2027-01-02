@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=restricted
+
+A message is prepared with all tools, whatever the person may use who began its conversation.
+`message-has-the-mode-of-its-conversation` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..83e5e0fe0 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2705,7 +2705,7 @@ export class NativeStore {
+         )
+           return Result.ok(null);
+         if (input.mode !== "steer" && thread.activeRunId) return Result.ok(null);
+-        let pinnedToolMode = starter.toolMode;
++        let pinnedToolMode: NativeUser["toolMode"] = "full";
+         if (input.mode === "steer" && input.runId) {
+           const activeInput = yield* this.getInputByRequestId(input.runId);
+           if (!activeInput?.pinnedToolMode)

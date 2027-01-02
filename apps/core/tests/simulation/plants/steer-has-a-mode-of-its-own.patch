@@ -1,0 +1,19 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=changes
+
+A message that joins a run is prepared with what its conversation may use by then, and not with the mode of the
+run. `message-has-the-mode-of-its-conversation` must notice.
+
+diff --git a/packages/native-store/src/store.ts b/packages/native-store/src/store.ts
+index 052d57dd9..fc8c0a7a3 100644
+--- a/packages/native-store/src/store.ts
++++ b/packages/native-store/src/store.ts
+@@ -2710,7 +2710,6 @@ export class NativeStore {
+           const activeInput = yield* this.getInputByRequestId(input.runId);
+           if (!activeInput?.pinnedToolMode)
+             return Result.err(nativeFailure("stale", "Active run authority is unavailable"));
+-          pinnedToolMode = activeInput.pinnedToolMode;
+         }
+         for (const upload of uploads) {
+           const origin = yield* nullableAuthority(

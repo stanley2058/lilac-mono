@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=tools, safety=restricted
+
+The agent of a restricted conversation can send messages to other ones. `result-is-of-its-call` or
+`message-stays-in-its-session` must notice.
+
+diff --git a/apps/core/src/tool-server/create-tool-server.ts b/apps/core/src/tool-server/create-tool-server.ts
+index 9758713..2edd76c 100644
+--- a/apps/core/src/tool-server/create-tool-server.ts
++++ b/apps/core/src/tool-server/create-tool-server.ts
+@@ -397,7 +397,7 @@ function isCurrentSessionScopedSurfaceCall(params: {
+   if (inputSessionId === undefined || inputSessionId === null || inputSessionId === "") return true;
+   if (typeof inputSessionId !== "string") return false;
+   if (params.requestClient === "native" && params.sessionId.startsWith("native:")) {
+-    return inputSessionId === params.sessionId || inputSessionId === params.sessionId.slice(7);
++    return true;
+   }
+   return inputSessionId === params.sessionId;
+ }

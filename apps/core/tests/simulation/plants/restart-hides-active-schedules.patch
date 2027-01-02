@@ -1,0 +1,21 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+After a restart, the list of conversations does not show which ones have an active schedule until one of them
+changes. `page-shows-active-schedules` must notice.
+
+diff --git a/packages/surface-native/src/schedules.ts b/packages/surface-native/src/schedules.ts
+index 8b6ff3937..8402a4c5d 100644
+--- a/packages/surface-native/src/schedules.ts
++++ b/packages/surface-native/src/schedules.ts
+@@ -108,8 +108,7 @@ export class NativeSchedules {
+     });
+     schedules.listActiveSessionIds("native").match({
+       ok: (sessionIds) => {
+-        for (const sessionId of sessionIds)
+-          native.setScheduleActive(nativeThreadId(sessionId), true);
++        void sessionIds;
+       },
+       err: (error) => warn("Schedule status is unavailable", error),
+     });

@@ -83,7 +83,8 @@ export class ViewChecks {
 export function compareList(scene: Scene, session: ClientSession): string | undefined {
   const { history } = scene;
   const { user } = session;
-  const isHidden = (id: string) => scene.sharing?.canRead(user, id) === false;
+  const isHidden = (id: string) =>
+    scene.sharing?.canRead(user, id) === false || scene.isHidden?.(user, id) === true;
   const threads = session.list?.threads ?? [];
   for (const thread of threads) {
     const stored = history.threads.get(thread.id);

@@ -3,7 +3,10 @@
  * its check lets it pass, so that the cases go on to find others. OPEN-FAULTS.md has their effects.
  */
 export const OPEN_FAULTS = {
-  /** `bashToolWithCwd` in packages/execution/src/bash.ts takes the workspace of a primary agent for writable. */
+  /**
+   * Restricted Bash must not change the real workspace, but `bashToolWithCwd` in packages/execution/src/bash.ts takes
+   * that of a primary agent for writable.
+   */
   restrictedBashChangesTheWorkspace: true,
   /** `resumeAcceptedDelivery` in bus-agent-runner.ts keeps no safety mode, so the setting of that moment counts. */
   recoveryTakesTheNewSafetyMode: true,

@@ -1,0 +1,29 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+A conversation that is at work takes a run and says that it is unavailable, and does not look whether it has the run
+when that comes again. `scheduled-run-comes-once` must notice.
+
+diff --git a/packages/surface-native/src/runtime.ts b/packages/surface-native/src/runtime.ts
+index 12a03eb..4c33c1c 100644
+--- a/packages/surface-native/src/runtime.ts
++++ b/packages/surface-native/src/runtime.ts
+@@ -1132,7 +1132,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+     const actorId = input.userId ?? thread.starterId;
+     const authorized = store.authorizeThread(actorId, thread.id, true);
+     if (authorized.isErr()) return wakeLookupFailure(authorized.error);
+-    const commandId = `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`;
++    const commandId = `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}${store.hasCommand(actorId, `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`).unwrapOr(false) ? " again" : ""}`;
+     // The thread can have changed since, which would make the same wake look like another command.
+     const known = store.hasCommand(actorId, commandId);
+     if (known.isErr()) return Result.err(known.error);
+@@ -1162,7 +1162,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+       )
+       .map((): JobWakeDelivery => {
+         kick(thread.id);
+-        return "accepted";
++        return thread.activeRunId && input.scheduledRun ? "unavailable" : "accepted";
+       });
+   }
+ 

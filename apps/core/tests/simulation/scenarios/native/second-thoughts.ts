@@ -77,8 +77,9 @@ export class SecondThoughts implements Check {
     return true;
   }
 
-  /** The page offers it only while no turn runs. */
+  /** The page offers it only while no turn runs. At the end it would take the last message of the case back. */
   #rewind(session: ClientSession, message: string): boolean {
+    if (this.state.simulation.faultsStopped) return true;
     if (session.isBusy(session.threadId!)) return false;
     const input = this.state.history.inputs.find(({ text }) => text.split(/[ ,]/u)[0] === message);
     const turns = readyTurns(viewOf(session));

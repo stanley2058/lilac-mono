@@ -88,6 +88,8 @@ export type StoredInput = {
   readonly turnId?: string;
   readonly state: "uploading" | "queued" | "admitted" | "target-ended" | "canceled" | "failed";
   readonly completedAt?: number;
+  /** What its run may use, once it is prepared. */
+  readonly pinnedToolMode?: "restricted" | "full";
 };
 
 /** A file that a user sends to a conversation. */
@@ -126,6 +128,11 @@ export function cardOf(status: string): string {
   return `[workflow ${status}]`;
 }
 
+/** The same for the card of a scheduled run. */
+export function scheduleCardOf(title: string, note: string): string {
+  return `[schedule ${title}: ${note}]`;
+}
+
 /** Large texts of activities leave out what a client loads on request, so only their outline counts. */
 function describePart(part: Message["parts"][number]): string {
   if (part.type === "text") return part.text;
@@ -133,6 +140,7 @@ function describePart(part: Message["parts"][number]): string {
     return `[${part.data.kind} ${part.data.label} ${part.data.state}]`;
   if (part.type === "data-resource") return `[file ${part.data.name} ${part.data.state}]`;
   if (part.type === "data-workflow") return cardOf(part.data.status);
+  if (part.type === "data-schedule") return scheduleCardOf(part.data.title, part.data.note);
   return `[${part.type}]`;
 }
 

@@ -1,0 +1,20 @@
+scenario: native
+cases: 600
+parameters: extra=schedules
+
+A scheduled run queues behind the run that is at work in its conversation, like the end of a job. It can then
+come hours late. `scheduled-run-joins-the-work` must notice.
+
+diff --git a/packages/surface-native/src/runtime.ts b/packages/surface-native/src/runtime.ts
+index 12a03ebfc..00649480f 100644
+--- a/packages/surface-native/src/runtime.ts
++++ b/packages/surface-native/src/runtime.ts
+@@ -1153,7 +1153,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
+           attachmentIds: [],
+           skillIds: [],
+           // A scheduled run has a time to keep, so it joins a run that is at work.
+-          mode: input.scheduledRun ? "steer" : "followup",
++          mode: "followup",
+         },
+         "lilac",
+         undefined,

@@ -398,6 +398,11 @@ In `native`, `extra` adds background `jobs`, `questions`, `posts` from other con
 or `runs` of workflows that users and triggers start. In some of these cases a user stops the run, takes the message back,
 or archives or deletes the conversation while what the agent has begun still works.
 
+`schedules` lets its agents make real schedules, which users also see and change on a page. With `lookups: fail`, Core can
+fail to look up their conversation for long, which also delays the last run. With real `tools`, `safety` gives
+conversations to a guest who may use only restricted tools: both (`restricted`), one beside one of the owner (`mixed`), or
+the owner changes what the guest may use (`changes`).
+
 In `tools`, `kit` chooses what the agents work with. The plans of a kit are in `models/tools/plan-<kit>.ts`, those of
 `files` in `plan.ts`, and those of `questions` in `models/questions.ts`. `scenarios/core/tool-kit-checks.ts` names the
 checks of each kit, and `question-checks.ts` has those of `questions`:

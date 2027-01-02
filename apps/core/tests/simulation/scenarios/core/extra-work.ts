@@ -29,7 +29,7 @@ import type { Check, CoreState } from "./state";
 import { runWork } from "./run-work";
 import { scheduleWork } from "./schedule-work";
 import { subagentWork } from "./subagent-work";
-import { createOutside, placeOf, safetyChecks } from "./safety-checks";
+import { createOutside, discordSafety, placeOf, safetyChecks } from "./safety-checks";
 import { sshWork } from "./ssh-work";
 import { toolChecks } from "./tool-checks";
 import { toolJobChecks } from "./tool-job-checks";
@@ -219,7 +219,7 @@ async function toolWork(
       };
     },
     checks: [
-      safetyChecks(state, agent, outside),
+      safetyChecks(state, agent, outside, discordSafety(state)),
       toolChecks(state, agent, host, workspace, { placesOf: ssh?.placesOf }),
       toolStatusChecks(state),
       served,

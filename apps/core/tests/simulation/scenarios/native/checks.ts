@@ -44,6 +44,7 @@ export function nativeChecks(
 ): Check & { afterFaults(): void; unfinished(): readonly string[] } {
   const { simulation } = state;
   const { extra } = input;
+  const hasRestrictions = (state.parameters.safety ?? "trusted") !== "trusted";
   const hangs = new HangChecks(state);
   const retries = new RetryChecks(state);
   const stops = new StoppedTurns(state, answers);
@@ -70,7 +71,13 @@ export function nativeChecks(
     new PromptChecks(state, (call) => extra.hasNews(call)),
     stepChecks(state),
     stopChecks(state),
-    undisturbedLogChecks(state, ({ message }) => message === FORCED_EXIT),
+    undisturbedLogChecks(
+      state,
+      ({ message }) =>
+        message === FORCED_EXIT ||
+        // A restricted agent tries to send files that it may not read.
+        (hasRestrictions && message === "tool.call.result"),
+    ),
     stops,
     requests,
     new ActivityChecks(state, answers),
