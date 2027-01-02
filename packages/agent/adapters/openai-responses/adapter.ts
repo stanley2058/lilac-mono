@@ -618,10 +618,7 @@ class OpenAIResponsesExecution implements AgentExecution {
       case "ignored":
         return Result.ok("continue");
       case "error": {
-        if (event.response?.usage && !this.accounted.has(event.response.id)) {
-          this.accounted.add(event.response.id);
-          this.emit({ type: "usage", responseId: event.response.id, usage: event.response.usage });
-        }
+        if (event.response) this.accountUsage(event.response);
         return Result.err(
           new AgentAdapterFailure({
             reason: "unavailable",
@@ -925,6 +922,13 @@ class OpenAIResponsesExecution implements AgentExecution {
     if (steered.isErr()) return Result.err(steered.error);
     return Result.ok("continue");
   }
+  private accountUsage(response: OpenAIResponse): void {
+    if (this.accounted.has(response.id)) return;
+    this.accounted.add(response.id);
+    const usage = response.usage;
+    this.context.host.publish({ type: "model_usage", responses: usage ? [usage] : [] });
+    if (usage) this.emit({ type: "usage", responseId: response.id, usage });
+  }
   private async finished(
     response: OpenAIResponse,
     signal: AbortSignal,
@@ -950,10 +954,7 @@ class OpenAIResponsesExecution implements AgentExecution {
     parent.complete = projected.value;
     parent.response = response;
     this.emit({ type: "message", phase: "end", message: projected.value.assistant });
-    if (response.usage && !this.accounted.has(response.id)) {
-      this.accounted.add(response.id);
-      this.emit({ type: "usage", responseId: response.id, usage: response.usage });
-    }
+    this.accountUsage(response);
     if (projected.value.calls.length > 0) {
       parent.toolsStarted = true;
       const work = this.executeParentTools(parent, signal);

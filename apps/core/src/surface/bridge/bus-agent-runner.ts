@@ -4636,6 +4636,7 @@ export async function startBusAgentRunner(params: {
     );
     const runStats: {
       totalUsage?: LanguageModelUsage;
+      contextInputTokens?: number;
       finalMessages?: ModelMessage[];
       lastTurnFinishReason?: FinishReason;
     } = {};
@@ -4643,10 +4644,10 @@ export async function startBusAgentRunner(params: {
     let completedCompactionCount = recoveredResponse?.compactionCount ?? 0;
     const streamWarnings: CallWarning[] = [];
     let modelCapabilityInfo: ModelCapabilityInfo | null = null;
-    let costEstimateStatus: "estimated" | "unavailable" = "unavailable";
     let costEstimateReason: string | undefined;
-    let roundEstimatedCostUsdTotal: number | undefined;
-    let roundEstimatedCostCount = 0;
+    let estimatedCostUsdTotal: number | undefined;
+    let usageReportCount = 0;
+    let estimatedUsageReportCount = 0;
 
     let resolvedModelLabel = "unknown";
     let resolvedModelId: string | undefined;
@@ -5637,7 +5638,6 @@ export async function startBusAgentRunner(params: {
           const listSelectedCatalogIds = () => toolAuthority.snapshot();
           const buildModelBinding = async (resolved: ResolvedModelRef) => {
             let capabilityInfo: ModelCapabilityInfo | null = null;
-            let bindingCostEstimateStatus: "estimated" | "unavailable" = "unavailable";
             let bindingCostEstimateReason: string | undefined;
             const capability = await captureBusAgentRunnerOperation(
               "model capability resolution",
@@ -5650,11 +5650,7 @@ export async function startBusAgentRunner(params: {
               bindingCostEstimateReason = `capability_resolve_failed:${capability.error.message}`;
             } else {
               capabilityInfo = capability.value;
-              if (capabilityInfo.cost) {
-                bindingCostEstimateStatus = "estimated";
-              } else {
-                bindingCostEstimateReason = "model_cost_missing";
-              }
+              if (!capabilityInfo.cost) bindingCostEstimateReason = "model_cost_missing";
             }
 
             const editingToolMode = resolveEditingToolMode({
@@ -5769,7 +5765,6 @@ export async function startBusAgentRunner(params: {
               return {
                 resolved,
                 capabilityInfo,
-                costEstimateStatus: bindingCostEstimateStatus,
                 costEstimateReason: bindingCostEstimateReason,
                 editingToolMode,
                 anthropicPromptCachingEnabled,
@@ -5850,7 +5845,6 @@ export async function startBusAgentRunner(params: {
               materializeForBinding(messages, activeBinding);
           }
           modelCapabilityInfo = activeBinding.capabilityInfo;
-          costEstimateStatus = activeBinding.costEstimateStatus;
           costEstimateReason = activeBinding.costEstimateReason;
 
           logger.info(
@@ -5866,7 +5860,6 @@ export async function startBusAgentRunner(params: {
 
           let agent: AiSdkPiAgent<ToolSet> | null = null;
           let activeModelIndex = 0;
-          let didSwitchModel = false;
           const advanceModel = async () => {
             if (!agent) {
               return signalBusAgentRunnerHostFailure(
@@ -5919,10 +5912,8 @@ export async function startBusAgentRunner(params: {
             activeBinding = nextBinding;
             setCurrentTurnContext(currentTurnUserId, currentTurnMessageRef);
             activeModelIndex = nextFallback.index;
-            didSwitchModel = true;
             telemetryDidSwitchModel = true;
             modelCapabilityInfo = nextBinding.capabilityInfo;
-            costEstimateStatus = nextBinding.costEstimateStatus;
             costEstimateReason = nextBinding.costEstimateReason;
             resolvedModelLabel = nextBinding.resolved.modelId;
             resolvedModelId = nextBinding.resolved.modelId;
@@ -7017,12 +7008,7 @@ export async function startBusAgentRunner(params: {
             });
           };
 
-          const estimateUsageCostUsd = (
-            usage: LanguageModelUsage | undefined,
-          ): number | undefined => {
-            if (!usage || !modelCapabilityInfo?.cost) return undefined;
-            return modelCapability.estimateCostUsd(modelCapabilityInfo, usage);
-          };
+          let roundEstimatedCostUsd: number | undefined;
 
           let awaitingResponse = false;
           unsubscribe = agent.subscribe((event: AiSdkPiAgentEvent<ToolSet>) => {
@@ -7049,6 +7035,21 @@ export async function startBusAgentRunner(params: {
                 ? "tool"
                 : "model",
             );
+
+            if (event.type === "model_usage") {
+              usageReportCount += 1;
+              runStats.contextInputTokens = event.responses.at(-1)?.inputTokens;
+              roundEstimatedCostUsd = undefined;
+              if (!modelCapabilityInfo?.cost) return;
+              for (const usage of event.responses) {
+                const cost = modelCapability.estimateCostUsd(modelCapabilityInfo, usage);
+                if (cost === undefined) continue;
+                roundEstimatedCostUsd = (roundEstimatedCostUsd ?? 0) + cost;
+                estimatedCostUsdTotal = (estimatedCostUsdTotal ?? 0) + cost;
+              }
+              if (roundEstimatedCostUsd !== undefined) estimatedUsageReportCount += 1;
+              return;
+            }
 
             if (event.type === "agent_end") {
               runStats.totalUsage = event.totalUsage;
@@ -7185,13 +7186,6 @@ export async function startBusAgentRunner(params: {
               runStats.lastTurnFinishReason = event.finishReason;
               runSpeed.turnEnded();
 
-              const roundEstimatedCostUsd = estimateUsageCostUsd(event.usage);
-              if (roundEstimatedCostUsd !== undefined) {
-                roundEstimatedCostUsdTotal =
-                  (roundEstimatedCostUsdTotal ?? 0) + roundEstimatedCostUsd;
-                roundEstimatedCostCount += 1;
-              }
-
               logger.debug(
                 "agent.round.stats",
                 formatBridgeLogContext({
@@ -7205,12 +7199,14 @@ export async function startBusAgentRunner(params: {
                   cacheReadTokens: event.usage.inputTokenDetails.cacheReadTokens,
                   cacheWriteTokens: event.usage.inputTokenDetails.cacheWriteTokens,
                   estimatedCostUsd: roundEstimatedCostUsd,
-                  estimatedCostUsdTotal: roundEstimatedCostUsdTotal,
+                  estimatedCostUsdTotal,
                   modelSpec: activeBinding.resolved.spec,
                   costEstimateStatus:
-                    roundEstimatedCostUsd !== undefined ? "estimated" : costEstimateStatus,
+                    roundEstimatedCostUsd !== undefined ? "estimated" : "unavailable",
                   costEstimateReason:
-                    roundEstimatedCostUsd === undefined ? costEstimateReason : undefined,
+                    roundEstimatedCostUsd === undefined
+                      ? (costEstimateReason ?? "response_usage_missing")
+                      : undefined,
                 }),
               );
 
@@ -8469,15 +8465,12 @@ export async function startBusAgentRunner(params: {
               })
             : undefined;
 
-          const estimatedCostUsdFromTotalUsage = didSwitchModel
-            ? undefined
-            : estimateUsageCostUsd(runStats.totalUsage);
-          const estimatedCostUsdTotal =
-            estimatedCostUsdFromTotalUsage ?? roundEstimatedCostUsdTotal;
           const resolvedCostEstimateStatus =
-            estimatedCostUsdTotal !== undefined ? "estimated" : costEstimateStatus;
+            estimatedCostUsdTotal !== undefined ? "estimated" : "unavailable";
           const resolvedCostEstimateReason =
-            estimatedCostUsdTotal !== undefined ? undefined : costEstimateReason;
+            estimatedCostUsdTotal !== undefined
+              ? undefined
+              : (costEstimateReason ?? "response_usage_missing");
 
           await publishCurrentLifecycle({
             state: isCancelled ? "cancelled" : "resolved",
@@ -8531,6 +8524,7 @@ export async function startBusAgentRunner(params: {
               ttftMs,
               tokensPerSecond: tps,
               inputComposition: icLine,
+              contextInputTokens: runStats.contextInputTokens,
               inputTokens: runStats.totalUsage?.inputTokens,
               outputTokens: runStats.totalUsage?.outputTokens,
               totalTokens: runStats.totalUsage?.totalTokens,
@@ -8543,7 +8537,7 @@ export async function startBusAgentRunner(params: {
               costEstimateStatus: resolvedCostEstimateStatus,
               costEstimateReason: resolvedCostEstimateReason,
               estimatedCostTurnCoverage:
-                turnEndCount > 0 ? roundEstimatedCostCount / turnEndCount : undefined,
+                usageReportCount > 0 ? estimatedUsageReportCount / usageReportCount : undefined,
             }),
           );
         },
@@ -8767,7 +8761,7 @@ export async function startBusAgentRunner(params: {
           provider: resolvedProviderName,
           modelId: resolvedModelId,
           modelSpec: resolvedModelSpec,
-          estimatedCostUsd: roundEstimatedCostUsdTotal,
+          estimatedCostUsd: estimatedCostUsdTotal,
           errorTag: failure.causeTag ?? failure._tag,
           statusCode: projectedError.details?.statusCode,
         });

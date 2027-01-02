@@ -3,7 +3,7 @@ import {
   type Options,
   type Query,
   type SDKUserMessage,
-  type SDKResultMessage,
+  type SDKAssistantMessage,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { LanguageModel } from "ai";
@@ -47,7 +47,9 @@ export function claudeRuntime(model: LanguageModel): ClaudeRuntime | undefined {
   return typeof model === "string" ? undefined : runtimes.get(model);
 }
 
-export function claudeUsage(usage: SDKResultMessage["usage"]): UtilityOutput["usage"] {
+export function claudeUsage(
+  usage: SDKAssistantMessage["message"]["usage"],
+): UtilityOutput["usage"] {
   const read = usage.cache_read_input_tokens ?? 0;
   const write = usage.cache_creation_input_tokens ?? 0;
   return {

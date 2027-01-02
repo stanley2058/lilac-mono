@@ -468,6 +468,7 @@ export async function executeAiSdkModelCall(
   }
   const { response, finishReason, usage, totalUsage, warnings } = responseAttempt.value;
   input.host.onErrorPhase("post-model");
+  input.host.emit({ type: "model_usage", responses: [usage] });
 
   if (warnings && warnings.length > 0) {
     input.host.emit({

@@ -1282,7 +1282,9 @@ describe("OpenAI Responses native execution", () => {
   test("accounts response usage once when a completed event is repeated while steering is pending", async () => {
     const { socket, agent, observed } = fixture();
     const usage: number[] = [];
+    const contexts: Array<number | undefined> = [];
     agent.subscribe((event) => {
+      if (event.type === "model_usage") contexts.push(event.responses.at(-1)?.inputTokens);
       if (event.type === "agent_end") usage.push(event.totalUsage?.totalTokens ?? 0);
     });
     const run = agent.prompt("question");
@@ -1329,6 +1331,21 @@ describe("OpenAI Responses native execution", () => {
     });
     await run;
     expect(usage).toEqual([42]);
+    expect(contexts).toEqual([10, 20]);
+  });
+
+  test("reports an unknown context when the last response has no usage", async () => {
+    const { socket, agent } = fixture();
+    const contexts: Array<number | undefined> = [];
+    agent.subscribe((event) => {
+      if (event.type === "model_usage") contexts.push(event.responses.at(-1)?.inputTokens);
+    });
+    const run = agent.prompt("question");
+    await socket.nextSend();
+    socket.created("r1");
+    socket.finished("r1", "Done");
+    await run;
+    expect(contexts).toEqual([undefined]);
   });
 
   test("fails an uncorrelated steering acceptance without acknowledging the local input", async () => {
@@ -1360,6 +1377,11 @@ describe("OpenAI Responses native execution", () => {
         }),
       },
     });
+    const reported: number[] = [];
+    agent.subscribe((event) => {
+      if (event.type === "model_usage")
+        reported.push(...event.responses.map((usage) => usage.inputTokens ?? 0));
+    });
     let completed = false;
     const run = agent.prompt("question").then(() => {
       completed = true;
@@ -1374,11 +1396,20 @@ describe("OpenAI Responses native execution", () => {
     };
     socket.emit({ type: "response.output_item.done", item: text });
     await observed("history-checkpoint");
-    socket.finished("r1", "", false, [
-      text,
-      { type: "function_call", id: "fc1", call_id: "call1", name: "slow", arguments: "{}" },
-    ]);
+    socket.emit({
+      type: "response.completed",
+      response: {
+        id: "r1",
+        status: "completed",
+        output: [
+          text,
+          { type: "function_call", id: "fc1", call_id: "call1", name: "slow", arguments: "{}" },
+        ],
+        usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+      },
+    });
     await started.promise;
+    expect(reported).toEqual([10]);
     expect(checkpoints.at(-1)?.at(-1)).toMatchObject({
       role: "assistant",
       content: [{ type: "text" }, { type: "tool-call", toolCallId: "call1" }],

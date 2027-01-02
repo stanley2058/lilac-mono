@@ -77,6 +77,51 @@ function skipReplyPluginManager() {
 }
 
 describe("startBusAgentRunner production path", () => {
+  it("prices each call at its own context size and logs the final prompt separately", async () => {
+    const config = scriptedModelConfig();
+    config.models.capability = {
+      forceUnknownProviders: ["openrouter"],
+      overrides: {
+        "openrouter/openai/gpt-4o": {
+          limit: { context: 500_000, output: 16_384 },
+          cost: {
+            input: 2,
+            cache_read: 0.1,
+            output: 10,
+            context_over_200k: { input: 4, cache_read: 0.2, output: 15 },
+          },
+        },
+      },
+    };
+    const requestId = "github:run-stats:request";
+    using info = spyOn(Logger.prototype, "info");
+    await using harness = await startScriptedRunner({
+      config,
+      doStream: [
+        level1ToolCallStep([{ toolName: "builtin", toolCallId: "work" }], undefined, {
+          inputTokens: { total: 100_000, noCache: 100_000, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 100, text: 100, reasoning: 0 },
+        }),
+        level1TextStep("Done.", {
+          inputTokens: { total: 110_000, noCache: 10_000, cacheRead: 100_000, cacheWrite: 0 },
+          outputTokens: { total: 200, text: 200, reasoning: 0 },
+        }),
+      ],
+    });
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({ requestId, sessionId: "run-stats", text: "run the tool" });
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    await harness.runner.waitForIdle();
+    const resolved = info.mock.calls.find(([message]) => message === "agent run resolved");
+    expect(resolved?.[1]).toMatchObject({
+      requestId,
+      inputTokens: 210_000,
+      contextInputTokens: 110_000,
+      estimatedCostUsd: expect.closeTo(0.233, 8),
+      estimatedCostTurnCoverage: 1,
+    });
+  });
+
   it("keeps a follow-up sender admitted while fallback attachments materialize", async () => {
     const config = parseCoreConfigV2ToUniversal({});
     config.models.main = { model: "openai/primary", fallback: ["openai/fallback"] };

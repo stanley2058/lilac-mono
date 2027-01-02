@@ -280,6 +280,63 @@ function gateClaudeSkipPermission(authorize: Options["canUseTool"]) {
   return { observe, canUseTool, close: () => batch.resolve(undefined) };
 }
 
+type ClaudeUsage = Parameters<typeof claudeUsage>[0];
+
+function modelUsage(usage: ClaudeUsage): LanguageModelUsage {
+  const native = claudeUsage(usage);
+  return {
+    inputTokens: native.inputTokens.total,
+    outputTokens: native.outputTokens.total,
+    totalTokens: (native.inputTokens.total ?? 0) + (native.outputTokens.total ?? 0),
+    inputTokenDetails: {
+      noCacheTokens: native.inputTokens.noCache,
+      cacheReadTokens: native.inputTokens.cacheRead,
+      cacheWriteTokens: native.inputTokens.cacheWrite,
+    },
+    outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
+  };
+}
+
+function createResponseUsageTracker() {
+  const responses = new Map<string, ClaudeUsage>();
+  const streams = new Map<string | null, string>();
+  function observe(message: SDKMessage) {
+    if (message.type === "assistant") {
+      const { id, usage } = message.message;
+      if (id && usage) responses.set(id, usage);
+      return;
+    }
+    if (message.type !== "stream_event") return;
+    const { event, parent_tool_use_id: parent } = message;
+    if (event.type === "message_start") {
+      if (!event.message?.id) return;
+      streams.set(parent, event.message.id);
+      if (event.message.usage) responses.set(event.message.id, event.message.usage);
+      return;
+    }
+    if (event.type === "message_stop") {
+      streams.delete(parent);
+      return;
+    }
+    if (event.type !== "message_delta") return;
+    const id = streams.get(parent);
+    if (!id) return;
+    const previous = responses.get(id);
+    if (!previous) return;
+    // Claude sends cumulative counts after the assistant blocks. Null fields keep the earlier counts.
+    const delta = event.usage;
+    responses.set(id, {
+      ...previous,
+      input_tokens: delta.input_tokens ?? previous.input_tokens,
+      cache_creation_input_tokens:
+        delta.cache_creation_input_tokens ?? previous.cache_creation_input_tokens,
+      cache_read_input_tokens: delta.cache_read_input_tokens ?? previous.cache_read_input_tokens,
+      output_tokens: delta.output_tokens,
+    });
+  }
+  return { observe, usage: () => [...responses.values()].map(modelUsage) };
+}
+
 export async function executeClaudeSdkCall(
   input: AiSdkModelCallInput,
 ): Promise<AiSdkModelCallResult> {
@@ -314,6 +371,7 @@ export async function executeClaudeSdkCall(
   let run: ClaudeQuery | undefined;
   const messages: ModelMessage[] = [];
   const assistantPositions = new Map<string, number>();
+  const responseUsages = createResponseUsageTracker();
   let queryOpen = false;
   const tools = new Map<string, string>();
   let draft: AssistantModelMessage & {
@@ -345,6 +403,7 @@ export async function executeClaudeSdkCall(
     });
   };
   const receive = async (message: SDKMessage) => {
+    responseUsages.observe(message);
     await onSdkMessage?.(message);
     if (message.type === "user") {
       if (message.uuid) prompt.acknowledge(message.uuid);
@@ -424,18 +483,7 @@ export async function executeClaudeSdkCall(
           new Error(message.errors.join("\n")),
           "Claude execution failed",
         );
-      const native = claudeUsage(message.usage);
-      usage = {
-        inputTokens: native.inputTokens.total,
-        outputTokens: native.outputTokens.total,
-        totalTokens: (native.inputTokens.total ?? 0) + (native.outputTokens.total ?? 0),
-        inputTokenDetails: {
-          noCacheTokens: native.inputTokens.noCache,
-          cacheReadTokens: native.inputTokens.cacheRead,
-          cacheWriteTokens: native.inputTokens.cacheWrite,
-        },
-        outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
-      };
+      usage = modelUsage(message.usage);
       finishReason = message.stop_reason === "max_tokens" ? "length" : "stop";
       return;
     }
@@ -548,6 +596,7 @@ export async function executeClaudeSdkCall(
   if (failure) rethrowAgentPanic(failure.error);
   if (cleanupFailure) rethrowAgentPanic(cleanupFailure.error);
   if (deliveryFailure) rethrowAgentPanic(deliveryFailure.error);
+  input.host.emit({ type: "model_usage", responses: responseUsages.usage() });
   if (input.abortSignal?.aborted) return input.host.abortModel(input.host.getAbortReason());
   if (failure) return input.host.failModel(failure.error, "Claude SDK query failed");
   if (cleanupFailure)

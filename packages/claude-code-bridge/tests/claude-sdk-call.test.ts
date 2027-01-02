@@ -103,6 +103,71 @@ function fixture(frames: SDKMessage[]) {
 }
 
 describe("direct Claude SDK execution", () => {
+  test("keeps one usage per Claude response alongside the SDK total", async () => {
+    const assistant = (id: string, input: number, cached: number, output: number) =>
+      frame({
+        type: "assistant",
+        message: {
+          id,
+          content: [{ type: "text", text: "answer" }],
+          usage: {
+            input_tokens: input,
+            cache_read_input_tokens: cached,
+            cache_creation_input_tokens: id === "first" ? 3 : 0,
+            output_tokens: output,
+          },
+        },
+      });
+    const f = fixture([
+      frame({
+        type: "stream_event",
+        event: {
+          type: "message_start",
+          message: { id: "first", usage: { input_tokens: 8, output_tokens: 1 } },
+        },
+      }),
+      assistant("first", 8, 0, 1),
+      assistant("first", 8, 0, 1),
+      frame({
+        type: "stream_event",
+        event: {
+          type: "message_delta",
+          delta: { stop_reason: "tool_use" },
+          usage: { input_tokens: null, output_tokens: 2 },
+        },
+      }),
+      assistant("second", 2, 20, 3),
+      result(),
+    ]);
+    const turn = await executeClaudeSdkCall(f.input);
+    expect(turn.totalUsage).toMatchObject({ inputTokens: 33, outputTokens: 5 });
+    expect(f.events).toContainEqual({
+      type: "model_usage",
+      responses: [
+        expect.objectContaining({ inputTokens: 11, outputTokens: 2 }),
+        expect.objectContaining({ inputTokens: 22, outputTokens: 3 }),
+      ],
+    });
+  });
+
+  test("reports completed responses when a Claude query ends without a result", async () => {
+    const f = fixture([
+      frame({
+        type: "assistant",
+        message: {
+          id: "first",
+          content: [{ type: "text", text: "answer" }],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        },
+      }),
+    ]);
+    await expect(executeClaudeSdkCall(f.input)).rejects.toThrow("without a result");
+    expect(f.events).toContainEqual({
+      type: "model_usage",
+      responses: [expect.objectContaining({ inputTokens: 10, outputTokens: 5 })],
+    });
+  });
+
   test("runs the dispatch guard and reports submission before starting a Claude query", async () => {
     const f = fixture([result()]);
     const output = await executeClaudeSdkCall({
@@ -113,6 +178,7 @@ describe("direct Claude SDK execution", () => {
       },
     });
     expect(f.events[0]).toEqual({ type: "model_request_sent" });
+    expect(f.events).toContainEqual({ type: "model_usage", responses: [] });
     expect(JSON.stringify(f.initial())).toContain("latest notice");
     expect(output.modelInputMessages.at(-1)?.content).toBe("latest notice");
   });

@@ -256,7 +256,7 @@ export function level1ZeroUsage() {
   };
 }
 
-export function level1TextStep(text: string) {
+export function level1TextStep(text: string, usage = level1ZeroUsage()) {
   return {
     stream: simulateReadableStream({
       chunks: [
@@ -266,7 +266,7 @@ export function level1TextStep(text: string) {
         {
           type: "finish" as const,
           finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: level1ZeroUsage(),
+          usage,
         },
       ],
     }),
@@ -328,6 +328,7 @@ export function level1PhasedTextStep(finalText = "Final answer.") {
 export function level1ToolCallStep(
   calls: readonly { toolCallId: string; toolName: string; input?: string }[],
   reasoning?: string,
+  usage = level1ZeroUsage(),
 ) {
   return {
     stream: simulateReadableStream({
@@ -347,7 +348,7 @@ export function level1ToolCallStep(
         {
           type: "finish" as const,
           finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-          usage: level1ZeroUsage(),
+          usage,
         },
       ],
     }),

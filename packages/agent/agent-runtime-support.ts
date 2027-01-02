@@ -104,6 +104,7 @@ export type AgentEvent<TOOLS extends ToolSet = ToolSet> =
   | { type: "turn_start" }
   /** The adapter is about to send a model request for the current turn. */
   | { type: "model_request_sent" }
+  | { type: "model_usage"; responses: readonly LanguageModelUsage[] }
   | {
       type: "turn_end";
       finishReason: FinishReason;
