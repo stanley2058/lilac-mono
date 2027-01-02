@@ -1,0 +1,28 @@
+scenario: surfaces
+cases: 200
+Core puts what it has last answered, on whichever surface, before an answer.
+`answer-stays-on-its-surface` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts b/apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts
+index 9ef6ce07a..e987f25f8 100644
+--- a/apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner/output-publisher.ts
+@@ -21,6 +21,7 @@ type TextData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputDeltaText>
+ type TextResetData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputTextReset>;
+ type ReasoningData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputDeltaReasoning>;
+ type ToolCallData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputToolCall>;
++let lastAnswer = "";
+ type ResponseTextData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputResponseText>;
+ type ActivityData = LilacDataForType<typeof lilacEventTypes.EvtAgentOutputActivity>;
+ 
+@@ -279,7 +280,9 @@ export function createAgentOutputPublisher(params: {
+     });
+   };
+ 
+-  const publishResponseText = (data: ResponseTextData): Promise<void> => {
++  const publishResponseText = (response: ResponseTextData): Promise<void> => {
++    const data = { ...response, finalText: `${lastAnswer}${response.finalText}` };
++    lastAnswer = response.finalText;
+     flushPending();
+     return enqueueForHost("final response", async () => {
+       const published = await params.bus.publish(

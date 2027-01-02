@@ -1,0 +1,19 @@
+scenario: surfaces
+cases: 400
+parameters: heartbeat=often, links=owner
+The heartbeat sees only what its owner has planned in the web, and does not say so.
+`heartbeat-sees-what-its-owner-planned` must notice.
+
+diff --git a/apps/core/src/tools/schedule.ts b/apps/core/src/tools/schedule.ts
+index f193156f6..a6eed2619 100644
+--- a/apps/core/src/tools/schedule.ts
++++ b/apps/core/src/tools/schedule.ts
+@@ -273,7 +273,7 @@ async function findOwnerAccounts({
+   const linked = (await linkedDiscordIds(id)).unwrapOr([]);
+   return [
+     { platform: "native", userId: id },
+-    ...linked.map((userId) => ({ platform: "discord" as const, userId })),
++    ...linked.map(() => ({ platform: "discord" as const, userId: id })),
+   ];
+ }
+ 

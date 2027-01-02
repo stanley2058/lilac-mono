@@ -31,6 +31,8 @@ import {
 export const BOT = "lilac";
 /** Who writes, unless a case has more people. */
 export const USER = "user";
+/** Who seems to write what the bot posts for somebody of the other surface. */
+export const RELAY = "relay";
 const CANCEL_COMMAND = "Cancel Request";
 const TOKEN_ENV = "LILAC_SIMULATED_DISCORD_TOKEN";
 const LOG_OF_START = "connecting, older Discord messages stay unread";
@@ -312,10 +314,11 @@ export class SimulatedChat {
     const known = this.#shown.get(message.payload);
     if (known) return known;
     const button = cancelButtonOf(message);
+    const isRelay = !message.own && message.payload.author.id === this.server.bot.id;
     const shown = {
       id: message.name,
       channel: message.channel,
-      author: message.payload.author.username,
+      author: isRelay ? RELAY : message.payload.author.username,
       replyTo: message.replyTo,
       text: textOf(message),
       complete: message.own && !button && !isUnfinished(message) && !isPreview(message),

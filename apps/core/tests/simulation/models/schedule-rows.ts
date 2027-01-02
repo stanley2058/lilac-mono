@@ -18,6 +18,8 @@ export type ScheduleRow = {
   readonly name: string;
   readonly platform: string;
   readonly session: string;
+  /** Who asked for it, by the ID that the platform knows. */
+  readonly user: string | null;
   readonly timing: ScheduleTiming;
   readonly hasCheck: number;
   readonly expiresAt: number | null;
@@ -48,7 +50,7 @@ export class ScheduleRows {
 
   all(): readonly ScheduleRow[] {
     const stored = this.#rows.read<Stored>(
-      `SELECT s.schedule_id AS id, s.title AS name, s.platform, s.session_id AS session, s.timing_json AS timing,
+      `SELECT s.schedule_id AS id, s.title AS name, s.platform, s.session_id AS session, s.owner_user_id AS user, s.timing_json AS timing,
          s.check_json IS NOT NULL AS hasCheck, s.expires_at AS expiresAt, s.state, s.end_reason AS endReason,
          s.next_run_at AS nextRunAt, s.run_requested_at AS runRequestedAt, s.pending_run_json AS pending,
          json_extract(s.last_check_json, '$.outcome') AS lastOutcome, s.updated_at AS updatedAt,

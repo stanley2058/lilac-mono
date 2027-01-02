@@ -360,6 +360,7 @@ bun run fuzz:plants [<name>...] [--workers 8]        # does a check catch each p
 | `chat`        | The real Discord adapter and discord.js over a model of Discord's REST API and gateway in `models/discord/`                                                                             |
 | `client`      | The native surface with two tabs of one browser, an independent client and a cold one, with the real page cache, drafts and stored sends. The agent and the React components are models |
 | `native`      | The browser of `client` with the request delivery, journal, Redis bus and agent runner of `core`, with a model of the language model                                                    |
+| `surfaces`    | One Core with both: people write on Discord and in the browser, and agents reach the conversations of the other surface                                                                 |
 
 Half of the cases of a campaign are new. The other half changes earlier cases that reached something rare: a state that
 production logs or ends in, or a fault that met a certain operation. A new case is one seed. A changed case drops some
@@ -374,7 +375,7 @@ Its result does not depend on the number of workers. To move a campaign, copy it
 then resume it.
 
 `core`, `client` and `native` get four cases for each one of the other scenarios, and `workers` gets two, because they
-found nearly every product bug so far.
+found nearly every product bug so far. `surfaces` also gets two, because it joins two of them.
 
 The parameters of a `core` case choose what else happens. Most cases have at most a few of them, so that each stays easy
 to read:
@@ -402,6 +403,11 @@ or archives or deletes the conversation while what the agent has begun still wor
 fail to look up their conversation for long, which also delays the last run. With real `tools`, `safety` gives
 conversations to a guest who may use only restricted tools: both (`restricted`), one beside one of the owner (`mixed`), or
 the owner changes what the guest may use (`changes`).
+
+In `surfaces`, `links` says who of the web has an account of Discord: the `owner`, `both` people, `nobody`, or it
+`changes` meanwhile. With `provider: outages`, the service that knows the accounts is slow or down. An agent of the web
+sends to a channel, steers or stops its run, and reads it. An agent on Discord reads the conversation that has written to
+it. Both plan runs, which the `heartbeat` lists.
 
 In `tools`, `kit` chooses what the agents work with. The plans of a kit are in `models/tools/plan-<kit>.ts`, those of
 `files` in `plan.ts`, and those of `questions` in `models/questions.ts`. `scenarios/core/tool-kit-checks.ts` names the

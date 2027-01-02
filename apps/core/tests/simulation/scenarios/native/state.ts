@@ -96,6 +96,11 @@ export class NativeState implements LifeState, WorkState {
     });
   }
 
+  /** Whether this request is of the native surface. A Core can have others too. */
+  protected owns(_deliveryId: string): boolean {
+    return true;
+  }
+
   get troubledUntil(): number {
     return this.simulation.disturbedUntil;
   }
@@ -223,7 +228,7 @@ export class NativeState implements LifeState, WorkState {
           operation: state,
           detail: `The record of ${id} is gone before it ended`,
         });
-    for (const row of rows) this.#follow(row);
+    for (const row of rows) if (this.owns(row.id)) this.#follow(row);
   }
 
   #follow(row: Row): void {

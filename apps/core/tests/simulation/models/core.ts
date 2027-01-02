@@ -157,6 +157,12 @@ export async function startSimulatedCore(input: {
     adapter,
     questionAnswers: adapter,
     getConfig,
+    messageRelay: adapter,
+    router: {
+      activeRequest: (sessionId) => pipeline.router?.activeRequest(sessionId),
+      relayAdmission: (relay) =>
+        pipeline.router?.relayAdmission(relay) ?? { kind: "starts", queued: false },
+    },
     projectDisplayMessages: core.subagentView.subagentMessages,
     transcriptStore: () => transcripts,
     adapterIngress: {
@@ -202,8 +208,12 @@ export async function startSimulatedCore(input: {
         fetch: (url, { signal }) => input.chat.cdn.fetch(generation, url, signal ?? undefined),
         logger,
       }),
-    composeSurfaces: () =>
-      Result.ok(core.surfaces.SurfaceRuntimeRegistry.create([chatSurface]).unwrap()),
+    composeSurfaces() {
+      const others = pipeline.native ? [pipeline.native.descriptor] : [];
+      return Result.ok(
+        core.surfaces.SurfaceRuntimeRegistry.create([chatSurface, ...others]).unwrap(),
+      );
+    },
     async startSearch() {
       pipeline.searchIndexer = await startIndexer();
     },
@@ -249,7 +259,15 @@ export async function startSimulatedCore(input: {
     startAgentRunner({ surfaces, journal: recovered }) {
       const tools = model.toolSet(
         generation,
-        fileSender({ core, bus, blobStore, coordinator, directory, Result }),
+        fileSender({
+          core,
+          bus,
+          blobStore,
+          coordinator,
+          directory,
+          Result,
+          nativeOutput: pipeline.native?.attachmentOutput,
+        }),
       );
       return core.runner.startBusAgentRunner({
         bus,

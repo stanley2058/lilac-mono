@@ -1,0 +1,31 @@
+scenario: surfaces
+cases: 300
+parameters: chat=outages, links=owner
+Core sends a relayed message once more when Discord has not answered, also when the first one is in the chat.
+`relay-comes-once` must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+index 85e7b2017..63df2bc7b 100644
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -1777,15 +1777,17 @@ export class DiscordAdapter
+       );
+     }
+     const sent = await captureDiscordOperation("send-message", async () => {
+-      const message = await channel.send({
++      const relayed = {
+         content,
+-        nonce: input.origin.nonce,
+         enforceNonce: true,
+         allowedMentions: { parse: [], users: [botUserId], repliedUser: false },
+         ...(input.replyToMessageId
+           ? { reply: { messageReference: input.replyToMessageId, failIfNotExists: false } }
+           : {}),
+-      });
++      };
++      const message = await channel
++        .send({ ...relayed, nonce: input.origin.nonce })
++        .catch(() => channel.send({ ...relayed, nonce: input.origin.nonce.split("").reverse().join("") }));
+       return message.id;
+     });
+     return sent.map((messageId) => {

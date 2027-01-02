@@ -6,6 +6,7 @@ import { delivery } from "./delivery";
 import { native } from "./native";
 import { publication } from "./publication";
 import { selfCheck } from "./self-check";
+import { surfaces } from "./surfaces";
 import { tools } from "./tools";
 import { workers } from "./workers";
 import { workflow } from "./workflow";
@@ -19,6 +20,7 @@ const SCENARIOS: readonly Scenario[] = [
   workers,
   client,
   native,
+  surfaces,
   chatScenario,
 ];
 const FOR_RUNNER_TESTS: readonly Scenario[] = [

@@ -1,4 +1,4 @@
-import { BOT } from "../../models/chat";
+import { BOT, RELAY } from "../../models/chat";
 import { DIVIDER } from "../../models/discord/view";
 import { namesIn } from "../../models/language-model";
 import { mentionsBesideAReply } from "./blocks";
@@ -115,7 +115,7 @@ export function promptChecks(state: CoreState, talk: Talk): Check {
   const requireTruth = (quoted: Quoted, request: Request): void => {
     const message = state.messageNamed(quoted.name);
     if (!message) return;
-    if (quoted.author !== message.user)
+    if (quoted.author !== (message.user === RELAY ? BOT : message.user))
       complain(
         "prompt-names-the-author",
         "author",

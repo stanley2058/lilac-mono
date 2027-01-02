@@ -1,0 +1,18 @@
+scenario: surfaces
+cases: 600
+parameters: links=owner, mode=mention, messages=3, channels=1, stops=never, chat=steady, clock=steady
+Core tells an agent that its message waits for a run of its own, although it steers the one at work.
+`relay-reaches-the-run-it-names` must notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+index fa0188a24..99dc77e59 100644
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -995,7 +995,6 @@ export async function startDiscordRequestRouter(
+   }): DiscordRelayAdmission {
+     const active = activeRequestIn(input.sessionId);
+     if (!active) return { kind: "starts", queued: false };
+-    if (input.steer) return { kind: "joins", requestId: active.requestId };
+     const joins = relayJoinsActiveRequest({
+       mode: sessionModeBySession.get(input.sessionId) ?? getSessionMode(cfg, input.sessionId),
+       activeOutputMessageIds: active.activeOutputMessageIds,

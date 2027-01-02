@@ -1,0 +1,19 @@
+scenario: surfaces
+cases: 300
+parameters: chat=outages, links=owner
+Core tells the agent that its message is sent, whatever Discord has said.
+`relay-told-as-sent-is-there` must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+index 85e7b2017..fc1ecdc16 100644
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -1788,7 +1788,7 @@ export class DiscordAdapter
+       });
+       return message.id;
+     });
+-    return sent.map((messageId) => {
++    return Result.ok(sent.unwrapOr("0")).map((messageId) => {
+       store.bindRelayMessage({
+         nonce: input.origin.nonce,
+         channelId: input.channelId,

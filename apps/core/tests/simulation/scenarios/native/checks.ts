@@ -40,6 +40,8 @@ export function nativeChecks(
   input: {
     readonly extra: Extra;
     readonly hasOutages: boolean;
+    /** Whether other checks look at what this Core logs. */
+    readonly isWatched?: boolean;
   },
 ): Check & { afterFaults(): void; unfinished(): readonly string[] } {
   const { simulation } = state;
@@ -74,6 +76,7 @@ export function nativeChecks(
     undisturbedLogChecks(
       state,
       ({ message }) =>
+        input.isWatched === true ||
         message === FORCED_EXIT ||
         // A restricted agent tries to send files that it may not read.
         (hasRestrictions && message === "tool.call.result"),

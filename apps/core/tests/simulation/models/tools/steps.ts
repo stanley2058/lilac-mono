@@ -52,6 +52,8 @@ export type EquippedRun = {
 export type Surroundings = {
   /** What it works with, besides files and commands. */
   readonly kit?: Kit;
+  /** What restricted runs do, if not everything that they can. */
+  readonly restrictedSteps?: Domain;
   /** Whether it can also work on another host. */
   readonly hasHost?: boolean;
   /** Where a restricted session is. */
@@ -185,7 +187,7 @@ export class ToolSteps {
   }
 
   #stepsFor(isRestricted: boolean): Domain {
-    if (isRestricted) return RESTRICTED_STEPS;
+    if (isRestricted) return this.surroundings.restrictedSteps ?? RESTRICTED_STEPS;
     return this.surroundings.hasHost ? HOST_STEPS : (this.surroundings.kit?.steps ?? STEPS);
   }
 

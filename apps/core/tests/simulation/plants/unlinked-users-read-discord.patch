@@ -1,0 +1,26 @@
+scenario: surfaces
+cases: 200
+parameters: links=nobody
+An agent reads Discord for a user of the web who has no account there.
+`only-linked-users-reach-discord` must notice.
+
+diff --git a/apps/core/src/tools/agent-targets.ts b/apps/core/src/tools/agent-targets.ts
+index 455ca2927..638ebd30d 100644
+--- a/apps/core/src/tools/agent-targets.ts
++++ b/apps/core/src/tools/agent-targets.ts
+@@ -126,12 +126,12 @@ export function createAgentTargets(options: AgentTargetsOptions) {
+     const surface = platform ?? known.platform;
+     const userIds = await userIdsOn(known, surface);
+     return userIds.map(([userId]) => {
+-      const port = userId ? resolver.resolve(surface) : null;
+-      if (!userId || !port) return null;
++      const port = resolver.resolve(surface);
++      if (!port) return null;
+       return {
+         port,
+         caller: {
+-          userId,
++          userId: userId ?? known.userId,
+           sourceThreadId: requestContext.requestInitiatorSessionId ?? requestContext.sessionId,
+           ...(surface !== known.platform && known.platform === "native"
+             ? { source: { platform: "native" as const, userId: known.userId } }

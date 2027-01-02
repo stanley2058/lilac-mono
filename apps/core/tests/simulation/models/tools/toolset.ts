@@ -108,6 +108,8 @@ export async function startCoreTools(
     readonly subagents?: SubagentSetup;
     /** What the agent works with besides files and commands. */
     readonly kit?: { readonly name: KitName; readonly production: KitProduction };
+    /** Its agents can wake themselves later. */
+    readonly hasSchedules?: boolean;
     /** Questions to users, if its agents ask any. */
     readonly questions?: SimulatedQuestions;
   },
@@ -156,6 +158,7 @@ export async function startCoreTools(
               surfaceAdapterResolver: surfaces.adapterResolver(),
               threadControl: surfaces.threadControlResolver(),
               ...nativePortsOf(pipeline),
+              ...(input.hasSchedules ? { schedules: pipeline.schedules! } : {}),
               ...(pipeline.questions ? { questions: pipeline.questions } : {}),
               workflowProgressCards: pipeline.workflowProgress ?? undefined,
               subagentSnapshots: () => pipeline.agentRunner ?? undefined,

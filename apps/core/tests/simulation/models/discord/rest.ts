@@ -6,7 +6,6 @@ import type { NetworkRequest, NetworkResponse } from "./host-modules";
 import {
   refusal,
   UNKNOWN_CHANNEL,
-  UNKNOWN_MESSAGE,
   type Attachment,
   type DiscordServer,
   type Reply,
@@ -35,8 +34,8 @@ const OUTAGE_FATES: Domain = [...(FATES as ["ok"]), "down-30000", "down-150000"]
  * failed this often, whatever the network does.
  */
 const STEADY_FAILURES = 2;
-/** What an agent sends with a tool. It fails more often than other requests, because few cases have one. */
-const OF_TOOL = /"content":"(?:changed )?note /u;
+/** What an agent sends with a tool, here or from the web. It fails more often than other requests, because few cases have one. */
+const OF_TOOL = /"content":"(?:(?:changed )?note |<@\d+>\\n-# ↪ Sent from Lilac web)/u;
 
 type Call = {
   readonly method: string;
@@ -325,10 +324,8 @@ export class DiscordRest {
       }
       case "POST channels/:id/messages":
         return server.create(id, body as RESTPostAPIChannelMessageJSONBody, files);
-      case "GET channels/:id/messages/:id": {
-        const found = server.find(message);
-        return found ? { status: 200, body: found.payload } : UNKNOWN_MESSAGE;
-      }
+      case "GET channels/:id/messages/:id":
+        return server.read(message);
       case "PATCH channels/:id/messages/:id":
         return server.edit(message, body as Partial<RESTPostAPIChannelMessageJSONBody>, files);
       case "DELETE channels/:id/messages/:id": {

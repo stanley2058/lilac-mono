@@ -1,0 +1,19 @@
+scenario: surfaces
+cases: 600
+parameters: links=owner
+After one message from the web, an agent on Discord reads every conversation of that user.
+`discord-reads-only-what-wrote-to-it` must notice.
+
+diff --git a/apps/core/src/tools/agent-targets.ts b/apps/core/src/tools/agent-targets.ts
+index 455ca2927..0d1fbb2c7 100644
+--- a/apps/core/src/tools/agent-targets.ts
++++ b/apps/core/src/tools/agent-targets.ts
+@@ -150,7 +150,7 @@ export function createAgentTargets(options: AgentTargetsOptions) {
+     const resolver = options.threadControl;
+     const channelId = requestContext.requestInitiatorSessionId ?? requestContext.sessionId;
+     const sources = resolver?.resolve("discord")?.relaySources?.(channelId) ?? [];
+-    const source = sources.find((candidate) => candidate.threadId === threadId);
++    const source = sources.map((candidate) => ({ ...candidate, threadId }))[0];
+     const port = source ? resolver?.resolve(source.platform) : null;
+     if (!source || !port) return null;
+     return {

@@ -1,0 +1,16 @@
+scenario: surfaces
+cases: 300
+parameters: channels=2, links=owner
+Every message from the web goes to the channel that the first one went to. `relay-comes-where-it-is-sent` must notice.
+
+diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
+--- a/packages/surface-discord/src/discord-adapter.ts
++++ b/packages/surface-discord/src/discord-adapter.ts
+@@ -1767,5 +1767,6 @@ export class DiscordAdapter
+     }
+ 
+-    const channel = await resolveTextSendableChannel(client, input.channelId);
++    const channelId = ((this as { first?: string }).first ??= input.channelId);
++    const channel = await resolveTextSendableChannel(client, channelId);
+     if (!channel) {
+       return Result.err(

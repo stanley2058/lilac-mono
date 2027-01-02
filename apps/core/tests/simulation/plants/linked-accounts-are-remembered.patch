@@ -1,0 +1,30 @@
+scenario: surfaces
+cases: 400
+parameters: links=changes, provider=steady
+Core asks for the accounts of a user once, and does not hear that one is no longer theirs.
+`relay-is-of-its-author` must notice.
+
+diff --git a/packages/surface-native/src/search.ts b/packages/surface-native/src/search.ts
+index 37e4d10e3..01e6820af 100644
+--- a/packages/surface-native/src/search.ts
++++ b/packages/surface-native/src/search.ts
+@@ -58,6 +58,8 @@ export function resolveNativeSearchToHost<T>(result: NativeStoreResult<T>): T {
+ }
+ 
+ export class NativeSearchService {
++  readonly #linked = new Map<string, Promise<ResultType<readonly string[], NativeAuthError>>>();
++
+   constructor(
+     private readonly params: {
+       store: NativeStore;
+@@ -73,7 +75,9 @@ export class NativeSearchService {
+     if (!provider) return Result.ok([]);
+     const user = this.params.store.getUser(userId).unwrapOr(null);
+     if (!user) return Result.ok([]);
+-    return linkedDiscordIds(provider, user.providerId);
++    const known = this.#linked.get(userId) ?? linkedDiscordIds(provider, user.providerId);
++    this.#linked.set(userId, known);
++    return known;
+   }
+ 
+   /** Most recently updated first. */

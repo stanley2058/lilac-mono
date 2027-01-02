@@ -40,6 +40,11 @@ const REPLY = 19;
 const REMEMBERED_TEXTS = 10_000;
 const SNOWFLAKE = /\b\d{17,20}\b/gu;
 
+/** "Lost if re-fetched", as discord.js says of it. */
+function withoutNonce({ nonce: _nonce, ...message }: Readonly<APIMessage>): APIMessage {
+  return message;
+}
+
 export type Message = {
   readonly id: string;
   /** What decisions, the trace and the scenario call it. */
@@ -112,6 +117,8 @@ export class DiscordServer {
   });
   readonly #listeners: Array<(event: GatewayEvent) => void> = [];
   readonly #observers: Array<() => void> = [];
+  /** Names a message that the bot sends for somebody else. Those who read the chat take it for one of a user. */
+  nameRelay = (_content: string, _channel: string): string | undefined => undefined;
   #last = 0n;
   #ownMessages = 0;
 
@@ -256,6 +263,12 @@ export class DiscordServer {
     return this.messages.filter((message) => message.channel === channel && !message.deleted);
   }
 
+  /** One message, as GET /channels/{id}/messages/{id}. */
+  read(id: string): Reply {
+    const found = this.#present(id);
+    return found ? { status: 200, body: withoutNonce(found.payload) } : UNKNOWN_MESSAGE;
+  }
+
   /** Newest first, and at most 100, as GET /channels/{id}/messages. Its limits are IDs, known or not. */
   page(channelId: string, { limit = 50, before, after, around }: Page): Reply {
     const channel = this.channels.get(channelId);
@@ -263,7 +276,7 @@ export class DiscordServer {
     if (limit < 1 || limit > 100) return refusal(400, 50_035, "Invalid Form Body");
     const all = this.messages
       .filter(({ deleted, payload }) => !deleted && payload.channel_id === channelId)
-      .map(({ payload }) => payload);
+      .map(({ payload }) => withoutNonce(payload));
     const is = (id: string, compare: (a: bigint, b: bigint) => boolean, limitId: string) =>
       compare(BigInt(id), BigInt(limitId));
     if (after) {
@@ -291,6 +304,7 @@ export class DiscordServer {
     readonly body: Partial<RESTPostAPIChannelMessageJSONBody>;
     readonly attachments: readonly Attachment[];
     readonly ageMs?: number;
+    readonly isRelay?: boolean;
   }): Message {
     const { ageMs = 0, author, body, channelId, name, replyTo } = input;
     const id = this.#name(name, ageMs);
@@ -334,7 +348,7 @@ export class DiscordServer {
       id,
       name,
       channel: this.named(channelId),
-      own: author === this.bot,
+      own: author === this.bot && !input.isRelay,
       replyTo: replyTo?.name,
       meantFor: input.meantFor ?? replyTo?.name,
       createdAt,
@@ -435,9 +449,11 @@ export class DiscordServer {
     if (wanted && !replyTo && body.message_reference?.fail_if_not_exists !== false) {
       return refusal(400, 50_035, "Invalid Form Body: REPLIES_UNKNOWN_MESSAGE");
     }
-    this.#ownMessages += 1;
+    const relay = this.nameRelay(body.content ?? "", this.named(channelId));
+    if (!relay) this.#ownMessages += 1;
     const message = this.#add({
-      name: `reply-${this.#ownMessages}`,
+      name: relay ?? `reply-${this.#ownMessages}`,
+      isRelay: relay !== undefined,
       channelId,
       author: this.bot,
       ...(replyTo ? { replyTo } : {}),
