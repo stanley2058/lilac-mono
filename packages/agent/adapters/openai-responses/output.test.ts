@@ -539,6 +539,7 @@ describe("OpenAI Responses output codec", () => {
         call_id: "call",
         name: "lookup",
         arguments: '{"q":"hello"}',
+        status: "completed",
       },
       { type: "compaction", id: "cmp", encrypted_content: "compacted" },
     ]);

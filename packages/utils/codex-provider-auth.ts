@@ -125,6 +125,17 @@ export type CodexOAuthAuthorizationOptions = {
   writeTokens?: (tokens: CodexOAuthTokens) => Promise<void>;
 };
 
+const CODEX_SESSION_NAMESPACE = "0c9c2f0e-6d0b-4f0e-9a53-5b1c7d1f2a64";
+
+/**
+ * ChatGPT routes by these headers before it reads the body, so the prompt cache key alone cannot
+ * reach the backend that holds the cached prompt. Codex only sends UUIDs here.
+ */
+export function codexSessionHeaders(promptCacheKey: string): Record<string, string> {
+  const id = Bun.randomUUIDv5(promptCacheKey, CODEX_SESSION_NAMESPACE);
+  return { "session-id": id, "thread-id": id, "x-client-request-id": id };
+}
+
 type CodexOAuthAuthorization = (signal?: AbortSignal) => Promise<Record<string, string>>;
 let defaultAuthorization: CodexOAuthAuthorization | undefined;
 

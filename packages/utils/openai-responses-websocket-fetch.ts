@@ -563,7 +563,7 @@ function replayOutputItems(
     .map((item) =>
       normalizeOutputItemForReplay(item, {
         useStoreReferences: request.store !== false,
-        stripCodexIds: isCodexResponsesRequest(requestUrl),
+        forCodex: isCodexResponsesRequest(requestUrl),
       }),
     )
     .filter(isJsonObject);
@@ -801,7 +801,7 @@ function normalizeOutputItemForReplay(
   item: JsonObject,
   options: {
     useStoreReferences: boolean;
-    stripCodexIds: boolean;
+    forCodex: boolean;
   },
 ): JsonObject | null {
   const id = readString(item.id);
@@ -819,7 +819,7 @@ function normalizeOutputItemForReplay(
       case "reasoning":
         return normalizeReplayReasoningItem(item);
       case "function_call":
-        return normalizeReplayFunctionCallItem(item);
+        return normalizeReplayFunctionCallItem(item, options.forCodex);
       case "custom_tool_call":
         return normalizeReplayCustomToolCallItem(item);
       case "local_shell_call":
@@ -834,7 +834,7 @@ function normalizeOutputItemForReplay(
   })();
 
   if (!normalized) return null;
-  return options.stripCodexIds ? stripCodexReplayIds(normalized) : normalized;
+  return options.forCodex ? stripCodexReplayIds(normalized) : normalized;
 }
 
 function normalizeReplayMessageItem(item: JsonObject): JsonObject | null {
@@ -885,7 +885,7 @@ function normalizeReplayReasoningItem(item: JsonObject): JsonObject | null {
   return next;
 }
 
-function normalizeReplayFunctionCallItem(item: JsonObject): JsonObject | null {
+function normalizeReplayFunctionCallItem(item: JsonObject, forCodex: boolean): JsonObject | null {
   const callId = readString(item.call_id);
   const name = readString(item.name);
   const args = readString(item.arguments);
@@ -897,6 +897,8 @@ function normalizeReplayFunctionCallItem(item: JsonObject): JsonObject | null {
     name,
     arguments: args,
   };
+  // Codex request normalization adds the same status to the calls it repeats.
+  if (forCodex) next.status = "completed";
   const id = readString(item.id);
   if (id) next.id = id;
   return next;

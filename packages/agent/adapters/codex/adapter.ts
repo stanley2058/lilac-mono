@@ -4,6 +4,7 @@ import {
   codexAudioMediaType,
   createCodexOAuthProvider,
 } from "@stanley2058/lilac-utils/model-provider";
+import { codexSessionHeaders } from "@stanley2058/lilac-utils/codex-provider-auth";
 import type { ResponsesTransportMode } from "@stanley2058/lilac-utils/env";
 import type { AgentAdapter, AgentExecution } from "../../agent-adapter";
 import type { AgentExecutionHost } from "../../agent-execution-host";
@@ -118,6 +119,9 @@ export class CodexAgentAdapter implements AgentAdapter<AgentExecutionHost> {
     }
     const resolve = settings.resolveConnection ?? resolveCodexConnection;
     const transport = settings.transportClient ?? codexTransport;
+    const promptCacheKey = options.providerOptions?.openai?.promptCacheKey;
+    const sessionHeaders =
+      typeof promptCacheKey === "string" ? codexSessionHeaders(promptCacheKey) : {};
     this.delegate = new OpenAIResponsesAgentAdapter({
       model: settings.model,
       transport: settings.transport,
@@ -130,7 +134,11 @@ export class CodexAgentAdapter implements AgentAdapter<AgentExecutionHost> {
         const connection = await resolve(signal);
         if (connection.isErr()) return Result.err(connection.error);
         return transport.connect(
-          { ...connection.value, mode: settings.transport },
+          {
+            ...connection.value,
+            headers: { ...connection.value.headers, ...sessionHeaders },
+            mode: settings.transport,
+          },
           signal,
           diagnostics,
         );

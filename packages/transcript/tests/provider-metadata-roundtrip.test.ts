@@ -157,6 +157,7 @@ describe("provider metadata durable roundtrip", () => {
         call_id: "call_metadata",
         name: "read",
         arguments: '{"path":"notes.txt"}',
+        status: "completed",
       },
     ]);
     expect(replayed).toEqual(projected.messages);

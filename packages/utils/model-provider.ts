@@ -9,6 +9,7 @@ import { z } from "zod";
 import { claudeCodeExecutableSettings } from "./claude-code-executable";
 import { OAUTH_DUMMY_KEY } from "./codex-oauth";
 import {
+  codexSessionHeaders,
   createCodexOAuthAuthorization,
   type CodexOAuthAuthorizationOptions,
 } from "./codex-provider-auth";
@@ -138,9 +139,13 @@ function decodeCodexRequestBody(body: unknown): string | undefined {
   return undefined;
 }
 
-const codexResponsesRequestRecordSchema = z.record(z.string(), z.unknown());
+const codexResponsesRequestRecordSchema = z.looseObject({
+  prompt_cache_key: z.string().nullish(),
+});
 
-export function decodeCodexResponsesRequestBody(body: string): Record<string, unknown> | undefined {
+export function decodeCodexResponsesRequestBody(
+  body: string,
+): z.infer<typeof codexResponsesRequestRecordSchema> | undefined {
   const captured = Result.try({
     try: () => JSON.parse(body) as unknown,
     catch: (cause) => ({ cause }),
@@ -161,6 +166,8 @@ export class CodexRequestInvalid extends TaggedError("CodexRequestInvalid")<{
 function normalizeCodexInputItem(item: Record<string, unknown>): Record<string, unknown> {
   const entry = { ...item };
   delete entry.id;
+  // The backend drops reasoning after a replayed call that differs from the call it returned.
+  if (entry.type === "function_call") entry.status = "completed";
   // Both Responses encoders represent inline audio as a file until the Codex wire boundary.
   if (entry.role !== "user" && entry.type !== "function_call_output") return entry;
   const user = entry.role === "user";
@@ -251,6 +258,20 @@ export function normalizeCodexResponsesRequestRecord(
   const result = normalizeCodexResponsesRequestRecordResult(record);
   if (result.isErr()) throw new Error(result.error.message);
   return result.value;
+}
+
+function prepareCodexResponsesRequest(
+  body: RequestInit["body"],
+): { body: string; sessionHeaders: Record<string, string> } | undefined {
+  const encoded = decodeCodexRequestBody(body);
+  if (encoded === undefined) return undefined;
+  const request = decodeCodexResponsesRequestBody(encoded);
+  if (!request) return undefined;
+  const promptCacheKey = request.prompt_cache_key;
+  return {
+    body: JSON.stringify(normalizeCodexResponsesRequestRecord(request)),
+    sessionHeaders: typeof promptCacheKey === "string" ? codexSessionHeaders(promptCacheKey) : {},
+  };
 }
 
 function codexReasoningSummaryKey(event: Record<string, unknown>): string | undefined {
@@ -390,23 +411,15 @@ export function createCodexOAuthProvider(options: CreateCodexOAuthProviderOption
       const authorization = await authorize(init?.signal ?? undefined);
       for (const [key, value] of Object.entries(authorization)) headers.set(key, value);
 
-      let body = init?.body;
-      if (
+      const request =
         url.origin === "https://chatgpt.com" &&
-        url.pathname.endsWith("/backend-api/codex/responses") &&
-        body !== null &&
-        body !== undefined
-      ) {
-        const encoded = decodeCodexRequestBody(body);
-        if (encoded !== undefined) {
-          const parsed = decodeCodexResponsesRequestBody(encoded);
-          if (parsed) {
-            body = JSON.stringify(normalizeCodexResponsesRequestRecord(parsed));
-          }
-        }
-      }
+        url.pathname.endsWith("/backend-api/codex/responses")
+          ? prepareCodexResponsesRequest(init?.body)
+          : undefined;
+      if (!request) return codexFetch(url, { ...init, headers });
 
-      return codexFetch(url, { ...init, headers, body });
+      for (const [key, value] of Object.entries(request.sessionHeaders)) headers.set(key, value);
+      return codexFetch(url, { ...init, headers, body: request.body });
     }) as typeof globalThis.fetch),
   });
 }

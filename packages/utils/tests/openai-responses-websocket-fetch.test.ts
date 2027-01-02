@@ -1270,6 +1270,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
             call_id: "call_1",
             name: "read_file",
             arguments: '{"path":"README.md"}',
+            status: "completed",
           },
           { type: "function_call_output", call_id: "call_1", output: "# Lilac" },
         ],
@@ -1290,6 +1291,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
           call_id: "call_1",
           name: "read_file",
           arguments: '{"path":"README.md"}',
+          status: "completed",
         },
         { type: "function_call_output", call_id: "call_1", output: "# Lilac" },
       ],
@@ -1395,7 +1397,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
         input: [
           { role: "user", content: [{ type: "input_text", text: "hello" }] },
           { role: "assistant", content: [{ type: "output_text", text: "Checking the file." }] },
-          { type: "function_call", call_id: "call_1", name: "continue_work", arguments: "{}" },
+          {
+            type: "function_call",
+            call_id: "call_1",
+            name: "continue_work",
+            arguments: "{}",
+            status: "completed",
+          },
           { type: "function_call_output", call_id: "call_1", output: "continue" },
         ],
       }),
@@ -1442,7 +1450,13 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
       input: [
         { role: "user", content: [{ type: "input_text", text: "hello" }] },
         { role: "assistant", content: [{ type: "output_text", text: "Checking the file." }] },
-        { type: "function_call", call_id: "call_1", name: "continue_work", arguments: "{}" },
+        {
+          type: "function_call",
+          call_id: "call_1",
+          name: "continue_work",
+          arguments: "{}",
+          status: "completed",
+        },
         { type: "function_call_output", call_id: "call_1", output: "continue" },
       ],
     });
@@ -1689,6 +1703,7 @@ describe("createOpenAIResponsesWebSocketFetch", () => {
             call_id: "call_1",
             name: "read_file",
             arguments: '{"path":"README.md"}',
+            status: "completed",
           },
           { type: "function_call_output", call_id: "call_1", output: "# Lilac" },
         ],

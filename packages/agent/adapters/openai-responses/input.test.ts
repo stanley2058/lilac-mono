@@ -230,6 +230,7 @@ describe("OpenAI Responses input", () => {
         call_id: "call_1",
         name: "read",
         arguments: '{"path":"x"}',
+        status: "completed",
       },
       { type: "function_call_output", call_id: "call_1", output: '{"found":true}' },
     ]);

@@ -366,6 +366,8 @@ function assistantMessage(
           call_id: part.toolCallId,
           name: part.toolName,
           arguments: argumentsJson,
+          // OpenAI drops reasoning after a replayed call that differs from the call it returned.
+          status: "completed",
         });
         break;
       }

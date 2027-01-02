@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import { generateText, streamText, type ToolModelMessage } from "ai";
 
 import type { CodexOAuthTokens } from "../codex-oauth";
+import { codexSessionHeaders } from "../codex-provider-auth";
 import { parseCoreConfigV3ToUniversal } from "../core-config";
 import { env } from "../env";
 import {
@@ -219,6 +220,15 @@ describe("normalizeCodexResponsesRequestRecord", () => {
       { type: "web_search_preview" },
       { type: "web_search", external_web_access: true },
     ]);
+  });
+
+  it("marks replayed function calls as completed", () => {
+    const call = { type: "function_call", call_id: "call_1", name: "read", arguments: "{}" };
+    const normalized = normalizeCodexResponsesRequestRecord({
+      stream: true,
+      input: [call],
+    });
+    expect(normalized.input).toEqual([{ ...call, status: "completed" }]);
   });
 
   it("removes previous_response_id and every stateless input item id", () => {
@@ -504,6 +514,7 @@ describe("refreshCodexOAuthTokens", () => {
     let refreshCalls = 0;
     let responseCalls = 0;
     let responseBody: unknown;
+    let responseHeaders = new Headers();
     let refreshSignal: AbortSignal | undefined;
 
     globalThis.fetch = (async (input, init) => {
@@ -517,6 +528,7 @@ describe("refreshCodexOAuthTokens", () => {
       if (url.pathname.endsWith("/backend-api/codex/responses")) {
         responseCalls += 1;
         responseBody = JSON.parse(String(init?.body));
+        responseHeaders = new Headers(init?.headers);
         return new Response(
           [
             `data: ${JSON.stringify({
@@ -582,7 +594,9 @@ describe("refreshCodexOAuthTokens", () => {
         model,
         instructions: "Base prompt\n\nWorkspace prompt",
         prompt: "second request",
-        providerOptions: { openai: { instructions: "Legacy instruction" } },
+        providerOptions: {
+          openai: { instructions: "Legacy instruction", promptCacheKey: "session-1" },
+        },
       });
       const secondPartsPromise = (async () => {
         const parts = [];
@@ -621,11 +635,49 @@ describe("refreshCodexOAuthTokens", () => {
           { role: "user" },
         ],
       });
+      expect(responseBody).toHaveProperty("prompt_cache_key", "session-1");
+      expect(Object.fromEntries(responseHeaders)).toMatchObject(codexSessionHeaders("session-1"));
       expect(secondParts.some((part) => part.type === "finish")).toBe(true);
       expect(tokens.access).toBe("fresh-access");
       expect(tokens.refresh).toBe("fresh-refresh");
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("createCodexOAuthProvider", () => {
+  it("normalizes a request without a cache key and sends no session headers", async () => {
+    const originalFetch = globalThis.fetch;
+    let headers = new Headers();
+    let body: unknown;
+    globalThis.fetch = (async (_input, init) => {
+      headers = new Headers(init?.headers);
+      body = JSON.parse(String(init?.body));
+      return new Response(null, { status: 400 });
+    }) as typeof globalThis.fetch;
+    try {
+      const provider = createCodexOAuthProvider({
+        responsesTransport: "sse",
+        readTokens: async () => ({
+          type: "oauth",
+          access: "test-access",
+          refresh: "test-refresh",
+          expires: Number.MAX_SAFE_INTEGER,
+        }),
+      });
+      const result = streamText({
+        model: provider.responses("gpt-6.2-sol"),
+        prompt: "test",
+        maxRetries: 0,
+        providerOptions: { openai: { promptCacheKey: null, store: true } },
+        onError: () => {},
+      });
+      await result.consumeStream();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    expect(body).toMatchObject({ store: false, include: ["reasoning.encrypted_content"] });
+    expect(headers.has("session-id")).toBe(false);
   });
 });

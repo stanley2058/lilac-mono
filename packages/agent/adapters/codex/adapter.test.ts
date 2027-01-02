@@ -187,6 +187,7 @@ test("Codex encodes complete stateless replay before request normalization and p
     call_id: "call_1",
     name: "optional",
     arguments: "{}",
+    status: "completed",
   });
   expect(request.tools?.[0]).toMatchObject({ strict: false });
   expect(JSON.stringify(request)).not.toContain("stored-conversation");
@@ -206,6 +207,60 @@ test("Codex never exposes native steering even for gpt-6-astra", () => {
     host: {} as AgentExecutionHost,
   });
   expect(execution.capabilities.steering).toBe("boundary");
+});
+
+test("Codex opens its WebSocket with a stable UUID for each prompt cache key", async () => {
+  const connectHeaders = async (promptCacheKey?: string) => {
+    let headers: Record<string, string> | undefined;
+    const adapter = new CodexAgentAdapter(
+      {
+        model: new MockLanguageModelV4(),
+        system: "",
+        providerOptions: promptCacheKey ? { openai: { promptCacheKey } } : undefined,
+      },
+      {
+        model: "gpt-6.2-sol",
+        transport: "websocket",
+        resolveConnection: createCodexConnectionOptions({
+          responsesTransport: "websocket",
+          readTokens: async () => ({
+            type: "oauth",
+            access: "test-access",
+            refresh: "test-refresh",
+            expires: Number.MAX_SAFE_INTEGER,
+          }),
+        }),
+        transportClient: {
+          connect: async (settings) => {
+            headers = settings.headers;
+            return Result.err(
+              new AgentAdapterFailure({
+                reason: "unavailable",
+                replaySafety: "safe",
+                message: "test connection unavailable",
+              }),
+            );
+          },
+          close() {},
+        },
+      },
+    );
+    await expect(new AgentExecutor({ system: "", adapter }).prompt("test")).rejects.toThrow();
+    return headers;
+  };
+
+  const heartbeat = await connectHeaders("__heartbeat__");
+  const id = heartbeat?.["session-id"];
+  expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+  expect(heartbeat).toMatchObject({
+    authorization: "Bearer test-access",
+    originator: "lilac",
+    "thread-id": id,
+    "x-client-request-id": id,
+  });
+  expect(await connectHeaders("__heartbeat__")).toEqual(heartbeat);
+  expect((await connectHeaders("other"))?.["session-id"]).not.toBe(id);
+  expect(await connectHeaders()).not.toHaveProperty("session-id");
 });
 
 test.each(["sse", "websocket"] as const)(
