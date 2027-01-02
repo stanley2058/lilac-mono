@@ -1,0 +1,15 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+The error for a runner that is gone has the token of the start. The invariant credentials-stay-with-core must notice.
+
+diff --git a/packages/execution/src/ssh/ssh-runner.ts b/packages/execution/src/ssh/ssh-runner.ts
+--- a/packages/execution/src/ssh/ssh-runner.ts
++++ b/packages/execution/src/ssh/ssh-runner.ts
+@@ -80,5 +80,5 @@ async function connectSsh(host: string): Promise<ResultType<RunnerTransport, Run
+         if (isMissingRunner(stderr, token)) {
+           invalidateRemoteRunner(host);
+-          return { message: `The runner on ${host} was deleted`, retryable: true };
++          return { message: `The runner on ${host} was deleted: ${stderr}` };
+         }
+         const { code, message, retryable } = describeSshFailure(host, { exitCode, stderr });

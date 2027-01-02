@@ -97,6 +97,11 @@ export class Command {
     return this.#exit === undefined;
   }
 
+  /** How the shell has ended. */
+  get exit(): Exit | undefined {
+    return this.#exit;
+  }
+
   /** Whether any process of it is left. */
   get isAlive(): boolean {
     return !this.#isClosed;

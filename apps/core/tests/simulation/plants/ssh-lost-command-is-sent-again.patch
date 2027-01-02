@@ -1,0 +1,15 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+A command is sent again when its connection is lost during its start. The invariant command-runs-once must notice.
+
+diff --git a/apps/remote-runner/client/connection.ts b/apps/remote-runner/client/connection.ts
+--- a/apps/remote-runner/client/connection.ts
++++ b/apps/remote-runner/client/connection.ts
+@@ -71,5 +71,5 @@ export class RunnerConnection {
+     signal?: AbortSignal,
+   ): Promise<ResultType<RunnerProcess, RunnerFailure>> {
+-    const started = await this.#use({ signal, canRepeat: false }, (session) =>
++    const started = await this.#use({ signal, canRepeat: true }, (session) =>
+       session.spawn(spec, signal),
+     );

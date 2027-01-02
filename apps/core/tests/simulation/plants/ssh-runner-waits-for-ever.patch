@@ -1,0 +1,16 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+A runner on an SSH host does not notice that Core is silent. The invariant remote-command-ends-with-its-connection must
+notice.
+
+diff --git a/packages/execution/src/ssh/remote-runner-deploy.ts b/packages/execution/src/ssh/remote-runner-deploy.ts
+--- a/packages/execution/src/ssh/remote-runner-deploy.ts
++++ b/packages/execution/src/ssh/remote-runner-deploy.ts
+@@ -80,5 +80,5 @@ echo "$version"
+ const REMOTE_RUNNER_MISSING_MARKER = "lilac-remote-runner-missing";
+ 
+-const LAUNCH_SCRIPT = `[ -x "$0" ] || { echo "${REMOTE_RUNNER_MISSING_MARKER}:$1" >&2; exit 127; }; touch -c "\${0%/*}" 2>/dev/null; exec "$0" serve --liveness-ms 30000`;
++const LAUNCH_SCRIPT = `[ -x "$0" ] || { echo "${REMOTE_RUNNER_MISSING_MARKER}:$1" >&2; exit 127; }; touch -c "\${0%/*}" 2>/dev/null; exec "$0" serve`;
+ 
+ export function isMissingRunner(stderr: string, token: string): boolean {

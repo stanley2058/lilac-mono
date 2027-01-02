@@ -9,6 +9,8 @@ import type { Calendar } from "./calendar";
 import type { CoreState, Message, Request } from "./state";
 
 export const GAPS: Domain = [0, 10, 200, 3_000, 40_000];
+/** Core ends a connection to an SSH host that nobody has used for ten minutes. */
+const GAPS_WITH_HOST: Domain = [...GAPS, 700_000];
 /**
  * What a user does next. What needs an answer or a request of the bot becomes a mention without one. A cancel
  * names the message of a user, and a stop is the button on an answer.
@@ -129,9 +131,10 @@ export class Users {
   }
 
   send(index: number, choices: Choices): void {
-    const { simulation } = this.state;
+    const { simulation, parameters } = this.state;
     const id = `message-${index}`;
-    const gap = Number(simulation.choose(`gap:${id}`, GAPS));
+    const gaps = parameters.host === "remote" ? GAPS_WITH_HOST : GAPS;
+    const gap = Number(simulation.choose(`gap:${id}`, gaps));
     const write = (): void => {
       this.sent += 1;
       this.askedAt = simulation.now;

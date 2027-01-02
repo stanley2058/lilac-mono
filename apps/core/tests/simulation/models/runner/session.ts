@@ -45,6 +45,7 @@ type Spawn = {
   readonly cwd?: string;
   readonly script?: string;
   readonly env: Readonly<Record<string, string | undefined>>;
+  readonly killTree: boolean;
 };
 
 /** Its host: the time, the choices of the case, and what is left when the runner ends. */
@@ -53,7 +54,9 @@ export type Host = {
   readonly simulation: Simulation;
   readonly home: string;
   nextPid(): number;
-  started(command: Command): void;
+  started(command: Command, env: Spawn["env"], id: number): void;
+  /** Puts a script that only this host gets into the words that the model of the shell knows. */
+  translate?(script: string): string;
   unsupported(what: string): never;
 };
 
@@ -69,6 +72,7 @@ type StartingCall = { readonly kind: "starting"; isCancelled: boolean };
 type ProcessCall = {
   readonly kind: "process";
   readonly command: Command;
+  readonly killTree: boolean;
   readonly credit: Record<StreamName, number>;
   readonly waiting: Record<StreamName, Buffer>;
   readonly ended: Set<StreamName>;
@@ -119,6 +123,7 @@ export class RunnerSession {
       }
       case "cancel":
       case "terminate":
+        if (call.killTree && call.command.isRunning) return call.command.stop();
         return call.command.signal("SIGTERM");
       case "kill":
         return call.command.signal("SIGKILL");
@@ -289,19 +294,19 @@ export class RunnerSession {
     if (fate === "dies-before") return this.die();
     this.#work(id, "", () => {
       if (starting.isCancelled) return this.#fail(id, aborted());
-      const { cwd = this.host.home, args, script } = spec;
+      const cwd = (spec.cwd ?? "~").replace(/^~(?=\/|$)/u, this.host.home);
       if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory())
         return this.#fail(
           id,
           new RunnerError("cwd:ENOENT", "No such file or directory (os error 2)"),
         );
-      this.#run(id, script ?? args.at(-1)!, cwd, spec.env);
+      this.#run(id, spec, cwd);
       if (typeof fate === "number")
         this.host.clock.after(`${this.name}.${id} takes its runner down`, fate, () => this.die());
     });
   }
 
-  #run(id: number, script: string, cwd: string, env: Spawn["env"]): void {
+  #run(id: number, { args, script, env, killTree }: Spawn, cwd: string): void {
     const pid = this.host.nextPid();
     const listener = {
       output: (stream: StreamName, bytes: Buffer) => {
@@ -325,10 +330,13 @@ export class RunnerSession {
       unsupported,
       tools: (use, answered) => this.wire.tools({ ...use, cwd, env }, answered),
     };
-    const command = new Command(pid, script, surroundings, listener);
+    const given = script ?? args.at(-1)!;
+    const understood = this.host.translate?.(given) ?? given;
+    const command = new Command(pid, understood, surroundings, listener);
     const call: ProcessCall = {
       kind: "process",
       command,
+      killTree,
       credit: { stdout: WINDOW_BYTES, stderr: WINDOW_BYTES },
       waiting: { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) },
       ended: new Set(),
@@ -336,7 +344,7 @@ export class RunnerSession {
       isClosed: false,
     };
     this.#calls.set(id, call);
-    this.host.started(command);
+    this.host.started(command, env, id);
     this.#send("started", id, Buffer.from(JSON.stringify({ pid })));
     command.run();
   }

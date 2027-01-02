@@ -1,0 +1,16 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+A command on an SSH host gets the capability with which it could control Core. The invariant credentials-stay-with-core
+must notice.
+
+diff --git a/packages/execution/src/bash-impl.ts b/packages/execution/src/bash-impl.ts
+--- a/packages/execution/src/bash-impl.ts
++++ b/packages/execution/src/bash-impl.ts
+@@ -937,5 +937,5 @@ async function buildBashCommand(params: {
+         command,
+         cwd: place.cwd,
+-        env: runEnv,
++        env: { ...runEnv, LILAC_CONTROL_CAPABILITY: run.controlCapability },
+         files: await requestedSecretFiles(env.dataDir, command),
+       }),

@@ -89,6 +89,7 @@ const SIMPLEST = {
   conduct: "plain",
   stored: "whole",
   safety: "trusted",
+  host: "local",
 };
 /** A case with the tools of Core also has the safety modes of its channels. */
 export function safetyFor(
@@ -158,6 +159,11 @@ export const core: Scenario = {
     runner: [0, 0, 0.02, 0.1],
     work: [0, 0, 0.02, 0.1],
     quit: [0, 0.2],
+    host: [0.75],
+    ssh: [0, 0.1, 0.3],
+    line: [0, 0.01, 0.05],
+    told: [0, 0.1, 0.4],
+    alias: [0, 0.7],
     cancels: [0.2, 0.8],
     question: [0.5],
     schedule: [0.6],

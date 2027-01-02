@@ -73,6 +73,19 @@ export function simulateSpawn(generation: Generation, program: SimulatedProgram)
   programs.set(generation, program);
 }
 
+/** Runs one program in a way of its own. What else the instance starts stays as it was. */
+export function simulateProgram(
+  generation: Generation,
+  name: string,
+  program: SimulatedProgram,
+): void {
+  const others = programs.get(generation);
+  simulateSpawn(generation, (command) => {
+    if (command[0] === name) return program(command);
+    return others?.(command) ?? generation.unsupported(`Bun.spawn of ${command.join(" ")}`);
+  });
+}
+
 export type SimulatedServer = (options: object) => unknown;
 const servers = new WeakMap<Generation, SimulatedServer>();
 

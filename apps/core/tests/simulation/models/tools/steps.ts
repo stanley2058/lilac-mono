@@ -1,5 +1,6 @@
 import type { Domain } from "../../engine/decisions";
 import type { Generation, Simulation } from "../../engine/simulation";
+import { atHost, HOST_STEPS, hostPlan, PLACES } from "../ssh/steps";
 import type { PromptedCall } from "./prompt";
 import { finishedStages, type Kit } from "./kits";
 import {
@@ -49,13 +50,15 @@ export type EquippedRun = {
 export type Surroundings = {
   /** What it works with, besides files and commands. */
   readonly kit?: Kit;
+  /** Whether it can also work on another host. */
+  readonly hasHost?: boolean;
   /** Where a restricted session is. */
   readonly placeOf?: (sessionId: string) => Place;
 };
 
 /** Differs between two runs of one case. */
 const DIRECTORY = /[^\s"']*\/lilac-simulation-\w+/gu;
-const NOTED_CHARACTERS = 160;
+const NOTED_CHARACTERS = 320;
 
 /** The calls that a text names. */
 export function callsNamedIn(text: string): readonly string[] {
@@ -78,6 +81,8 @@ export class ToolSteps {
   readonly #kinds = new Map<string, string>();
   /** By the key of the decision. */
   readonly #decided = new Map<string, string>();
+  /** The steps that the model does on the other host. */
+  readonly #remote = new Set<string>();
   readonly #noted = new Set<string>();
 
   constructor(
@@ -143,16 +148,18 @@ export class ToolSteps {
     const id = `${step}/${turn}`;
     const last = calls.findLast((call) => stepOf(call.id) === step && !call.isInterrupted);
     const further = last && this.#goOn(last);
+    const isRemote = !isRestricted && this.#remote.has(step);
     const usual = (): readonly Maker[] =>
       run && isRestricted
         ? planRestricted(kind, this.#placeOf(run.sessionId))
-        : plan(kind, this.editing);
+        : (hostPlan(kind) ?? plan(kind, this.editing));
     const makers = this.#scripted(step, calls) ?? (further ? [further] : usual());
     return makers.map((make, index) => {
       const ownId = index === 0 ? id : `${id}+${index}`;
+      const call = isRemote ? atHost(make(ownId)) : make(ownId);
       const { now: askedAt, executed: askedIn } = this.simulation;
       const place = { generation, deliveryId, askedAt, askedIn };
-      const asked = { ...make(ownId), id: ownId, kind, isRestricted, ...place };
+      const asked = { ...call, id: ownId, kind, isRestricted, ...place };
       this.asked.set(ownId, asked);
       // Core also makes a job of a command that takes longer than the model waits for it.
       this.hasJobs ||= asked.toolName === "bash";
@@ -168,12 +175,17 @@ export class ToolSteps {
     if (known !== undefined) return known;
     const kind = String(this.simulation.choose(key, this.#stepsFor(isRestricted)));
     this.#decided.set(key, kind);
+    if (this.surroundings.hasHost && !isRestricted) this.#choosePlace(step);
     return kind;
   }
 
   #stepsFor(isRestricted: boolean): Domain {
     if (isRestricted) return RESTRICTED_STEPS;
-    return this.surroundings.kit?.steps ?? STEPS;
+    return this.surroundings.hasHost ? HOST_STEPS : (this.surroundings.kit?.steps ?? STEPS);
+  }
+
+  #choosePlace(step: string): void {
+    if (this.simulation.choose(`host:${step}`, PLACES) === "remote") this.#remote.add(step);
   }
 
   #placeOf(sessionId: string): Place {

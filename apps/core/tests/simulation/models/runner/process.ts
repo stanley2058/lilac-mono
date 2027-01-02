@@ -15,7 +15,7 @@ const FIRST_PID = 5_000_000;
 export type StartedCommand = { readonly command: Command; readonly generation: Generation };
 
 /** What Core gets from `spawn` for `lilac-remote serve`. Each write and each frame is one message. */
-class RunnerProcess extends EventEmitter {
+export class RunnerProcess extends EventEmitter {
   readonly stdin: Writable;
   readonly stdout = new Readable({ read() {} });
   readonly stderr = new Readable({ read() {} });
@@ -135,7 +135,7 @@ export class CommandHost implements Host {
   }
 }
 
-function label({ kind, id, payload }: ClientMessage): string {
+export function label({ kind, id, payload }: ClientMessage): string {
   if (kind !== "request") return id === 0 ? kind : `${kind} ${id}`;
   return `${(JSON.parse(payload.toString()) as { op: string }).op} ${id}`;
 }

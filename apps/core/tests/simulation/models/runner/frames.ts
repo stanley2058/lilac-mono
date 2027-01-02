@@ -57,8 +57,8 @@ export function encodeServerFrame(kind: ServerKind, id: number, payload: Uint8Ar
   return Buffer.concat([header, payload]);
 }
 
-export function encodeHello(home: string): Buffer {
-  const hello = Buffer.from(JSON.stringify({ protocol: 1, version: "0.1.0", home }));
+export function encodeHello(home: string, protocol = 1): Buffer {
+  const hello = Buffer.from(JSON.stringify({ protocol, version: "0.1.0", home }));
   return Buffer.concat([Buffer.from(MAGIC), encodeServerFrame("hello", 0, hello)]);
 }
 

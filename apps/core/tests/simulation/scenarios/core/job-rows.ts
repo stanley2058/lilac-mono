@@ -18,6 +18,8 @@ export type JobRow = {
   readonly deliveryId: string | null;
   readonly requestId: string;
   readonly pid: number | null;
+  /** The call of the agent that started it. */
+  readonly toolCallId: string;
   /** The message that a wake answers. */
   readonly origin: string | null;
   readonly session: string;
@@ -37,7 +39,7 @@ export class JobRows {
   all(): readonly JobRow[] {
     return this.#rows.read<JobRow>(
       `SELECT job_id AS id, label, mode, status, delivery, exit_code AS exitCode, stop_reason AS stopReason,
-           request_delivery_id AS deliveryId, request_id AS requestId, pid, origin_message_id AS origin,
+           request_delivery_id AS deliveryId, request_id AS requestId, pid, tool_call_id AS toolCallId, origin_message_id AS origin,
            session_id AS session, wake_id AS wakeId
          FROM background_jobs ORDER BY created_at, job_id`,
     );

@@ -382,6 +382,7 @@ to read:
 | Parameter                  | What it adds                                                                                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `extra`                    | Background `jobs`, `questions`, workflow `cards` with buttons, real `tools`, or `schedules`                                                            |
+| `host: remote`             | With `tools`, some work is on an SSH host that can refuse, drop, freeze, reboot or get another address                                                 |
 | `talk: lively`             | People edit, delete, react, divide, attach files, open threads and cancel from the menu                                                                |
 | `gate: on`                 | The router gate decides in active channels                                                                                                             |
 | `stops: anytime`           | Somebody stops Core at any moment                                                                                                                      |

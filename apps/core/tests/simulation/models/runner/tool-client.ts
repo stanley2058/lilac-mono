@@ -1,3 +1,4 @@
+import { running } from "../../engine/globals";
 import type { Generation } from "../../engine/simulation";
 
 /** One use of the `tools` program: what it is given, and by which environment. */
@@ -100,7 +101,10 @@ export class ToolClient {
     return () => {
       if (!isOpen) return;
       isOpen = false;
-      generation.hangUp(LINK, () => hungUp.abort());
+      // The server hears of it, and that is Core.
+      generation.hangUp(LINK, () => {
+        if (generation.alive) running.run(generation, () => hungUp.abort());
+      });
     };
   }
 }

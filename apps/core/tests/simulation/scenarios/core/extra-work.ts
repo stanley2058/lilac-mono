@@ -30,6 +30,7 @@ import { runWork } from "./run-work";
 import { scheduleWork } from "./schedule-work";
 import { subagentWork } from "./subagent-work";
 import { createOutside, placeOf, safetyChecks } from "./safety-checks";
+import { sshWork } from "./ssh-work";
 import { toolChecks } from "./tool-checks";
 import { toolJobChecks } from "./tool-job-checks";
 import { toolKitChecks } from "./tool-kit-checks";
@@ -175,7 +176,9 @@ async function toolWork(
     idOf: (name) => chat.server.idOf(name),
     attached: () => agent.attached.at(-1),
   });
+  const hasHost = state.parameters.host === "remote";
   const agent: ToolAgent = new ToolAgent(simulation, editing, state.unanswered, onCall, {
+    hasHost,
     kit: usedKit,
     placeOf: (sessionId) => placeOf(state, outside, sessionId),
   });
@@ -192,11 +195,13 @@ async function toolWork(
     module: tools.runner,
     guestShell: tools.guestShell,
   });
+  const ssh = hasHost ? await sshWork(state, production.root, agent, host, workspace) : undefined;
   const served = toolServerChecks(state, agent, host.tools);
   const jobs = toolJobChecks(state, agent);
   return {
     ...NO_EXTRA,
     async extendCore(core) {
+      ssh?.begin(core.generation);
       const questions = await asking?.extendCore(core);
       const extension = await startCoreTools(core, {
         production: tools,
@@ -215,10 +220,11 @@ async function toolWork(
     },
     checks: [
       safetyChecks(state, agent, outside),
-      toolChecks(state, agent, host, workspace),
+      toolChecks(state, agent, host, workspace, { placesOf: ssh?.placesOf }),
       toolStatusChecks(state),
       served,
       jobs,
+      ...(ssh ? [ssh.check] : []),
       ...(asking?.checks ?? []),
       ...toolKitChecks(kitName, { state, agent, web, workspace }),
     ],
@@ -230,6 +236,7 @@ async function toolWork(
     afterFaults: () => asking?.afterFaults(),
     close() {
       jobs.close();
+      ssh?.close();
       giveBack();
       runner[Symbol.dispose]();
     },

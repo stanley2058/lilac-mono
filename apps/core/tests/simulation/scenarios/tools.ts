@@ -2,7 +2,7 @@ import type { Scenario } from "../engine/run-case";
 import { KITS } from "../models/tools/kit-names";
 import { core, safetyFor } from "./core";
 
-/** Files and commands have the most to go wrong with, and only they meet restricted sessions. */
+/** Files and commands have the most to go wrong with, and only they meet restricted sessions and other hosts. */
 const USED_KITS = [...KITS, "files", "files", "files", "files"];
 
 /** `config` and `web` have a configuration file of their own, and in `media` users send files. */
@@ -57,11 +57,13 @@ export const tools: Scenario = {
     };
     const kit = pick(...USED_KITS);
     if (kit !== "files") return { ...parameters, safety: "trusted", kit, ...NEEDS[kit] };
-    return { ...parameters, ...safetyFor(Number(drawn.channels), pick), kit };
+    const host = random() < 0.25 ? "remote" : "local";
+    return { ...parameters, ...safetyFor(Number(drawn.channels), pick), host, kit };
   },
   simpler: (parameters) => [
     ...core.simpler(parameters),
     ...(parameters.kit === "files" ? [] : [{ ...parameters, kit: "files" }]),
+    ...(parameters.host === "remote" ? [{ ...parameters, host: "local" }] : []),
   ],
   exhaustive: [],
 };

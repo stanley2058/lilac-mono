@@ -1,0 +1,15 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+Core gives up a connection although its host answers. The invariant connection-is-lost-when-it-says-so must notice.
+
+diff --git a/apps/remote-runner/client/session.ts b/apps/remote-runner/client/session.ts
+--- a/apps/remote-runner/client/session.ts
++++ b/apps/remote-runner/client/session.ts
+@@ -303,5 +303,5 @@ export class RunnerSession {
+       try: async () => {
+         for await (const chunk of this.transport.output) {
+-          this.#receivedSincePing = true;
++
+           const frames = this.#decoder.push(chunk);
+           if (frames.isErr()) return;

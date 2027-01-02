@@ -1,0 +1,18 @@
+scenario: tools
+cases: 400
+parameters: kit=files, host=remote, safety=trusted
+A connection stays in use after the SSH config names another machine. The invariant work-is-on-its-host must notice.
+
+diff --git a/packages/execution/src/ssh/ssh-runner.ts b/packages/execution/src/ssh/ssh-runner.ts
+--- a/packages/execution/src/ssh/ssh-runner.ts
++++ b/packages/execution/src/ssh/ssh-runner.ts
+@@ -42,9 +42,4 @@ export function sshRunner(host: string): RunnerConnection {
+         .map((text) => {
+           config = text;
+-          if (connectedConfig === undefined || connectedConfig === text) return;
+-          // The alias can name another machine now.
+-          connectedConfig = undefined;
+-          invalidateRemoteRunner(host);
+-          connection.retire();
+         })
+         .mapError(
