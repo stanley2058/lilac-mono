@@ -7,8 +7,8 @@ one gets two different runs. `scheduled-run-keeps-its-text` must notice.
 diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
 --- a/packages/workflow/src/schedules/schedule-service.ts
 +++ b/packages/workflow/src/schedules/schedule-service.ts
-@@ -729,7 +729,6 @@
-       return false;
+@@ -733,7 +733,6 @@
+     if (port.mustWait(schedule) || (run.retry && run.retry.at > now)) return false;
      // The note can change until now, but a repeated delivery must have the same text.
      const text =
 -      run.text ??

@@ -31,16 +31,12 @@ type DeliveryState = NonNullable<NativeRuntimeOptions["deliveryState"]>;
 function deliveryStateIn(
   { store }: Pick<ReturnType<typeof openCoreBase>, "store">,
   Result: Production["Result"],
+  native: NativeProduction,
 ): DeliveryState {
   return (id) =>
     store
       .state(id)
-      .map((record) => {
-        if (record.state !== "terminal") return "owned" as const;
-        const { kind } = record.outcome;
-        if (kind === "completed" || kind === "cancelled" || kind === "abandoned") return kind;
-        return "failed" as const;
-      })
+      .map(native.runtime.nativeDeliveryState)
       .tryRecover((error) =>
         error._tag === "RequestDeliveryNotFound"
           ? Result.ok("missing" as const)
@@ -153,7 +149,7 @@ export async function openNativePart(
         conversationThreads: () => undefined,
         runner: () => pipeline.agentRunner ?? undefined,
         workflows,
-        deliveryState: deliveryStateIn({ store: input.requests }, Result),
+        deliveryState: deliveryStateIn({ store: input.requests }, Result, native),
         reportFatalError: fatal,
         // Only subagents have no title of their own here.
         generateTitle: () => Promise.resolve(Result.ok({ title: "Work", needsRefinement: false })),

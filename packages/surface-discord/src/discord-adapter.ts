@@ -837,8 +837,11 @@ export class DiscordAdapter
   private heardBeforeSession = 0;
   /** The same for each guild that Discord cannot serve. Its messages do not come later. */
   private readonly heardBeforeOutage = new Map<string, number>();
-  /** Of the card that is being sent. */
-  private readonly cardKeySince = new AsyncLocalStorage<number>();
+  /** Discord can queue or repeat an individual write after the relay has stopped. */
+  private readonly writeContext = new AsyncLocalStorage<{
+    mayStillWrite?: () => boolean;
+    cardKeySince?: number;
+  }>();
   private readonly requestReadSnapshots = new AsyncLocalStorage<
     Map<string, Promise<Message | null>>
   >();
@@ -961,7 +964,11 @@ export class DiscordAdapter
 
   /** discord.js calls this for each attempt. It waits before some, and repeats one that it has not heard back from. */
   private readonly makeRequest: RESTOptions["makeRequest"] = async (url, init) => {
-    const since = this.cardKeySince.getStore();
+    const { mayStillWrite, cardKeySince: since } = this.writeContext.getStore() ?? {};
+    if (init.method !== "GET" && mayStillWrite?.() === false) {
+      const message = "Answer repair stopped";
+      return adaptToolResultToHost(Result.err(new DiscordAdapterUnavailable({ message })));
+    }
     if (since !== undefined && isCardKeyForgotten(since, Date.now())) {
       const message = "Discord may have forgotten an earlier attempt to send this card";
       return adaptToolResultToHost(Result.err(new DiscordAdapterUnavailable({ message })));
@@ -1162,11 +1169,10 @@ export class DiscordAdapter
       this.refreshGatewayPing(client);
       if (t !== "MESSAGE_CREATE" || !d) return;
       knowDirectChannel(client, d);
-      const { id, channel_id, author } = d;
-      if (!id || !channel_id || author?.id === client.user?.id || this.receivedMessageIds.has(id))
-        return;
-      // discord.js caches the target of a reply even with cache: false on a history read.
-      // It would then suppress the target's first messageCreate.
+      const { id, channel_id } = d;
+      if (!id || !channel_id || this.receivedMessageIds.has(id)) return;
+      // discord.js caches a reply target even with cache: false. It then skips the user's
+      // create event or reuses the bot's cached message without the gateway relay nonce.
       const channel = client.channels.cache.get(channel_id);
       if (channel?.isTextBased()) channel.messages.cache.delete(id);
     });
@@ -1497,6 +1503,7 @@ export class DiscordAdapter
         client,
         sessionRef: discordRef,
         opts,
+        runWrite: (write) => this.writeContext.run({ mayStillWrite: opts?.mayStillWrite }, write),
         rewriteText: this.entityMapper?.rewriteOutgoingText,
         markdownTableRender,
         renderTableImages: this.tableImageRenderer.render,
@@ -1682,6 +1689,8 @@ export class DiscordAdapter
       const embed = new EmbedBuilder().setDescription(text || "*<empty_string>*");
       if (content.accentColor !== undefined) embed.setColor(content.accentColor);
       const isPlain = content.style === "plain" && actions.length === 0;
+      if (opts?.mayStillWrite?.() === false)
+        return discordUnavailable("send-message", "Answer repair stopped");
       const send = (once: { readonly nonce?: string; readonly enforceNonce?: true }) =>
         channel.send({
           ...once,
@@ -1707,26 +1716,29 @@ export class DiscordAdapter
                 repliedUser: opts?.notifyReply === true && opts.silent !== true,
               },
         });
+      const cardKeySince = cardKey === undefined ? undefined : (opts?.cardKeySince ?? Date.now());
       const sent = await captureDiscordOperation("send-message", async () =>
-        cardKey === undefined
-          ? send({})
-          : this.cardKeySince.run(opts?.cardKeySince ?? Date.now(), () =>
-              send({ nonce: discordNonceOf(cardKey), enforceNonce: true }),
-            ),
+        this.writeContext.run({ cardKeySince, mayStillWrite: opts?.mayStillWrite }, () =>
+          cardKey === undefined
+            ? send({})
+            : send({ nonce: discordNonceOf(cardKey), enforceNonce: true }),
+        ),
       );
       return sent.map((message) => asDiscordMsgRef(discordRef.channelId, message.id));
     }
 
-    return await sendDiscordStyledMessage({
-      client,
-      sessionRef: discordRef,
-      content,
-      opts: opts?.replyTo ? { replyTo: opts.replyTo } : undefined,
-      rewriteText: this.entityMapper?.rewriteOutgoingText,
-      markdownTableRender,
-      markdownMathRender,
-      outputNotification,
-    });
+    return await this.writeContext.run({ mayStillWrite: opts?.mayStillWrite }, () =>
+      sendDiscordStyledMessage({
+        client,
+        sessionRef: discordRef,
+        content,
+        opts: { replyTo: opts?.replyTo, mayStillWrite: opts?.mayStillWrite },
+        rewriteText: this.entityMapper?.rewriteOutgoingText,
+        markdownTableRender,
+        markdownMathRender,
+        outputNotification,
+      }),
+    );
   }
 
   /**
@@ -2066,7 +2078,10 @@ export class DiscordAdapter
     return edited.map(() => undefined);
   }
 
-  async deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>> {
+  async deleteMsg(
+    msgRef: MsgRef,
+    mayStillWrite?: () => boolean,
+  ): Promise<SurfaceOperationResult<void>> {
     const refResult = discordMsgRefResult("delete-message", msgRef);
     if (refResult.isErr()) return Result.err(refResult.error);
     const clientResult = this.clientResult("delete-message");
@@ -2089,8 +2104,10 @@ export class DiscordAdapter
       );
     }
 
+    if (mayStillWrite?.() === false)
+      return discordUnavailable("delete-message", "Answer repair stopped");
     const deleted = await captureDiscordOperation("delete-message", () =>
-      channel.messages.delete(discordRef.messageId),
+      this.writeContext.run({ mayStillWrite }, () => channel.messages.delete(discordRef.messageId)),
     );
     return deleted.map(() => undefined);
   }

@@ -97,6 +97,52 @@ describe("Discord question port", () => {
     expect(sends[1]?.content).toMatchObject({ text: "**Question interrupted**", actions: [] });
   });
 
+  it("inspects every button of a matching card during recovery", async () => {
+    const seen: string[] = [];
+    const ref = { platform: "discord", channelId: "channel", messageId: "card" } as const;
+    const port = createDiscordQuestionPort({
+      adapter: {
+        findCard: async (
+          _session: SessionRef,
+          search: {
+            isCard: (card: {
+              messageId: string;
+              text: string;
+              actionIds: string[];
+              isDated: boolean;
+            }) => boolean;
+          },
+        ) => {
+          const matches = search.isCard({
+            messageId: "card",
+            text: "question",
+            isDated: true,
+            actionIds: [
+              "question:v1:one:option:1",
+              "question:v1:two:option:2",
+              "question:v1:custom:custom",
+            ],
+          });
+          return Result.ok(matches ? ref : null);
+        },
+      } as unknown as SurfaceAdapter,
+      answers: { subscribeQuestionAnswers: async () => ({ stop: async () => undefined }) },
+    });
+    expect(
+      (
+        await port.findCard!({
+          sessionRef: { platform: "discord", channelId: "channel" },
+          postedAfter: 1,
+          hasToken: (token) => {
+            seen.push(token);
+            return true;
+          },
+        })
+      ).unwrap(),
+    ).toEqual(ref);
+    expect(seen).toEqual(["one", "two", "custom"]);
+  });
+
   it("renders cancelled, expired, and interrupted terminal cards", async () => {
     const edits: ContentOpts[] = [];
     const port = createDiscordQuestionPort({

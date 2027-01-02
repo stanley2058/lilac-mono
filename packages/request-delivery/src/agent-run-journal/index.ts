@@ -508,6 +508,12 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     `);
   }
 
+  isTerminal(runId: string): ResultType<boolean, AgentRunJournalSqliteFailure> {
+    return transaction<boolean, never>(this.#database, "is-terminal", () =>
+      Result.ok(this.#selectHead(runId)?.state === "terminal"),
+    );
+  }
+
   #selectHead(runId: string): JournalHeadStateRow | null {
     return (
       this.#database

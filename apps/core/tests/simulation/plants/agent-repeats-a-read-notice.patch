@@ -1,0 +1,16 @@
+scenario: core
+cases: 100
+parameters: channels=1, messages=5, workflow=none, extra=none, clock=jumps, conduct=plain
+A later prompt presents an already consumed disruption as new.
+`agent-knows-of-disruption/repeated notice` must notice.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner/downtime.ts b/apps/core/src/surface/bridge/bus-agent-runner/downtime.ts
+--- a/apps/core/src/surface/bridge/bus-agent-runner/downtime.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner/downtime.ts
+@@ -122,5 +122,5 @@
+     prepared = [];
+     if (!included.length) return;
+-    const saved = store?.acknowledgeDisruptions?.(sessionId, included);
++    const saved = store?.acknowledgeDisruptions?.(sessionId, []);
+     if (saved) unwrapOrSignalHostFailure(saved);
+   }

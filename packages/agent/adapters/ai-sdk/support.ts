@@ -201,7 +201,7 @@ export type AiSdkPiAgentOptions<TOOLS extends ToolSet = ToolSet> = AgentOptions<
     options: Omit<AiSdkPiAgentOptions<TOOLS>, "adapterFactory">,
   ) => AgentAdapter<AgentExecutionHost<TOOLS>>;
   prepareModelCall?: PrepareModelCall;
-  beforeProviderRetry?: (messages: readonly ModelMessage[]) => readonly UserModelMessage[];
+  beforeProviderDispatch?: (messages: readonly ModelMessage[]) => readonly UserModelMessage[];
   streamTextMaxRetries?: number;
   sendToolsToModel?: boolean;
   experimentalDownload?: DownloadFunction;

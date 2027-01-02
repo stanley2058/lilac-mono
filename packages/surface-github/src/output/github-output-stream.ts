@@ -111,6 +111,7 @@ export class GithubOutputStream implements SurfaceOutputStream {
       retryClock?: RetryClock;
       messages?: AnswerMessages;
       mayBePosted?: boolean;
+      mayStillWrite?: () => boolean;
       isOfOtherRequest?: (msgRef: MsgRef) => boolean;
     },
   ) {
@@ -220,12 +221,12 @@ export class GithubOutputStream implements SurfaceOutputStream {
           : Result.ok(undefined);
         if (posted.isErr()) return Result.err(posted.error);
         if (posted.value) return Result.ok(posted.value);
-        if (this.retries.cancelled)
+        if (this.retries.cancelled || this.opts?.mayStillWrite?.() === false)
           return Result.err(
             new SurfaceUnavailable({
               platform: "github",
               operation: "finish-output",
-              message: "The answer was cancelled before all of it was posted",
+              message: "The answer stopped before all of it was posted",
             }),
           );
         mayExist = true;
@@ -234,7 +235,8 @@ export class GithubOutputStream implements SurfaceOutputStream {
           this.retries.fork(),
         );
       },
-      (error) => (error._tag === "SurfaceUnavailable" ? 0 : null),
+      (error) =>
+        error._tag === "SurfaceUnavailable" && this.opts?.mayStillWrite?.() !== false ? 0 : null,
     );
   }
 

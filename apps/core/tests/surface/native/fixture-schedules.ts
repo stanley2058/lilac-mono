@@ -42,7 +42,10 @@ export function startFixtureSchedules() {
     service,
     async seed(
       threads: { scheduled: string; history: string },
-      runtime: Pick<NativeRuntime, "deliverJobWake" | "isThreadClosed" | "canRunCommands">,
+      runtime: Pick<
+        NativeRuntime,
+        "deliverJobWake" | "hasJobWake" | "isThreadClosed" | "canRunCommands"
+      >,
     ) {
       create(threads.scheduled, {
         title: "Blue kettle stock",

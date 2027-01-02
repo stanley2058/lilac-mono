@@ -1,5 +1,6 @@
 import { lilacEventTypes, type LilacBus } from "@stanley2058/lilac-event-bus";
-import { Result, type Result as ResultType } from "better-result";
+import { Result } from "better-result";
+import type { ReadNativeDelivery } from "./execution";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import type { NativeStore, NativeStoreResult } from "@stanley2058/lilac-native-store/store";
 
@@ -35,9 +36,7 @@ export function subscribeNativeDeferredSends(options: {
 
 export function reconcileNativeDeferredSends(
   store: NativeStore,
-  deliveryState: (
-    id: string,
-  ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>,
+  deliveryState: ReadNativeDelivery,
 ): NativeStoreResult<void> {
   return Result.gen(function* () {
     const groups = yield* store.listUnsettledSurfaceSends();

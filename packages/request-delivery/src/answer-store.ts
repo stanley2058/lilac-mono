@@ -56,6 +56,7 @@ export type StoredAnswer = AnswerRun & {
   /** The original end of the delivery whose answer may still need repair. */
   readonly terminalAt: number | null;
   readonly cancelled: boolean;
+  readonly failed: boolean;
   /** Whether the delivery with the latest run has ended with an answer. */
   readonly completed: boolean;
   /** When the first run of the answer began. */
@@ -403,7 +404,10 @@ export class SqliteAnswerStore {
     return open === null;
   }
 
-  #wasCancelled({ request_id: requestId, cancelled }: AnswerRow): boolean {
+  #wasCancelled({ request_id: requestId, cancelled }: AnswerRow, outcome: string | null): boolean {
+    // A late Cancel button has its own delivery with the same request ID and can find no target.
+    if (outcome === "failed") return false;
+    if (outcome === "cancelled") return true;
     if (cancelled) return true;
     const last = this.#database
       .query<{ kind: string | null }, [string]>(
@@ -443,7 +447,8 @@ export class SqliteAnswerStore {
         )
         .all(requestId),
       ended: this.#hasEnded(requestId),
-      cancelled: this.#wasCancelled(row),
+      cancelled: this.#wasCancelled(row, terminal?.kind ?? null),
+      failed: terminal?.kind === "failed",
       terminalAt: terminal?.terminal_at ?? null,
       completed: terminal?.kind === "completed",
       startedAt: row.started_at,

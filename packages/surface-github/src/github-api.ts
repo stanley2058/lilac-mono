@@ -226,11 +226,14 @@ type GithubJsonRequest<T> = {
   body?: GithubRequestBody;
   schema: z.ZodType<T>;
   retries?: RetryBudget;
+  mayStillWrite?: () => boolean;
 };
 
 async function githubFetchJsonResult<T>(
   input: GithubJsonRequest<T>,
 ): Promise<ResultType<T, GithubApiError>> {
+  if (input.mayStillWrite?.() === false)
+    return Result.err(new GithubApiError(503, input.path, "GitHub answer repair has expired"));
   const url = `${input.apiBaseUrl.replace(/\/$/u, "")}${input.path}`;
   const response = await captureGithubApiExternal(
     () =>
@@ -370,11 +373,13 @@ export async function createIssueComment(input: {
   body: string;
   /** The caller can end the wait for another attempt. */
   retries?: RetryBudget;
+  mayStillWrite?: () => boolean;
 }): Promise<{ id: number; html_url?: string }> {
   const c = await ctx();
   return await githubFetchJson({
     ...c,
     retries: input.retries,
+    mayStillWrite: input.mayStillWrite,
     path: `/repos/${input.owner}/${input.repo}/issues/${input.issueNumber}/comments`,
     method: "POST",
     body: { body: input.body },

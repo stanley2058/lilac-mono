@@ -1,8 +1,8 @@
 import { cancelButtonOf, isPreview, isUnfinished, saysRestIsLost } from "../../models/discord/view";
 import { withoutLostFiles } from "./answers";
-import { ANSWER_REPAIR_MS } from "./keep-checks";
+import { ANSWER_REPAIR_MS, answerDelivery } from "./keep-checks";
 import { hasLostItsStorage, isUnread } from "./losses";
-import { latestOutput, type CoreState, type Request } from "./state";
+import { latestOutput, type CoreState } from "./state";
 
 /** The relay posts this when it cannot tell the end of an answer. */
 const CUT_ANSWER = "This answer could not be posted in full. Ask me to send it again.";
@@ -33,24 +33,29 @@ function falselyLost(state: CoreState): readonly string[] {
     .filter((id) => saysRestIsLost(chat.server.get(id)!));
 }
 
-/** The notices of a cut answer in a channel whose answers all have their end, as far as the relay can know it. */
+/** Only a notice with no known owner needs evidence about the other answers in the channel. */
 function falselyCut(state: CoreState): readonly string[] {
   const notices = state.chat.answers.filter(({ text }) => text === CUT_ANSWER);
-  if (notices.length === 0 || hasLostItsStorage(state)) return [];
-  const hasEnd = ({ requestId, endedOn }: Request): boolean => {
+  if (notices.length === 0) return [];
+  const hasEnd = (requestId: string): boolean => {
     const end = latestOutput(state.outputsOf(requestId))?.text;
     if (end === undefined) return false;
-    const expired = endedOn !== undefined && state.simulation.wallNow - endedOn >= ANSWER_REPAIR_MS;
+    const terminalAt = answerDelivery(state, requestId)?.terminalAt;
+    const expired =
+      terminalAt !== undefined && state.simulation.wallOf("core") - terminalAt >= ANSWER_REPAIR_MS;
     if (!expired && !state.hasTranscriptOf(requestId)) return false;
     return state.chat.finishedFor(requestId).includes(end);
   };
-  const requests = [...state.requests.values()];
   return notices
-    .filter(({ channel }) =>
-      requests
-        .filter(({ inputs }) => inputs.some((name) => name.startsWith(`${channel}/`)))
-        .every(hasEnd),
-    )
+    .filter(({ id, requestId, channel }) => {
+      const owner = requestId ?? state.requestOfCutNotice(id);
+      if (owner) return hasEnd(owner);
+      if (hasLostItsStorage(state)) return false;
+      const candidates = [...state.requests.values()].filter(({ inputs }) =>
+        inputs.some((name) => name.startsWith(`${channel}/`)),
+      );
+      return candidates.length > 0 && candidates.every((request) => hasEnd(request.requestId));
+    })
     .map(({ id }) => id);
 }
 

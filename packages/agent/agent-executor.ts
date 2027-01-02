@@ -173,8 +173,8 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   private steeringMode: SteeringMode = "one-at-a-time";
   private followUpMode: FollowUpMode = "one-at-a-time";
   private nextSteeringId = 1;
-  private steeringQueue: SteeringDeliveryEntry[] = [];
-  private followUpQueue: FollowUpQueueEntry[] = [];
+  private steeringQueue: (SteeringDeliveryEntry & { canApply?: () => boolean })[] = [];
+  private followUpQueue: (FollowUpQueueEntry & { canApply?: () => boolean })[] = [];
   private nextFollowUpId = 1;
   private canonicalInputIdsSinceCheckpoint: AgentInputQueueId[] = [];
   private recoveryCheckpoint: RecoveryCheckpoint | null = null;
@@ -454,12 +454,13 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
    * Steering is checked at turn boundaries. If a turn is executing tools, queued steering messages
    * are injected after the current tool phase completes.
    */
-  steer(message: string | ModelMessage): SteeringQueueId {
+  steer(message: string | ModelMessage, canApply?: () => boolean): SteeringQueueId {
     const queuedMessage = cloneQueuedMessage(makeUserMessage(message), "queue");
     const id = `steering-${this.nextSteeringId++}`;
     this.steeringQueue.push({
       id,
       message: queuedMessage,
+      canApply,
     });
     this.scheduleNativeDelivery();
     return id;
@@ -470,11 +471,12 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
   }
 
   /** Follow-ups are only injected when a turn finishes without tool calls. */
-  followUp(message: string | ModelMessage): AgentInputQueueId {
+  followUp(message: string | ModelMessage, canApply?: () => boolean): AgentInputQueueId {
     const id = `follow-up-${this.nextFollowUpId++}`;
     this.followUpQueue.push({
       id,
       message: cloneQueuedMessage(makeUserMessage(message), "queue"),
+      canApply,
     });
     return id;
   }
@@ -695,7 +697,15 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     this.emit({ type: "message_end", message: cloneMessage(committed) });
   }
 
+  /** The host still owns skipped inputs. */
+  private discardExpiredInputs(): void {
+    const keep = (input: { canApply?: () => boolean }) => input.canApply?.() !== false;
+    this.steeringQueue = this.steeringQueue.filter(keep);
+    this.followUpQueue = this.followUpQueue.filter(keep);
+  }
+
   private selectSteeringDelivery(mode: SteeringMode): SteeringDeliverySelection | undefined {
+    this.discardExpiredInputs();
     const firstState = this.attempt?.inputState(this.steeringQueue[0]?.id ?? "");
     if (firstState === "reserved" || firstState === "provider-owned" || firstState === "unresolved")
       return undefined;
@@ -1490,7 +1500,16 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     const execution = this.execution;
     const attempt = this.attempt;
     if (!execution || !attempt || this.cancelResetPending || this.executionTerminated) return;
-    if (this.steeringQueue.some((entry) => this.boundaryReturnedInputIds.has(entry.id))) return;
+    // Native adapters may hold or return accepted input after its deadline. Keep the batch
+    // at the step boundary so later steers cannot overtake the time-limited input.
+    this.discardExpiredInputs();
+    if (
+      this.steeringQueue.some(
+        (entry) => entry.canApply || this.boundaryReturnedInputIds.has(entry.id),
+      ) ||
+      this.followUpQueue.some((entry) => entry.canApply)
+    )
+      return;
     const batch = this.selectSteeringDelivery(this.steeringMode);
     if (!batch) return;
     this.requireActiveAttempt(execution.attemptId);
@@ -1840,6 +1859,22 @@ export class AgentExecutor<TOOLS extends ToolSet = ToolSet> {
     const active = () => this.requireActiveAttempt(attemptId);
     return {
       awaitEvent: (context) => this.awaitAdapterEvent(attemptId, context),
+      refreshContinuationPayload: ({ scopeId, messages, signal }) =>
+        this.hostResult(async () => {
+          active();
+          this.requireCurrentScope(scopeId);
+          signal.throwIfAborted();
+          if (!this.decorateRequestPayload) return messages;
+          const decorated = await this.decorateRequestPayload(messages, {
+            system: this.state.system,
+            tools: stripToolExecuteForModel(this.scopes.get(scopeId)!.tools),
+            abortSignal: signal,
+          });
+          active();
+          this.requireCurrentScope(scopeId);
+          signal.throwIfAborted();
+          return decorated;
+        }),
       prepareContinuation: (context) =>
         this.hostResult(async () => {
           active();

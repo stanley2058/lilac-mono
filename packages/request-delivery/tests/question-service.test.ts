@@ -3,9 +3,10 @@ import { Database } from "bun:sqlite";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Result } from "better-result";
+import { Result, type Result as ResultType } from "better-result";
 
 import {
+  type QuestionCall,
   type QuestionInput,
   type QuestionRequest,
   QuestionStoreFailed,
@@ -53,6 +54,9 @@ async function createStore(
   owner.run("INSERT INTO request_delivery_records (request_delivery_id) VALUES (?)", [
     "delivery-1",
   ]);
+  owner.run("INSERT INTO request_delivery_records (request_delivery_id) VALUES (?)", [
+    "delivery-2",
+  ]);
   owner.close();
   return create(dbPath);
 }
@@ -97,6 +101,8 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
   /** The tokens on the cards in the channel. */
   unheard: readonly string[] = [];
   searches = 0;
+  visiblePrompt: SurfaceQuestionPrompt | null = null;
+  searchFailure: SurfaceOperationError | null = null;
 
   async present(input: {
     readonly sessionRef: SessionRefFor<"discord">;
@@ -104,6 +110,7 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     readonly prompt: SurfaceQuestionPrompt;
   }) {
     this.prompts.push(input.prompt);
+    this.visiblePrompt = input.prompt;
     if (this.presentFailure) return Result.err(this.presentFailure);
     this.presentations.push({
       sessionRef: input.sessionRef,
@@ -124,6 +131,7 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     readonly update: SurfaceQuestionInteractionUpdate;
   }) {
     const { update } = input;
+    if (!this.editFailure && update.state === "pending") this.visiblePrompt = update.prompt;
     return this.edit(
       input.messageRef.messageId,
       update.state === "pending" ? `part ${update.prompt.ordinal}` : update.state,
@@ -138,7 +146,9 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
 
   async findCard({ hasToken }: { readonly hasToken: (token: string) => boolean }) {
     this.searches += 1;
-    return Result.ok(this.unheard.some(hasToken) ? cardContext.messageRef : null);
+    if (this.searchFailure) return Result.err(this.searchFailure);
+    const matches = this.unheard.map(hasToken);
+    return Result.ok(matches.some(Boolean) ? cardContext.messageRef : null);
   }
 
   private edit(messageId: string, shows: string) {
@@ -205,6 +215,7 @@ class TestQuestionPort implements SurfaceQuestionPort<"discord"> {
     this.interactionUpdateStarted?.();
     if (this.interactionUpdateGate) await this.interactionUpdateGate;
     this.interactionUpdates.push(update);
+    if (!this.interactionFailure && update.state === "pending") this.visiblePrompt = update.prompt;
     if (this.interactionFailure) return Result.err(this.interactionFailure);
     return Result.ok(undefined);
   }
@@ -214,6 +225,7 @@ function createService(
   store: SqliteQuestionStore,
   port: TestQuestionPort,
   warn: (message: string, context: Readonly<Record<string, unknown>>) => void = () => undefined,
+  ownsDeferredQuestion?: (call: QuestionCall) => ResultType<boolean, QuestionStoreFailed>,
 ): QuestionService {
   const resolved = {
     platform: "discord" as const,
@@ -228,6 +240,7 @@ function createService(
     store,
     surfaces,
     logger: { warn },
+    ownsDeferredQuestion,
   });
 }
 
@@ -1064,6 +1077,525 @@ describe("question service", () => {
     await flushMicrotasks();
     expect(port.edits).toEqual([{ messageId: "card-1", shows: "answered" }]);
 
+    await service.stop();
+    store.close();
+  });
+});
+
+describe("deferred Discord restart recovery", () => {
+  function tokens(prompt: SurfaceQuestionPrompt): string[] {
+    return [...prompt.options.map(({ token }) => token), prompt.customToken];
+  }
+
+  async function retainedQuestion() {
+    const store = await createStore();
+    const port = new TestQuestionPort();
+    const service = createService(store, port, undefined, () => Result.ok(true));
+    (await service.start()).unwrap();
+    const controller = new AbortController();
+    const request = askInput("recoverable", { signal: controller.signal });
+    const handle = (await service.begin(request)).unwrap();
+    await port.answerOption(2);
+    return { store, port, service, controller, request, handle };
+  }
+
+  it("retains the current part, answers and working buttons across two restarts", async () => {
+    const { store, port, service, request, handle } = await retainedQuestion();
+    const shown = port.visiblePrompt!;
+    await service.stop();
+    expect(store.getById(handle.questionCallId).unwrap()).toMatchObject({
+      state: "pending",
+      currentIndex: 1,
+      answers: [{ questionId: "environment", answer: { kind: "option", optionId: "production" } }],
+    });
+    for (let restart = 0; restart < 2; restart += 1) {
+      const nextPort = new TestQuestionPort();
+      nextPort.unheard = tokens(shown);
+      const next = createService(store, nextPort, undefined, () => Result.ok(true));
+      (await next.start()).unwrap();
+      next.finishStartupRecovery();
+      await flushMicrotasks();
+      const replay = (await next.begin(request)).unwrap();
+      expect(replay.questionCallId).toBe(handle.questionCallId);
+      expect(nextPort.prompts).toEqual([]);
+      expect(nextPort.edits).toEqual([]);
+      if (restart === 1) {
+        const answer = await nextPort.handler!(
+          {
+            ...cardContext,
+            token: shown.customToken,
+            answer: { kind: "custom", text: "Tomorrow" },
+          },
+          async () => Result.ok(undefined),
+        );
+        expect(answer.unwrap()).toBe("accepted");
+        expect((await replay.completion).unwrap()).toHaveLength(2);
+      }
+      await next.stop();
+    }
+    store.close();
+  });
+
+  it("rechecks an answer received before startup card recovery begins", async () => {
+    jest.useFakeTimers();
+    const { store, port, service, handle } = await retainedQuestion();
+    const prompt = port.visiblePrompt!;
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    let shown = "pending";
+    using _update = spyOn(nextPort, "update").mockImplementation(async ({ update }) => {
+      shown = update.state;
+      return Result.ok(undefined);
+    });
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    expect(
+      (
+        await nextPort.handler!(
+          {
+            ...cardContext,
+            token: prompt.customToken,
+            answer: { kind: "custom", text: "Tomorrow" },
+          },
+          async (update) => {
+            shown = update.state;
+            return Result.ok(undefined);
+          },
+        )
+      ).unwrap(),
+    ).toBe("accepted");
+    await flushMicrotasks();
+    expect(shown).toBe("answered");
+    const dueBeforeRecovery = store
+      .listDueCards()
+      .unwrap()
+      .calls.map((call) => call.questionCallId);
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+
+    shown = "pending";
+    jest.advanceTimersByTime(2 * 60_000);
+    await flushMicrotasks();
+
+    expect(shown).toBe("answered");
+    expect(dueBeforeRecovery).toEqual([handle.questionCallId]);
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("answered");
+    expect(store.listDueCards().unwrap().calls).toEqual([]);
+    expect(nextPort.prompts).toEqual([]);
+    await next.stop();
+    store.close();
+  });
+
+  it("rechecks an intact restored card after an uncertain earlier write arrives", async () => {
+    jest.useFakeTimers();
+    const { store, port, service, handle } = await retainedQuestion();
+    const current = port.visiblePrompt!;
+    const earlier = port.prompts[0]!;
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = tokens(current);
+    nextPort.visiblePrompt = current;
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.edits).toEqual([]);
+    const dueBeforeRecheck = store
+      .listDueCards()
+      .unwrap()
+      .calls.map((call) => call.questionCallId);
+
+    nextPort.visiblePrompt = earlier;
+    jest.advanceTimersByTime(2 * 60_000);
+    await flushMicrotasks();
+
+    expect(nextPort.visiblePrompt).toEqual(current);
+    expect(nextPort.edits).toEqual([{ messageId: "card-1", shows: "part 2" }]);
+    expect(nextPort.prompts).toEqual([]);
+    expect(dueBeforeRecheck).toEqual([handle.questionCallId]);
+    expect(store.listDueCards().unwrap().calls).toEqual([]);
+    await next.stop();
+    store.close();
+  });
+
+  it("preserves a recoverable question when its original run aborts, and explicit cancellation wins", async () => {
+    const { store, service, controller, handle } = await retainedQuestion();
+    controller.abort();
+    await handle.completion;
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("pending");
+    await service.cancelRequest("request-1");
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("cancelled");
+    await service.stop();
+    store.close();
+  });
+
+  it.each(["missing", "partial", "earlier"])(
+    "repairs %s buttons on the existing card",
+    async (kind) => {
+      const { store, port, service, handle } = await retainedQuestion();
+      const current = port.visiblePrompt!;
+      const first = port.prompts[0]!;
+      await service.stop();
+      const nextPort = new TestQuestionPort();
+      nextPort.unheard =
+        kind === "partial" ? [current.options[0]!.token] : kind === "earlier" ? tokens(first) : [];
+      const next = createService(store, nextPort, undefined, () => Result.ok(true));
+      (await next.start()).unwrap();
+      next.finishStartupRecovery();
+      await flushMicrotasks();
+      expect(nextPort.prompts).toEqual([]);
+      expect(nextPort.edits).toEqual([{ messageId: "card-1", shows: "part 2" }]);
+      const repaired = nextPort.visiblePrompt!;
+      expect(repaired.ordinal).toBe(2);
+      if (kind === "partial") expect(repaired.options[0]!.token).toBe(current.options[0]!.token);
+      expect(
+        (
+          await nextPort.handler!(
+            {
+              ...cardContext,
+              token: repaired.customToken,
+              answer: { kind: "custom", text: "Tomorrow" },
+            },
+            async () => Result.ok(undefined),
+          )
+        ).unwrap(),
+      ).toBe("accepted");
+      expect(store.getById(handle.questionCallId).unwrap()?.answers).toHaveLength(2);
+      await next.stop();
+      store.close();
+    },
+  );
+
+  it("restores a card whose original publication was not bound", async () => {
+    const { store, port, service, handle } = await retainedQuestion();
+    const shown = port.visiblePrompt!;
+    await service.stop();
+    // A crash can leave the card on Discord before bindMessage stores its ID.
+    const unbound = store
+      .create({
+        questionCallId: "unbound",
+        requestDeliveryId: "delivery-1",
+        requestId: "request-2",
+        toolCallId: "unbound-tool",
+        sessionId: "channel-1",
+        userId: "user-1",
+        questionInput: input,
+        mode: "deferred",
+        tokens: [],
+      })
+      .unwrap();
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = tokens(shown);
+    const next = createService(store, nextPort, undefined, (call) =>
+      Result.ok(call.questionCallId === unbound.questionCallId),
+    );
+    (await next.start()).unwrap();
+    expect(next.listDeferred("request-2").unwrap()).toHaveLength(1);
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.prompts).toHaveLength(1);
+    expect(store.getById("unbound").unwrap()).toMatchObject({
+      state: "pending",
+      messageId: "card-1",
+    });
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("interrupted");
+    await next.stop();
+    store.close();
+  });
+
+  it("finds a published card whose message binding was lost without posting another", async () => {
+    const store = await createStore();
+    const port = new TestQuestionPort();
+    const service = createService(store, port, undefined, () => Result.ok(true));
+    (await service.start()).unwrap();
+    const bind = spyOn(store, "bindMessage").mockReturnValue(Result.ok(undefined));
+    const handle = (await service.begin(askInput("lost-binding"))).unwrap();
+    expect(store.getById(handle.questionCallId).unwrap()?.messageId).toBeNull();
+    bind.mockRestore();
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = tokens(port.visiblePrompt!);
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.prompts).toEqual([]);
+    expect(nextPort.edits).toEqual([]);
+    expect(store.getById(handle.questionCallId).unwrap()?.messageId).toBe("card-1");
+    await next.stop();
+    store.close();
+  });
+
+  it("fails startup before interrupting any question when an owner cannot be read", async () => {
+    const { store, service, handle } = await retainedQuestion();
+    await service.stop();
+    const error = new QuestionStoreFailed({
+      operation: "owner",
+      code: "SQLITE_IOERR",
+      message: "owner unavailable",
+    });
+    const next = createService(store, new TestQuestionPort(), undefined, () => Result.err(error));
+    expect(await next.start()).toMatchObject({ error });
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("pending");
+    await next.stop();
+    store.close();
+  });
+
+  it("keeps durable pending state if the owner becomes unreadable during suspension", async () => {
+    const store = await createStore();
+    const port = new TestQuestionPort();
+    let ownerError = false;
+    const error = new QuestionStoreFailed({
+      operation: "owner",
+      code: "SQLITE_IOERR",
+      message: "owner unavailable",
+    });
+    const service = createService(store, port, undefined, () =>
+      ownerError ? Result.err(error) : Result.ok(true),
+    );
+    (await service.start()).unwrap();
+    const controller = new AbortController();
+    const handle = (
+      await service.begin(askInput("owner-error", { signal: controller.signal }))
+    ).unwrap();
+    ownerError = true;
+    controller.abort();
+    expect(await handle.completion).toMatchObject({ error });
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("pending");
+    await service.stop();
+    store.close();
+  });
+
+  it.each(["sync", "unowned", "answered", "cancelled", "expired", "interrupted"] as const)(
+    "does not revive a %s question",
+    async (kind) => {
+      const { store, service, handle } = await retainedQuestion();
+      await service.stop();
+      if (kind === "sync") {
+        store
+          .create({
+            questionCallId: "sync",
+            requestDeliveryId: "delivery-1",
+            requestId: "request-sync",
+            toolCallId: "sync",
+            sessionId: "channel-1",
+            userId: "user-1",
+            questionInput: input,
+            mode: "sync",
+            tokens: [],
+          })
+          .unwrap();
+      } else if (kind === "answered") {
+        const token = store
+          .listTokens(handle.questionCallId)
+          .unwrap()
+          .find((token) => token.questionIndex === 1 && token.kind === "custom")!;
+        store
+          .applyAnswer({
+            tokenSha256: token.tokenSha256,
+            platform: "discord",
+            channelId: "channel-1",
+            messageId: "card-1",
+            userId: "user-1",
+            answer: { kind: "custom", text: "Tomorrow" },
+            nextTokens: [],
+          })
+          .unwrap();
+      } else if (kind !== "unowned") store.transitionPending(handle.questionCallId, kind).unwrap();
+      const nextPort = new TestQuestionPort();
+      const next = createService(store, nextPort, undefined, () => Result.ok(kind !== "unowned"));
+      (await next.start()).unwrap();
+      next.finishStartupRecovery();
+      await flushMicrotasks();
+      const id = kind === "sync" ? "sync" : handle.questionCallId;
+      expect(store.getById(id).unwrap()?.state).toBe(
+        kind === "sync" || kind === "unowned" ? "interrupted" : kind,
+      );
+      await next.stop();
+      store.close();
+    },
+  );
+
+  it("honors cancellation while a card search is in flight", async () => {
+    const { store, service, handle } = await retainedQuestion();
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    const search = Promise.withResolvers<void>();
+    const searching = Promise.withResolvers<void>();
+    using _find = spyOn(nextPort, "findCard").mockImplementation(async () => {
+      searching.resolve();
+      await search.promise;
+      return Result.ok(null);
+    });
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await searching.promise;
+    const cancelled = next.cancelRequest("request-1");
+    search.resolve();
+    await cancelled;
+    await flushMicrotasks();
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("cancelled");
+    expect(nextPort.prompts).toEqual([]);
+    expect(nextPort.edits.every(({ shows }) => shows === "cancelled")).toBe(true);
+    await next.stop();
+    store.close();
+  });
+
+  it("does not replace a deleted card after cancellation wins during its edit", async () => {
+    const { store, service, handle } = await retainedQuestion();
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    const edit = Promise.withResolvers<void>();
+    const editing = Promise.withResolvers<void>();
+    using _edit = spyOn(nextPort, "update").mockImplementationOnce(async () => {
+      editing.resolve();
+      await edit.promise;
+      return Result.err(
+        new SurfaceMessageNotFound({
+          platform: "discord",
+          operation: "edit-message",
+          message: "deleted",
+        }),
+      );
+    });
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await editing.promise;
+    const cancelled = next.cancelRequest("request-1");
+    edit.resolve();
+    await cancelled;
+    expect(nextPort.prompts).toEqual([]);
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("cancelled");
+    await next.stop();
+    store.close();
+  });
+
+  it("replaces a deleted card once and preserves its replacement on the next restart", async () => {
+    const { store, service, handle } = await retainedQuestion();
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    using _edit = spyOn(nextPort, "update").mockImplementationOnce(async () =>
+      Result.err(
+        new SurfaceMessageNotFound({
+          platform: "discord",
+          operation: "edit-message",
+          message: "deleted",
+        }),
+      ),
+    );
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.prompts).toHaveLength(1);
+    const shown = nextPort.visiblePrompt!;
+    expect(shown.ordinal).toBe(2);
+    await next.stop();
+    const finalPort = new TestQuestionPort();
+    finalPort.unheard = tokens(shown);
+    const final = createService(store, finalPort, undefined, () => Result.ok(true));
+    (await final.start()).unwrap();
+    final.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(finalPort.prompts).toEqual([]);
+    expect(finalPort.edits).toEqual([]);
+    expect(store.getById(handle.questionCallId).unwrap()?.state).toBe("pending");
+    await final.stop();
+    store.close();
+  });
+
+  it("does not interpret an unavailable card search as a missing card", async () => {
+    jest.useFakeTimers();
+    const { store, port, service } = await retainedQuestion();
+    const shown = port.visiblePrompt!;
+    await service.stop();
+    const nextPort = new TestQuestionPort();
+    nextPort.unheard = tokens(shown);
+    nextPort.searchFailure = new SurfaceUnavailable({
+      platform: "discord",
+      operation: "read-message",
+      message: "offline",
+    });
+    const next = createService(store, nextPort, undefined, () => Result.ok(true));
+    (await next.start()).unwrap();
+    next.finishStartupRecovery();
+    await flushMicrotasks();
+    expect(nextPort.edits).toEqual([]);
+    expect(nextPort.prompts).toEqual([]);
+    nextPort.searchFailure = null;
+    jest.advanceTimersByTime(1_000);
+    await flushMicrotasks();
+    expect(nextPort.searches).toBe(2);
+    expect(nextPort.edits).toEqual([]);
+    await next.stop();
+    store.close();
+  });
+});
+
+describe("deferred delivery cancellation", () => {
+  async function pendingDeliveries(store: SqliteQuestionStore) {
+    for (const requestDeliveryId of ["delivery-1", "delivery-2"]) {
+      store
+        .create({
+          questionCallId: requestDeliveryId,
+          requestDeliveryId,
+          requestId: "shared-request",
+          toolCallId: "same-tool",
+          sessionId: "channel-1",
+          userId: "user-1",
+          questionInput: input,
+          mode: "deferred",
+          tokens: [],
+        })
+        .unwrap();
+    }
+    const service = createService(store, new TestQuestionPort(), undefined, () => Result.ok(true));
+    (await service.start()).unwrap();
+    return service;
+  }
+
+  it("cancels only the selected delivery including its unbound restored question", async () => {
+    const store = await createStore();
+    const service = await pendingDeliveries(store);
+    const completion = (
+      await service.begin(askInput("same-tool", { requestId: "shared-request" }))
+    ).unwrap().completion;
+    expect((await service.cancelDeferredDelivery("other-request", "delivery-1")).isOk()).toBe(true);
+    expect(store.getById("delivery-1").unwrap()?.state).toBe("pending");
+    expect((await service.cancelDeferredDelivery("shared-request", "delivery-1")).isOk()).toBe(
+      true,
+    );
+    expect(await completion).toMatchObject({ error: { _tag: "QuestionCancelled" } });
+    expect(store.getById("delivery-1").unwrap()?.state).toBe("cancelled");
+    expect(store.getById("delivery-2").unwrap()).toMatchObject({
+      state: "pending",
+      messageId: null,
+    });
+    expect((await service.cancelDeferredDelivery("shared-request", "delivery-1")).isOk()).toBe(
+      true,
+    );
+    await service.stop();
+    store.close();
+  });
+
+  it("reports an unresolved write failure and retries that delivery after its waiter settled", async () => {
+    jest.useFakeTimers();
+    const store = await createStore((dbPath) => new TransitionFailingQuestionStore({ dbPath }));
+    const service = await pendingDeliveries(store);
+    expect(await service.cancelDeferredDelivery("shared-request", "delivery-1")).toMatchObject({
+      error: { _tag: "QuestionStoreFailed", code: "SQLITE_IOERR" },
+    });
+    expect(store.getById("delivery-1").unwrap()?.state).toBe("pending");
+    expect(store.getById("delivery-2").unwrap()?.state).toBe("pending");
+    expect(service.listDeferred("shared-request").isOk()).toBe(true);
+    (store as TransitionFailingQuestionStore).isFull = false;
+    expect((await service.cancelDeferredDelivery("shared-request", "delivery-1")).isOk()).toBe(
+      true,
+    );
+    expect(store.getById("delivery-1").unwrap()?.state).toBe("cancelled");
+    expect(store.getById("delivery-2").unwrap()?.state).toBe("pending");
     await service.stop();
     store.close();
   });

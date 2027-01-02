@@ -149,6 +149,40 @@ describe("GitHub request retries", () => {
     expect(http).toHaveBeenCalledTimes(1);
   });
 
+  it("checks the repair deadline again before retrying a rate-limited comment", async () => {
+    using auth = spyOn(githubAuth, "getPreferredGithubAuthResult").mockResolvedValue(
+      Result.ok({ source: "user", apiBaseUrl: "https://github.invalid", token: "test" }),
+    );
+    let open = true;
+    using http = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () =>
+          open
+            ? new Response("limited", { status: 429, headers: { "retry-after": "1" } })
+            : Response.json({ id: 42 }),
+        { preconnect: () => undefined },
+      ),
+    );
+    const retries = new RetryBudget({
+      now: () => 0,
+      sleep: async () => {
+        open = false;
+      },
+    });
+    await expect(
+      createIssueComment({
+        owner: "octo",
+        repo: "repo",
+        issueNumber: 1,
+        body: "Done",
+        retries,
+        mayStillWrite: () => open,
+      }),
+    ).rejects.toThrow("repair");
+    expect(auth).toHaveBeenCalledTimes(1);
+    expect(http).toHaveBeenCalledTimes(1);
+  });
+
   it("repeats a read after an outage, but not a write", async () => {
     const outage = () => new Response("Bad gateway", { status: 502 });
 

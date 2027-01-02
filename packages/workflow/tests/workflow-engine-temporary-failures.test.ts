@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, it, spyOn } from "bun:test";
 import {
   BlobAdapterFailure,
+  BlobInvalidInput,
   BlobObjectAbsent,
   BlobObjectExpired,
   BlobUploadReservationFailed,
@@ -152,7 +153,7 @@ it.each([599_999, 600_000, 600_001])(
     });
     const engine = harness.engine({
       subscriptionId: "expired-artifact",
-      unavailableRetryMs: 1,
+      retryClock: { now: Date.now, sleep: async () => {} },
       recordDisruption(sessionId, key, text) {
         noticeAttempts++;
         if (gap > 600_000 && noticeAttempts === 1)
@@ -189,6 +190,65 @@ it.each([599_999, 600_000, 600_001])(
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("channel-1 workflow:run-1:");
     expect(notices[0]).toContain(detail!);
+  },
+);
+
+it.each([
+  ["step", "SQLITE_BUSY", 5],
+  ["run", "SQLITE_FULL", 5],
+  ["step", "SQLITE_CORRUPT", 1],
+] as const)(
+  "releases the slot after an expired %s upload when the notice store keeps returning %s",
+  async (upload, code, limit) => {
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store, "run-1", { maxOutputBytes: 200_000 });
+    const deadline = Date.now() - 1;
+    const failing = failingBlobStore(
+      "startStagedUpload",
+      () => new BlobInvalidInput({ message: "Expired", expiredStagingDeadline: deadline }),
+    );
+    const source =
+      upload === "step"
+        ? agentWorkflowSource()
+        : workflowSource(
+            "agent",
+            'const text = await agent("inspect", { profile: "explore" }); return text.padEnd(70000, "x");',
+          );
+    let notices = 0;
+    let runs = 0;
+    let waited = 0;
+    const engine = harness.engine({
+      subscriptionId: "expiry-notice",
+      retryClock: {
+        now: () => waited,
+        sleep: async (ms) => {
+          waited += ms;
+        },
+      },
+      loadSnapshot: async () => source,
+      blobStore: failing.blobStore,
+      recordDisruption() {
+        notices++;
+        return Result.err(Object.assign(new Error("Cannot store notice"), { code }));
+      },
+      async dispatchAgentRequest() {
+        runs++;
+        const output = upload === "step" ? code.padEnd(70_000, "x") : code;
+        return { state: "resolved", output, detail: null, usage: null };
+      },
+    });
+    await engine.start();
+    const ended = hasEnded(store);
+    await waitFor(() => ended() || notices > limit);
+    expect(notices).toBe(limit);
+    expect(waited).toBe(limit === 1 ? 0 : 15_000);
+    expect(endOf(store).state).toBe("failed");
+    expect(endOf(store).detail).toContain(
+      `Workflow artifact upload expired at ${new Date(deadline).toISOString()}`,
+    );
+    expect(store.countActiveRuns()).toBe(0);
+    expect(runs).toBe(1);
   },
 );
 

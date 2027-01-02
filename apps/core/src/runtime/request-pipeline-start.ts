@@ -8,6 +8,8 @@ import {
   type RequestDeadLetters,
 } from "@stanley2058/lilac-request-delivery";
 import type { SqliteAgentRunJournal } from "@stanley2058/lilac-request-delivery/agent-run-journal";
+import { ownsDeferredQuestion } from "./agent-run-recovery";
+import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import type { SurfaceRuntimeRegistry } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import type { DiscordRequestRouter } from "@stanley2058/lilac-surface-discord/discord-request-router";
@@ -113,7 +115,10 @@ export type RequestPipelineParts = {
     ports: ProgressPorts,
   ) => Promise<{ stop(): Promise<void> }>;
   readonly createWaits: () => WorkflowWaitResolver;
-  readonly createQuestions?: (surfaces: SurfaceRuntimeRegistry) => StepResult<QuestionService>;
+  readonly createQuestions?: (
+    surfaces: SurfaceRuntimeRegistry,
+    ownsQuestion: (call: QuestionCall) => ReturnType<typeof ownsDeferredQuestion>,
+  ) => StepResult<QuestionService>;
   readonly createWorkflowProgress?: (ports: ProgressPorts) => WorkflowProgressProjector;
   readonly createTriggers: () => WorkflowTriggerScheduler;
   readonly createLiveParents: () => WorkflowLiveParentBridge;
@@ -237,10 +242,13 @@ async function maintainResources(
 async function startQuestions(
   pipeline: RequestPipeline,
   surfaces: SurfaceRuntimeRegistry,
-  { createQuestions }: RequestPipelineParts,
+  { createQuestions, requestDelivery, journal }: RequestPipelineParts,
 ): Promise<StepResult> {
   if (!createQuestions) return Result.ok(undefined);
-  const created = createQuestions(surfaces);
+  const created = createQuestions(surfaces, (call) => {
+    const runs = journal();
+    return runs ? ownsDeferredQuestion(requestDelivery.store, runs, call) : Result.ok(false);
+  });
   if (created.isErr()) return Result.err(created.error);
   const questions = created.value;
   pipeline.questions = questions;

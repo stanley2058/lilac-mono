@@ -7,10 +7,10 @@ diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/
 index 71798cb02..146ac6bea 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -785,5 +785,5 @@ export function createNativeExecution(options: {
-         // No agent has read a steer that the runner abandoned or whose request was never stored.
-         const requeued =
--          state === "abandoned" || (state === "missing" && missedRun)
-+          state === "missing" && missedRun
-             ? yield* store.requeueMissedSteer(candidate.id, "any")
-             : null;
+@@ -799,5 +799,5 @@ export function createNativeExecution(options: {
+   ): ResultType<NativeInputRecord | null, Error> {
+     return Result.gen(function* () {
+-      if (reason !== "target-expired" || input.scheduledRun) {
++      if (reason === "target-expired" && input.scheduledRun) {
+         const next = yield* store.requeueMissedSteer(input.id, "any");
+         if (next) return Result.ok(next);

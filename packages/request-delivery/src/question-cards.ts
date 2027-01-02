@@ -12,6 +12,7 @@ import type {
   SurfaceQuestionSummary,
 } from "@stanley2058/lilac-surface-contracts/question";
 import type {
+  QuestionActionToken,
   QuestionCall,
   QuestionPlatform,
   QuestionStoreFailed,
@@ -20,7 +21,7 @@ import type { MsgRef } from "@stanley2058/lilac-surface-contracts/types";
 import type { SurfaceQuestionResolver } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import { Result, type Result as ResultType } from "better-result";
 
-import type { SqliteQuestionStore } from "./question-store";
+import type { SqliteQuestionStore, QuestionStoreError } from "./question-store";
 
 const FIRST_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 60_000;
@@ -29,7 +30,57 @@ const SLOW_WRITE_MS = 10_000;
 /** A surface can carry out a write that its client has given up, and so put an older state back. */
 const RECHECK_AFTER_MS = 2 * 60_000;
 
+export type IssuedPrompt = {
+  readonly prompt: SurfaceQuestionPrompt;
+  readonly tokens: readonly QuestionActionToken[];
+};
+
+export function issuePrompt(
+  call: QuestionCall,
+  recovered: ReadonlyMap<number, string> = new Map(),
+): IssuedPrompt {
+  const question = call.input.questions[call.currentIndex]!;
+  const options = question.options.map((option, index) => {
+    const token = recovered.get(index + 1) ?? crypto.randomUUID();
+    return {
+      view: {
+        index: index + 1,
+        label: option.label,
+        description: option.description,
+        token,
+      },
+      stored: {
+        tokenSha256: sha256(token),
+        questionIndex: call.currentIndex,
+        kind: "option" as const,
+        optionIndex: index + 1,
+      },
+    };
+  });
+  const customToken = recovered.get(0) ?? crypto.randomUUID();
+  return {
+    prompt: {
+      ordinal: call.currentIndex + 1,
+      total: call.input.questions.length,
+      header: question.header,
+      question: question.question,
+      options: options.map((option) => option.view),
+      customToken,
+    },
+    tokens: [
+      ...options.map((option) => option.stored),
+      {
+        tokenSha256: sha256(customToken),
+        questionIndex: call.currentIndex,
+        kind: "custom",
+        optionIndex: null,
+      },
+    ],
+  };
+}
+
 type Card = {
+  restoring: boolean;
   prompt: SurfaceQuestionPrompt | null;
   /** Usually one. A surface that has forgotten the first message can have posted the card again. */
   readonly messageIds: Set<string>;
@@ -98,6 +149,12 @@ export class QuestionCards {
       readonly onUnshowable: (questionCallId: string, cause: SurfaceOperationError) => void;
     },
   ) {}
+
+  restore(questionCallId: string): void {
+    const card = this.#cardOf(questionCallId);
+    card.restoring = true;
+    card.isUnsure = true;
+  }
 
   /** What the card asks from now on. */
   ask(questionCallId: string, prompt: SurfaceQuestionPrompt): void {
@@ -200,6 +257,14 @@ export class QuestionCards {
     const port = surface.question as SurfaceQuestionPort<QuestionPlatform>;
     if (call.messageId) card.messageIds.add(call.messageId);
     const startedAt = Date.now();
+    if (call.state === "pending" && card.restoring) {
+      const restored = await this.#restorePending(port, call, card, startedAt);
+      if (restored.isErr()) {
+        this.#recoveryFailure(call, card, restored.error);
+        return;
+      }
+      if (restored.value) return;
+    }
     const found = await this.#findCard(port, call, card);
     if (this.#isStopped) return;
     if (found.isErr()) {
@@ -208,21 +273,112 @@ export class QuestionCards {
       else this.#afterFailure(call, card, error);
       return;
     }
-    const failure = await this.#edit(port, call, card);
+    let failure = await this.#edit(port, call, card);
+    if (failure?._tag === "SurfaceMessageNotFound" && call.state === "pending" && card.restoring) {
+      const presented = await this.#presentPending(port, call, card);
+      if (presented.isErr()) {
+        this.#recoveryFailure(call, card, presented.error);
+        return;
+      }
+      failure = await this.#edit(port, call, card);
+    }
     if (this.#isStopped) return;
     if (failure) {
       this.#afterFailure(call, card, failure);
       return;
     }
+    this.#completeWrite(call, card, startedAt);
+  }
+
+  #completeWrite(call: QuestionCall, card: Card, startedAt: number): void {
+    card.restoring = false;
     card.failedWrites = 0;
     if (card.isUnsure || this.#isSlow(startedAt)) card.recheckAt = Date.now() + RECHECK_AFTER_MS;
     card.isUnsure = false;
     if (card.recheckAt !== null && card.recheckAt > Date.now()) {
-      this.#schedule(questionCallId, card, card.recheckAt - Date.now());
+      this.#schedule(call.questionCallId, card, card.recheckAt - Date.now());
       return;
     }
     card.recheckAt = null;
     this.#settle(call, card);
+  }
+
+  async #restorePending(
+    port: SurfaceQuestionPort<QuestionPlatform>,
+    call: QuestionCall,
+    card: Card,
+    startedAt: number,
+  ): Promise<ResultType<boolean, SurfaceOperationError | QuestionStoreError>> {
+    const stored = this.input.store.listTokens(call.questionCallId);
+    if (stored.isErr()) return Result.err(stored.error);
+    const byHash = new Map(stored.value.map((token) => [token.tokenSha256, token]));
+    const recovered = new Map<number, string>();
+    const found =
+      (await port.findCard?.({
+        sessionRef: { platform: call.platform, channelId: call.sessionId },
+        postedAfter: call.createdAt,
+        hasToken: (raw) => {
+          const token = byHash.get(sha256(raw));
+          if (!token) return false;
+          if (token.questionIndex === call.currentIndex)
+            recovered.set(token.kind === "custom" ? 0 : token.optionIndex!, raw);
+          return true;
+        },
+      })) ?? Result.ok(null);
+    if (found.isErr()) return Result.err(found.error);
+    if (this.#isStopped) return Result.ok(true);
+    const known =
+      card.prompt?.ordinal === call.currentIndex + 1
+        ? new Map([
+            [0, card.prompt.customToken],
+            ...card.prompt.options.map(({ index, token }): [number, string] => [index, token]),
+          ])
+        : new Map<number, string>();
+    const issued = issuePrompt(call, new Map([...known, ...recovered]));
+    const kept = this.input.store.restoreTokens(call, issued.tokens);
+    if (kept.isErr()) return Result.err(kept.error);
+    if (!kept.value) {
+      void this.show(call.questionCallId);
+      return Result.ok(true);
+    }
+    card.prompt = issued.prompt;
+    if (found.value) {
+      card.messageIds.add(found.value.messageId);
+      const bound = this.input.store.bindMessage(call.questionCallId, found.value.messageId);
+      if (bound.isErr()) return Result.err(bound.error);
+      if (recovered.size === issued.tokens.length) {
+        this.#completeWrite(call, card, startedAt);
+        return Result.ok(true);
+      }
+    }
+    if (card.messageIds.size > 0) return Result.ok(false);
+    return (await this.#presentPending(port, call, card)).map(() => false);
+  }
+
+  async #presentPending(
+    port: SurfaceQuestionPort<QuestionPlatform>,
+    call: QuestionCall,
+    card: Card,
+  ): Promise<ResultType<void, SurfaceOperationError | QuestionStoreError>> {
+    if (!card.prompt || this.#isStopped) return Result.ok(undefined);
+    const latest = this.input.store.getById(call.questionCallId);
+    if (latest.isErr()) return Result.err(latest.error);
+    if (latest.value?.state !== "pending" || latest.value.currentIndex !== call.currentIndex) {
+      void this.show(call.questionCallId);
+      return Result.ok(undefined);
+    }
+    const presented = await port.present({
+      sessionRef: { platform: call.platform, channelId: call.sessionId },
+      requestId: call.requestId,
+      questionCallId: call.questionCallId,
+      userId: call.userId,
+      mode: call.mode,
+      prompt: card.prompt,
+    });
+    if (this.#isStopped) return Result.ok(undefined);
+    if (presented.isErr()) return Result.err(presented.error);
+    card.messageIds.add(presented.value.messageId);
+    return this.input.store.bindMessage(call.questionCallId, presented.value.messageId);
   }
 
   /** A question can have ended before Core has heard which message is its card. */
@@ -305,6 +461,18 @@ export class QuestionCards {
     return prompt?.ordinal === call.currentIndex + 1 ? { state: "pending", prompt } : null;
   }
 
+  #recoveryFailure(
+    call: QuestionCall,
+    card: Card,
+    error: SurfaceOperationError | QuestionStoreError,
+  ): void {
+    if (error._tag === "QuestionStoreFailed" || error._tag === "QuestionStoreCorrupt") {
+      this.#tryAgain(call.questionCallId, card, error);
+      return;
+    }
+    this.#afterFailure(call, card, error);
+  }
+
   #afterFailure(call: QuestionCall, card: Card, error: SurfaceOperationError): void {
     if (error._tag === "SurfaceUnavailable") card.isUnsure = true;
     if (isTemporary(error)) {
@@ -347,6 +515,7 @@ export class QuestionCards {
     const known = this.#cards.get(questionCallId);
     if (known) return known;
     const card: Card = {
+      restoring: false,
       prompt: null,
       messageIds: new Set(),
       lastWrite: Promise.resolve(),

@@ -143,9 +143,10 @@ export class SimulatedQuestions implements ModelExtension {
     this.core = generation;
     return {
       parts: {
-        createQuestions: (surfaces) => {
+        createQuestions: (surfaces, ownsDeferredQuestion) => {
           const service = new this.production.service.QuestionService({
             store,
+            ownsDeferredQuestion,
             surfaces: surfaces.questionResolver(),
             logger,
           });

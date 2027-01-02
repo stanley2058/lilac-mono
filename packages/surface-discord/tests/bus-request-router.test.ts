@@ -4652,6 +4652,64 @@ describe("messages that wait for their debounce", () => {
     },
   );
 
+  it("hands off only unfinished expiries when a notice outlasts shutdown", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    const release = Promise.withResolvers<void>();
+    try {
+      const messages = ["done", "failed", "sending", "waiting"].map((id) =>
+        discordMessage("chan", id, { text: id, ts: now }),
+      );
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      const entered = Promise.withResolvers<void>();
+      const send = adapter.sendMsg.bind(adapter);
+      spyOn(adapter, "sendMsg").mockImplementation(async (...args) => {
+        if (args[2]?.replyTo?.messageId === "sending") {
+          entered.resolve();
+          await release.promise;
+        }
+        return send(...args);
+      });
+      const delivery = rememberingDelivery();
+      const { bus, router, publishMessage } = await startRouting({
+        messages,
+        adapter,
+        requestDelivery: {
+          ...delivery.port,
+          withdrawMessage: ({ messageId }) =>
+            messageId === "failed"
+              ? Result.err(new DiscordRequestDeliveryFailed({ message: "disk I/O error" }))
+              : Result.ok(undefined),
+        },
+        config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+      });
+      for (const message of messages) await publishMessage(message.ref.messageId);
+      const left: string[] = [];
+      const events = await subscribeTopicForTest(
+        bus,
+        "evt.adapter",
+        { mode: "fanout", subscriptionId: "next-router", consumerId: "c4" },
+        async (message) => {
+          if (message.type !== lilacEventTypes.EvtAdapterMessageCreated)
+            return Result.ok(undefined);
+          left.push(message.data.messageId);
+          if (message.data.messageId === "waiting") release.resolve();
+          return Result.ok(undefined);
+        },
+      );
+      clock.mockReturnValue(now + 86_400_000);
+      const stopped = router.stop();
+      await entered.promise;
+      await stopped;
+      expect(left).toEqual(["failed", "sending", "waiting"]);
+      expect(adapter.sent.map(({ replyTo }) => replyTo)).toEqual(["done", "failed", "sending"]);
+      expect(delivery.requests).toHaveLength(0);
+      await events.stop();
+    } finally {
+      release.resolve();
+      clock.mockRestore();
+    }
+  });
+
   it("keeps a message that the prompt of a reply does not contain", async () => {
     const { received, waitForRequest, publishMessage, stop } = await startRouting({
       messages: [

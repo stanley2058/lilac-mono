@@ -26,6 +26,7 @@ import {
   stripLeadingSurfaceMetadataLine,
 } from "@stanley2058/lilac-surface-contracts/surface-metadata";
 import { fixture } from "./execution-fixture";
+import { nativeDeliveryState } from "../src/runtime";
 
 describe("native execution admission", () => {
   test("a deferred question reply starts a new run with its original context and attachments", async () => {
@@ -865,13 +866,36 @@ describe("native execution admission", () => {
     }
   });
 
-  test.each(["queued", "abandoned"])(
+  test.each([
+    "queued",
+    "abandoned",
+    "target-expired",
+    "expired-at-dequeue",
+    "parent-expired",
+  ] as const)(
     "a scheduled run that joined work and was not read (%s) gets a hidden turn of its own",
     async (missed) => {
       const abandoned = new Set<string>();
-      const f = fixture(undefined, false, (deliveryId) =>
-        Result.ok(abandoned.has(deliveryId) ? "abandoned" : "owned"),
-      );
+      let expiredParent: string | undefined;
+      const f = fixture(undefined, false, (deliveryId) => {
+        if (deliveryId === expiredParent)
+          return Result.ok(
+            nativeDeliveryState({
+              state: "terminal",
+              outcome: { kind: "failed", code: "interactive-expired" },
+            }),
+          );
+        if (!abandoned.has(deliveryId)) return Result.ok("owned" as const);
+        return Result.ok(
+          nativeDeliveryState({
+            state: "terminal",
+            outcome: {
+              kind: "abandoned",
+              code: missed === "abandoned" ? "control-unconsumed" : "target-expired",
+            },
+          }),
+        );
+      });
       const card = { title: "Restock watch", note: "Watch the shop." };
       const shownCards = () =>
         f.surface
@@ -901,11 +925,17 @@ describe("native execution admission", () => {
           )
           .unwrap();
         expect(shownCards()).toMatchObject([{ data: card }]);
-        if (missed === "abandoned") {
+        if (missed !== "queued" && missed !== "parent-expired") {
           (await f.execution.kick(f.thread.id)).unwrap();
-          abandoned.add(f.store.getInput(joined.inputId).unwrap().deliveryId);
+          const { deliveryId } = f.store.getInput(joined.inputId).unwrap();
+          abandoned.add(deliveryId);
+          if (missed === "expired-at-dequeue")
+            (await f.execution.runnerLifecycle.rejected(deliveryId)).unwrap();
         }
-        (await finishFirstRun(f, first)).unwrap();
+        if (missed === "parent-expired") {
+          expiredParent = first.requestDeliveryId;
+          (await f.execution.runnerLifecycle.settled(first, "failed")).unwrap();
+        } else (await finishFirstRun(f, first)).unwrap();
 
         const input = f.store.getInput(joined.inputId).unwrap();
         expect(input).toMatchObject({ mode: "followup", state: "admitted", scheduledRun: card });
@@ -1168,6 +1198,95 @@ describe("native execution admission", () => {
       f.close();
     }
   });
+
+  test("a held follow-up keeps the time it entered the thread", async () => {
+    const f = fixture();
+    try {
+      f.submit("first");
+      (await f.execution.kick(f.thread.id)).unwrap();
+      const next = f.submit("later", "followup");
+      const { createdAt } = f.store.getInput(next.inputId).unwrap();
+      f.setNow(createdAt + 24 * 60 * 60_000);
+      await f.finish();
+      expect(f.request().requestDeliveryId).toBe(
+        f.store.getInput(next.inputId).unwrap().deliveryId,
+      );
+      expect(f.execution.runnerLifecycle.validate(f.request()).unwrap().createdAt).toBe(createdAt);
+    } finally {
+      f.close();
+    }
+  });
+
+  test.each(["maintenance", "rejection"])(
+    "a person's unread steer ends with its expired target during %s",
+    async (path) => {
+      let expired: string | undefined;
+      const f = fixture(undefined, false, (id) =>
+        Result.ok(
+          nativeDeliveryState(
+            id === expired
+              ? { state: "terminal", outcome: { kind: "abandoned", code: "target-expired" } }
+              : { state: "accepted" },
+          ),
+        ),
+      );
+      try {
+        f.submit("first");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const first = f.request();
+        const steer = f.submit("now", "steer");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        expired = f.store.getInput(steer.inputId).unwrap().deliveryId;
+        if (path === "rejection") (await f.execution.runnerLifecycle.rejected(expired)).unwrap();
+        (await finishFirstRun(f, first)).unwrap();
+        expect(f.store.getInput(steer.inputId).unwrap()).toMatchObject({
+          mode: "steer",
+          state: "target-ended",
+          deliveryId: expired,
+        });
+        expect(f.published).toHaveLength(2);
+      } finally {
+        f.close();
+      }
+    },
+  );
+
+  test.each(["queued", "missing", "abandoned"] as const)(
+    "maintenance ends a steer whose parent expired before delivery (%s)",
+    async (state) => {
+      let expired: string | undefined;
+      const f = fixture(undefined, false, (id) => {
+        if (!expired) return Result.ok("owned" as const);
+        if (id === expired)
+          return Result.ok(
+            nativeDeliveryState({
+              state: "terminal",
+              outcome: { kind: "failed", code: "interactive-expired" },
+            }),
+          );
+        return Result.ok(state === "abandoned" ? ("abandoned" as const) : ("missing" as const));
+      });
+      try {
+        f.submit("first");
+        (await f.execution.kick(f.thread.id)).unwrap();
+        const first = f.request();
+        const steer = f.submit("only while running", "steer");
+        if (state !== "queued") (await f.execution.kick(f.thread.id)).unwrap();
+        const { deliveryId } = f.store.getInput(steer.inputId).unwrap();
+        expired = first.requestDeliveryId;
+        (await f.execution.runnerLifecycle.settled(first, "failed")).unwrap();
+        (await f.execution.kick()).unwrap();
+        expect(f.store.getInput(steer.inputId).unwrap()).toMatchObject({
+          mode: "steer",
+          state: "target-ended",
+          deliveryId,
+        });
+        expect(f.published).toHaveLength(state === "queued" ? 1 : 2);
+      } finally {
+        f.close();
+      }
+    },
+  );
 
   test("a person's steer the runner abandons continues as a follow-up", async () => {
     const abandoned = new Set<string>();

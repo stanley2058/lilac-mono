@@ -210,6 +210,22 @@ describe("an answer on its way to a surface", () => {
     expect(read("pressed")).toMatchObject({ cancelled: false });
   });
 
+  test.each(["failed", "cancelled"])(
+    "keeps the owning delivery's %s outcome after a cancel found no target",
+    (outcome) => {
+      const { answers, database, beginRun, setDelivery } = createTestAnswers();
+      beginRun({ delivery: "one" });
+      setDelivery("request", "terminal", outcome, "one", 2);
+      if (outcome === "failed") answers.cancel("request").unwrap();
+      database.run(
+        `INSERT INTO request_delivery_records VALUES
+           ('button', 'request', 'terminal', 3, 4, '{"kind":"abandoned","code":"control-target-absent"}')`,
+      );
+
+      expect(answers.get("request").unwrap()?.cancelled).toBe(outcome === "cancelled");
+    },
+  );
+
   test("tells whether the delivery of its latest run has ended with an answer", () => {
     const { answers, beginRun, setDelivery } = createTestAnswers();
     const isCompleted = () => answers.get("request").unwrap()?.completed;

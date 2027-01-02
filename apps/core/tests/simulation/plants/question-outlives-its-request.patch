@@ -8,17 +8,24 @@ diff --git a/packages/request-delivery/src/question-service.ts b/packages/reques
 index 6aa88f8a..d083a1cd 100644
 --- a/packages/request-delivery/src/question-service.ts
 +++ b/packages/request-delivery/src/question-service.ts
-@@ -248,5 +248,5 @@ export class QuestionService {
+@@ -217,5 +217,5 @@ export class QuestionService {
    async cancelRequest(requestId: string): Promise<void> {
      for (const [id, pending] of this.#waiters) {
 -      if (pending.requestId !== requestId) continue;
 +      if (pending.requestId !== requestId || Date.now() > 0) continue;
        await this.queueTerminalOperation(id, pending, () =>
          this.cancelPendingQuestion(id, pending.resolve),
-@@ -397,5 +397,5 @@ export class QuestionService {
+@@ -229,5 +229,5 @@ export class QuestionService {
+     for (const call of deferred.value) {
+-      if (call.state !== "pending") continue;
++      if (call.state !== "pending" || Date.now() > 0) continue;
+       await this.transitionAndFinishQuestion(call.questionCallId, "cancelled");
+     }
+     this.#deferredFailures.delete(requestId);
+@@ -476,5 +476,5 @@ export class QuestionService {
      const abort = () => {
        const waiter = this.#waiters.get(questionCallId);
 -      if (!waiter || waiter.terminalOperation) return;
 +      if (!waiter || waiter.terminalOperation || mode === "deferred") return;
        this.clearQuestionTimeout(questionCallId);
-       const operation = this.queueTerminalOperation(questionCallId, waiter, () =>
+       const operation = this.queueTerminalOperation(questionCallId, waiter, async () => {

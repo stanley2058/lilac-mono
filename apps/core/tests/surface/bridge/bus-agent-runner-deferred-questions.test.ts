@@ -1,7 +1,7 @@
 import { skipReplyTool } from "@stanley2058/lilac-surface-discord/skip-reply";
 import type { QuestionService } from "@stanley2058/lilac-request-delivery/question-service";
 import type { QuestionCall } from "@stanley2058/lilac-surface-contracts/question-domain";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import path from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,8 +12,11 @@ import { JobService } from "@stanley2058/lilac-execution/jobs/job-service";
 import { SqliteJobStore } from "@stanley2058/lilac-execution/jobs/job-store";
 import { isJobWakeRequestRaw } from "../../../src/surface/bridge/bus-agent-runner/raw";
 import {
+  acceptedRunnerDelivery,
   fictionalModelConfig,
+  idleJobs,
   nativeRaw,
+  scriptedAgent,
   startScriptedRunner,
   level1TestToolset,
   level1TextStep,
@@ -35,9 +38,12 @@ function skipReplyPluginManager() {
 
 function deferredQuestion() {
   const observed = Promise.withResolvers<void>();
+  const cancelled: string[] = [];
   let listener: ((requestId: string) => void) | undefined;
   let call: QuestionCall | undefined;
+  let onRead: (() => void) | undefined;
   return {
+    cancelled,
     observed: observed.promise,
     service: {
       subscribe: (callback: (requestId: string) => void) => {
@@ -47,15 +53,28 @@ function deferredQuestion() {
         };
       },
       listDeferred: () => {
-        if (call?.state === "pending") observed.resolve(undefined);
+        onRead?.();
+        if (listener && call?.state === "pending") observed.resolve(undefined);
         return Result.ok(call ? [call] : []);
       },
-      cancelRequest: async () => {},
+      cancelDeferredDelivery: async (requestId: string, deliveryId: string) => {
+        if (requestId === call?.requestId && deliveryId === call.requestDeliveryId)
+          cancelled.push(deliveryId);
+        return Result.ok(undefined);
+      },
+      cancelRequest: async (requestId: string) => {
+        cancelled.push(requestId);
+      },
     } as unknown as QuestionService,
-    ask: (requestId: string, platform: "discord" | "native", sessionId: string) => {
+    ask: (
+      requestId: string,
+      platform: "discord" | "native",
+      sessionId: string,
+      requestDeliveryId: string,
+    ) => {
       call = {
         questionCallId: "q1",
-        requestDeliveryId: "d1",
+        requestDeliveryId,
         requestId,
         toolCallId: "t1",
         platform,
@@ -71,65 +90,582 @@ function deferredQuestion() {
         updatedAt: 1,
       };
     },
-    answer: (text: string) => {
+    wakeWithoutAnswer: () => {
+      if (!call) throw new Error("no question was asked");
+      const checked = Promise.withResolvers<void>();
+      onRead = checked.resolve;
+      listener!(call.requestId);
+      return checked.promise;
+    },
+    answer: (text: string | null, updatedAt = Date.now()) => {
       if (!call) throw new Error("no question was asked");
       call = {
         ...call,
-        state: "answered",
-        answers: [{ questionId: "target", answer: { kind: "custom", text } }],
+        state: text === null ? "cancelled" : "answered",
+        updatedAt,
+        answers: text === null ? [] : [{ questionId: "target", answer: { kind: "custom", text } }],
       };
-      listener!(call.requestId);
+      listener?.(call.requestId);
     },
   };
 }
 
 describe("deferred questions in the production runner", () => {
-  it("reports a native run as waiting until the answer resumes the model", async () => {
-    const requestId = "native:wait:test";
-    const requestDeliveryId = crypto.randomUUID();
-    const waiting = Promise.withResolvers<void>();
-    const reports: Array<{ requestId: string; waiting: boolean }> = [];
-    let modelCalls = 0;
+  function discordDelivery() {
+    return acceptedRunnerDelivery({
+      requestId: "discord:channel:wait",
+      requestDeliveryId: crypto.randomUUID(),
+      sessionId: "channel",
+      requestClient: "discord",
+      queue: "prompt",
+      messages: [{ role: "user", content: "Choose a target" }],
+    });
+  }
+
+  it("closes the restored question when its owner cannot load its original attachment", async () => {
+    const delivery = discordDelivery();
+    const { requestId, requestDeliveryId } = delivery;
+    delivery.work.data.messages = [
+      {
+        role: "user",
+        content: [
+          {
+            type: "blob",
+            mediaType: "image/png",
+            filename: "missing.png",
+            blob: {
+              version: 1,
+              objectId: `b1_${"11".repeat(16)}`,
+              sha256: "22".repeat(32),
+              byteLength: 1,
+            },
+          },
+        ],
+      },
+    ];
     const question = deferredQuestion();
+    question.ask(requestId, "discord", "channel", requestDeliveryId);
     await using harness = await startScriptedRunner({
       questions: question.service,
-      config: fictionalModelConfig("openai/question-test"),
-      nativeExecution: {
-        validate: () => Result.ok({ safetyMode: "restricted" }),
-        settled: async () => Result.ok(undefined),
-        waiting: (request, value) => {
-          reports.push({ requestId: request.requestId, waiting: value });
-          if (value) waiting.resolve(undefined);
+      startPaused: true,
+    });
+    const lifecycle = await harness.observe(requestId);
+    (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+    harness.runner.activate();
+    expect(await lifecycle.terminal).toBe("failed");
+    expect(question.cancelled).toEqual([requestDeliveryId]);
+  });
+
+  it.each([
+    { scenario: "before the first checkpoint", pending: true },
+    { scenario: "with a finished job after the deadline", pending: true, job: true },
+    { scenario: "after a finished reply", pending: true, finished: true },
+    { scenario: "after saving an answer", pending: false },
+    { scenario: "after saving a dismissal", pending: false, dismissed: true },
+    { scenario: "after a day without progress since the answer", pending: false, stale: true },
+  ])(
+    "restores a Discord question $scenario",
+    async ({ pending, finished, dismissed, stale, job }) => {
+      const original = discordDelivery();
+      const at = original.createdAt - 25 * 60 * 60_000;
+      const delivery = { ...original, createdAt: at, acceptedAt: at };
+      const { requestId, requestDeliveryId } = delivery;
+      const question = deferredQuestion();
+      question.ask(requestId, "discord", "channel", requestDeliveryId);
+      if (!pending) question.answer(dismissed ? null : "Use staging", stale ? at : Date.now());
+      const prompts: string[] = [];
+      await using harness = await startScriptedRunner({
+        questions: question.service,
+        jobs: job
+          ? idleJobs({
+              hasPendingEvents: (_session: string, reader: { read: ReadonlySet<string> }) =>
+                !reader.read.has("earlier-build"),
+              pendingEvents: async () => [
+                { job: { jobId: "earlier-build", status: "exited", exitCode: 0 } },
+              ],
+            })
+          : undefined,
+        startPaused: true,
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          return level1TextStep("Done.");
         },
-      },
-      doStream: async () => {
-        modelCalls++;
-        if (modelCalls > 1) return level1TextStep("Using staging.");
-        question.ask(requestId, "native", "wait");
-        return level1TextStep("NO_REPLY");
+      });
+      const lifecycle = await harness.observe(requestId);
+      const head = finished
+        ? {
+            handle: { runId: requestDeliveryId, requestId, sessionId: "channel", sequence: 1 },
+            state: "active" as const,
+            createdAt: at,
+            updatedAt: at,
+            checkpoint: {
+              version: 1 as const,
+              messages: [
+                ...delivery.work.data.messages,
+                { role: "assistant" as const, content: "I asked." },
+              ],
+              retainedRequestDeliveries: [],
+              finishedReply: { start: 1, text: "I asked." },
+            },
+          }
+        : undefined;
+      (await harness.runner.resumeAcceptedDelivery(delivery, head)).unwrap();
+      harness.runner.activate();
+      if (pending) {
+        expect(
+          await Promise.race([question.observed.then(() => "waiting"), lifecycle.terminal]),
+        ).toBe("waiting");
+        await question.wakeWithoutAnswer();
+        expect(prompts).toEqual([]);
+        question.answer("Use staging");
+      }
+      expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe(
+        stale ? "failed" : "resolved",
+      );
+      expect(prompts).toHaveLength(stale ? 0 : 1);
+      if (stale) return;
+      expect(prompts[0]).toContain("Choose a target");
+      if (job) expect(prompts[0]).toContain("earlier-build");
+      expect(prompts[0]).toContain(dismissed ? "cancelled" : "Use staging");
+      expect(prompts[0]?.match(/<question_result>/g)).toHaveLength(1);
+    },
+  );
+
+  it("sends a recovered steer while the pre-checkpoint question is still pending", async () => {
+    const delivery = discordDelivery();
+    const { requestId, requestDeliveryId } = delivery;
+    const question = deferredQuestion();
+    question.ask(requestId, "discord", "channel", requestDeliveryId);
+    const sent = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      questions: question.service,
+      startPaused: true,
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        sent.resolve(undefined);
+        return level1TextStep(prompts.length === 1 ? "NO_REPLY" : "Done.");
       },
     });
     const lifecycle = await harness.observe(requestId);
-    await harness.publish({
-      requestId,
-      requestDeliveryId,
-      sessionId: "native:wait",
-      requestClient: "native",
-      text: "Choose a target",
-      raw: nativeRaw(requestId, requestDeliveryId, "wait"),
-    });
-    expect(
-      await Promise.race([waiting.promise.then(() => "waiting"), lifecycle.terminal]),
-      lifecycle.details.join("; "),
-    ).toBe("waiting");
-    expect(reports).toEqual([{ requestId, waiting: true }]);
+    (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+    (
+      await harness.runner.resumeAcceptedDelivery(
+        acceptedRunnerDelivery({
+          requestId,
+          requestDeliveryId: crypto.randomUUID(),
+          requestClient: "discord",
+          sessionId: "channel",
+          queue: "steer",
+          messages: [{ role: "user", content: "Also check the build" }],
+        }),
+      )
+    ).unwrap();
+    harness.runner.activate();
+    expect(await Promise.race([sent.promise.then(() => "sent"), lifecycle.terminal])).toBe("sent");
+    expect(prompts[0]).toContain("Also check the build");
+    expect(prompts[0]).not.toContain("question_result");
     question.answer("Use staging");
     expect(await lifecycle.terminal).toBe("resolved");
-    expect(reports).toEqual([
-      { requestId, waiting: true },
-      { requestId, waiting: false },
-    ]);
+    expect(prompts.at(-1)).toContain("Use staging");
   });
+
+  it("keeps the Discord question open when a confirmed job crosses the deadline at idle", async () => {
+    const delivery = discordDelivery();
+    const { requestId, requestDeliveryId } = delivery;
+    const question = deferredQuestion();
+    question.ask(requestId, "discord", "channel", requestDeliveryId);
+    const cutoff = delivery.createdAt + 24 * 60 * 60_000;
+    const crossed = Promise.withResolvers<void>();
+    const prompts: string[] = [];
+    let notifyJob!: () => void;
+    let jobReady = false;
+    let confirmedAt: number | undefined;
+    const clock = spyOn(Date, "now").mockReturnValue(delivery.createdAt);
+    await using harness = await startScriptedRunner({
+      questions: question.service,
+      startPaused: true,
+      jobs: idleJobs({
+        subscribe: (notify: () => void) => {
+          notifyJob = notify;
+          return () => {};
+        },
+        hasPendingEvents: (_session: string, reader: { read: ReadonlySet<string> }) =>
+          jobReady && !reader.read.has("waiting-build"),
+        pendingEvents: async () => {
+          confirmedAt ??= Date.now();
+          return [{ job: { jobId: "waiting-build", status: "exited", exitCode: 0 } }];
+        },
+      }),
+      createAgent: (options) => {
+        const agent = scriptedAgent("idle-deadline", async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          return level1TextStep("Done.");
+        })(options);
+        const idle = agent.waitForIdle.bind(agent);
+        agent.waitForIdle = async () => {
+          await idle();
+          if (confirmedAt === undefined || Date.now() >= cutoff) return;
+          clock.mockReturnValue(cutoff);
+          crossed.resolve(undefined);
+        };
+        return agent;
+      },
+    });
+    try {
+      const lifecycle = await harness.observe(requestId);
+      (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+      harness.runner.activate();
+      await question.observed;
+      await question.wakeWithoutAnswer();
+      clock.mockReturnValue(cutoff - 1);
+      jobReady = true;
+      notifyJob();
+      await crossed.promise;
+      expect(confirmedAt).toBe(cutoff - 1);
+      expect(
+        await Promise.race([
+          question.wakeWithoutAnswer().then(() => "waiting"),
+          lifecycle.terminal,
+        ]),
+      ).toBe("waiting");
+      expect(prompts).toHaveLength(0);
+      expect(question.cancelled).toEqual([]);
+      question.answer("Use staging");
+      expect(await lifecycle.terminal).toBe("resolved");
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("Use staging");
+      expect(prompts[0]).toContain("waiting-build");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    { scenario: "a job notification after the deadline", late: true },
+    { scenario: "an inconclusive read before the deadline", retry: true },
+    { scenario: "a cancellation during job backoff", retry: true, cancel: true },
+    { scenario: "an answer during the idle job drain", answer: "fresh" },
+    { scenario: "an old answer during the idle job drain", answer: "stale" },
+    { scenario: "the deadline passing during the idle job drain", lateDrain: true },
+  ])(
+    "keeps the question deadline independent of $scenario",
+    async ({ late, retry, cancel, answer, lateDrain }) => {
+      const requestId = "native:wait:job";
+      const requestDeliveryId = crypto.randomUUID();
+      const question = deferredQuestion();
+      const waiting = Promise.withResolvers<void>();
+      const read = Promise.withResolvers<void>();
+      const secondTurn = Promise.withResolvers<void>();
+      const inBackoff = Promise.withResolvers<void>();
+      const releaseBackoff = Promise.withResolvers<void>();
+      const prompts: string[] = [];
+      let notifyJob!: () => void;
+      let pending = false;
+      let attempts = 0;
+      let retryTime = 0;
+      const now = Date.now();
+      const later = now + 25 * 60 * 60_000;
+      const clock = spyOn(Date, "now").mockReturnValue(now);
+      await using harness = await startScriptedRunner({
+        questions: question.service,
+        startPaused: true,
+        retryClock: {
+          now: () => retryTime,
+          sleep: async (ms) => {
+            retryTime += ms;
+            inBackoff.resolve(undefined);
+            if (cancel) await releaseBackoff.promise;
+          },
+        },
+        jobs: idleJobs({
+          subscribe: (notify: () => void) => {
+            notifyJob = notify;
+            return () => {};
+          },
+          hasPendingEvents: (_session: string, reader: { read: ReadonlySet<string> }) =>
+            pending && !reader.read.has("build"),
+          pendingEvents: async () => {
+            attempts++;
+            if (retry && attempts === 1) return null;
+            if (attempts === 2 && (answer || lateDrain)) {
+              clock.mockReturnValue(later);
+              if (answer) question.answer("Use staging", answer === "fresh" ? later : now);
+            }
+            if (late || attempts >= 2) read.resolve(undefined);
+            return [{ job: { jobId: "build", status: "exited", exitCode: 0 } }];
+          },
+        }),
+        nativeExecution: {
+          validate: () => Result.ok({ safetyMode: "restricted" }),
+          settled: async () => Result.ok(undefined),
+          waiting: (_request, value) => {
+            if (value) waiting.resolve(undefined);
+          },
+        },
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          if (prompts.length === 1) question.ask(requestId, "native", "wait", requestDeliveryId);
+          else secondTurn.resolve(undefined);
+          return level1TextStep(prompts.length === 1 ? "NO_REPLY" : "Done.");
+        },
+      });
+      try {
+        const lifecycle = await harness.observe(requestId);
+        (
+          await harness.runner.resumeAcceptedDelivery(
+            acceptedRunnerDelivery({
+              requestId,
+              requestDeliveryId,
+              sessionId: "native:wait",
+              requestClient: "native",
+              queue: "prompt",
+              messages: [{ role: "user", content: "Choose a target" }],
+              raw: nativeRaw(requestId, requestDeliveryId, "wait"),
+            }),
+          )
+        ).unwrap();
+        harness.runner.activate();
+        await waiting.promise;
+        if (late) clock.mockReturnValue(later);
+        pending = true;
+        notifyJob();
+        if (cancel) {
+          await inBackoff.promise;
+          (await harness.runner.cancelNativeSession("native:wait")).unwrap();
+          expect(await lifecycle.terminal).toBe("cancelled");
+          expect(prompts).toHaveLength(1);
+          return;
+        }
+        if (late || lateDrain) {
+          await read.promise;
+          expect(
+            await Promise.race([
+              question.wakeWithoutAnswer().then(() => "waiting"),
+              lifecycle.terminal,
+            ]),
+          ).toBe("waiting");
+          expect(prompts).toHaveLength(1);
+          question.answer("Use staging");
+        }
+        if (retry) {
+          await secondTurn.promise;
+          expect(retryTime).toBeGreaterThan(0);
+          question.answer("Use staging");
+        }
+        expect(await lifecycle.terminal).toBe(answer === "stale" ? "failed" : "resolved");
+        if (answer === "stale") {
+          expect(prompts).toHaveLength(1);
+          return;
+        }
+        expect(prompts[1]).toContain("build");
+        expect(prompts.at(-1)).toContain("Use staging");
+        if (!retry) expect(prompts).toHaveLength(2);
+      } finally {
+        releaseBackoff.resolve(undefined);
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it.each(["shutdown", "unavailable job events"] as const)(
+    "preserves the deferred question of an accepted request left behind by %s",
+    async (reason) => {
+      const delivery = discordDelivery();
+      const { requestId, requestDeliveryId } = delivery;
+      const question = deferredQuestion();
+      let now = 0;
+      let asked = false;
+      await using harness = await startScriptedRunner({
+        questions: question.service,
+        startPaused: true,
+        retryClock: {
+          now: () => now,
+          sleep: async (ms) => {
+            now += ms;
+          },
+        },
+        jobs: idleJobs({
+          hasPendingEvents: () => asked && reason === "unavailable job events",
+          pendingEvents: async () => null,
+        }),
+        doStream: async () => {
+          question.ask(requestId, "discord", "channel", requestDeliveryId);
+          asked = true;
+          return level1TextStep("NO_REPLY");
+        },
+      });
+      (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+      harness.runner.activate();
+      const idle = harness.runner.waitForIdle();
+      if (reason === "shutdown") {
+        await question.observed;
+        await harness.runner.stop();
+      }
+      await idle;
+      expect(asked).toBe(true);
+      expect(question.cancelled).toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "uses the stored answer time during a job read, stale: %s",
+    async (stale) => {
+      const delivery = discordDelivery();
+      const { requestId, requestDeliveryId } = delivery;
+      const question = deferredQuestion();
+      let reading = false;
+      const prompts: string[] = [];
+      const now = Date.now();
+      const clock = spyOn(Date, "now").mockReturnValue(now);
+      await using harness = await startScriptedRunner({
+        questions: question.service,
+        startPaused: true,
+        jobs: idleJobs({
+          hasPendingEvents: () => reading,
+          pendingEvents: async () => {
+            reading = false;
+            clock.mockReturnValue(now + 25 * 60 * 60_000);
+            question.answer("Use staging", stale ? now : Date.now());
+            return [];
+          },
+        }),
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          if (prompts.length > 1) return level1TextStep("Done.");
+          question.ask(requestId, "discord", "channel", requestDeliveryId);
+          reading = true;
+          return level1TextStep("NO_REPLY");
+        },
+      });
+      try {
+        const lifecycle = await harness.observe(requestId);
+        (await harness.runner.resumeAcceptedDelivery(delivery)).unwrap();
+        harness.runner.activate();
+        expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe(
+          stale ? "failed" : "resolved",
+        );
+        expect(prompts).toHaveLength(stale ? 1 : 2);
+        if (!stale) expect(prompts[1]).toContain("Use staging");
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { scenario: "an immediate answer", hours: 0, text: "Use staging" },
+    { scenario: "a late answer", hours: 25, text: "Use staging" },
+    { scenario: "a late dismissal", hours: 25, text: null },
+    { scenario: "an unrelated wake before the answer", hours: 25, text: "Use staging", wake: true },
+    { scenario: "an inconclusive job lookup", hours: 25, text: "Use staging", unknownJob: true },
+    { scenario: "an answer saved a day earlier", hours: 25, text: "Use staging", stale: true },
+    {
+      scenario: "an unrelated wake and an old answer",
+      hours: 25,
+      text: "Use staging",
+      wake: true,
+      stale: true,
+    },
+  ])(
+    "handles a deferred question wait with $scenario",
+    async ({ hours, text, wake, stale, unknownJob }) => {
+      const requestId = "native:wait:test";
+      const requestDeliveryId = crypto.randomUUID();
+      const waiting = Promise.withResolvers<void>();
+      const reports: Array<{ requestId: string; waiting: boolean }> = [];
+      let modelCalls = 0;
+      let resumedPrompt = "";
+      const question = deferredQuestion();
+      let notifyJob: (() => void) | undefined;
+      let failedLookup = false;
+      const jobRead = Promise.withResolvers<void>();
+      await using harness = await startScriptedRunner({
+        questions: question.service,
+        jobs: unknownJob
+          ? idleJobs({
+              subscribe: (notify: () => void) => {
+                notifyJob = notify;
+                return () => {};
+              },
+              hasPendingEvents: () => failedLookup,
+              pendingEvents: async () => {
+                failedLookup = false;
+                jobRead.resolve(undefined);
+                return null;
+              },
+            })
+          : undefined,
+        startPaused: true,
+        config: fictionalModelConfig("openai/question-test"),
+        nativeExecution: {
+          validate: () => Result.ok({ safetyMode: "restricted" }),
+          settled: async () => Result.ok(undefined),
+          waiting: (request, value) => {
+            reports.push({ requestId: request.requestId, waiting: value });
+            if (value) waiting.resolve(undefined);
+          },
+        },
+        doStream: async ({ prompt }) => {
+          modelCalls++;
+          if (modelCalls > 1) {
+            resumedPrompt = JSON.stringify(prompt);
+            return level1TextStep("Done.");
+          }
+          question.ask(requestId, "native", "wait", requestDeliveryId);
+          return level1TextStep("NO_REPLY");
+        },
+      });
+      const lifecycle = await harness.observe(requestId);
+      const accepted = acceptedRunnerDelivery({
+        requestId,
+        requestDeliveryId,
+        sessionId: "native:wait",
+        requestClient: "native",
+        queue: "prompt",
+        messages: [{ role: "user", content: "Choose a target" }],
+        raw: nativeRaw(requestId, requestDeliveryId, "wait"),
+      });
+      (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+      harness.runner.activate();
+      expect(
+        await Promise.race([waiting.promise.then(() => "waiting"), lifecycle.terminal]),
+        lifecycle.details.join("; "),
+      ).toBe("waiting");
+      expect(reports).toEqual([{ requestId, waiting: true }]);
+      const now = Date.now() + hours * 60 * 60_000;
+      const clock = spyOn(Date, "now").mockReturnValue(now);
+      try {
+        if (unknownJob) {
+          failedLookup = true;
+          notifyJob!();
+          expect(await Promise.race([jobRead.promise.then(() => "read"), lifecycle.terminal])).toBe(
+            "read",
+          );
+        }
+        if (wake) {
+          const checked = question.wakeWithoutAnswer();
+          expect(await Promise.race([checked.then(() => "checked"), lifecycle.terminal])).toBe(
+            "checked",
+          );
+        }
+        question.answer(text, stale ? now - 24 * 60 * 60_000 : now);
+        expect(await lifecycle.terminal, lifecycle.details.join("; ")).toBe(
+          stale ? "failed" : "resolved",
+        );
+        expect(modelCalls).toBe(stale ? 1 : 2);
+        if (stale) return;
+        expect(resumedPrompt).toContain("question_result");
+        expect(resumedPrompt).toContain(text ?? "cancelled");
+      } finally {
+        clock.mockRestore();
+      }
+      expect(reports).toEqual([
+        { requestId, waiting: true },
+        { requestId, waiting: false },
+      ]);
+    },
+  );
 
   describe("background jobs", () => {
     function jobHarness() {
@@ -449,6 +985,7 @@ describe("deferred questions in the production runner", () => {
     "settles a silent pending-question request on %s",
     async (action) => {
       const requestId = "question-runner-test";
+      const requestDeliveryId = crypto.randomUUID();
       let modelCalls = 0;
       const question = deferredQuestion();
       await using harness = await startScriptedRunner({
@@ -457,7 +994,7 @@ describe("deferred questions in the production runner", () => {
         doStream: async ({ prompt }) => {
           modelCalls++;
           if (modelCalls === 1) {
-            question.ask(requestId, "discord", "question-channel");
+            question.ask(requestId, "discord", "question-channel", requestDeliveryId);
             return level1TextStep("NO_REPLY");
           }
           expect(JSON.stringify(prompt)).toContain("question_result");
@@ -468,7 +1005,7 @@ describe("deferred questions in the production runner", () => {
       const lifecycle = await harness.observe(requestId);
       await harness.publish({
         requestId,
-        requestDeliveryId: crypto.randomUUID(),
+        requestDeliveryId,
         sessionId: "question-channel",
         requestClient: "discord",
         text: "Choose a target",

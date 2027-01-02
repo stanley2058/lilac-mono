@@ -48,6 +48,35 @@ test.each<Story>([
     ],
   },
   {
+    what: "a reminder first seen after a week leaves a durable missed-run notice",
+    decisions: {
+      ...CREATE,
+      "sleep:core@core#1/interval(5000)": 8 * 24 * 60 * 60_000,
+    },
+    history: [["0 core#1", "create schedule-1"]],
+  },
+  {
+    what: "an unconfirmed reminder that expires during sleep leaves a durable notice",
+    decisions: {
+      ...CREATE,
+      "lookup:schedule-1.1": 40_000,
+      "sleep:core@core#1/interval(5000)~3": 8 * 24 * 60 * 60_000,
+    },
+    history: [
+      ["0 core#1", "create schedule-1"],
+      [
+        "10000 core#1",
+        DUE[0]!,
+        "run of schedule-1 is failed: Discord does not tell where the conversation is",
+      ],
+      [
+        "15000 core#1",
+        DUE[0]!,
+        "run of schedule-1 is failed: Discord does not tell where the conversation is",
+      ],
+    ],
+  },
+  {
     what: "a run has the note as the run before has left it",
     decisions: {
       ...EVERY_MINUTE,

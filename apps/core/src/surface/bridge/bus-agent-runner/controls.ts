@@ -13,6 +13,7 @@ import { holdsAllInput, type Enqueued, type SessionQueue } from "./session-queue
 export type RunningAgentControlTarget = {
   readonly isCurrent: () => boolean;
   readonly acceptsInput: () => boolean;
+  readonly canApply?: () => boolean;
   readonly dropEnded: () => Promise<void>;
 };
 
@@ -109,6 +110,7 @@ async function applyInTurn(
   if (providerMessages === "cancelled") return "cancelled";
   // An idle agent whose run already finalized would start a model run nobody owns.
   if (!target.isCurrent()) return "target-ended";
+  if (target.canApply && !target.canApply()) return "target-ended";
   if (holdsAllInput(entry.storedMessages, storedMessages)) {
     retainControl({ kind: "canonical" });
     return "applied";
@@ -127,7 +129,10 @@ async function applyInTurn(
     for (const key of discordInputKeys(storedMessages)) heldInput.add(key);
   };
   const queueWhileIdle = (mode: "followUp" | "steer") => {
-    const inputId = mode === "steer" ? agent.steer(merged) : agent.followUp(merged);
+    const inputId =
+      mode === "steer"
+        ? agent.steer(merged, target.canApply)
+        : agent.followUp(merged, target.canApply);
     retainAppliedControl({ kind: "queued", inputId });
     notifyWaiters?.();
   };
@@ -200,7 +205,7 @@ async function applyInTurn(
           if (!target.isCurrent() || !target.acceptsInput()) return target.dropEnded();
           // An earlier control in the queue may have started it.
           if (agent.state.isStreaming) {
-            retainAppliedControl({ kind: "queued", inputId: agent.steer(merged) });
+            retainAppliedControl({ kind: "queued", inputId: agent.steer(merged, target.canApply) });
             return interruptForSteer();
           }
           // Not awaited, because the later controls must not wait until its whole turn ends.
@@ -217,13 +222,13 @@ async function applyInTurn(
 
   switch (entry.queue) {
     case "steer": {
-      const steeringId = agent.steer(merged);
+      const steeringId = agent.steer(merged, target.canApply);
       retainAppliedControl({ kind: "queued", inputId: steeringId });
       notifyWaiters?.();
       return "applied";
     }
     case "followUp": {
-      const followUpId = agent.followUp(merged);
+      const followUpId = agent.followUp(merged, target.canApply);
       retainAppliedControl({ kind: "queued", inputId: followUpId });
       notifyWaiters?.();
       return "applied";
@@ -233,14 +238,14 @@ async function applyInTurn(
         cancelRun();
         return "applied";
       }
-      const steeringId = agent.steer(merged);
+      const steeringId = agent.steer(merged, target.canApply);
       retainAppliedControl({ kind: "queued", inputId: steeringId });
       settle(interruptForSteer);
       return "applied";
     }
     case "prompt": {
       // Cannot prompt while streaming.
-      const followUpId = agent.followUp(merged);
+      const followUpId = agent.followUp(merged, target.canApply);
       retainAppliedControl({ kind: "queued", inputId: followUpId });
       notifyWaiters?.();
       return "applied";

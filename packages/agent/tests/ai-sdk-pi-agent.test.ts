@@ -713,6 +713,53 @@ describe("AiSdkPiAgent streamText retries", () => {
     expect(model.doStreamCalls).toHaveLength(2);
   });
 
+  it("checks dispatch after the SDK finishes downloading even without retries", async () => {
+    const model = mockModel(async () => textStream("answer", "should not be sent"));
+    let expired = false;
+    const agent = createAgent({
+      model,
+      streamTextMaxRetries: 0,
+      experimentalDownload: async (requests) => {
+        expired = true;
+        return requests.map(() => ({ data: new Uint8Array([1]), mediaType: "image/png" }));
+      },
+    });
+    agent.subscribe((event) => {
+      if (event.type === "model_request_sent" && expired)
+        throw new Error("expired during download");
+    });
+    await expect(
+      agent.prompt({
+        role: "user",
+        content: [{ type: "image", image: new URL("https://example.invalid/image.png") }],
+      }),
+    ).rejects.toThrow("expired during download");
+    expect(expired).toBe(true);
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it("includes notices discovered during downloads in the first provider prompt", async () => {
+    const model = mockModel(async () => textStream("answer", "recovered"));
+    let downloaded = false;
+    const agent = createAgent({
+      model,
+      streamTextMaxRetries: 0,
+      experimentalDownload: async (requests) => {
+        downloaded = true;
+        return requests.map(() => ({ data: new Uint8Array([1]), mediaType: "image/png" }));
+      },
+      beforeProviderDispatch: () => (downloaded ? [{ role: "user", content: "resume" }] : []),
+    });
+    await agent.prompt({
+      role: "user",
+      content: [{ type: "image", image: new URL("https://example.invalid/image.png") }],
+    });
+    expect(model.doStreamCalls[0]?.prompt.at(-1)).toEqual({
+      role: "user",
+      content: [{ type: "text", text: "resume" }],
+    });
+  });
+
   it("keeps a new notice on subsequent retries without changing the first prompt", async () => {
     let calls = 0;
     const model = mockModel(async () => {
@@ -722,8 +769,8 @@ describe("AiSdkPiAgent streamText retries", () => {
     const notice = "interrupted during backoff";
     const agent = createAgent({
       model,
-      beforeProviderRetry: (messages) =>
-        messages.some((message) => message.content === notice)
+      beforeProviderDispatch: (messages) =>
+        calls === 0 || messages.some((message) => message.content === notice)
           ? []
           : [{ role: "user", content: notice }],
     });

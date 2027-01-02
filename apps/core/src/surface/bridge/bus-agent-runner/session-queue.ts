@@ -32,6 +32,7 @@ import {
   type RunResponse,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 import { LineageToolAuthority } from "./lineage-tool-authority";
+import { hasWakeDeadline, isScheduledControl } from "./scheduled-wake";
 import {
   controlsDispatchOf,
   parseBufferedForActiveRequestIdFromRaw,
@@ -503,6 +504,25 @@ export function holdsAllInput(
   return input.some(isUser) && !missing.some(isUser);
 }
 
+/** A targeted cancel can remove the reminder that made these controls wait for setup.
+ * They still belong to this request, in arrival order. */
+export function pendingStartupInputs(
+  first: Enqueued,
+  queue: readonly Enqueued[],
+  reserved: ReadonlySet<Enqueued>,
+): Enqueued[] {
+  const pending = queue.filter(
+    (entry) =>
+      entry.requestId === first.requestId &&
+      !entry.journalHandle &&
+      !isCancelControlEntry(entry) &&
+      (!first.recovery || entry.queue !== "prompt") &&
+      !reserved.has(entry),
+  );
+  const start = pending.findIndex((entry) => entry.queue !== "prompt");
+  return start < 0 ? [] : pending.slice(start);
+}
+
 export function mergeQueuedControlsForRecovery(
   first: Enqueued,
   queue: Enqueued[],
@@ -525,6 +545,7 @@ export function mergeQueuedControlsForRecovery(
     ...first.storedMessages,
   ]);
   const discarded: Enqueued[] = [];
+  let deferForWake = false;
 
   for (let index = 0; index < queue.length;) {
     const entry = queue[index]!;
@@ -539,6 +560,11 @@ export function mergeQueuedControlsForRecovery(
     const alreadyRetained =
       entry.requestDeliveryId !== undefined &&
       retainedRequestDeliveryIds.has(entry.requestDeliveryId);
+    if (!alreadyRetained && (deferForWake || isScheduledControl(entry))) {
+      deferForWake = true;
+      index += 1;
+      continue;
+    }
     discarded.push(entry);
     queue.splice(index, 1);
     if (alreadyRetained) continue;
@@ -590,6 +616,9 @@ export function mergeQueuedForSameRequest(
       i += 1;
       continue;
     }
+    // The prompt can expire before a model reads any of its controls. Preserve their
+    // individual deliveries for the same handoff as a reminder that joined the run.
+    if (isScheduledControl(next) || (next.queue !== "prompt" && hasWakeDeadline(first))) break;
 
     discarded.push(next);
     queue.splice(i, 1);

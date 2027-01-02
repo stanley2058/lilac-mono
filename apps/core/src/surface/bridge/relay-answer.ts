@@ -25,9 +25,11 @@ export type RelayAnswerStore = Pick<
 
 export const ANSWER_REPAIR_MS = 24 * 60 * 60_000;
 
-/** Older answers can outlive their delivery receipt. A restart cannot give them another day. */
+/** Another delivery, such as a late Cancel, can keep the request open after the answer ended. */
 export function repairDeadline(answer: StoredAnswer): number {
-  return answer.ended ? (answer.terminalAt ?? answer.startedAt) + ANSWER_REPAIR_MS : Infinity;
+  if (answer.terminalAt !== null) return answer.terminalAt + ANSWER_REPAIR_MS;
+  // Older answers can outlive their receipt. A restart cannot give them another day.
+  return answer.ended ? answer.startedAt + ANSWER_REPAIR_MS : Infinity;
 }
 
 /** A failure costs only what a later start of Core knows, so it does not end the relay. */

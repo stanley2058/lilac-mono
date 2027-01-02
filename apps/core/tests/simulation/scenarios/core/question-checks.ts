@@ -4,7 +4,7 @@ import { Deadlines } from "./deadline";
 import type { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
 
-type QuestionRow = {
+export type QuestionRow = {
   readonly id: string;
   readonly toolCallId: string;
   readonly deliveryId: string;
@@ -15,6 +15,8 @@ type QuestionRow = {
   readonly answers: string;
   readonly messageId: string | null;
   readonly isDue: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
 };
 
 /** As in question-cards.ts: the longest wait between two attempts, and the wait for an edit that comes late. */
@@ -53,10 +55,11 @@ export function questionChecks(
     return state.records.read<QuestionRow>(
       `SELECT question_call_id AS id, tool_call_id AS toolCallId, request_delivery_id AS deliveryId,
          request_id AS requestId, mode, state, current_index AS current, answers_json AS answers,
-         message_id AS messageId, card_due AS isDue
+         message_id AS messageId, card_due AS isDue, created_at AS createdAt, updated_at AS updatedAt
        FROM agent_question_calls ORDER BY created_at, question_call_id`,
     );
   };
+  state.questionRows = rows;
 
   const requireGivenAnswers = (name: string, row: QuestionRow): void => {
     const answers = JSON.parse(row.answers) as readonly StoredAnswer[];

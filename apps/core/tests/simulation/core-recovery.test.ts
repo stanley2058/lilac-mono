@@ -1,6 +1,10 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { RecordedChooser, type Decisions } from "./engine/decisions";
 import { runCase } from "./engine/run-case";
+import { Simulation } from "./engine/simulation";
+import type { ModelCall } from "./models/language-model";
+import { expiredInput, expiredSince, RecoveryChecks } from "./scenarios/core/recovery-checks";
+import type { CoreState, Request } from "./scenarios/core/state";
 import { loadProduction } from "./production";
 import { scenarioNamed } from "./scenarios";
 
@@ -124,6 +128,19 @@ test("a job result can bring the agent back after its answer was published", asy
   expect(trace).toContain(`${MESSAGE} ended: completed`);
 });
 
+test("a consumed clock notice stays out of the next request in the conversation", async () => {
+  const trace = await play(
+    {
+      "tools:message-1": 1,
+      [`sleep:core@${TOOL}`]: 2 * HOUR_MS,
+      "gap:message-2": 3_000,
+    },
+    { messages: 2 },
+  );
+  expect(trace).toContain(`core#1 learns of suspended turn for ${MESSAGE}`);
+  expect(trace).toContain("channel-1/message-2 ended: completed");
+});
+
 test("the notice stays through a retry and out of an unaffected conversation", async () => {
   const trace = await play(
     {
@@ -188,6 +205,33 @@ test("a queued prompt expires and the next turn learns of it across another cras
   expect(trace).toContain("channel-1/message-2 ended: completed");
 });
 
+test.each([false, true])(
+  "a deferred answer resumes the Discord prompt after 25 hours, restarted=%s",
+  async (restarted) => {
+    const waiting = "core#1>model.part~7 answered";
+    const trace = await play(
+      {
+        "wants:message-1": 1,
+        "uses:channel-1/message-1/tool-1/1": "deferred",
+        "gap:answer(question-1.1)": 3_000,
+        [`sleep:core@${waiting}`]: DAY_AWAY,
+        ...(restarted ? { [`crash:core@${waiting}`]: 1_000 } : {}),
+      },
+      { extra: "questions" },
+    );
+    expect(
+      trace.filter(
+        (line) =>
+          line === "question-1 is answered" || line.endsWith("tells the model of question-1"),
+      ),
+    ).toEqual([
+      "question-1 is answered",
+      `core#${restarted ? 2 : 1} tells the model of question-1`,
+    ]);
+    expect(trace).toContain(`${MESSAGE} ended: completed`);
+  },
+);
+
 test("one outage expires a user prompt but leaves a future reminder on time", async () => {
   const trace = await play(
     {
@@ -214,8 +258,250 @@ test.each([25, 8 * 24])(
     const trace = await play({
       "sleep:core@core#1>redis.xadd(evt.adapter) executed": hours * HOUR_MS,
     });
-    expect(trace).toContain("chat has reply-1 in channel-1 for message-1");
+    expect(trace.filter((line) => line.endsWith(" in channel-1 for message-1"))).toEqual([
+      "chat has reply-1 in channel-1 for message-1",
+    ]);
+    const expiry = "chat reports message-1 is at least 24 hours old and asks for it again";
+    expect(trace.filter((line) => line === expiry)).toHaveLength(1);
     expect(trace).not.toContainEqual(expect.stringContaining(`${MESSAGE} ended:`));
     expect(trace).toContain("channel-1/message-2 ended: completed");
   },
 );
+
+const DAY = 24 * HOUR_MS;
+const MARKER = '<LILAC_GENERATED:v1>\n{"kind":"restart_notice","id":"disruption:expired:first"}';
+const EXPIRED =
+  "Core downtime. Request first expired and was interrupted. Last confirmed progress was at 2027-01-01T00:00:00.000Z. Verify outstanding effects.";
+
+function noticeReader() {
+  const calls: ModelCall[] = [];
+  const turn = (id: string) =>
+    ({ id, requestId: id, channel: "chat", queue: "prompt", inputs: [id] }) as unknown as Request;
+  const requests = new Map(["first", "reader", "later"].map((id) => [id, turn(id)]));
+  const state = {
+    simulation: {
+      wallOf: () => Date.parse("2027-01-03T00:00:00.000Z"),
+      clockReading: () => ({ offset: 0, rewound: 0 }),
+      violation: ({ operation }: { operation: string }) => {
+        throw new Error(operation);
+      },
+    },
+    named: (text: string) => text,
+    model: { calls, tools: [] },
+    requests,
+  } as unknown as CoreState;
+  const observer = new RecoveryChecks(state);
+  observer.expired({ ...turn("first"), outcome: { kind: "failed", code: "interactive-expired" } });
+  const generation = { note() {} };
+  const next = { note() {} };
+  let setup = {};
+  return (
+    deliveryId: string,
+    texts: string[],
+    {
+      finishedStep = false,
+      historyTexts = 0,
+      restarted = false,
+      newAttempt = false,
+    }: {
+      finishedStep?: boolean;
+      historyTexts?: number;
+      restarted?: boolean;
+      newAttempt?: boolean;
+    } = {},
+  ) => {
+    if (newAttempt) setup = {};
+    calls.push({
+      setup,
+      generation: restarted ? next : generation,
+      deliveryId,
+      texts,
+      historyTexts,
+      finishedStep,
+      complete: true,
+      results: [],
+    } as unknown as ModelCall);
+    observer.check();
+  };
+}
+
+test.each([false, true])(
+  "a failed first reader cannot lose an expired turn, restarted=%s",
+  (restarted) => {
+    const read = noticeReader();
+    read("reader", [MARKER, EXPIRED]);
+    expect(() => read("later", [], { restarted })).toThrow("retry");
+  },
+);
+
+test("a second reader can finish the interrupted step after a restart", () => {
+  const read = noticeReader();
+  read("reader", [MARKER, EXPIRED]);
+  read("later", [MARKER, EXPIRED], { finishedStep: true, restarted: true });
+  read("later", [MARKER, EXPIRED, "new input"], {
+    finishedStep: true,
+    historyTexts: 2,
+    restarted: true,
+  });
+});
+
+test("a completed step leaves the notice in history but cannot present it again", () => {
+  const read = noticeReader();
+  read("reader", [MARKER, EXPIRED], { finishedStep: true });
+  read("later", [MARKER, EXPIRED, "new request"], { finishedStep: true, historyTexts: 2 });
+  expect(() => read("later", ["new request", MARKER, EXPIRED])).toThrow("repeated notice");
+});
+
+function restoredReader() {
+  const read = noticeReader();
+  read("reader", [MARKER, EXPIRED], { finishedStep: true });
+  read("reader", [MARKER, EXPIRED], { finishedStep: true, historyTexts: 2 });
+  return (texts: string[], newAttempt = false) =>
+    read("reader", texts, { restarted: true, newAttempt });
+}
+
+test("restoring a checkpoint before the assistant reply keeps the original prefix in history", () => {
+  const read = restoredReader();
+  const restart = MARKER.replace("disruption:expired:first", "restart:another");
+  const notice =
+    "Core downtime interrupted request reader again. Last confirmed progress was at 2027-01-02T00:00:00.000Z. Verify the result.";
+  read([MARKER, EXPIRED, restart, notice]);
+  read([MARKER, EXPIRED, restart, notice]);
+});
+
+test.each([false, true])(
+  "a new attempt can restore the completed step's full input, restarted=%s",
+  (restarted) => {
+    const read = noticeReader();
+    const history = Array.from({ length: 26 }, (_, index) => `message ${index}`);
+    const previous = [...history, MARKER, EXPIRED, "reader input"];
+    read("reader", previous, { finishedStep: true, historyTexts: history.length });
+    const restart = MARKER.replace("disruption:expired:first", "restart:another");
+    const notice =
+      "Core downtime interrupted request reader again. Last confirmed progress was at 2027-01-02T00:00:00.000Z. Verify the result.";
+    const restored = [...previous, restart, notice];
+    read("reader", restored, { historyTexts: history.length, restarted, newAttempt: true });
+    expect(() =>
+      read("reader", [...restored, MARKER, EXPIRED], { historyTexts: history.length, restarted }),
+    ).toThrow("repeated notice");
+  },
+);
+
+test("a new attempt in the same process reissues its own marker while preserving the unread facts", () => {
+  const read = restoredReader();
+  const marker = MARKER.replace("disruption:expired:first", "restart:one");
+  const next = marker.replace("restart:one", "restart:two");
+  const fact =
+    "Core downtime interrupted request reader again. Last confirmed progress was at 2027-01-02T00:00:00.000Z. Verify the result.";
+  read([MARKER, EXPIRED, marker, fact]);
+  read([MARKER, EXPIRED, next, fact], true);
+  read([MARKER, EXPIRED, next, fact]);
+  expect(() => read([MARKER, EXPIRED, next, "Core downtime"], true)).toThrow("retry");
+});
+
+test("an inherited prefix cannot replace the new restart notice", () => {
+  const read = restoredReader();
+  expect(() => read([MARKER, EXPIRED])).toThrow("resumed turn");
+});
+
+test("a notice moved after new input is a repeat, even on restart", () => {
+  const read = restoredReader();
+  expect(() => read(["new input", MARKER, EXPIRED])).toThrow("repeated notice");
+});
+
+test("a new marker cannot announce the same expired request again", () => {
+  const read = noticeReader();
+  read("reader", [MARKER, EXPIRED], { finishedStep: true });
+  expect(() => read("later", [MARKER.replace("expired:first", "expired:second"), EXPIRED])).toThrow(
+    "repeated notice",
+  );
+});
+
+test("a day since intake still permits another step after confirmed progress", async () => {
+  const exchanges = ["request", "part", "part~2", "request~2", "part~3", "part~4"];
+  const trace = await play({
+    "tools:message-1": 2,
+    ...Object.fromEntries(
+      exchanges.flatMap((exchange) =>
+        ["executed", "answered"].map((event) => [
+          `sleep:core@core#1>model.${exchange} ${event}`,
+          2 * HOUR_MS,
+        ]),
+      ),
+    ),
+  });
+  expect(trace).toContain(`core#1 model reads ${MESSAGE} and 2 tool results`);
+  expect(trace).toContain(`${MESSAGE} ended: completed`);
+});
+
+test("a result reaching Core at the deadline cannot extend it", () => {
+  expect(expiredSince(0, [DAY - 1], DAY + 1)).toBe(false);
+  expect(expiredSince(0, [DAY], DAY + 1)).toBe(true);
+});
+
+test("only a matching deferred Discord answer restarts the prompt deadline", () => {
+  const request = {
+    id: "owner",
+    requestId: "ask",
+    queue: "prompt",
+    inputs: [MESSAGE],
+  } as unknown as Request;
+  const resolution = {
+    deliveryId: request.id,
+    requestId: request.requestId,
+    mode: "deferred",
+    messageId: "card",
+    state: "answered",
+    createdAt: 1,
+    updatedAt: DAY_AWAY,
+  };
+  const expired = (changes: Partial<typeof resolution>, now = DAY_AWAY, confirmed = [1]) =>
+    expiredInput(
+      {
+        simulation: { wallOf: () => now },
+        cancelled: new Map(),
+        messages: new Map([[MESSAGE, { name: MESSAGE, sentAt: 0 }]]),
+        model: { confirmed: new Map([[request.id, confirmed]]) },
+        outputsOf: () => [],
+        named: String,
+        questionRows: () => [{ ...resolution, ...changes }],
+      } as unknown as CoreState,
+      request,
+    );
+  expect(expired({})).toBe(false);
+  expect(expired({}, DAY_AWAY + DAY - 1)).toBe(false);
+  expect(expired({}, DAY_AWAY + DAY)).toBe(true);
+  expect(expired({ state: "cancelled" })).toBe(true);
+  expect(expired({ deliveryId: "other" })).toBe(true);
+  expect(expired({ requestId: "other" })).toBe(true);
+  expect(expired({ state: "pending" })).toBe(true);
+  expect(expired({ state: "interrupted" })).toBe(true);
+  expect(expired({ mode: "sync" })).toBe(true);
+  expect(expired({ createdAt: DAY_AWAY })).toBe(true);
+  expect(expired({}, DAY_AWAY + DAY, [1, DAY_AWAY + 1])).toBe(false);
+  expect(expired({}, DAY_AWAY + DAY, [1, DAY_AWAY + DAY])).toBe(true);
+});
+
+test("a Core clock jump closes the Discord prompt window at the last progress deadline", () => {
+  const simulation = new Simulation(new RecordedChooser({}), {
+    events: 100,
+    eventsPerInstant: 100,
+    virtualMs: 60_000,
+  });
+  const request = { id: "reader", queue: "prompt", inputs: [MESSAGE] } as unknown as Request;
+  const state = {
+    simulation,
+    cancelled: new Map(),
+    messages: new Map([[MESSAGE, { name: MESSAGE, sentAt: simulation.wallNow }]]),
+    model: { confirmed: new Map([[request.id, [simulation.wallOf("core") + 60_000]]]) },
+    outputsOf: () => [],
+  } as unknown as CoreState;
+  simulation.suspend(DAY);
+  simulation.setClock("core", 59_999);
+  expect(expiredInput(state, request)).toBe(false);
+  simulation.setClock("core", 1);
+  expect(expiredInput(state, request)).toBe(true);
+  request.terminalAt = simulation.wallOf("core");
+  simulation.setClock("core", -60_000);
+  expect(expiredInput(state, request)).toBe(true);
+});

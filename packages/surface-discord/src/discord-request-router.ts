@@ -1073,7 +1073,7 @@ export async function startDiscordRequestRouter(
   const batchRetries = new RetryBudget(params.retryClock, BATCH_RETRY_LIMIT_MS);
   const stopGate = Promise.withResolvers<RouterGateDecision>();
   let stopping = false;
-  const unpublishedAtStop: BufferedMessage[] = [];
+  const unpublishedAtStop = new Set<BufferedMessage>();
   const debounceDefect = Promise.withResolvers<ResultType<void, EventDeliveryDoneError>>();
   const evaluateRouterGate = (input: RouterGateInput): Promise<RouterGateDecision> => {
     return params.routerGate
@@ -2156,14 +2156,25 @@ export async function startDiscordRequestRouter(
 
   async function expireWaitingMessages(batch: DebounceBuffer): Promise<void> {
     const expired = batch.messages.filter(isExpired);
+    // An expired input can no longer join a prompt. Shutdown still owes its event to
+    // the next router until the notice and withdrawal have both succeeded.
+    for (const message of expired) unpublishedAtStop.add(message);
     batch.messages = batch.messages.filter((message) => !expired.includes(message));
     for (const message of expired) {
+      if (!unpublishedAtStop.has(message)) return;
       const reported = await retryTemporary(
         batchRetries.fork(),
         () => expireMessage(message.msgRef),
         (error) => (error.retryable ? 0 : null),
       );
-      if (reported.isErr()) await giveUpWaiting([message], reported.error);
+      await reported.match({
+        ok: async () => {
+          unpublishedAtStop.delete(message);
+        },
+        err: async (error) => {
+          if (!stopping) await giveUpWaiting([message], error);
+        },
+      });
     }
   }
 
@@ -2956,7 +2967,7 @@ export async function startDiscordRequestRouter(
     const flushed = await captureRouterDebounceFlush({
       operation: () => flushDebounce(sessionId),
       reportFatalPanic: (panic) => {
-        unpublishedAtStop.push(...(batch?.messages ?? []));
+        for (const message of batch?.messages ?? []) unpublishedAtStop.add(message);
         debounceDefect.reject(panic);
       },
     });
@@ -3077,7 +3088,7 @@ export async function startDiscordRequestRouter(
     }
 
     if (!decision) {
-      unpublishedAtStop.push(...b.messages);
+      for (const message of b.messages) unpublishedAtStop.add(message);
       return;
     }
 
@@ -3199,7 +3210,7 @@ export async function startDiscordRequestRouter(
     error: BusRequestRouterRoutingError,
   ): Promise<void> {
     if (stopping && error.retryable) {
-      unpublishedAtStop.push(...messages);
+      for (const message of messages) unpublishedAtStop.add(message);
       return;
     }
     await sendUnansweredNotices(messages);
@@ -3265,7 +3276,9 @@ export async function startDiscordRequestRouter(
     const unfinished = [...flushingBatches, ...joiningBatches].flatMap(({ messages }) => messages);
     flushingBatches.clear();
     joiningBatches.clear();
-    await leaveToNextRouter([...unpublishedAtStop.splice(0), ...unfinished]);
+    const left = [...unpublishedAtStop, ...unfinished];
+    unpublishedAtStop.clear();
+    await leaveToNextRouter(left);
   }
 
   /** The next router takes the message as if it had just come. */

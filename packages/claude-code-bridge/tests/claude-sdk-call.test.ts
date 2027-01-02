@@ -103,6 +103,34 @@ function fixture(frames: SDKMessage[]) {
 }
 
 describe("direct Claude SDK execution", () => {
+  test("runs the dispatch guard and reports submission before starting a Claude query", async () => {
+    const f = fixture([result()]);
+    const output = await executeClaudeSdkCall({
+      ...f.input,
+      beforeProviderDispatch: () => {
+        expect(f.options()).toBeUndefined();
+        return [{ role: "user", content: "latest notice" }];
+      },
+    });
+    expect(f.events[0]).toEqual({ type: "model_request_sent" });
+    expect(JSON.stringify(f.initial())).toContain("latest notice");
+    expect(output.modelInputMessages.at(-1)?.content).toBe("latest notice");
+  });
+
+  test("does not launch a Claude query when the dispatch guard refuses it", async () => {
+    const f = fixture([result()]);
+    await expect(
+      executeClaudeSdkCall({
+        ...f.input,
+        beforeProviderDispatch: () => {
+          throw new Error("reminder expired");
+        },
+      }),
+    ).rejects.toThrow("reminder expired");
+    expect(f.options()).toBeUndefined();
+    expect(f.events).toEqual([]);
+  });
+
   test.each([true, false])(
     "gates Claude skip permission on the full assistant batch, sibling=%s",
     async (sibling) => {

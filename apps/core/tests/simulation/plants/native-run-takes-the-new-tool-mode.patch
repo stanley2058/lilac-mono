@@ -10,8 +10,9 @@ diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/
 index a7cc16ab6..e1d0913de 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -160,7 +160,7 @@ export function createNativeExecution(options: {
+@@ -167,8 +167,8 @@ export function createNativeExecution(options: {
        return Result.ok({
+         createdAt: input.createdAt,
          ...(previous?.providerState ? { historyProviderState: previous.providerState } : {}),
          safetyMode:
 -          input.pinnedToolMode === "full" ? ("trusted" as const) : ("restricted" as const),

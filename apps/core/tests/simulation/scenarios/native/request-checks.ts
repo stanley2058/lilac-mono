@@ -1,9 +1,7 @@
 import type { HistoryTurn, StoredInput } from "../../models/native-history";
-import { RecoveryChecks } from "../core/recovery-checks";
+import { expiredSince, RecoveryChecks } from "../core/recovery-checks";
 import type { Check } from "../core/state";
 import type { NativeState, Request } from "./state";
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** What a turn is after its request has ended in this way. */
 const TURN_STATES: Readonly<Record<string, readonly string[]>> = {
@@ -71,14 +69,11 @@ export class RequestChecks implements Check {
   #expired(request: Request): boolean {
     if (request.queue !== "prompt" || !request.inputId) return false;
     const { simulation, model } = this.state;
-    let progress = this.state.inputOf(request)?.createdAt ?? request.accepted?.on;
-    if (progress === undefined) return false;
-    for (const confirmed of model.confirmed.get(request.id) ?? []) {
-      // A result reaching Core after the deadline cannot bring the request back to life.
-      if (confirmed - progress >= DAY_MS) return true;
-      progress = confirmed;
-    }
-    return simulation.wallOf("core") - progress >= DAY_MS;
+    const original = this.state.inputOf(request)?.createdAt ?? request.accepted?.on;
+    return (
+      original !== undefined &&
+      expiredSince(original, model.confirmed.get(request.id) ?? [], simulation.wallOf("core"))
+    );
   }
 
   #requireExpiry(request: Request): void {
@@ -151,6 +146,7 @@ export class RequestChecks implements Check {
     const { kind } = mode === "steer" ? outcome! : (this.state.outcomeOf(requestId) ?? outcome!);
     const ends = TURN_STATES[kind] ?? [];
     if (mode !== "steer") return ends;
+    if (kind === "abandoned" && outcome?.code === "target-expired") return ["target-ended"];
     // What has joined a run ends with it, also when that is cancelled later.
     if (kind === "failed") return ["admitted", "canceled", "failed"];
     const isStopped =

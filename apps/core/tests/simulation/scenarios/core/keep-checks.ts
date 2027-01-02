@@ -1,13 +1,22 @@
 import type { ChatAnswer } from "../../models/chat";
 import { saysRestIsLost } from "../../models/discord/view";
-import { latestOutput, type Check, type CoreState } from "./state";
+import { latestOutput, type Check, type CoreState, type Request } from "./state";
 
 export const ANSWER_REPAIR_MS = 24 * 60 * 60_000;
+
+/** Several deliveries can share the same request ID. The final output identifies the one that wrote the answer. */
+export function answerDelivery(state: CoreState, requestId: string): Request | undefined {
+  const delivery = latestOutput(state.outputsOf(requestId))?.id;
+  if (delivery) return state.requests.get(delivery);
+  const joined = [...state.requests.values()].filter((request) => request.requestId === requestId);
+  return joined.length === 1 ? joined[0] : undefined;
+}
 
 type Visible = {
   readonly answer: ChatAnswer;
   readonly files: readonly string[];
-  readonly at: number;
+  readonly delivery: Request | undefined;
+  readonly shownAt: number;
 };
 
 function lossOf(
@@ -31,6 +40,9 @@ function watchFinished(state: CoreState): (deleted: readonly string[]) => void {
   const { chat, simulation } = state;
   const visible = new Map<string, Visible>();
   let last: readonly ChatAnswer[] | undefined;
+  // The delivery can finish before or after Discord displays the first complete reply.
+  const expired = ({ delivery, shownAt }: Visible): boolean =>
+    simulation.wallOf("core") - (delivery?.terminalAt ?? shownAt) >= ANSWER_REPAIR_MS;
   const fail = ({ answer }: Visible, loss: string): never =>
     simulation.violation({
       invariant: "core-keeps-the-answer",
@@ -42,23 +54,28 @@ function watchFinished(state: CoreState): (deleted: readonly string[]) => void {
     if (last === chat.answers) return;
     for (const id of deleted) {
       const before = visible.get(id);
-      if (before && simulation.wallNow - before.at >= ANSWER_REPAIR_MS) fail(before, "was deleted");
+      if (before && expired(before)) fail(before, "was deleted");
     }
     last = chat.answers;
     for (const answer of last) {
       const { id, requestId, complete } = answer;
       const before = visible.get(id);
       if (!before && (!requestId || !complete)) continue;
-      if (before && simulation.wallNow - before.at >= ANSWER_REPAIR_MS) {
+      if (before && expired(before)) {
         const loss = lossOf(before, answer, state);
         if (loss) fail(before, loss);
+        continue;
+      }
+      if (!complete || !requestId) {
+        visible.delete(id);
         continue;
       }
       const message = chat.server.get(id)!;
       if (!before && saysRestIsLost(message)) continue;
       const files = message.payload.attachments.map(({ id }) => id);
-      if (complete) visible.set(id, { answer, files, at: before?.at ?? simulation.wallNow });
-      else visible.delete(id);
+      const delivery = before?.delivery ?? answerDelivery(state, requestId);
+      const shownAt = before?.shownAt ?? simulation.wallOf("core");
+      visible.set(id, { answer, files, delivery, shownAt });
     }
   };
 }

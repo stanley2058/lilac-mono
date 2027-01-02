@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -637,6 +638,111 @@ describe("native scheduled runs", () => {
       await h.close();
     }
   });
+
+  test.each([
+    ["expiry", "readable"],
+    ["the last attempt", "readable"],
+    ["expiry", "temporarily unavailable"],
+    ["the last attempt", "temporarily unavailable"],
+    ["expiry", "damaged"],
+  ] as const)(
+    "a native schedule keeps its command receipt after a lost acknowledgement at %s, receipt %s",
+    async (limit, receipt) => {
+      const h = await harness();
+      const store = new SqliteScheduleStore({ dbPath: ":memory:" });
+      let now = Date.now();
+      const open = () =>
+        new ScheduleService({
+          store,
+          runCheck: runScheduleCheck,
+          now: () => now,
+          ...(limit === "expiry" ? {} : { retryDelaysMs: [] }),
+        });
+      let service = open();
+      const owner = {
+        platform: "native" as const,
+        sessionId: nativeSessionId(h.thread.id),
+        userId: h.thread.starterId,
+        originMessageId: null,
+      };
+      const port = createSchedulePort({
+        runner: () => ({ isSessionBusy: () => false }),
+        isBashDisabled: () => false,
+        safetyMode: () => "trusted",
+        native: () => h.fixture.runtime,
+        discord: () => null,
+        heartbeat: () => null,
+      });
+      const missed: string[] = [];
+      let sends = 0;
+      const lookup = spyOn(h.fixture.runtime, "hasJobWake");
+      const unavailable = receipt === "temporarily unavailable";
+      if (unavailable) lookup.mockReturnValue(Result.err(new Error("temporary read failure")));
+      const send = async (run: Parameters<typeof port.deliver>[0]) => {
+        sends += 1;
+        expect((await port.deliver(run)).unwrap()).toBe("accepted");
+        return Result.err(new Error("lost acknowledgement"));
+      };
+      const recordMissed: NonNullable<typeof port.recordMissed> = (_schedule, _wakeId, text) => {
+        missed.push(text);
+        return Result.ok(undefined);
+      };
+      try {
+        const dueAt = now + 60_000;
+        const { scheduleId } = service
+          .create({
+            owner,
+            launchKey: crypto.randomUUID(),
+            ...card,
+            timing: { kind: "at", at: dueAt },
+          })
+          .unwrap();
+        now = dueAt;
+        service.start({
+          ...port,
+          recordMissed,
+          deliver: send,
+        });
+        await service.tick();
+        if (limit === "expiry")
+          expect(service.get(owner, scheduleId).unwrap().pendingRun?.retry?.attempt).toBe(1);
+        await service.stop();
+        await waitForStore(h.fixture.store, () => h.prompts.length === 1);
+        await idle(h);
+        if (receipt === "damaged") {
+          const database = new Database(path.join(h.fixture.dataDir, "native-surface.db"));
+          const damage = database.run(
+            "UPDATE native_records SET data_json='{}' WHERE kind='command' AND json_extract(data_json, '$.value.id') LIKE 'job-wake:%'",
+          );
+          database.close();
+          expect(damage.changes).toBe(1);
+        }
+        now += 7 * 24 * 60 * 60_000;
+        service = open();
+        service.start({ ...port, recordMissed, deliver: send });
+        await service.tick();
+        if (unavailable) {
+          expect(missed).toEqual([]);
+          expect(service.get(owner, scheduleId).unwrap().pendingRun?.retry?.attempt).toBe(1);
+          lookup.mockRestore();
+          await service.tick();
+        }
+        expect(service.get(owner, scheduleId).unwrap()).toMatchObject({
+          pendingRun: null,
+          lastRunAt: dueAt,
+          lastError: null,
+        });
+        expect(missed).toEqual([]);
+        expect(sends).toBe(1);
+        expect(h.prompts).toHaveLength(1);
+      } finally {
+        lookup.mockRestore();
+        await service.stop();
+        store.close();
+        await h.close();
+      }
+    },
+  );
 
   test("a schedule from the tool runs once its check passes, and ends with its thread", async () => {
     const h = await harness((call) => (call === 1 ? "Watching." : "It is back in stock."));

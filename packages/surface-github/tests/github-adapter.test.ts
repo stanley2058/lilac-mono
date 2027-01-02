@@ -485,6 +485,31 @@ describe("GitHub adapter reply permalinks", () => {
   });
 });
 
+it("does not post a comment when the repair deadline passes during lookup", async () => {
+  let open = true;
+  let posts = 0;
+  const adapter = new GithubAdapter({
+    api: createGithubApi({
+      listIssueComments: async () => {
+        open = false;
+        return [];
+      },
+      createIssueComment: async () => ({ id: ++posts }),
+    }),
+  });
+  const stream = (
+    await adapter.startOutput(
+      { platform: "github", channelId: "octo/repo#12" },
+      { mayBePosted: true, mayStillWrite: () => open },
+    )
+  ).unwrap();
+  await stream.push({ type: "text.set", text: "Done" });
+
+  expect((await stream.finish()).isErr()).toBe(true);
+  expect(open).toBe(false);
+  expect(posts).toBe(0);
+});
+
 it("does not post an answer that is cancelled while a rate limit holds it back", async () => {
   const limited = Promise.withResolvers<void>();
   let posts = 0;

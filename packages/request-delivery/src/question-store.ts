@@ -47,7 +47,7 @@ type QuestionTokenRow = {
   token_sha256: string;
   question_call_id: string;
   question_index: number;
-  kind: string;
+  kind: "option" | "custom";
   option_index: number | null;
 };
 
@@ -238,15 +238,80 @@ export class SqliteQuestionStore {
     );
   }
 
-  listDeferred(requestId: string): ResultType<QuestionCall[], QuestionStoreError> {
+  listDeferred(
+    requestId: string,
+    requestDeliveryId?: string,
+  ): ResultType<QuestionCall[], QuestionStoreError> {
     const rows = captureStoreOperation("list-deferred", () =>
       this.#database
-        .query<QuestionCallRow, [string]>(
-          "SELECT * FROM agent_question_calls WHERE request_id = ? AND mode = 'deferred' AND message_id IS NOT NULL ORDER BY created_at, question_call_id",
+        .query<QuestionCallRow, [string, string | null, string | null]>(
+          "SELECT * FROM agent_question_calls WHERE request_id = ? AND (? IS NULL OR request_delivery_id = ?) AND mode = 'deferred' AND (message_id IS NOT NULL OR state = 'pending') ORDER BY created_at, question_call_id",
         )
-        .all(requestId),
+        .all(requestId, requestDeliveryId ?? null, requestDeliveryId ?? null),
     );
     return rows.andThen((values) => Result.all(values.map(decodeQuestionCallRow)));
+  }
+
+  listPending(): ResultType<StoredQuestions, QuestionStoreFailed> {
+    return captureStoreOperation("list-pending", () =>
+      decodeQuestionCallRows(
+        this.#database
+          .query<QuestionCallRow, []>(
+            "SELECT * FROM agent_question_calls WHERE state = 'pending' ORDER BY created_at",
+          )
+          .all(),
+      ),
+    );
+  }
+
+  listTokens(questionCallId: string): ResultType<QuestionActionToken[], QuestionStoreFailed> {
+    return captureStoreOperation("list-tokens", () =>
+      this.#database
+        .query<QuestionTokenRow, [string]>(
+          "SELECT * FROM agent_question_tokens WHERE question_call_id = ?",
+        )
+        .all(questionCallId)
+        .map((token) => ({
+          tokenSha256: token.token_sha256,
+          questionIndex: token.question_index,
+          kind: token.kind,
+          optionIndex: token.option_index,
+        })),
+    );
+  }
+
+  restoreTokens(
+    call: Pick<QuestionCall, "questionCallId" | "currentIndex">,
+    tokens: readonly QuestionActionToken[],
+  ): ResultType<boolean, QuestionStoreFailed> {
+    return runBunSqliteTransaction(
+      this.#database,
+      () => {
+        const current = this.#selectCall(call.questionCallId);
+        if (current?.state !== "pending" || current.current_index !== call.currentIndex)
+          return Result.ok(false);
+        const now = this.#now();
+        const stored = new Set(
+          this.#database
+            .query<{ token_sha256: string }, [string]>(
+              "SELECT token_sha256 FROM agent_question_tokens WHERE question_call_id = ?",
+            )
+            .all(call.questionCallId)
+            .map((token) => token.token_sha256),
+        );
+        for (const token of tokens) {
+          if (stored.has(token.tokenSha256)) continue;
+          this.#insertToken(call.questionCallId, token, now);
+        }
+        this.#database
+          .query<never, [string]>(
+            "UPDATE agent_question_calls SET card_due = 1 WHERE question_call_id = ?",
+          )
+          .run(call.questionCallId);
+        return Result.ok(true);
+      },
+      (cause) => storeFailure("restore-tokens", cause),
+    );
   }
 
   close(): void {
@@ -340,13 +405,13 @@ export class SqliteQuestionStore {
     );
   }
 
-  /** The ended questions whose cards can still show something else. */
+  /** The questions whose cards can still show something else. */
   listDueCards(): ResultType<StoredQuestions, QuestionStoreFailed> {
     return captureStoreOperation("list-due-cards", () =>
       decodeQuestionCallRows(
         this.#database
           .query<QuestionCallRow, []>(
-            "SELECT * FROM agent_question_calls WHERE card_due = 1 AND state <> 'pending' ORDER BY created_at",
+            "SELECT * FROM agent_question_calls WHERE card_due = 1 ORDER BY created_at",
           )
           .all(),
       ),
@@ -381,7 +446,8 @@ export class SqliteQuestionStore {
     return captureStoreOperation("bind-message", () => {
       this.#database
         .query<never, [string, number, string]>(
-          `UPDATE agent_question_calls SET message_id = ?, updated_at = ?
+          `UPDATE agent_question_calls SET message_id = ?,
+             updated_at = CASE WHEN state = 'pending' THEN ? ELSE updated_at END
            WHERE question_call_id = ?`,
         )
         .run(messageId, this.#now(), questionCallId);
@@ -548,12 +614,12 @@ export class SqliteQuestionStore {
     });
   }
 
-  interruptPending(): ResultType<void, QuestionStoreFailed> {
+  interruptPending(preserved: readonly string[] = []): ResultType<void, QuestionStoreFailed> {
     return captureStoreOperation("interrupt-pending", () => {
       this.#database.run(
         `UPDATE agent_question_calls SET state = 'interrupted', updated_at = ?, card_due = 1
-         WHERE state = 'pending'`,
-        [this.#now()],
+         WHERE state = 'pending'${preserved.length > 0 ? ` AND question_call_id NOT IN (${preserved.map(() => "?").join(",")})` : ""}`,
+        [this.#now(), ...preserved],
       );
     });
   }

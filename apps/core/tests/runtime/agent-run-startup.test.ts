@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ownsDeferredQuestion } from "../../src/runtime/agent-run-recovery";
 import { loadAgentRunStartupRecovery } from "../../src/runtime/agent-run-startup";
 
 const cleanups: Array<() => unknown> = [];
@@ -118,6 +119,29 @@ const journalFailure = new AgentRunJournalSqliteFailure({
 });
 
 describe("recovery of the stored progress of runs at the start", () => {
+  it("keeps deferred questions only for the same accepted, nonterminal turn", async () => {
+    const { beginRun, journal, store } = await fixture();
+    const requestDeliveryId = beginRun("one");
+    const call = { requestDeliveryId, requestId: "request-one", sessionId: "session-one" };
+    const owns = () => ownsDeferredQuestion(store, journal, call);
+    expect(owns().unwrap()).toBe(true);
+    expect(ownsDeferredQuestion(store, journal, { ...call, sessionId: "other" }).unwrap()).toBe(
+      false,
+    );
+    expect(ownsDeferredQuestion(store, journal, { ...call, requestId: "other" }).unwrap()).toBe(
+      false,
+    );
+    spyOn(journal, "isTerminal").mockReturnValueOnce(Result.err(journalFailure));
+    expect(owns().match({ ok: () => undefined, err: (error) => error.code })).toBe("SQLITE_IOERR");
+    spyOn(store, "load").mockReturnValueOnce(
+      Result.err(new RequestDeliverySqliteFailure({ code: "SQLITE_BUSY", message: "busy" })),
+    );
+    expect(owns().match({ ok: () => undefined, err: (error) => error.code })).toBe("SQLITE_BUSY");
+    const [head] = journal.loadRecoveryHeads().unwrap().heads;
+    journal.markTerminal(head!.handle, { outcome: { kind: "cancelled" } }).unwrap();
+    expect(owns().unwrap()).toBe(false);
+  });
+
   it("reads the journal again after a failed read, and keeps every run", async () => {
     const { beginRun, journal, load, waits } = await fixture();
     const runs = [beginRun("one"), beginRun("two")];

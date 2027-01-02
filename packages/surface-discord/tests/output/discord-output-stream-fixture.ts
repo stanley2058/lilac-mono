@@ -46,6 +46,8 @@ export function createFakeDiscordClient(opts?: {
   /** Discord knows a nonce for some minutes only. */
   forgetNonces(): void;
   embedsOf(messageId: string): readonly APIEmbed[];
+  attachedFiles(): string[][];
+  deleteMessage(id: string): Promise<void>;
   /** The messages that still have a button. */
   messagesWithButton(): string[];
   sendAttempts: unknown[];
@@ -298,6 +300,11 @@ export function createFakeDiscordClient(opts?: {
     messagesWithButton: () =>
       [...messages.values()].filter(({ components }) => components.length > 0).map(({ id }) => id),
     embedsOf: (messageId) => messages.get(messageId)?.embeds ?? [],
+    attachedFiles: () =>
+      [...messages.values()].map((message) =>
+        [...message.attachments.values()].map(({ name }) => name ?? ""),
+      ),
+    deleteMessage: (id) => messages.get(id)!.delete(),
     sendAttempts,
     replyAttemptOptions,
     channelReads,

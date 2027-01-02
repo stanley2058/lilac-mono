@@ -91,7 +91,7 @@ export function scheduleChecks(
   /** By the ID of the schedule, the row before. */
   const known = new Map<string, ScheduleRow>();
   const epochs = new Map<string, number>();
-  /** By wake. A one-time run is worth nothing any more after the expiry of its schedule. */
+  /** By wake. Acknowledged notices can later be removed by maintenance. */
   const givenUp = new Set<string>();
   let attempted = 0;
   let used = 0;
@@ -284,6 +284,21 @@ export function scheduleChecks(
   const isPutAway = ({ endReason, session }: ScheduleRow): boolean =>
     endReason === "conversation_closed" && reach.wasClosed(session);
 
+  const reportedMiss = (row: ScheduleRow, id: string, dueAt: number): boolean => {
+    if (givenUp.has(id)) return true;
+    const [notice] = state.records.read<{ text: string; readAt: number | null }>(
+      "SELECT text, read_at AS readAt FROM conversation_disruptions WHERE session_id = ? AND key = ?",
+      row.session,
+      `schedule:${id}`,
+    );
+    if (!notice) return false;
+    // Acknowledging the notice erases its text but keeps the receipt for this exact wake.
+    if (notice.readAt === null && !notice.text.includes(new Date(dueAt).toISOString()))
+      return false;
+    givenUp.add(id);
+    return true;
+  };
+
   /** A run that Core no longer has to hand over was taken, or somebody has stopped its schedule. */
   const requireDelivered = (before: ScheduleRow, after: ScheduleRow | undefined): void => {
     const id = before.pending?.wakeId;
@@ -315,11 +330,10 @@ export function scheduleChecks(
     const missed = run.text === null ? "Missed" : "Missed delivery confirmation";
     if (
       (damaged || mayGiveUp(run, wake.attempts.length, now)) &&
-      after.lastError?.includes(damaged ? "damaged" : missed)
-    ) {
-      givenUp.add(id);
+      after.lastError?.includes(damaged ? "damaged" : missed) &&
+      reportedMiss(before, id, run.dueAt)
+    )
       return;
-    }
     violation(
       "scheduled-run-is-not-dropped",
       before.nextRunAt === null ? "the last run" : "a run",
@@ -332,13 +346,15 @@ export function scheduleChecks(
     if (row.state !== "ended" || row.pending || isPutAway(row)) return;
     // A check that waits leaves nothing to tell.
     if (row.endReason === "completed" && row.hasCheck && row.lastOutcome === "waiting") return;
-    if (
-      row.timing.kind === "at" &&
-      row.lastError?.includes("Missed") &&
-      simulation.wallOf("core") >=
-        Math.min(row.expiresAt ?? Infinity, row.timing.at + LAST_RUN_IS_KEPT_MS)
-    )
-      return;
+    if (row.timing.kind === "at" && row.lastError?.includes("Missed")) {
+      const dueAt = row.timing.at;
+      const reason = row.lastOutcome === "failed" ? "check_failing" : "due";
+      const id = schedules.wakeIdOf(row.id, reason, dueAt);
+      const expired =
+        simulation.wallOf("core") >=
+        Math.min(row.expiresAt ?? Infinity, dueAt + LAST_RUN_IS_KEPT_MS);
+      if ((givenUp.has(id) || expired) && reportedMiss(row, id, dueAt)) return;
+    }
     const epoch = epochs.get(row.id) ?? 0;
     const isTold = [...wakes.values()].some(
       (wake) =>

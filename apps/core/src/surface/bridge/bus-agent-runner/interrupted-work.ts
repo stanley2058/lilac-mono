@@ -36,38 +36,22 @@ export function recordFailedChildInput(
   );
 }
 
-/** Save pending results before cancellation suppresses their normal delivery. */
-export function recordInterruptedWork(input: {
+type InterruptedWork = {
   readonly requestId: string;
   readonly sessionId: string;
   readonly answers?: DisruptionStore;
   readonly store?: DurableWorkflowStore;
   readonly jobs?: Pick<JobService, "activeAwaitJobs">;
   readonly read: readonly string[];
-}): ResultType<void, Error> {
-  const { requestId, sessionId, answers, store, jobs } = input;
+};
+
+/** Save pending results before cancellation suppresses their normal delivery. */
+export function recordInterruptedWork(input: InterruptedWork): ResultType<void, Error> {
+  const { requestId, sessionId, answers, jobs } = input;
   if (!answers?.recordDisruption) return Result.ok(undefined);
   const at = new Date().toISOString();
-  if (store) {
-    const active = store.listActiveLiveParentRuns(requestId);
-    if (active.isErr()) return Result.err(active.error);
-    const pending = store.listPendingLiveParentCompletions(requestId, 1_000, true);
-    if (pending.isErr()) return Result.err(pending.error);
-    for (const run of [...active.value, ...pending.value]) {
-      const target = run.completionTarget;
-      if (target.kind !== "live_parent" || input.read.includes(run.runId)) continue;
-      const result =
-        run.state === "succeeded"
-          ? "A result was recorded. Read it before continuing."
-          : "No successful result was recorded. Check its history before repeating any work.";
-      const saved = answers.recordDisruption(
-        sessionId,
-        `child:${run.runId}`,
-        `When your request expired at ${at}, subagent ${target.sessionName} (${run.runId}) was ${run.state}. ${result}`,
-      );
-      if (saved.isErr()) return saved;
-    }
-  }
+  const children = recordInterruptedChildren(input, at);
+  if (children.isErr()) return children;
   if (!jobs) return Result.ok(undefined);
   const active = jobs.activeAwaitJobs(requestId);
   if (active.isErr()) return Result.err(active.error);
@@ -76,6 +60,32 @@ export function recordInterruptedWork(input: {
       sessionId,
       `job:${job.jobId}`,
       `When your request expired at ${at}, job ${job.jobId} was ${job.status}. Its outcome is unknown. Check captured output and verify effects before running it again.`,
+    );
+    if (saved.isErr()) return saved;
+  }
+  return Result.ok(undefined);
+}
+
+function recordInterruptedChildren(
+  { store, answers, requestId, sessionId, read }: InterruptedWork,
+  at: string,
+): ResultType<void, Error> {
+  if (!store || !answers?.recordDisruption) return Result.ok(undefined);
+  const active = store.listActiveLiveParentRuns(requestId);
+  if (active.isErr()) return Result.err(active.error);
+  const pending = store.listPendingLiveParentCompletions(requestId, 1_000, true);
+  if (pending.isErr()) return Result.err(pending.error);
+  for (const run of [...active.value, ...pending.value]) {
+    const target = run.completionTarget;
+    if (target.kind !== "live_parent" || read.includes(run.runId)) continue;
+    const result =
+      run.state === "succeeded"
+        ? "A result was recorded. Read it before continuing."
+        : "No successful result was recorded. Check its history before repeating any work.";
+    const saved = answers.recordDisruption(
+      sessionId,
+      `child:${run.runId}`,
+      `When your request expired at ${at}, subagent ${target.sessionName} (${run.runId}) was ${run.state}. ${result}`,
     );
     if (saved.isErr()) return saved;
   }

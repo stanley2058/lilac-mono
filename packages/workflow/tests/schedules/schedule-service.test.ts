@@ -370,6 +370,23 @@ describe("schedule service", () => {
     expect(notices).toHaveLength(0);
   });
 
+  it("waits for an unreadable receipt after expiry without extending the delivery window", async () => {
+    const at = START + HOUR;
+    const { scheduleId } = create({ timing: { kind: "at", at }, expiresAt: at + 1_000 });
+    delivery = new Error("acknowledgement lost");
+    await tick(HOUR);
+    previous = "unavailable";
+    await tick(MINUTE);
+    expect(read(scheduleId).pendingRun?.retry?.attempt).toBe(1);
+    expect(notices).toHaveLength(0);
+    previous = undefined;
+    await tick();
+    expect(delivered).toHaveLength(1);
+    expect(read(scheduleId).pendingRun).toBeNull();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("uncertain");
+  });
+
   it("does not republish an old uncertain run after its receipt may have expired", async () => {
     const { scheduleId } = create();
     delivery = new Error("connection lost");

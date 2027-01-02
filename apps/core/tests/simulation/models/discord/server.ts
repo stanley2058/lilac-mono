@@ -464,6 +464,10 @@ export class DiscordServer {
     if (once) this.#nonces.set(once, { id: message.id, at: message.createdAt });
     const about = replyTo ? `for ${replyTo.name}` : "for nobody";
     this.simulation.note(`chat has ${message.name} in ${message.channel} ${about}`);
+    if (replyTo && body.content?.includes("at least 24 hours old. Please send it again"))
+      this.simulation.note(
+        `chat reports ${replyTo.name} is at least 24 hours old and asks for it again`,
+      );
     return { status: 200, body: message.payload };
   }
 

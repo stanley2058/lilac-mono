@@ -316,6 +316,7 @@ export class FakeDiscord {
     content: string;
     mentions?: APIUser[];
     embeds?: APIEmbed[];
+    components?: APIMessage["components"];
     attachments?: string[];
     message_reference?: APIMessage["message_reference"];
     referenced_message?: APIMessage | null;
@@ -343,6 +344,7 @@ export class FakeDiscord {
         proxy_url: `${this.url}/attachments/${id}/${filename}`,
       })),
       embeds: input.embeds ?? [],
+      components: input.components ?? [],
       pinned: false,
       type: input.type ?? MessageType.Default,
       flags: input.flags ?? 0,
@@ -551,6 +553,7 @@ export class FakeDiscord {
       author: this.bot,
       content: body.content ?? "",
       embeds: (body.embeds ?? []) as APIEmbed[],
+      components: body.components as APIMessage["components"],
       attachments: call.files,
       flags: body.flags ?? 0,
       ...(referenced
@@ -585,6 +588,9 @@ export class FakeDiscord {
       ...existing,
       ...(body.content !== undefined ? { content: body.content ?? "" } : {}),
       ...(body.embeds !== undefined ? { embeds: (body.embeds ?? []) as APIEmbed[] } : {}),
+      ...(body.components !== undefined
+        ? { components: body.components as APIMessage["components"] }
+        : {}),
       edited_timestamp: new Date().toISOString(),
     };
     this.messages.set(id, next);

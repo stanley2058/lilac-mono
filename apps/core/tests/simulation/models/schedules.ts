@@ -497,6 +497,16 @@ export class SimulatedSchedules implements ModelExtension {
     return this.simulation.wallOf("core") + time - this.simulation.now;
   }
 
+  /** A missed one-time run can be decided and settled between two observations of its row. */
+  wakeIdOf(scheduleId: string, reason: ScheduleRunReason, dueAt: number): string {
+    return this.production.ids.deriveRequestDeliveryId(
+      "schedule-run",
+      scheduleId,
+      reason,
+      String(dueAt),
+    );
+  }
+
   /** The requests that can carry a run: its own, and those that take its place when they come too late for theirs. */
   idsOf(wakeId: string, requests: ReadonlyMap<string, unknown>): readonly string[] {
     const ids = [wakeId];

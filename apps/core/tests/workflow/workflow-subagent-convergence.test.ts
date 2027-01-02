@@ -1450,6 +1450,56 @@ describe("workflow subagent convergence", () => {
     await bus.close();
     setupResult.store.close();
   }, 20000);
+  it("a late child event cannot reopen an acknowledged tool after parent recovery", async () => {
+    const parentRequestId = "parent:recovered";
+    const { store, run } = await createRun(parentRequestId);
+    const bus = createLilacBus(createInMemoryDeliveryBus());
+    const bridge = new WorkflowLiveParentBridge({
+      bus,
+      blobStore,
+      store,
+      subscriptionId: "test-live-parent-recovered",
+      unfinishedRequestIds: () => Result.ok([parentRequestId]),
+    });
+    const updates: string[] = [];
+    const register = () =>
+      bridge.registerParent({
+        parentRequestId,
+        publishToolStatus: async ({ toolCallId }) => {
+          updates.push(toolCallId);
+        },
+      });
+    const { runId, revisionId } = run;
+    store.transitionRun({ runId, from: "queued", to: "running", now: 10 });
+    store.transitionRun({ runId, from: "running", to: "succeeded", now: 20, result: "done" });
+    await bridge.start();
+    try {
+      const first = register();
+      await first.ready;
+      expect(updates).toEqual(["tool:delegate"]);
+      await first.read([runId]);
+      first.acknowledge([runId]);
+      await first.close();
+      const recovered = register();
+      await recovered.ready;
+      (
+        await bus.publish(lilacEventTypes.EvtWorkflowResultReady, {
+          runId,
+          revisionId,
+          state: "succeeded",
+          summary: "done",
+          ts: 20,
+        })
+      ).unwrap();
+      expect(updates).toEqual(["tool:delegate"]);
+      await recovered.close();
+    } finally {
+      await bridge.stop();
+      await bus.close();
+      store.close();
+    }
+  });
+
   it("tells a later run again of what a parent has read, until it is acknowledged", async () => {
     const { store, dispatcher, projectRoot } = await setup();
     const parentRequestId = "parent:reads";

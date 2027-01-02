@@ -8,7 +8,7 @@ Core forgets a run that its conversation cannot take at the moment, unless the d
 diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
 --- a/packages/workflow/src/schedules/schedule-service.ts
 +++ b/packages/workflow/src/schedules/schedule-service.ts
-@@ -788,6 +788,10 @@
+@@ -792,6 +792,10 @@
          this.#endClosed(schedule);
          return false;
        case "unavailable":
@@ -16,6 +16,6 @@ diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/work
 +          this.#settleRun(schedule, run, { lastError: delivered.detail });
 +          return false;
 +        }
-         this.#retryLater(schedule, { ...run, retry, text: delivered.retryText }, delivered.detail);
-         return false;
-     }
+         return this.#retryLater(
+           schedule,
+           { ...run, retry, text: delivered.retryText },

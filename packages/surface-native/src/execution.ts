@@ -49,6 +49,20 @@ import { deleteRequestBlobHandles } from "@stanley2058/lilac-request-delivery/re
 
 type UserContent = Exclude<Extract<StoredMessageV1, { role: "user" }>["content"], string>;
 
+export type ReadNativeDelivery = (
+  deliveryId: string,
+) => ResultType<
+  | "missing"
+  | "owned"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "abandoned"
+  | "target-expired"
+  | "interactive-expired",
+  Error
+>;
+
 export type NativeRunnerControl = {
   /** Also ends those of the stopped requests that have not reached the session yet. */
   cancelNativeSession(
@@ -86,9 +100,7 @@ export function createNativeExecution(options: {
   getOldMessageSelectionMaxAgeMs?: () => number | undefined;
   getDmContextGapMs?: () => number;
   now?: () => number;
-  deliveryState?: (
-    deliveryId: string,
-  ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
+  deliveryState?: ReadNativeDelivery;
   jobs?: Pick<JobService, "stopSession" | "discardRequestJobs" | "holdWakes">;
   /** Grows while an upload makes progress. */
   uploadProgress?: (uploadId: string) => number;
@@ -151,15 +163,19 @@ export function createNativeExecution(options: {
         return Result.err(
           nativeFailure("stale", "Native request no longer matches its accepted intent"),
         );
-      if (input.mode === "steer" && thread.activeRunId !== input.runId) {
-        // The steer continues as a follow-up when it still can; this delivery is stale either way.
-        if (!(yield* store.requeueMissedSteer(input.id, "any")))
-          yield* store.settleInput(input.id, "target-ended");
+      // For an expired run, let the runner record target-expired on the original delivery.
+      if (
+        input.mode === "steer" &&
+        thread.activeRunId !== input.runId &&
+        !(yield* targetExpired(input))
+      ) {
+        yield* settleUnreadSteer(input, "abandoned");
         return Result.err(nativeFailure("stale", "The steering target has ended"));
       }
       const previousRequestId = yield* store.getLatestCanonicalRequestId(input.threadId);
       const previous = previousRequestId ? yield* readTranscript(previousRequestId) : null;
       return Result.ok({
+        createdAt: input.createdAt,
         ...(previous?.providerState ? { historyProviderState: previous.providerState } : {}),
         safetyMode:
           input.pinnedToolMode === "full" ? ("trusted" as const) : ("restricted" as const),
@@ -786,6 +802,57 @@ export function createNativeExecution(options: {
     return false;
   }
 
+  function targetExpired(input: NativeInputRecord): ResultType<boolean, Error> {
+    const { deliveryState } = options;
+    if (!deliveryState || !input.runId) return Result.ok(false);
+    return store
+      .getInputByRequestId(input.runId)
+      .andThen((target) =>
+        target
+          ? deliveryState(target.deliveryId).map((state) => state === "interactive-expired")
+          : Result.ok(false),
+      );
+  }
+
+  // A schedule has its own deadline. A person's steer belongs only to the expired run.
+  function settleUnreadSteer(
+    input: NativeInputRecord,
+    reason: "target-expired" | "abandoned",
+  ): ResultType<NativeInputRecord | null, Error> {
+    return Result.gen(function* () {
+      if (reason !== "target-expired" || input.scheduledRun) {
+        const next = yield* store.requeueMissedSteer(input.id, "any");
+        if (next) return Result.ok(next);
+      }
+      yield* store.settleInput(input.id, "target-ended");
+      return Result.ok(null);
+    });
+  }
+
+  function reconcileAdmission(
+    input: NativeInputRecord,
+    thread: NativeThreadRecord,
+  ): ResultType<NativeInputRecord | null, Error> {
+    const { deliveryState } = options;
+    if (!deliveryState) return Result.ok(input);
+    const missed = input.mode === "steer" && thread.activeRunId !== input.runId;
+    if (input.state !== "admitted" && !missed) return Result.ok(input);
+    return Result.gen(function* () {
+      const state = input.state === "admitted" ? yield* deliveryState(input.deliveryId) : "missing";
+      if (state === "owned") return Result.ok(null);
+      if (state === "missing" && !missed) return Result.ok(input);
+      if (state === "missing" || state === "abandoned" || state === "target-expired") {
+        if (input.mode !== "steer") return completeInput(input, "failed").map(() => null);
+        const expired = state === "target-expired" || (yield* targetExpired(input));
+        if (input.state !== "admitted" && !expired) return Result.ok(input);
+        return settleUnreadSteer(input, expired ? "target-expired" : "abandoned");
+      }
+      return completeInput(input, state === "interactive-expired" ? "failed" : state).map(
+        () => null,
+      );
+    });
+  }
+
   /** Yields the input that is ready for its publication, or null when it ended or still waits. */
   function prepareDelivery(
     listed: NativeInputRecord,
@@ -793,28 +860,10 @@ export function createNativeExecution(options: {
     holdsBack: boolean,
   ): ResultType<NativeInputRecord | null, Error> {
     return Result.gen(function* () {
-      let candidate = yield* store.getInput(listed.id);
-      if (candidate.completedAt !== undefined) return Result.ok(null);
-      if (candidate.state === "admitted" && options.deliveryState) {
-        const state = yield* options.deliveryState(candidate.deliveryId);
-        if (state === "owned") return Result.ok(null);
-        const missedRun = candidate.mode === "steer" && thread.activeRunId !== candidate.runId;
-        // No agent has read a steer that the runner abandoned or whose request was never stored.
-        const requeued =
-          state === "abandoned" || (state === "missing" && missedRun)
-            ? yield* store.requeueMissedSteer(candidate.id, "any")
-            : null;
-        // A steer that can no longer be requeued, such as after a rewind, ends as target-ended.
-        if (!requeued && state === "abandoned" && candidate.mode === "steer") {
-          yield* store.settleInput(candidate.id, "target-ended");
-          return Result.ok(null);
-        }
-        if (!requeued && state !== "missing") {
-          yield* completeInput(candidate, state === "abandoned" ? "failed" : state);
-          return Result.ok(null);
-        }
-        if (requeued) candidate = requeued;
-      }
+      const input = yield* store.getInput(listed.id);
+      if (input.completedAt !== undefined) return Result.ok(null);
+      let candidate = yield* reconcileAdmission(input, thread);
+      if (!candidate) return Result.ok(null);
       if (candidate.state === "uploading" && isUploadStalled(candidate)) {
         yield* store.failInputUploads(candidate.id);
         return Result.ok(null);
@@ -947,9 +996,10 @@ export function createNativeExecution(options: {
   ): ResultType<"completed" | "failed" | "cancelled" | null, Error> {
     const read = options.deliveryState?.(deliveryId) ?? Result.ok("missing" as const);
     return read
-      .map((state) =>
-        state === "completed" || state === "failed" || state === "cancelled" ? state : null,
-      )
+      .map((state) => {
+        if (state === "interactive-expired") return "failed" as const;
+        return state === "completed" || state === "failed" || state === "cancelled" ? state : null;
+      })
       .tryRecover((error) =>
         RequestDeliveryCodecFailure.is(error) ? Result.ok(null) : Result.err(error),
       );
@@ -996,7 +1046,13 @@ export function createNativeExecution(options: {
     return Result.gen(async function* () {
       const input = yield* store.getInputByDeliveryId(deliveryId);
       if (!input || input.state === "target-ended") return Result.ok(undefined);
-      yield* completeInput(input, "cancelled");
+      const expired =
+        input.state === "admitted" &&
+        input.mode === "steer" &&
+        options.deliveryState &&
+        (yield* options.deliveryState(deliveryId)) === "target-expired";
+      if (expired) yield* settleUnreadSteer(input, "target-expired");
+      else yield* completeInput(input, "cancelled");
       activeCompactions.delete(input.requestId);
       // The stop admits the next message itself. Until then the agent runs, so nothing may hold the stop up.
       if (!cancelingThreads.has(input.threadId)) await admitNext(input.threadId);

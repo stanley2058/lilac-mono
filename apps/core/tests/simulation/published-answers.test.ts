@@ -83,9 +83,20 @@ describe("published answers", () => {
   });
 
   const day = 24 * 60 * 60_000;
-  function visible() {
+  const notice = "This answer could not be posted in full. Ask me to send it again.";
+
+  function visible(delay?: number) {
     const publish = world();
     publish("request", "all", 1);
+    if (delay !== undefined) {
+      state.requests.set("taker", {
+        requestId: "request",
+        endedOn: state.simulation.wallNow,
+        terminalAt: state.simulation.wallOf("core"),
+        inputs: ["channel-1/message-1"],
+      } as unknown as Request);
+      if (delay > 0) state.simulation.suspend(delay);
+    }
     const { chat } = state;
     const { server } = chat;
     const file = {
@@ -110,6 +121,37 @@ describe("published answers", () => {
       expect(check).toThrow(/reply-1.*after downtime/u);
     },
   );
+
+  it("a delayed first reply cannot extend the repair deadline of its delivery", () => {
+    const { server, id, check } = visible(60_000);
+    state.simulation.suspend(day - 60_001);
+    server.edit(id, { content: "all" });
+    check();
+    state.simulation.suspend(1);
+    server.edit(id, { content: "*Replying...*" });
+    expect(check).toThrow(/is unfinished again/u);
+  });
+
+  it("a Core clock jump ends the repair window even before a full day of world time", () => {
+    const { server, id, check } = visible(60_000);
+    state.simulation.suspend(day - 120_000);
+    state.simulation.setClock("core", 59_999);
+    server.edit(id, { content: "all plus more" });
+    check();
+    state.simulation.setClock("core", 1);
+    server.edit(id, { content: "all" });
+    expect(check).toThrow(/lost its text/u);
+  });
+
+  it("a delivery's repair deadline also protects a late reply from deletion", () => {
+    const { server, id, check } = visible(60_000);
+    server.create(server.idOf("channel-1"), { content: "all" }, []);
+    state.chat.assign("reply-2", "request");
+    state.simulation.suspend(day - 60_000);
+    server.delete(id);
+    state.chat.rest.deleted.push("reply-1");
+    expect(check).toThrow(/was deleted/u);
+  });
 
   it("checks files independently of text at the repair deadline", () => {
     const { server, id, check } = visible();
@@ -144,15 +186,51 @@ describe("published answers", () => {
   });
 
   it("catches a false loss claim even after the transcript expires", () => {
-    const { server } = visible();
-    state.requests.set("taker", {
-      requestId: "request",
-      endedOn: state.simulation.wallNow,
-      inputs: ["channel-1/message-1"],
-    } as unknown as Request);
+    const { server } = visible(0);
     state.simulation.suspend(40 * day);
-    const notice = "This answer could not be posted in full. Ask me to send it again.";
     server.create(server.idOf("channel-1"), { content: notice }, []);
     expect(leftovers(state)).toContain("reply-2 is left over though the answer above it is whole");
+  });
+
+  function withIncompleteAnswer() {
+    const { server } = visible(0);
+    state.requests.set("other", {
+      requestId: "other",
+      endedOn: state.simulation.wallNow,
+      terminalAt: state.simulation.wallOf("core"),
+      inputs: ["channel-1/message-2"],
+    } as unknown as Request);
+    return server;
+  }
+
+  it("checks a loss notice against its own answer when another request is incomplete", () => {
+    const server = withIncompleteAnswer();
+    state.simulation.suspend(40 * day);
+    server.create(server.idOf("channel-1"), { content: notice }, []);
+    state.chat.assign("reply-2", "other");
+    expect(leftovers(state)).toEqual([]);
+    server.create(server.idOf("channel-1"), { content: notice }, []);
+    state.chat.assign("reply-3", "request");
+    const found = ["reply-3 is left over though the answer above it is whole"];
+    expect(leftovers(state)).toEqual(found);
+    state.unreadable = new Set(["other"]);
+    expect(leftovers(state)).toEqual(found);
+  });
+
+  it("remembers which request sent a standalone notice after the stored link expires", () => {
+    const server = withIncompleteAnswer();
+    server.create(server.idOf("channel-1"), { content: notice }, []);
+    expect(leftovers(state)).toEqual([]);
+    state.records.read = <Row>(sql: string, id?: unknown) =>
+      sql.includes("answer_messages") && id === server.idOf("reply-2")
+        ? [{ requestId: "request" } as Row]
+        : [];
+    state.hasTranscriptOf = () => true;
+    const found = ["reply-2 is left over though the answer above it is whole"];
+    expect(leftovers(state)).toEqual(found);
+    state.simulation.suspend(40 * day);
+    state.records.read = () => [];
+    state.hasTranscriptOf = () => false;
+    expect(leftovers(state)).toEqual(found);
   });
 });

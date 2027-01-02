@@ -48,6 +48,15 @@ function restartDescription(entry: Enqueued): string {
   return `Core downtime interrupted request ${entry.requestId} and no checkpoint is available.`;
 }
 
+export function recordFailedRecovery(entry: Enqueued, store: DisruptionStore | undefined) {
+  if (!entry.resumed || !entry.requestDeliveryId) return;
+  return store?.recordDisruption?.(
+    entry.sessionId,
+    `recovery-failed:${entry.requestDeliveryId}`,
+    `${restartDescription(entry)} ${progress(entry, entry.lastProgressAt ?? entry.promptComposedTs)} Recovery failed before a model step completed. Verify any unconfirmed effects before repeating the work.`,
+  );
+}
+
 /** Add unread facts after compaction, including on retry. Only a completed model step consumes them. */
 export function runDisruptions(entry: Enqueued, store: DisruptionStore | undefined) {
   const { sessionId } = entry;
@@ -124,5 +133,12 @@ export function runDisruptions(entry: Enqueued, store: DisruptionStore | undefin
     const saved = store?.acknowledgeDisruptions?.(sessionId, included);
     if (saved) unwrapOrSignalHostFailure(saved);
   }
-  return { initialNotices, decorate, requestSent, consumed, observeClock };
+  return {
+    initialNotices,
+    decorate,
+    requestSent,
+    consumed,
+    observeClock,
+    hasUnreadRestart: () => pendingRestart,
+  };
 }

@@ -8,7 +8,7 @@ import {
   isAnthropicModelSpec,
   withStableAnthropicUpstreamOrder,
 } from "./anthropic-fallback-media";
-import type { ModelMessage, ToolSet } from "ai";
+import { wrapLanguageModel, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import type {
   AiSdkPiAgentOptions,
   AiSdkPiAgent,
@@ -183,6 +183,7 @@ function signalCompositionHost(error: Error): never {
   );
 }
 export function createCoreAgentComposition(input: {
+  readonly requireCurrentInput: () => void;
   readonly diagnosticContext?: ResponsesDiagnosticContext;
   readonly getBinding: () => CoreAgentBinding;
   readonly claude: CoreClaudeComposition;
@@ -297,6 +298,21 @@ export function createCoreAgentComposition(input: {
     input.onReplayFallback(error);
     return true;
   };
+  const compactionModel = (model: LanguageModel): LanguageModel => {
+    input.requireCurrentInput();
+    if (typeof model === "string") return model;
+    // The SDK can retry the same chunk or server request without re-entering preflight.
+    return wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v4",
+        wrapStream: ({ doStream }) => {
+          input.requireCurrentInput();
+          return doStream();
+        },
+      },
+    });
+  };
   const compaction: Pick<
     CompactionOptions,
     | "summaryModel"
@@ -306,14 +322,16 @@ export function createCoreAgentComposition(input: {
     | "serverCompaction"
     | "serverCompactionEnabled"
   > = {
-    summaryModel: externalToolRuntime
-      ? () =>
-          resolveCoreClaudeCompactionSummaryModel({
-            run: input.claude.run ?? runtime?.currentRun() ?? null,
-            fallback: () => input.getBinding().resolved.model,
-            onFailure: input.onUtilityModelFailure,
-          })
-      : "current",
+    summaryModel: () => {
+      if (!externalToolRuntime) return compactionModel(input.getAgent().state.model);
+      return compactionModel(
+        resolveCoreClaudeCompactionSummaryModel({
+          run: input.claude.run ?? runtime?.currentRun() ?? null,
+          fallback: () => input.getBinding().resolved.model,
+          onFailure: input.onUtilityModelFailure,
+        }),
+      );
+    },
     thresholdInputSource: externalToolRuntime ? "transcript-estimate" : "usage",
     inputEstimateFloor: runtime ? (estimate) => runtime.inputEstimateFloor(estimate) : undefined,
     decorateRequestPayload: (payload) => {
@@ -337,7 +355,7 @@ export function createCoreAgentComposition(input: {
         );
       const agent = input.getAgent();
       const compacted = await compactWithOpenAIResponsesResult({
-        model: agent.state.model,
+        model: compactionModel(agent.state.model),
         replayKey,
         portableSummary,
         messages,

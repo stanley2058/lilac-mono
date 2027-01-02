@@ -63,9 +63,16 @@ import { agentIdentity, nativeUserDisplay } from "@stanley2058/lilac-native-stor
 import { NativeCatalogService } from "./catalogs";
 import { NativeConfigService, type NativeConfigFiles } from "./config-service";
 import type { McpOAuthControl } from "@stanley2058/lilac-mcp/oauth-control";
-import { createNativeExecution, type NativeRunnerControl } from "./execution";
+import {
+  createNativeExecution,
+  type NativeRunnerControl,
+  type ReadNativeDelivery,
+} from "./execution";
 import { nativeFailure, NativeStoreFailure } from "@stanley2058/lilac-native-store/errors";
-import { RequestDeliverySqliteFailure } from "@stanley2058/lilac-request-delivery/types";
+import {
+  RequestDeliverySqliteFailure,
+  type RequestDeliveryState,
+} from "@stanley2058/lilac-request-delivery/types";
 import { createNativeGateway } from "./gateway";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { consumerId } from "@stanley2058/lilac-event-bus/event-bus-consumer";
@@ -150,6 +157,16 @@ type NativeOutputSubscription = {
   stop(): Promise<ResultType<void, EventDeliveryStopFailed>>;
 };
 
+export function nativeDeliveryState(record: RequestDeliveryState) {
+  if (record.state !== "terminal") return "owned" as const;
+  const { kind, code } = record.outcome;
+  if (kind === "failed" && code === "interactive-expired") return "interactive-expired" as const;
+  if (kind === "abandoned" && code === "target-expired") return "target-expired" as const;
+  if (kind === "abandoned" && code === "schedule-expired") return "cancelled" as const;
+  if (kind === "completed" || kind === "cancelled" || kind === "abandoned") return kind;
+  return "failed" as const;
+}
+
 export type NativeRuntimeOptions = {
   jobs?: JobService;
   schedules?: ScheduleService;
@@ -174,9 +191,7 @@ export type NativeRuntimeOptions = {
   workflows: DurableWorkflowStore;
   externalOutputs?: ExternalOutputs;
   externalHistory?: ExternalHistory;
-  deliveryState: (
-    id: string,
-  ) => ResultType<"missing" | "owned" | "completed" | "failed" | "cancelled" | "abandoned", Error>;
+  deliveryState: ReadNativeDelivery;
   reportFatalError: (error: Error) => void;
   warn: (message: string, error: Error) => void;
   publishableKey?: string;
@@ -1180,6 +1195,19 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       });
   }
 
+  /** Native acceptance creates a command receipt before the input gets its own delivery ID. */
+  function hasJobWake(input: {
+    readonly wakeId: string;
+    readonly threadId: string;
+    readonly userId: string | null;
+  }): ResultType<boolean, Error> {
+    const commandId = `${NATIVE_JOB_WAKE_COMMAND_PREFIX}${input.wakeId}`;
+    if (input.userId !== null) return store.hasCommand(input.userId, commandId);
+    return store
+      .getThreadRecord(input.threadId)
+      .andThen((thread) => store.hasCommand(thread.starterId, commandId));
+  }
+
   /** The wake of a closed thread is not waited for, so that the next one learns of the closure. */
   function isJobWakeUnfinished(input: {
     readonly wakeId: string;
@@ -1194,6 +1222,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
 
   return Result.ok({
     deliverJobWake,
+    hasJobWake,
     isJobWakeUnfinished,
     isThreadClosed,
     canRunCommands,

@@ -192,4 +192,6 @@ export type SendOpts = {
    * fails the send, also one of its own retries, as soon as it may have forgotten the key.
    */
   cardKeySince?: number;
+  /** Recheck before posting a relay failure notice after a channel lookup. */
+  mayStillWrite?: () => boolean;
 };

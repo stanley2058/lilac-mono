@@ -8,7 +8,7 @@ import type {
   ToolResultPart,
 } from "ai";
 import type { Result as ResultType } from "better-result";
-import type { AgentHostServices } from "./agent-adapter";
+import type { AgentAdapterFailure, AgentHostServices } from "./agent-adapter";
 import type {
   AgentState,
   AgentEvent,
@@ -81,6 +81,11 @@ export type ModelViewWireContext = {
 
 export interface AgentExecutionHost<TOOLS extends ToolSet = ToolSet> extends AgentHostServices {
   controlBoundary(): Promise<"stop" | "again" | "ready">;
+  refreshContinuationPayload(context: {
+    scopeId: string;
+    messages: readonly ModelMessage[];
+    signal: AbortSignal;
+  }): Promise<ResultType<readonly ModelMessage[], AgentAdapterFailure>>;
   prepareRequest(request: {
     executionMode: "local-tools" | "provider-tools";
     signal?: AbortSignal;

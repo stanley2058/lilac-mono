@@ -158,11 +158,13 @@ export function createDiscordQuestionPort(input: {
     findCard: async ({ sessionRef, postedAfter, hasToken }) => {
       const found = await input.adapter.findCard?.(sessionRef, {
         postedAfter,
-        isCard: ({ actionIds }) =>
-          actionIds.some((actionId) => {
+        isCard: ({ actionIds }) => {
+          const matches = actionIds.map((actionId) => {
             const action = parseDiscordQuestionActionId(actionId);
             return action !== null && hasToken(action.token);
-          }),
+          });
+          return matches.some(Boolean);
+        },
       });
       return (found ?? Result.ok(null)).map((ref) => ref && toDiscordRef(ref));
     },

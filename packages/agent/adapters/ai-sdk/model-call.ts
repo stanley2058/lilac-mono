@@ -1,4 +1,5 @@
 import {
+  gateway,
   streamText,
   wrapLanguageModel,
   type UserModelMessage,
@@ -49,7 +50,7 @@ export interface AiSdkModelCallInput {
   providerOptions?: Parameters<typeof streamText>[0]["providerOptions"];
   download?: DownloadFunction;
   maxRetries?: number;
-  beforeProviderRetry?: AiSdkPiAgentOptions["beforeProviderRetry"];
+  beforeProviderDispatch?: AiSdkPiAgentOptions["beforeProviderDispatch"];
   abortSignal?: AbortSignal;
   host: {
     emit(event: AgentEvent<ToolSet>): void;
@@ -141,22 +142,22 @@ function normalizeMessageProviderOptions<T extends ModelMessage>(message: T): T 
   };
 }
 
-// The SDK retries the prepared prompt internally, without another agent step.
-function withRetryNotices(input: AiSdkModelCallInput, notices: UserModelMessage[]): LanguageModel {
-  const { model, beforeProviderRetry } = input;
-  if (!beforeProviderRetry || input.maxRetries === 0 || typeof model === "string") return model;
-  let first = true;
+// The SDK can await downloads and retry a prepared prompt without another agent step.
+// Check each handoff synchronously, with no await between the event and provider dispatch.
+function withDispatchNotices(
+  input: AiSdkModelCallInput,
+  notices: UserModelMessage[],
+): LanguageModel {
+  const model =
+    typeof input.model === "string"
+      ? (globalThis.AI_SDK_DEFAULT_PROVIDER ?? gateway).languageModel(input.model)
+      : input.model;
   return wrapLanguageModel({
     model,
     middleware: {
       specificationVersion: "v4",
-      transformParams: async ({ params }) => {
-        if (first) {
-          first = false;
-          return params;
-        }
-        notices.push(...beforeProviderRetry([...input.messages, ...notices]));
-        if (!notices.length) return params;
+      wrapStream: ({ model, params }) => {
+        notices.push(...(input.beforeProviderDispatch?.([...input.messages, ...notices]) ?? []));
         const additions = notices.map(({ content, providerOptions }) => ({
           role: "user" as const,
           content:
@@ -165,7 +166,10 @@ function withRetryNotices(input: AiSdkModelCallInput, notices: UserModelMessage[
               : content.filter((part) => part.type === "text"),
           providerOptions,
         }));
-        return { ...params, prompt: [...params.prompt, ...additions] };
+        input.host.emit({ type: "model_request_sent" });
+        return model.doStream(
+          additions.length ? { ...params, prompt: [...params.prompt, ...additions] } : params,
+        );
       },
     },
   });
@@ -176,7 +180,7 @@ export async function executeAiSdkModelCall(
 ): Promise<AiSdkModelCallResult> {
   const notices: UserModelMessage[] = [];
   const result = streamText({
-    model: withRetryNotices(input, notices),
+    model: withDispatchNotices(input, notices),
     instructions: input.system,
     messages: input.messages,
     ...(input.tools === undefined ? {} : { tools: input.tools }),

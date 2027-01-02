@@ -13,6 +13,7 @@ const CHANNELS = [
   "deleted-trigger",
   "steer",
   "follow-up",
+  "pending-question",
 ] as const;
 
 let discord: FakeDiscord;
@@ -390,3 +391,49 @@ test("a plain reply to the running output is answered as a follow-up after the r
     message_id: followUp.id,
   });
 }, 60_000);
+
+test("a deferred Discord question regains missing buttons and survives another restart", async () => {
+  const channelId = discord.channel("pending-question");
+  const posted = Promise.withResolvers<void>();
+  const tag = e2e.model.script("discord-question", (_request, model) => {
+    if (model.step > 0) {
+      posted.resolve();
+      return {
+        toolCalls: [{ name: "skip_reply", args: { reason: "Waiting for question_result" } }],
+      };
+    }
+    return {
+      toolCalls: [
+        {
+          name: "question",
+          args: {
+            mode: "deferred",
+            questions: [
+              {
+                id: "color",
+                header: "Color",
+                question: "Which color should the banner use?",
+                options: [
+                  { id: "red", label: "Red", description: "Warm" },
+                  { id: "blue", label: "Blue", description: "Cool" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+  });
+  discord.userMessage({ channelId, content: `${tag} Ask me for a color.`, mentionBot: true });
+  const cards = () =>
+    discord.botMessages(channelId).filter((message) => message.components?.length);
+  const original = await discord.waitFor(() => cards()[0], "question with buttons");
+  await posted.promise;
+  discord.messages.set(original.id, { ...original, components: [] });
+  await e2e.restart({ kill: true });
+  const restored = await discord.waitFor(() => cards()[0], "repaired question");
+  expect(restored.id).toBe(original.id);
+  expect(restored.components?.length).toBe(original.components?.length);
+  await e2e.restart();
+  expect(cards().map((card) => card.id)).toEqual([original.id]);
+}, 90_000);

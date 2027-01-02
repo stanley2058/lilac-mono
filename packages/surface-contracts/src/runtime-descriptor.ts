@@ -97,7 +97,10 @@ export type SurfaceRelayFinalization<P extends RegisteredSurfacePlatform> = {
     readonly requestId: string;
     readonly sessionId: string;
   }): Promise<ResultType<void, SurfaceIngressAcknowledgementCleanupFailed>>;
-  cleanupSkippedOutput?(input: { readonly ref: MsgRefFor<P> }): Promise<void>;
+  cleanupSkippedOutput?(input: {
+    readonly ref: MsgRefFor<P>;
+    readonly mayStillWrite?: () => boolean;
+  }): Promise<void>;
 };
 
 export type SurfaceRelayPolicy<P extends RegisteredSurfacePlatform> = {

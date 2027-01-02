@@ -1459,7 +1459,7 @@ describe("storage errors at intake", () => {
         data: { run: 1, finalText: `Error: ${failureText}` },
       },
     ]);
-    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "record-damaged" }]);
   });
 
   it("stores the failure's number before publishing even if the first write fails", async () => {
@@ -1570,6 +1570,16 @@ describe("storage errors at intake", () => {
 
   it.each([
     {
+      name: "its Discord wake record names",
+      requestId: "discord:channel:message:wake:scheduled",
+      storedJson: storedRequest({
+        request_id: "discord:channel:message:wake:scheduled",
+        session_id: "channel",
+        request_client: "discord",
+      }),
+      route: { session_id: "channel", request_client: "discord" },
+    },
+    {
       name: "its record names",
       requestId: "req:damaged",
       storedJson: storedRequest({
@@ -1623,7 +1633,7 @@ describe("storage errors at intake", () => {
     expect(routes.length).toBeGreaterThan(0);
     for (const headers of routes)
       expect(headers).toMatchObject({ ...request.route, request_id: requestId });
-    expect(storage.outcomes).toEqual([{ kind: "failed", code: "intake-failed" }]);
+    expect(storage.outcomes).toEqual([{ kind: "failed", code: "record-damaged" }]);
   });
 
   it.each([
@@ -2647,6 +2657,22 @@ describe("storage errors at intake", () => {
     };
   }
 
+  it("commits redelivery of completed native work without rejecting it", async () => {
+    const f = await unreadNative(() => Result.err(nativeFailure("stale", "already completed")));
+    await using harness = f.harness;
+    const { requestDeliveryId } = f.message;
+    (
+      await f.storage.requestDelivery.terminalize({
+        requestDeliveryId,
+        outcome: { kind: "completed" },
+        transportCommitRequired: true,
+      })
+    ).unwrap();
+    await harness.publish(f.message);
+    expect(f.storage.outcomes).toEqual([{ kind: "completed" }]);
+    expect(f.settled).toEqual([]);
+  });
+
   it("cancels a native message that its user stops before intake gives up on its store", async () => {
     let validations = 0;
     const f = await unreadNative(() => {
@@ -2659,7 +2685,7 @@ describe("storage errors at intake", () => {
     (await harness.runner.cancelNativeSession(sessionId, stopped)).unwrap();
     await harness.publish(f.message);
 
-    expect(validations).toBe(5);
+    expect(validations).toBe(0);
     expect(f.storage.outcomes).toEqual([{ kind: "cancelled", code: "native-admission-rejected" }]);
     expect(f.lifecycle.states).toEqual([]);
     expect(f.settled).toEqual(["cancelled"]);

@@ -9,6 +9,7 @@ import {
 } from "@stanley2058/lilac-surface-native/output";
 import { describe, expect, it, spyOn } from "bun:test";
 import path from "node:path";
+import { existsSync } from "node:fs";
 import {
   buildCoreLineageManifestV2,
   createLilacBus,
@@ -18,7 +19,8 @@ import {
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
 import { parseCoreConfigV2ToUniversal } from "@stanley2058/lilac-utils";
-import { jsonSchema, tool, type ModelMessage } from "ai";
+import { APICallError, jsonSchema, tool, type ModelMessage } from "ai";
+import { SERVER_COMPACTION_REQUEST_HEADER } from "@stanley2058/lilac-utils/server-compaction-request";
 import { MockLanguageModelV4 } from "ai/test";
 import { Result } from "better-result";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
@@ -71,6 +73,7 @@ import {
   temporaryTranscriptStore,
   scriptedModelConfig,
   temporaryDirectory,
+  panicCommand,
   FICTIONAL_OPENAI_MODELS,
   TEST_BLOB_STORE,
   level1PhasedTextStep,
@@ -90,6 +93,9 @@ import {
   claudeRun,
 } from "./bus-agent-runner-test-support";
 import { useTestBlobStore } from "./bus-agent-runner-test-support";
+import { fixture as nativeFixture } from "../../../../../packages/surface-native/tests/execution-fixture";
+import { nativeDeliveryState } from "@stanley2058/lilac-surface-native/runtime";
+import { corePreparedRequestEnvelopeSchema } from "@stanley2058/lilac-request-delivery/core-integration";
 
 useTestBlobStore();
 
@@ -253,6 +259,111 @@ function idleLiveParentBridge(
     }),
   } as unknown as NonNullable<RunnerParams["workflowLiveParentBridge"]>;
 }
+
+describe("interactive expiry during compaction", () => {
+  const day = 24 * 60 * 60_000;
+  it.each([
+    ["preparation", []],
+    ["between chunks", ["summary"]],
+    ["before server", ["summary"]],
+    ["summary retry", ["summary"]],
+    ["server retry", ["summary", "server"]],
+    ["still current", ["summary", "server", "main"]],
+  ] as const)(
+    "checks each dispatch against the last progress time, expiry at %s",
+    async (suspension, expected) => {
+      let now = Date.now();
+      using delivery = openRequestDelivery(TEST_BLOB_STORE, () => now);
+      const { store, requestDelivery } = delivery;
+      const requestDeliveryId = crypto.randomUUID();
+      const sessionId = "compact";
+      const requestId = "github:compact:1";
+      const messages: StoredMessageV1[] = [];
+      for (let i = 0; i < (suspension === "between chunks" ? 3 : 1); i++) {
+        messages.push(
+          { role: "user", content: `question ${i} ${"word ".repeat(12_500)}` },
+          { role: "assistant", content: "earlier answer" },
+        );
+      }
+      messages.push({ role: "user", content: "the next question" });
+      prepareGithubRequest(store, {
+        requestDeliveryId,
+        requestId,
+        sessionId,
+        messages,
+        createdAt: now,
+      });
+      await requestDelivery.handleDelivery(requestDeliveryId);
+      const accepted = requestDelivery.loadAccepted(requestDeliveryId).unwrap()!;
+      const config = scriptedModelConfig();
+      const model = "openai/test-compaction";
+      config.models.main = {
+        model,
+        ...(suspension === "between chunks" ? {} : { options: { openai_server_compaction: true } }),
+      };
+      config.models.capability = {
+        forceUnknownProviders: ["openai"],
+        overrides: { [model]: { limit: { context: 20_000, output: 1_000 } } },
+      };
+      const calls: string[] = [];
+      const clock = spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        await using harness = await startScriptedRunner({
+          config,
+          requestDelivery,
+          startPaused: true,
+          createAgent: (options) =>
+            new AiSdkPiAgent({
+              ...options,
+              beforeStep: async (step) => {
+                await options.beforeStep?.(step);
+                if (suspension === "preparation") now += day;
+                if (suspension === "still current") now += day - 1;
+              },
+              model: new MockLanguageModelV4({
+                doStream: async ({ prompt, headers }) => {
+                  const summary = JSON.stringify(prompt).includes("anchored context summarization");
+                  const kind = summary
+                    ? "summary"
+                    : headers?.[SERVER_COMPACTION_REQUEST_HEADER]
+                      ? "server"
+                      : "main";
+                  calls.push(kind);
+                  if (suspension === `${kind} retry` && calls.indexOf(kind) === calls.length - 1) {
+                    now += day;
+                    throw new APICallError({
+                      message: "rate limited",
+                      url: "https://provider.test",
+                      requestBodyValues: {},
+                      statusCode: 429,
+                      responseHeaders: { "retry-after-ms": "0" },
+                      isRetryable: true,
+                    });
+                  }
+                  if (summary && suspension === "between chunks") now += day;
+                  if (summary && suspension === "before server") now += day + 1;
+                  return level1TextStep("done");
+                },
+              }),
+            }),
+        });
+        (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+        harness.runner.activate();
+        await harness.runner.waitForIdle();
+        expect(calls).toEqual([...expected]);
+        expect(store.load(requestDeliveryId).unwrap()).toMatchObject({
+          state: "terminal",
+          outcome:
+            suspension === "still current"
+              ? { kind: "completed" }
+              : { kind: "failed", code: "interactive-expired" },
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+});
 
 it("uses the window of the model selected after a config reload during preparation", async () => {
   const config = scriptedModelConfig();
@@ -1278,6 +1389,68 @@ describe("durable accepted runner recovery", () => {
       expect(recovered.notices).toHaveLength(1);
       expect(recovered).toMatchObject({ owner: "terminal", steer: "terminal" });
     });
+  });
+
+  it("ends a native steer first delivered after its target expired", async () => {
+    using delivery = openRequestDelivery();
+    const { store, requestDelivery } = delivery;
+    const native = nativeFixture(undefined, false, (id) =>
+      store.state(id).map(nativeDeliveryState),
+    );
+    const prepare = async () => {
+      (await native.execution.kick(native.thread.id)).unwrap();
+      const envelope = corePreparedRequestEnvelopeSchema.parse(native.published.at(-1));
+      const request = native.request();
+      store
+        .prepare({
+          requestDeliveryId: request.requestDeliveryId,
+          requestId: request.requestId,
+          envelope,
+          inputHandles: [],
+          createdAt: Date.now(),
+        })
+        .unwrap();
+      return request;
+    };
+    try {
+      native.submit("first");
+      const first = await prepare();
+      await requestDelivery.handleDelivery(first.requestDeliveryId);
+      const input = native.submit("only while running", "steer");
+      const late = await prepare();
+      (
+        await requestDelivery.terminalize({
+          requestDeliveryId: first.requestDeliveryId,
+          outcome: { kind: "failed", code: "interactive-expired" },
+          transportCommitRequired: false,
+        })
+      ).unwrap();
+      (await native.execution.runnerLifecycle.settled(first, "failed")).unwrap();
+      await using harness = await startScriptedRunner({
+        requestDelivery,
+        nativeExecution: native.execution.runnerLifecycle,
+      });
+      await harness.publish({
+        ...late,
+        queue: "steer",
+        requestClient: "native",
+        text: "only while running",
+      });
+      await harness.runner.waitForIdle();
+      (await native.execution.kick()).unwrap();
+      expect(store.state(late.requestDeliveryId).unwrap()).toMatchObject({
+        state: "terminal",
+        outcome: { kind: "abandoned", code: "target-expired" },
+      });
+      expect(native.store.getInput(input.inputId).unwrap()).toMatchObject({
+        state: "target-ended",
+        mode: "steer",
+        deliveryId: late.requestDeliveryId,
+      });
+      expect(native.published).toHaveLength(2);
+    } finally {
+      native.close();
+    }
   });
 
   it("ends a redelivered control of an expired target without starting a model turn", async () => {
@@ -3882,6 +4055,86 @@ describe("restart after a finished answer", () => {
 
     expect(order).toEqual([...expected]);
   });
+
+  it("retains the interruption when recovery fails before a model step completes", async () => {
+    const { answers, database } = createTestAnswers();
+    try {
+      await using harness = await startScriptedRunner({
+        answers,
+        agentRunJournal: testJournal(),
+        createAgent: () => {
+          throw new Error("saved model unavailable");
+        },
+      });
+      const requestId = "github:restarted:unavailable";
+      const accepted = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId,
+        sessionId: "restarted",
+        queue: "prompt",
+        messages: [question],
+      });
+      (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+      await harness.runner.waitForIdle();
+      const pending = answers.pendingDisruptions("restarted").unwrap();
+      expect(pending).toHaveLength(1);
+      expect(pending[0]?.text).toContain(requestId);
+      expect(pending[0]?.text).toContain("Verify");
+    } finally {
+      database.close();
+    }
+  });
+
+  for (const stage of ["start publication", "module import"]) {
+    it(`does not execute a custom command that expires during its ${stage}`, async () => {
+      await using temporary = await temporaryDirectory();
+      const customCommands = await panicCommand(temporary.dataDir);
+      const loaded = path.join(temporary.dataDir, "loaded");
+      const executed = path.join(temporary.dataDir, "executed");
+      await Bun.write(
+        customCommands.get("panic")!.entrypointPath,
+        `
+      await Bun.write(${JSON.stringify(loaded)}, "loaded");
+      export async function execute() {
+        await Bun.write(${JSON.stringify(executed)}, "executed");
+        return { type: "json", value: null };
+      }
+    `,
+      );
+      const start = Date.now();
+      let published = false;
+      using _clock = spyOn(Date, "now").mockImplementation(() =>
+        (stage === "start publication" ? published : existsSync(loaded))
+          ? start + 25 * 3_600_000
+          : start,
+      );
+      const bus = createLilacBus(
+        createInMemoryRawBus({
+          onPublish: (type) => {
+            if (type === lilacEventTypes.EvtAgentOutputToolCall) published = true;
+          },
+        }),
+      );
+      await using harness = await startScriptedRunner({
+        bus,
+        customCommands,
+        agentRunJournal: testJournal(),
+      });
+      const accepted = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: "github:restarted:command",
+        sessionId: "restarted",
+        queue: "prompt",
+        messages: [question],
+        raw: { customCommand: { name: "panic", args: [], text: "/lilac:panic", source: "text" } },
+      });
+      (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+      await harness.runner.waitForIdle();
+      expect(published).toBe(true);
+      expect(existsSync(loaded)).toBe(stage === "module import");
+      expect(existsSync(executed)).toBe(false);
+    });
+  }
 
   it("continues an answer that a stop interrupted", async () => {
     const requestId = "github:restarted:interrupted";

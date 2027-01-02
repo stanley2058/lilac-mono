@@ -77,6 +77,9 @@ function answer(
     forgetFiles: () => {
       mayLackFiles = true;
     },
+    forgetFinal: () => {
+      messages = new AnswerMessages(messages.list().filter(({ part }) => part !== "final:0"));
+    },
     /** The output of an earlier run is there, although no record of its messages is. */
     repeat: (value: string) => {
       repeatedText = value;
@@ -1360,6 +1363,154 @@ describe.concurrent("the messages of a Discord answer", () => {
     },
   );
 
+  it.each([
+    { visible: 1, recovered: [2] },
+    { visible: 1, recovered: [2, 3] },
+    { visible: 1, recovered: [1, 2] },
+    { visible: 10, recovered: [10, 11] },
+    { visible: 12, recovered: [11, 13] },
+  ])(
+    "combines $visible visible files with a partial replay of $recovered",
+    async ({ visible, recovered }) => {
+      const started = answer("preview");
+      started.hidePreviews();
+      const post = async (indices: readonly number[]) => {
+        const out = started.output();
+        const files = indices.map((index): SurfaceOutputPart => ({
+          type: "attachment.add",
+          attachment: makeAttachment(index),
+        }));
+        await show(out, text("Done."), ...files);
+        (await out.finish()).unwrap();
+        started.restartIn("preview");
+      };
+      const original = Array.from({ length: visible }, (_, i) => i + 1);
+      await post(original);
+      started.forgetFiles();
+      await post(recovered);
+      await post(recovered);
+      const files = started.attachedFiles();
+      expect(files.every((batch) => batch.length <= 10)).toBe(true);
+      expect(files.flat()).toEqual(
+        [...new Set([...original, ...recovered])].map((index) => makeAttachment(index).filename),
+      );
+    },
+  );
+
+  it.each(["preview", "inline"] as const)(
+    "checks later overflow replies before adding files during partial %s replay",
+    async (mode) => {
+      const started = answer(mode);
+      started.hidePreviews();
+      const large = new Uint8Array(13 * 1024 * 1024);
+      const post = async (indices: number[]) => {
+        const out = started.output();
+        const files = indices.map((index): SurfaceOutputPart => ({
+          type: "attachment.add",
+          attachment:
+            index <= 10 ? makeAttachment(index) : { ...makeAttachment(index), bytes: large },
+        }));
+        await show(out, text("Done."), ...files);
+        (await out.finish()).unwrap();
+        started.restartIn(mode);
+      };
+      await post(Array.from({ length: 12 }, (_, index) => index + 1));
+      const before = started.attachedFiles();
+      expect(before.map((files) => files.length)).toEqual([10, 1, 1]);
+      started.forgetFiles();
+      await post([12]);
+      expect(started.attachedFiles()).toEqual(before);
+      await post([12, 12]);
+      await post([12, 12]);
+      const names = started.attachedFiles().flat();
+      expect(names.filter((name) => name === makeAttachment(12).filename)).toHaveLength(2);
+      expect(names).toHaveLength(13);
+    },
+  );
+
+  it.each([
+    { count: 1, filesOnly: false },
+    { count: 11, filesOnly: false },
+    { count: 11, filesOnly: true },
+  ])(
+    "counts the $count uploads above an inline steer only for that lane, files only below: $filesOnly",
+    async ({ count, filesOnly }) => {
+      const started = answer("inline");
+      const files = Array.from({ length: count }, (_, index): SurfaceOutputPart => ({
+        type: "attachment.add",
+        attachment: makeAttachment(index),
+      }));
+      const above = async () => {
+        const first = started.output(0);
+        await show(first, text("Above."), ...files);
+        (await first.abort("reanchor")).unwrap();
+      };
+      await above();
+      started.forgetFiles();
+      for (let replay = 0; replay < 2; replay++) {
+        started.restartIn("inline");
+        await above();
+        const below = started.output(1);
+        if (!filesOnly) await show(below, text("Below."));
+        await show(below, files.at(-1)!);
+        (await below.finish()).unwrap();
+        const shown = started.attachedFiles().flat();
+        expect(shown).toHaveLength(count + 1);
+        expect(shown.filter((name) => name === makeAttachment(count - 1).filename)).toHaveLength(2);
+      }
+    },
+  );
+
+  it("counts the whole preview answer when it moves below a steer", async () => {
+    const started = answer("preview");
+    started.hidePreviews();
+    const files = Array.from({ length: 11 }, (_, index): SurfaceOutputPart => ({
+      type: "attachment.add",
+      attachment: makeAttachment(index),
+    }));
+    const first = started.output(0);
+    await show(first, ...files);
+    (await first.finish()).unwrap();
+    const before = started.operations.length;
+    started.restartIn("preview");
+    started.forgetFiles();
+    const moved = started.output(1);
+    await show(moved, ...files);
+    (await moved.finish()).unwrap();
+    expect(started.operations).toHaveLength(before);
+    expect(started.attachedFiles().flat()).toHaveLength(11);
+  });
+
+  it.each(["preview", "inline"] as const)(
+    "uses the surviving overflow reply when the %s file-only final is gone",
+    async (mode) => {
+      const started = answer(mode);
+      started.hidePreviews();
+      const files = Array.from({ length: 11 }, (_, index): SurfaceOutputPart => ({
+        type: "attachment.add",
+        attachment: makeAttachment(index),
+      }));
+      const first = started.output();
+      await show(first, ...files);
+      const { created } = (await first.finish()).unwrap();
+      expect(created).toHaveLength(2);
+      await started.deleteMessage(created[0]!.messageId);
+      started.forgetFiles();
+      const before = started.operations.length;
+      for (let replay = 0; replay < 2; replay++) {
+        started.restartIn(mode);
+        if (replay > 0) started.forgetFinal();
+        const again = started.output();
+        await show(again, files.at(-1)!);
+        const result = (await again.finish()).unwrap();
+        expect(started.operations).toHaveLength(before);
+        expect(result.last).toEqual(created[1]!);
+        expect(started.attachedFiles()).toEqual([[makeAttachment(10).filename]]);
+        expect(started.recheckDelayMs()).toBeNull();
+      }
+    },
+  );
+
   it("ends no second inline answer before the unrecorded one is gone", async () => {
     const messageFetchFailures: Error[] = [];
     const goneAtTheEnd: boolean[] = [];
@@ -1564,7 +1715,7 @@ describe("a creation that Discord does not answer for minutes", () => {
     const clock = instantClock();
     const out = createTestOutput(started.client, {
       outputMode: "preview",
-      opts: { repairDeadlineMs: deadline, withoutPreview: true },
+      opts: { mayStillWrite: () => Date.now() < deadline, withoutPreview: true },
       retryClock: {
         now: clock.now,
         sleep: async (duration) => {

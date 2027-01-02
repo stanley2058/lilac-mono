@@ -1054,7 +1054,11 @@ export class WorkflowLiveParentBridge {
       const terminalState = run.state === "succeeded" ? "resolved" : run.state;
       const fallbackDisplay = this.buildFallbackDisplay(run.runId, target, terminalState);
 
-      if (this.parents.get(target.parentRequestId) === signal) {
+      // A replayed progress update would reopen the tool that the recovered parent already ended.
+      if (
+        this.parents.get(target.parentRequestId) === signal &&
+        this.input.store.getLiveParentDeliveryState(run.runId) !== "delivered"
+      ) {
         await this.publishParentDisplay(forwarding, target, fallbackDisplay, true);
       }
       return { status: "return", value: Result.ok(undefined) } as const;

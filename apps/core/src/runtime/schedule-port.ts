@@ -26,30 +26,53 @@ function conversationDelivery(
 export function createSchedulePort(surfaces: {
   readonly requests?: Pick<
     ReturnType<typeof createCoreRequestDelivery>["store"],
-    "state" | "answers"
+    "state" | "load" | "answers"
   >;
   readonly runner: () => { readonly isSessionBusy: (sessionId: string) => boolean } | null;
   readonly isBashDisabled: () => boolean;
   readonly safetyMode: (schedule: Schedule) => SessionSafetyMode;
   readonly native: () => Pick<
     NativeRuntime,
-    "deliverJobWake" | "isThreadClosed" | "canRunCommands"
+    "deliverJobWake" | "hasJobWake" | "isThreadClosed" | "canRunCommands"
   > | null;
   readonly discord: () => Pick<DiscordRequestRouter, "publishJobWake"> | null;
   readonly heartbeat: () => Omit<HeartbeatService, "stopOutcome"> | null;
 }): SchedulePort {
   return {
-    previousDelivery: (wakeId) =>
-      surfaces.requests?.state(wakeId).match({
-        ok: (record) => {
-          if (record.state === "prepared") return undefined;
-          if (record.state === "terminal" && record.outcome.code === "record-damaged")
-            return "damaged" as const;
-          return "accepted" as const;
-        },
-        err: (error) =>
-          error._tag === "RequestDeliveryNotFound" ? undefined : ("unavailable" as const),
-      }),
+    previousDelivery: (wakeId, schedule) => {
+      if (schedule.platform === "native") {
+        const receipt = surfaces.native()?.hasJobWake({
+          wakeId,
+          threadId: nativeThreadId(schedule.sessionId),
+          userId: schedule.userId,
+        });
+        if (!receipt) return "unavailable";
+        return receipt.match({
+          ok: (known) => (known ? ("accepted" as const) : undefined),
+          err: () => "unavailable" as const,
+        });
+      }
+      const requests = surfaces.requests;
+      // Recovery still needs accepted work, but a terminal outcome stands even if cleanup data is damaged.
+      return requests
+        ?.state(wakeId)
+        .andThen((record) =>
+          record.state === "accepted" ? requests.load(wakeId) : Result.ok(record),
+        )
+        .match({
+          ok: (record) => {
+            if (record.state === "prepared") return undefined;
+            if (record.state === "terminal" && record.outcome.code === "record-damaged")
+              return "damaged" as const;
+            return "accepted" as const;
+          },
+          err: (error) => {
+            if (error._tag === "RequestDeliveryNotFound") return undefined;
+            if (error._tag === "RequestDeliveryCodecFailure") return "damaged" as const;
+            return "unavailable" as const;
+          },
+        });
+    },
     recordMissed: ({ sessionId }, wakeId, text) =>
       surfaces.requests?.answers.recordDisruption(sessionId, `schedule:${wakeId}`, text) ??
       Result.ok(undefined),

@@ -1296,6 +1296,98 @@ describe("DiscordAdapter.sendMsg content validation", () => {
     });
   });
 
+  it.each([
+    ["skipped reply", "DELETE"],
+    ["failure notice", "POST"],
+    ["plain message", "POST"],
+    ["action card", "POST"],
+    ["create", "POST"],
+    ["edit", "PATCH"],
+    ["remove preview", "DELETE"],
+  ] as const)("blocks a late discord.js retry of a relay %s", async (operation, method) => {
+    let open = true;
+    const dispatched: string[] = [];
+    using _requests = spyOn(DefaultRestOptions, "makeRequest").mockImplementation(
+      async (_url, init) => {
+        dispatched.push(String(init.method));
+        open = false;
+        throw Object.assign(new Error("This operation was aborted"), { name: "AbortError" });
+      },
+    );
+    const base = testConfigWithStatusMessage();
+    const cfg: CoreConfig = {
+      ...base,
+      surface: {
+        ...base.surface,
+        discord: {
+          ...base.surface.discord,
+          outputMode: "preview",
+          outputPreviewModeFinalStyle: "plain",
+        },
+      },
+    };
+    const adapter = createTestDiscordAdapter({ config: cfg });
+    const internals = adapter as unknown as {
+      cfg: CoreConfig;
+      client: unknown;
+      createGatewayClient(cfg: CoreConfig, signal: AbortSignal): Client;
+    };
+    const client = internals.createGatewayClient(cfg, new AbortController().signal);
+    client.rest.setToken("token");
+    const ref = { platform: "discord", channelId: "1", messageId: "2" } as const;
+    const path = "/channels/1/messages/2";
+    const mayStillWrite = () => open;
+    const remove = () => client.rest.delete(path);
+    internals.cfg = cfg;
+    internals.client = {
+      channels: {
+        fetch: async () => ({
+          send: (body: unknown) => client.rest.post("/channels/1/messages", { body }),
+          messages: {
+            delete: remove,
+            fetch: async ({ message }: { message: string }) => ({
+              id: message,
+              channelId: ref.channelId,
+              content: operation === "edit" ? "Draft" : "Done.",
+              attachments: new Collection(),
+              edit: (body: unknown) => client.rest.patch(path, { body }),
+              delete: remove,
+            }),
+          },
+        }),
+      },
+    };
+
+    const publish = async () => {
+      if (operation === "skipped reply") return adapter.deleteMsg(ref, mayStillWrite);
+      if (operation === "plain message")
+        return adapter.sendMsg(ref, { text: "Notice", style: "plain" }, { mayStillWrite });
+      if (operation === "action card")
+        return adapter.sendMsg(
+          ref,
+          { text: "Choose", actions: [{ actionId: "choose", label: "1", style: "primary" }] },
+          { mayStillWrite },
+        );
+      if (operation === "failure notice")
+        return adapter.sendMsg(
+          ref,
+          { text: "Failed.", style: "plain" },
+          { cardKey: "notice", mayStillWrite },
+        );
+      const messages = new AnswerMessages();
+      if (operation !== "create") messages.adopt("final:0", ref);
+      if (operation === "remove preview") messages.adopt("preview:0:0", { ...ref, messageId: "3" });
+      const output = (
+        await adapter.startOutput(ref, { messages, mayStillWrite, withoutPreview: true })
+      ).unwrap();
+      (await output.push({ type: "text.set", text: "Done." })).unwrap();
+      return output.finish();
+    };
+    await publish();
+    await client.destroy();
+    expect(dispatched).toEqual([method]);
+  });
+
   describe("a card that it has posted", () => {
     const postedAfter = Date.UTC(2026, 0, 1);
     const card = (name: string, afterMs: number, { authorId = "bot", hasButtons = true } = {}) => ({
@@ -3030,26 +3122,61 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    async function readReply(client: Client, target: ReturnType<typeof directMessage>) {
+      const channel = client.channels.cache.get("direct") as DMChannel;
+      const reply = {
+        ...directMessage("direct", "a reply"),
+        type: MessageType.Reply,
+        message_reference: { channel_id: channel.id, message_id: target.id },
+        referenced_message: target,
+      };
+      spyOn(client.rest, "get").mockResolvedValueOnce([reply]);
+      await channel.messages.fetch({ limit: 1, cache: false });
+      return channel.messages.cache.get(target.id);
+    }
+
     it("receives a gateway message once when a history reply already cached it", async () => {
       await withGateway(async ({ client, heard, settle }) => {
         deliver(client, directMessage("direct", "first"));
         await settle();
-        const channel = client.channels.cache.get("direct") as DMChannel;
         const message = directMessage("direct", "from the gateway");
-        const reply = {
-          ...directMessage("direct", "a reply"),
-          type: MessageType.Reply,
-          message_reference: { channel_id: channel.id, message_id: message.id },
-          referenced_message: { ...message, content: "from history" },
-        };
-        spyOn(client.rest, "get").mockResolvedValueOnce([reply]);
-        await channel.messages.fetch({ limit: 1, cache: false });
-        expect(channel.messages.cache.get(message.id)?.content).toBe("from history");
+        const cached = await readReply(client, { ...message, content: "from history" });
+        expect(cached?.content).toBe("from history");
         deliver(client, message);
         await settle();
         deliver(client, message);
         await settle();
         expect(heard).toEqual(["first", "from the gateway"]);
+      });
+    });
+
+    it("binds a pending relay once when a history reply cached it without its nonce", async () => {
+      await withGateway(async ({ adapter, client, heard, settle }) => {
+        deliver(client, directMessage("direct", "first"));
+        await settle();
+        const { store } = adapter as unknown as { store: DiscordSurfaceStore };
+        const nonce = "pending-relay";
+        store.insertRelayMessage({
+          nonce,
+          channelId: "direct",
+          sourcePlatform: "native",
+          sourceThreadId: "web",
+          sourceUserId: "owner",
+          discordUserId: "user",
+          mode: "steer",
+          createdTs: Date.now(),
+        });
+        const target = directMessage("direct", "from the web");
+        const message = { ...target, author: { ...target.author, id: "bot", bot: true } };
+        const cached = await readReply(client, message);
+        expect(cached?.nonce).toBeNull();
+        const packet = { ...message, nonce };
+        deliver(client, packet);
+        await settle();
+        deliver(client, packet);
+        await settle();
+        expect(heard).toEqual(["first", "from the web"]);
+        expect(store.getRelayMessageByMessageId("direct", message.id)?.nonce).toBe(nonce);
       });
     });
 
@@ -3449,6 +3576,38 @@ describe("DiscordAdapter message writes by id", () => {
     expect(result.status).toBe("ok");
     expect(calls).toEqual(["delete:m1"]);
   });
+
+  it.each(["delete", "send"])(
+    "stops a relay %s when repair expires during channel lookup",
+    async (operation) => {
+      let mayWrite = true;
+      const writes: string[] = [];
+      const adapter = createTestDiscordAdapter();
+      (adapter as unknown as { client: unknown }).client = {
+        channels: {
+          fetch: async () => {
+            mayWrite = false;
+            return {
+              messages: { delete: async (id: string) => writes.push(id) },
+              send: async () => writes.push("notice"),
+            };
+          },
+        },
+      };
+      const mayStillWrite = () => mayWrite;
+      const result =
+        operation === "delete"
+          ? await adapter.deleteMsg(ref, mayStillWrite)
+          : await adapter.sendMsg(
+              ref,
+              { text: "It failed.", style: "plain" },
+              { cardKey: "failed", mayStillWrite },
+            );
+      expect(mayWrite).toBe(false);
+      expect(writes).toEqual([]);
+      expect(result.isErr()).toBe(true);
+    },
+  );
 
   it("adds a reaction by id without reading the message first", async () => {
     const calls: string[] = [];

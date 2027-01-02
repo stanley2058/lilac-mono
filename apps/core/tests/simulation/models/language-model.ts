@@ -51,6 +51,10 @@ export type ModelCall = Exchange & {
   readonly model: string;
   /** What the prompt has of users: its texts, and the files whose whole content is there. */
   readonly texts: readonly string[];
+  /** How many of those texts precede the last assistant message. */
+  readonly historyTexts: number;
+  /** Receiving a full stream does not imply that the agent finished its step. */
+  finishedStep: boolean;
   readonly files: readonly string[];
   /** Whether a summary stands for the older part of the conversation. */
   readonly isCompacted: boolean;
@@ -161,6 +165,12 @@ export class SimulatedModel {
           !(event.type === "tool_execution_end" && event.outcome === "success")
         )
           return;
+        if (event.type === "turn_end") {
+          const call = this.calls.findLast(
+            (item) => item.deliveryId === deliveryId && item.generation === generation,
+          );
+          if (call?.complete) call.finishedStep = true;
+        }
         const steps = this.confirmed.get(deliveryId) ?? [];
         steps.push(this.simulation.wallOf("core"));
         this.confirmed.set(deliveryId, steps);
@@ -283,6 +293,10 @@ export class SimulatedModel {
       answers,
       model,
       texts: known,
+      historyTexts: texts(
+        prompt.slice(0, prompt.findLastIndex(({ role }) => role === "assistant") + 1),
+      ).length,
+      finishedStep: false,
       files: files(prompt),
       answer: undefined,
       aside: undefined,

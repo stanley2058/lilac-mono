@@ -198,8 +198,8 @@ export type StartOutputOpts = {
   isOfOtherRequest?: (msgRef: MsgRef) => boolean;
   /** An unlinked message can need positive proof that this request owns it. */
   messageOwnership?: (msgRef: MsgRef) => "own" | "other" | "unknown" | "unread";
-  /** Absolute time after which even a retry already in progress must stop writing. */
-  repairDeadlineMs?: number;
+  /** Checks the current repair window, including after a retry or a suspension. */
+  mayStillWrite?: () => boolean;
   /** Counts how often the answer has moved to another message to reply to. */
   lane?: number;
   /** Shows nothing before the end that would go again at once. */
@@ -312,7 +312,7 @@ export interface SurfaceAdapter {
     options: FindCardOptions,
   ): Promise<SurfaceOperationResult<MsgRef | null>>;
   editMsg(msgRef: MsgRef, content: ContentOpts): Promise<SurfaceOperationResult<void>>;
-  deleteMsg(msgRef: MsgRef): Promise<SurfaceOperationResult<void>>;
+  deleteMsg(msgRef: MsgRef, mayStillWrite?: () => boolean): Promise<SurfaceOperationResult<void>>;
   getReplyContext(
     msgRef: MsgRef,
     opts?: LimitOpts,

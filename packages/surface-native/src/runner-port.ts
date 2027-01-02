@@ -52,6 +52,7 @@ export type NativeRunnerLifecycle = {
   rejected?(requestDeliveryId: string): Promise<Result<void, Error>>;
   validate(request: NativeRunnerRequest): Result<
     {
+      readonly createdAt?: number;
       readonly safetyMode: SessionSafetyMode;
       readonly resolvedModelRequest?: DurableResolvedModelRequest;
       readonly historyProviderState?: HistoryProviderState;

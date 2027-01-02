@@ -494,8 +494,8 @@ class DescriptorBoundSurfaceAdapter implements SurfaceAdapter {
     return edited;
   }
 
-  async deleteMsg(msgRef: MsgRef) {
-    const deleted = await this.adapter.deleteMsg(msgRef);
+  async deleteMsg(msgRef: MsgRef, mayStillWrite?: () => boolean) {
+    const deleted = await this.adapter.deleteMsg(msgRef, mayStillWrite);
     requireOperationResult(this.descriptorPlatform, deleted, "deleteMsg", msgRef.channelId);
     return deleted;
   }

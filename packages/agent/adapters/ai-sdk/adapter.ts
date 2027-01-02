@@ -28,7 +28,7 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
   private readonly prepareModelCall: PrepareModelCall | undefined;
   private readonly download: DownloadFunction | undefined;
   private readonly sendTools: boolean;
-  private readonly beforeProviderRetry: AiSdkPiAgentOptions["beforeProviderRetry"];
+  private readonly beforeProviderDispatch: AiSdkPiAgentOptions["beforeProviderDispatch"];
   private readonly maxRetries: number | undefined;
   constructor(
     options: AiSdkPiAgentOptions<TOOLS>,
@@ -39,7 +39,7 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
     this.prepareModelCall = options.prepareModelCall;
     this.download = options.experimentalDownload;
     this.sendTools = options.sendToolsToModel !== false;
-    this.beforeProviderRetry = options.beforeProviderRetry;
+    this.beforeProviderDispatch = options.beforeProviderDispatch;
     this.maxRetries = options.streamTextMaxRetries;
   }
   createExecution(
@@ -206,7 +206,6 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
             adapterTransport: "ai-sdk",
           });
           phase = "model-call";
-          host.publish({ type: "model_request_sent" });
           const turn = await this.executeModelCall({
             model: runtime.model,
             system: prepared.system,
@@ -215,7 +214,7 @@ export class AiSdkAgentAdapter<TOOLS extends ToolSet = ToolSet> implements Agent
             reasoning: state.reasoning,
             providerOptions: state.providerOptions,
             download: this.download,
-            beforeProviderRetry: this.beforeProviderRetry,
+            beforeProviderDispatch: this.beforeProviderDispatch,
             maxRetries: runtime.streamTextMaxRetries ?? this.maxRetries,
             abortSignal: host.signal(),
             host: {

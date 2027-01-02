@@ -80,17 +80,20 @@ describe("missingOf", () => {
     expect(missing(first, promptAt(7, { kind: "cancelled" }))).toBe(owed);
   });
 
-  it("takes the notice that a damaged request could not be read for the end of the ones before it", () => {
-    const outcome = { kind: "abandoned", code: "intake-failed" };
-    const damaged = request("taker", 6, 9, { inputs: [NAME], queue: "followUp", outcome });
-    const notice = "Error: I could not process your message. Please send it again.";
-    expect(missing(first, damaged, notice)).toBeUndefined();
-    expect(missing(damaged, damaged, notice)).toBeUndefined();
-    expect(missing(first, damaged)).toBe(`${NAME} has no complete answer`);
-    expect(missing(first, promptAt(5, { kind: "completed" }), notice)).toBe(
-      `${NAME} has no complete answer`,
-    );
-  });
+  it.each(["record-damaged", "intake-failed"])(
+    "takes a visible %s notice for the end of the requests before it",
+    (code) => {
+      const outcome = { kind: "abandoned", code };
+      const damaged = request("taker", 6, 9, { inputs: [NAME], queue: "followUp", outcome });
+      const notice = "Error: I could not process your message. Please send it again.";
+      expect(missing(first, damaged, notice)).toBeUndefined();
+      expect(missing(damaged, damaged, notice)).toBeUndefined();
+      expect(missing(first, damaged)).toBe(`${NAME} has no complete answer`);
+      expect(missing(first, promptAt(5, { kind: "completed" }), notice)).toBe(
+        `${NAME} has no complete answer`,
+      );
+    },
+  );
 });
 
 test("a second report of a dropped message preserves the report of its actual listener", () => {

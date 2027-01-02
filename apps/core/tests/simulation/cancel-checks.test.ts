@@ -74,6 +74,7 @@ describe("cancelChecks", () => {
         redis: { refusals: 0 },
         simulation: {
           now: 0,
+          wallOf: () => 0,
           clockReading: () => ({ offset: 0, rewound: 0 }),
           note() {},
           violation: ({ invariant }: { invariant: string }) => {

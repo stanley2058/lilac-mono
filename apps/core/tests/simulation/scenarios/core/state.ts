@@ -16,6 +16,7 @@ import type { RedisKeyspace } from "../../models/redis-commands";
 import { compareStreamIds, parseStreamId, type StreamEntry } from "../../models/redis-streams";
 import { StoredRows } from "../../models/sqlite-rows";
 import type { Arrival } from "./reception";
+import type { QuestionRow } from "./question-checks";
 
 export type Outcome = { readonly kind: string; readonly code?: string };
 
@@ -25,6 +26,7 @@ export type Row = {
   readonly streamId: string | null;
   readonly state: "prepared" | "accepted" | "terminal";
   readonly outcome: string | null;
+  readonly terminalAt: number | null;
   /** 1 from the moment the runner begins to write the last output of the request. */
   readonly writing: number;
 };
@@ -104,6 +106,8 @@ export type Request = {
   endedAt: number | undefined;
   /** The same in the time of the world, in which days can pass at once. */
   endedOn: number | undefined;
+  /** Core's recorded terminal time, including host clock jumps. */
+  terminalAt?: number;
   /** The life of Core that wrote the last output. */
   writer: Generation | undefined;
   /** When the journal first held a terminal outcome, even if delivery was still pending. */
@@ -172,6 +176,7 @@ export class CoreState {
   readonly messages = new Map<number, Message>();
   /** By the ID of the delivery. */
   readonly requests = new Map<string, Request>();
+  questionRows?: () => readonly QuestionRow[];
   /** What users cancelled, by the ID of the request. */
   readonly cancelled = new Map<string, Cancel>();
   readonly logs: LogEntry[] = [];
@@ -241,6 +246,7 @@ export class CoreState {
   /** By topic, what a request has published as of the entries that Redis has now. */
   readonly #published = new Map<string, Published>();
   readonly #outputs = new WeakMap<StreamEntry, Output>();
+  readonly #cutNotices = new Map<string, string>();
   #rows: { readonly stored: readonly Row[]; readonly named: readonly Row[] } | undefined;
   readonly records: StoredRows;
   readonly workflows: StoredRows;
@@ -316,6 +322,20 @@ export class CoreState {
     );
   }
 
+  /** A cut notice is sent outside the output stream, without a reply target. Its link can expire. */
+  requestOfCutNotice(id: string): string | undefined {
+    const known = this.#cutNotices.get(id);
+    if (known || !this.records.has("answer_messages")) return known;
+    const [owner] = this.records.read<{ requestId: string }>(
+      "SELECT request_id AS requestId FROM answer_messages WHERE message_id = ? AND part = 'failure'",
+      this.chat.server.idOf(id),
+    );
+    if (!owner) return undefined;
+    const requestId = this.chat.named(owner.requestId);
+    this.#cutNotices.set(id, requestId);
+    return requestId;
+  }
+
   /** Every request that Core has stored, as far as its records still exist. */
   rows(): readonly Row[] {
     const isWriting = this.records.has("agent_run_wal_heads")
@@ -326,7 +346,7 @@ export class CoreState {
       : "FALSE";
     const stored = this.records.read<Row>(
       `SELECT request_delivery_id AS id, request_id AS requestId, publication_stream_id AS streamId, state, terminal_outcome_json AS outcome,
-         state = 'terminal' OR ${isWriting} AS writing
+         terminal_at AS terminalAt, state = 'terminal' OR ${isWriting} AS writing
        FROM request_delivery_records AS record ORDER BY created_at, request_delivery_id`,
     );
     // Rows that nobody has changed are the same array.

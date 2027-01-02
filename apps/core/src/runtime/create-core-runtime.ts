@@ -19,6 +19,7 @@ import {
 } from "@stanley2058/lilac-surface-native/installation";
 import {
   createNativeRuntime,
+  nativeDeliveryState,
   nativeRuntimeResultToHost,
 } from "@stanley2058/lilac-surface-native/runtime";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
@@ -1440,17 +1441,7 @@ export async function createCoreRuntime(
                         deliveryState: (id) =>
                           requestDeliveryStore!
                             .state(id)
-                            .map((record) => {
-                              if (record.state !== "terminal") return "owned" as const;
-                              const kind = record.outcome.kind;
-                              if (
-                                kind === "completed" ||
-                                kind === "cancelled" ||
-                                kind === "abandoned"
-                              )
-                                return kind;
-                              return "failed" as const;
-                            })
+                            .map(nativeDeliveryState)
                             .tryRecover((error) =>
                               error._tag === "RequestDeliveryNotFound"
                                 ? Result.ok("missing" as const)
@@ -1735,7 +1726,7 @@ export async function createCoreRuntime(
                 bus: durableBus,
                 store: activeDurableWorkflowStore,
               }),
-            createQuestions: (surfaces) => {
+            createQuestions: (surfaces, ownsDeferredQuestion) => {
               if (!questionStore) {
                 return Result.err(
                   new RequestPipelineStartFailed({
@@ -1747,6 +1738,7 @@ export async function createCoreRuntime(
               return Result.ok(
                 new QuestionService({
                   store: questionStore,
+                  ownsDeferredQuestion,
                   surfaces: surfaces.questionResolver(),
                   logger,
                 }),

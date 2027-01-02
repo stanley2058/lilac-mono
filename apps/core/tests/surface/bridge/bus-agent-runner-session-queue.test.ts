@@ -1,12 +1,14 @@
 import { discordInputKeys } from "@stanley2058/lilac-surface-discord/discord-input";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
+import { AnswerStoreFailed } from "@stanley2058/lilac-request-delivery/answer-store";
 import {
   buildCoreLineageManifestV2,
   createLilacBus,
   lilacEventTypes,
   type StoredMessageV1,
 } from "@stanley2058/lilac-event-bus";
-import { jsonSchema, tool } from "ai";
+import { APICallError, jsonSchema, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { Panic, Result } from "better-result";
 import {
@@ -71,6 +73,14 @@ useTestBlobStore();
 
 type TerminalizedDelivery = { requestDeliveryId: string; kind: string; code?: string };
 
+function reminder(deadline: number) {
+  const dueAt = Date.now() - 100;
+  return {
+    jobWake: true,
+    scheduledWake: { scheduleId: "morning", dueAt, composedAt: dueAt, deadline },
+  };
+}
+
 /** The relay reads no output before the reply, and takes a final text above it for one of an earlier run. */
 function recordingAnswers() {
   const answers: string[] = [];
@@ -95,11 +105,11 @@ type MissedInput = Parameters<
   NonNullable<Parameters<typeof startBusAgentRunner>[0]["resubmitMissedInput"]>
 >[0];
 
-function fromDiscordMessage(messageId: string, channelId: string) {
+function fromDiscordMessage(messageId: string, channelId: string, userId = "user") {
   return {
     authenticatedOrigin: {
       platform: "discord",
-      userId: "user",
+      userId,
       messageRef: { platform: "discord", channelId, messageId },
     },
   };
@@ -461,6 +471,101 @@ describe("session queue admission", () => {
       blobs.gate.resolve(undefined);
     }
   });
+  it.each(["pending events", "active await"] as const)(
+    "resumes without repeating work when the job store cannot read %s within the retry budget",
+    async (lookup) => {
+      const delivery = acceptedRunnerDelivery({
+        requestDeliveryId: "job-delivery",
+        requestId: "github:job:unread",
+        sessionId: "job",
+        queue: "prompt",
+        messages: [{ role: "user", content: "run" }],
+      });
+      const terminalized: TerminalizedDelivery[] = [];
+      const prompts: string[] = [];
+      let checkpoint: AgentRunRecoveryHead | undefined;
+      let now = 0;
+      let started = 0;
+      let settled = 0;
+      let recovered = false;
+      const builtinExecute = () => {
+        started++;
+        return "started-once";
+      };
+      await using harness = await startScriptedRunner({
+        startPaused: true,
+        requestDelivery: recordingDelivery(terminalized),
+        agentRunJournal: {
+          openRun: (owner) => Result.ok({ ...owner, runId: owner.requestDeliveryId, sequence: 1 }),
+          writeCheckpoint: (previous, data) => {
+            const handle = { ...previous, sequence: previous.sequence + 1 };
+            checkpoint = {
+              handle,
+              state: "active",
+              checkpoint: data,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            };
+            return Result.ok(handle);
+          },
+          markTerminal: (handle) => Result.ok({ ...handle, sequence: handle.sequence + 1 }),
+          resetRun: () => Result.ok(undefined),
+          removeReconciled: () => Result.ok(undefined),
+        },
+        retryClock: {
+          now: () => now,
+          sleep: async (ms) => {
+            now += ms;
+          },
+        },
+        jobs: idleJobs({
+          hasActiveAwait: () => (recovered ? false : null),
+          hasPendingEvents: (_session: string, reader: { read: ReadonlySet<string> }) =>
+            recovered ? !reader.read.has("awaited") : started > 0 && lookup === "pending events",
+          pendingEvents: async () =>
+            recovered ? [{ job: { jobId: "awaited", status: "exited", exitCode: 0 } }] : null,
+          onRunSettled: async () => {
+            settled++;
+          },
+        }),
+        pluginManager: corePrimaryTestPluginManager(
+          undefined,
+          level1TestToolset({ builtinExecute }),
+        ),
+        doStream: async ({ prompt }) => {
+          const text = JSON.stringify(prompt);
+          prompts.push(text);
+          if (!text.includes("started-once"))
+            return level1ToolCallStep([{ toolCallId: "launch", toolName: "builtin", input: "{}" }]);
+          return level1TextStep("done");
+        },
+      });
+      const { runner } = harness;
+      const lifecycle = await harness.observe(delivery.requestId);
+      (await runner.resumeAcceptedDelivery(delivery)).unwrap();
+      runner.activate();
+      await runner.waitForIdle();
+      expect(now).toBe(15_000);
+      expect(settled).toBe(0);
+      expect(terminalized).toEqual([]);
+      expect(lifecycle.states).not.toContain("failed");
+      expect(
+        runner.unheldDeliveries([{ requestDeliveryId: "job-delivery", sessionId: "job" }]),
+      ).toEqual(["job-delivery"]);
+      expect(checkpoint).toBeDefined();
+      const calls = prompts.length;
+      expect(calls).toBe(lookup === "pending events" ? 1 : 2);
+      recovered = true;
+      (await runner.resumeAcceptedDelivery(delivery, checkpoint)).unwrap();
+      await runner.waitForIdle();
+      expect(started).toBe(1);
+      expect(prompts).toHaveLength(calls + 1);
+      expect(prompts.at(-1)).toContain("awaited");
+      expect(terminalized.map(({ kind }) => kind)).toEqual(["completed"]);
+      expect(settled).toBe(1);
+    },
+  );
+
   it("drains a job that ended while the await lookup was unavailable", async () => {
     let checks = 0;
     let waiting = false;
@@ -825,6 +930,94 @@ describe("session queue admission", () => {
       expect(answers).toEqual(["reply", expect.stringContaining("disk I/O error")]);
     },
   );
+  function missingAttachment(): StoredMessageV1 {
+    return {
+      role: "user",
+      content: [
+        {
+          type: "blob",
+          blob: {
+            version: 1,
+            objectId: `b1_${"33".repeat(16)}`,
+            sha256: "44".repeat(32),
+            byteLength: 1,
+          },
+          mediaType: "text/plain",
+          filename: "missing.txt",
+        },
+      ],
+    };
+  }
+
+  it.each(["prompt", "checkpoint"])(
+    "honors a pending cancel when a recovered %s attachment cannot load",
+    async (source) => {
+      const terminalized: TerminalizedDelivery[] = [];
+      const { bus, answers } = recordingAnswers();
+      let calls = 0;
+      let attempts = 0;
+      await using harness = await startScriptedRunner({
+        bus,
+        startPaused: true,
+        requestDelivery: recordingDelivery(terminalized),
+        createNativeOutput: () => {
+          if (++attempts === 1) throw new Error("output temporarily unavailable");
+          return undefined;
+        },
+        doStream: async () => {
+          calls++;
+          return level1TextStep("unexpected");
+        },
+      });
+      const request = { requestId: "github:unread:one", sessionId: "unread" };
+      const prompt = acceptedRunnerDelivery({
+        ...request,
+        requestDeliveryId: crypto.randomUUID(),
+        queue: "prompt",
+        messages: source === "prompt" ? [missingAttachment()] : [{ role: "user", content: "read" }],
+      });
+      const head: AgentRunRecoveryHead | undefined =
+        source === "checkpoint"
+          ? {
+              handle: { ...request, runId: prompt.requestDeliveryId, sequence: 1 },
+              state: "active",
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+              checkpoint: {
+                version: 1,
+                messages: [missingAttachment()],
+                anthropicThinkingRepaired: true,
+                retainedRequestDeliveries: [],
+              },
+            }
+          : undefined;
+      const cancel = acceptedRunnerDelivery({
+        ...request,
+        requestDeliveryId: crypto.randomUUID(),
+        queue: "interrupt",
+        messages: [],
+        raw: { cancel: true, cancelQueued: true },
+      });
+      const lifecycle = await harness.observe(prompt.requestId);
+      (await harness.runner.resumeAcceptedDelivery(prompt, head)).unwrap();
+      (await harness.runner.resumeAcceptedDelivery(cancel)).unwrap();
+      harness.runner.activate();
+      expect(await lifecycle.terminal).toBe("cancelled");
+      await harness.runner.waitForIdle();
+      expect(attempts).toBe(2);
+      expect(calls).toBe(0);
+      expect(answers).toEqual(["reply", "Cancelled."]);
+      expect(terminalized).toEqual([
+        { requestDeliveryId: prompt.requestDeliveryId, kind: "cancelled", code: undefined },
+        {
+          requestDeliveryId: cancel.requestDeliveryId,
+          kind: "completed",
+          code: "active-cancel-applied",
+        },
+      ]);
+    },
+  );
+
   it("fails recovered work whose messages cannot load and runs the next request", async () => {
     const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
@@ -847,24 +1040,7 @@ describe("session queue admission", () => {
       requestId: "github:unmaterializable-recovery:broken",
       sessionId,
       queue: "prompt",
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "blob",
-              blob: {
-                version: 1,
-                objectId: `b1_${"33".repeat(16)}`,
-                sha256: "44".repeat(32),
-                byteLength: 1,
-              },
-              mediaType: "text/plain",
-              filename: "missing.txt",
-            },
-          ],
-        },
-      ],
+      messages: [missingAttachment()],
     });
     const following = acceptedRunnerDelivery({
       requestDeliveryId: crypto.randomUUID(),
@@ -1238,6 +1414,7 @@ describe("session queue admission", () => {
     createNativeOutput?: NonNullable<
       Parameters<typeof startBusAgentRunner>[0]["createNativeOutput"]
     >,
+    createdAt?: number,
   ) {
     const terminalized: TerminalizedDelivery[] = [];
     const settled: string[] = [];
@@ -1261,7 +1438,7 @@ describe("session queue admission", () => {
           validations += 1;
           return readFails(validations)
             ? Result.err(failure)
-            : Result.ok({ safetyMode: "restricted" });
+            : Result.ok({ safetyMode: "restricted", createdAt });
         },
         settled: async (_, outcome) => {
           settled.push(outcome);
@@ -1275,6 +1452,26 @@ describe("session queue admission", () => {
     });
     return Object.assign(harness, { delivery, sessionId, terminalized, settled, modelCalls });
   }
+
+  it("expires a day-old native follow-up even when delivery was created just now", async () => {
+    await using harness = await startNativeStoreRunner(
+      () => false,
+      undefined,
+      undefined,
+      Date.now() - 24 * 60 * 60_000,
+    );
+    (await harness.runner.resumeAcceptedDelivery(harness.delivery)).unwrap();
+    harness.runner.activate();
+    await harness.runner.waitForIdle();
+    expect(harness.modelCalls).toEqual([]);
+    expect(harness.terminalized).toEqual([
+      {
+        requestDeliveryId: harness.delivery.requestDeliveryId,
+        kind: "failed",
+        code: "interactive-expired",
+      },
+    ]);
+  });
 
   it.each([2, 3])("runs accepted native work when store read %i fails once", async (failed) => {
     await using harness = await startNativeStoreRunner((validation) => validation === failed);
@@ -2286,6 +2483,35 @@ describe("session queue admission", () => {
     }
   });
 
+  it("skips a scheduled steer that expires in the agent queue", async () => {
+    const harness = await startUnconsumedControlRunner({ firstCallSucceeds: true });
+    const clock = spyOn(Date, "now");
+    try {
+      await harness.publish({ queue: "prompt", text: "original question" });
+      await harness.firstStarted.promise;
+      const deadline = Date.now() + 60_000;
+      const id = await harness.publish({
+        queue: "steer",
+        text: "no longer authorized",
+        raw: reminder(deadline),
+      });
+      await harness.handled(id);
+      clock.mockReturnValue(deadline);
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+      expect(harness.modelCalls()).toBe(1);
+      expect(harness.resubmittedRuns).toEqual([]);
+      expect(harness.terminalized).toContainEqual({
+        requestDeliveryId: id,
+        kind: "abandoned",
+        code: "schedule-expired",
+      });
+    } finally {
+      clock.mockRestore();
+      await harness.close();
+    }
+  });
+
   it("hands over an unread scheduled run by its text, not by the message it answers", async () => {
     const harness = await startUnconsumedControlRunner({});
     try {
@@ -2863,21 +3089,71 @@ describe("controls that a restart recovers", () => {
     readonly firstRaw?: unknown;
     readonly firstText?: string;
     readonly firstCreatedAt?: number;
+    readonly answers?: ReturnType<typeof createTestAnswers>["answers"];
+    readonly onSetup?: () => void;
+    readonly onPrepare?: () => void;
+    readonly onDispatch?: () => void;
+    readonly onAttempt?: (attempt: number) => void;
+    readonly startupSteer?: boolean;
+    readonly cancelReminder?: boolean;
     readonly failFirstRun?: boolean;
     readonly failFirstOutput?: boolean;
     readonly runComesLast?: boolean;
   }) {
     const terminalized: TerminalizedDelivery[] = [];
     const resubmitted: string[] = [];
+    const schedules: MissedScheduledRun[] = [];
+    const contexts: unknown[] = [];
     const prompts: string[] = [];
     const promptsAtCheckpoints: number[] = [];
     let agentsCreated = 0;
     let outputsOpened = 0;
     const advance = (handle: AgentRunRecoveryHead["handle"]) =>
       Result.ok({ ...handle, sequence: handle.sequence + 1 });
+    const live = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      sessionId,
+      requestClient: "discord",
+      queue: "steer",
+      messages: [{ role: "user", content: "live steer" }],
+      raw: { ...fromDiscordMessage("live", sessionId, "latest"), requiresActive: true },
+    });
+    const cancel = acceptedRunnerDelivery({
+      requestDeliveryId: crypto.randomUUID(),
+      requestId,
+      sessionId,
+      requestClient: "discord",
+      queue: "interrupt",
+      messages: [],
+      raw: { cancel: true, cancelQueued: true, messageId: "message-0" },
+    });
+    const beforeMerge = Promise.withResolvers<void>();
+    const resumeMerge = Promise.withResolvers<void>();
+    let joining = input.startupSteer;
     await using harness = await startScriptedRunner({
       startPaused: true,
-      requestDelivery: recordingDelivery(terminalized),
+      answers: input.answers,
+      jobs: idleJobs({
+        hasPendingEvents: () => Boolean(joining),
+        pendingEvents: async () => {
+          joining = false;
+          beforeMerge.resolve();
+          await resumeMerge.promise;
+          return [];
+        },
+      }),
+      requestDelivery: recordingDelivery(
+        terminalized,
+        new Map([
+          [live.requestDeliveryId, live],
+          [cancel.requestDeliveryId, cancel],
+        ]),
+      ),
+      resubmitMissedScheduledRun: async (run) => {
+        schedules.push(run);
+        return "settled";
+      },
       resubmitMissedInput: async ({ requestDeliveryId }) => {
         resubmitted.push(requestDeliveryId);
         return "settled";
@@ -2898,10 +3174,12 @@ describe("controls that a restart recovers", () => {
         return undefined;
       },
       createAgent: (options) => {
+        input.onSetup?.();
         agentsCreated += 1;
         if (input.failFirstRun && agentsCreated === 1) throw new Error("the agent did not start");
-        return scriptedAgent("recovered-controls", async ({ prompt }) => {
+        const agent = scriptedAgent("recovered-controls", async ({ prompt }) => {
           prompts.push(JSON.stringify(prompt.filter(({ role }) => role === "user")));
+          input.onAttempt?.(prompts.length);
           return level1TextStep("done");
         })({
           ...options,
@@ -2911,6 +3189,25 @@ describe("controls that a restart recovers", () => {
             for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
           },
         });
+        if (input.onDispatch) {
+          agent.subscribe((event) => {
+            if (event.type === "model_request_sent") input.onDispatch?.();
+          });
+        }
+        const setContext = agent.setContext.bind(agent);
+        agent.setContext = (context) => {
+          contexts.push(context);
+          setContext(context);
+        };
+        if (input.onPrepare) {
+          const install = agent.setDecorateRequestPayload.bind(agent);
+          agent.setDecorateRequestPayload = (decorate) =>
+            install((messages, context) => {
+              input.onPrepare?.();
+              return decorate?.(messages, context) ?? [...messages];
+            });
+        }
+        return agent;
       },
     });
     const first = acceptedRunnerDelivery({
@@ -2958,11 +3255,39 @@ describe("controls that a restart recovers", () => {
     }
     if (input.runComesLast) (await resumeRun()).unwrap();
     harness.runner.activate();
+    if (input.startupSteer) {
+      await beforeMerge.promise;
+      try {
+        await harness.publish({
+          requestDeliveryId: live.requestDeliveryId,
+          requestId,
+          sessionId,
+          requestClient: "discord",
+          queue: "steer",
+          text: "live steer",
+          raw: live.work.data.raw,
+        });
+        if (input.cancelReminder)
+          await harness.publish({
+            requestDeliveryId: cancel.requestDeliveryId,
+            requestId,
+            sessionId,
+            requestClient: "discord",
+            queue: "interrupt",
+            text: "",
+            raw: cancel.work.data.raw,
+          });
+      } finally {
+        resumeMerge.resolve();
+      }
+    }
     if (input.failFirstOutput) await lifecycle.terminal;
     await harness.runner.waitForIdle();
     return {
       prompts,
       resubmitted,
+      schedules,
+      contexts,
       promptsAtCheckpoints,
       states: lifecycle.states,
       outcomes: Object.fromEntries(
@@ -3129,6 +3454,253 @@ describe("controls that a restart recovers", () => {
       });
     },
   );
+
+  it.each([false, true])(
+    "checks a scheduled steer after setup without dropping the original input (checkpoint %s)",
+    async (checkpointed) => {
+      const deadline = Date.now() + 60_000;
+      const clock = spyOn(Date, "now");
+      const { answers, database } = createTestAnswers();
+      try {
+        const recovered = await recover({
+          checkpointed,
+          answers,
+          onSetup: () => clock.mockReturnValue(deadline),
+          controls: [
+            { queue: "steer", text: "stale instruction", raw: reminder(deadline) },
+            { queue: "steer", text: "valid instruction", raw: reminder(deadline + 60_000) },
+          ],
+        });
+        expect(recovered.prompts).toHaveLength(1);
+        expect(recovered.prompts[0]).toContain("first request");
+        expect(recovered.prompts[0]).toContain("valid instruction");
+        expect(recovered.prompts[0]).not.toContain("stale instruction");
+        expect(recovered.prompts[0]).toContain("expired before it reached the agent");
+        expect(recovered.outcomes["control-0"]).toBe("abandoned schedule-expired");
+      } finally {
+        clock.mockRestore();
+        database.close();
+      }
+    },
+  );
+
+  it.each(["onSetup", "onPrepare", "onDispatch"] as const)(
+    "does not send a reminder that expires before the first model request (%s)",
+    async (stage) => {
+      const deadline = Date.now() + 60_000;
+      const clock = spyOn(Date, "now");
+      const { answers, database } = createTestAnswers();
+      try {
+        const recovered = await recover({
+          checkpointed: false,
+          answers,
+          firstRaw: reminder(deadline),
+          [stage]: () => clock.mockReturnValue(deadline),
+          controls: [],
+        });
+        expect(recovered.prompts).toEqual([]);
+        expect(recovered.outcomes.first).toBe("cancelled schedule-expired");
+        expect(
+          answers
+            .pendingDisruptions(sessionId)
+            .unwrap()
+            .map(({ text }) => text)
+            .join(" "),
+        ).toContain("expired before it reached the agent");
+      } finally {
+        clock.mockRestore();
+        database.close();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "keeps a reminder before a later user's steer (checkpoint %s)",
+    async (checkpointed) => {
+      const recovered = await recover({
+        checkpointed,
+        firstRaw: fromDiscordMessage("request", sessionId),
+        controls: [
+          { queue: "steer", text: "scheduled first", raw: reminder(Date.now() + 60_000) },
+          {
+            queue: "steer",
+            text: "personal second",
+            raw: fromDiscordMessage("message-1", sessionId, "latest-user"),
+          },
+        ],
+      });
+      expect(recovered.prompts[0]).toMatch(/scheduled first.*personal second/);
+      expect(recovered.contexts.at(-1)).toMatchObject({
+        currentTurnUserId: "latest-user",
+        currentTurnMessageRef: { messageId: "message-1" },
+      });
+    },
+  );
+
+  it("keeps a later live steer attached when its preceding reminder is cancelled", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: fromDiscordMessage("request", sessionId),
+      controls: [{ queue: "steer", text: "earlier reminder", raw: reminder(Date.now() + 60_000) }],
+      startupSteer: true,
+      cancelReminder: true,
+    });
+    expect(recovered.outcomes["control-0"]).toBe("cancelled cancelled-while-queued");
+    expect(recovered.resubmitted).toEqual([]);
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).not.toContain("earlier reminder");
+    expect(recovered.prompts[0]).toContain("live steer");
+    expect(recovered.contexts.at(-1)).toMatchObject({ currentTurnUserId: "latest" });
+  });
+
+  it("keeps a live steer received during startup after an earlier queued reminder", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: fromDiscordMessage("request", sessionId),
+      controls: [{ queue: "steer", text: "earlier reminder", raw: reminder(Date.now() + 60_000) }],
+      startupSteer: true,
+    });
+    expect(recovered.prompts[0]).toMatch(/earlier reminder.*live steer/);
+    expect(recovered.contexts.at(-1)).toMatchObject({
+      currentTurnUserId: "latest",
+      currentTurnMessageRef: { messageId: "live" },
+    });
+  });
+
+  it.each([
+    { standalone: false, joined: false, checkpointed: false },
+    { standalone: true, joined: false, checkpointed: false },
+    { standalone: true, joined: true, checkpointed: false },
+    { standalone: true, joined: true, checkpointed: true },
+  ])(
+    "keeps unread reminder deadlines after a 429 (standalone $standalone, joined $joined, checkpoint $checkpointed)",
+    async ({ standalone, joined, checkpointed }) => {
+      const deadline = Date.now() + 60_000;
+      const clock = spyOn(Date, "now");
+      try {
+        const recovered = await recover({
+          checkpointed,
+          firstRaw: standalone ? reminder(deadline) : undefined,
+          controls: joined
+            ? [{ queue: "steer", text: "a user message" }]
+            : standalone
+              ? []
+              : [{ queue: "steer", text: "remind me", raw: reminder(deadline) }],
+          onAttempt: (attempt) => {
+            if (attempt !== 1) return;
+            clock.mockReturnValue(deadline);
+            throw new APICallError({
+              message: "rate limited",
+              url: "https://provider.test",
+              requestBodyValues: {},
+              statusCode: 429,
+              responseHeaders: { "retry-after-ms": "0" },
+              isRetryable: true,
+            });
+          },
+        });
+        expect(recovered.prompts).toHaveLength(1);
+        expect(recovered.promptsAtCheckpoints).toEqual([]);
+        if (joined) expect(recovered.prompts[0]).toContain("a user message");
+        expect(recovered.resubmitted).toEqual(joined ? ["control-0"] : []);
+        expect(recovered.outcomes).toEqual({
+          ...(standalone ? { first: "cancelled schedule-expired" } : {}),
+          ...(joined ? { "control-0": "abandoned target-ended" } : {}),
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("keeps a joined steer applied after the scheduled turn responds", async () => {
+    const recovered = await recover({
+      checkpointed: false,
+      firstRaw: reminder(Date.now() + 60_000),
+      controls: [{ queue: "steer", text: "a user message" }],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("a user message");
+    expect(recovered.resubmitted).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "completed",
+      "control-0": "completed coalesced-into-active-run",
+    });
+  });
+
+  it("waits for the first submission before checkpointing a standalone reminder", async () => {
+    const recovered = await recover({
+      checkpointed: false,
+      firstRaw: reminder(Date.now() + 60_000),
+      controls: [],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.promptsAtCheckpoints.length).toBeGreaterThan(0);
+    expect(recovered.promptsAtCheckpoints).not.toContain(0);
+  });
+
+  it("expires a reminder with only a preflight checkpoint", async () => {
+    const recovered = await recover({
+      checkpointed: true,
+      firstRaw: reminder(Date.now()),
+      controls: [],
+    });
+    expect(recovered.prompts).toEqual([]);
+    expect(recovered.outcomes.first).toBe("cancelled schedule-expired");
+  });
+
+  it("leaves unsent input accepted if a reminder expires after merging", async () => {
+    const deadline = Date.now() + 60_000;
+    const clock = spyOn(Date, "now");
+    try {
+      const recovered = await recover({
+        checkpointed: true,
+        onPrepare: () => clock.mockReturnValue(deadline),
+        controls: [{ queue: "steer", text: "stale instruction", raw: reminder(deadline) }],
+      });
+      expect(recovered.prompts).toEqual([]);
+      expect(recovered.outcomes).toEqual({});
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("leaves an expired steer accepted while storage refuses its missed notice", async () => {
+    const { answers, database } = createTestAnswers();
+    try {
+      const save = spyOn(answers, "recordDisruption").mockReturnValue(
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_FULL", message: "database is full" })),
+      );
+      const recovered = await recover({
+        checkpointed: true,
+        answers,
+        controls: [{ queue: "steer", text: "stale instruction", raw: reminder(Date.now()) }],
+      });
+      expect(save).toHaveBeenCalledWith(
+        sessionId,
+        expect.stringContaining("schedule:morning:"),
+        expect.stringContaining("expired before it reached the agent"),
+      );
+      expect(recovered.prompts).toEqual([]);
+      expect(recovered.outcomes["control-0"]).toBeUndefined();
+      expect(recovered.schedules).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("hands a valid scheduled steer back with its deadline after the target expires", async () => {
+    const raw = reminder(Date.now() + 60_000);
+    const recovered = await recover({
+      checkpointed: false,
+      firstCreatedAt: Date.now() - 86_400_000,
+      controls: [{ queue: "steer", text: "still due", raw }],
+    });
+    expect(recovered.schedules).toMatchObject([
+      { scheduledWake: raw.scheduledWake, promptText: "still due" },
+    ]);
+    expect(recovered.outcomes["control-0"]).toBe("abandoned target-ended");
+  });
 
   it("expires earlier-listed controls with their prompt and runs an independent prompt", async () => {
     const recovered = await recover({

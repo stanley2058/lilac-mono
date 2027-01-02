@@ -296,10 +296,14 @@ export async function executeClaudeSdkCall(
     onSdkMessage,
     ...settings
   } = runtime.settings;
+  const modelInputMessages = [
+    ...input.messages,
+    ...(input.beforeProviderDispatch?.(input.messages) ?? []),
+  ];
   const skipPermission = gateClaudeSkipPermission(settings.canUseTool);
   const prompt = createClaudeInput({
     type: "user",
-    message: { role: "user", content: userContent(input.messages) },
+    message: { role: "user", content: userContent(modelInputMessages) },
     parent_tool_use_id: null,
     uuid: crypto.randomUUID(),
   });
@@ -480,6 +484,7 @@ export async function executeClaudeSdkCall(
   const modelOptions = claudeCodeOptions(input.providerOptions);
   const result = await Result.tryPromise({
     try: async () => {
+      input.host.emit({ type: "model_request_sent" });
       const activeQuery = queryFactory({
         prompt,
         options: {
@@ -560,6 +565,6 @@ export async function executeClaudeSdkCall(
     toolCalls: [],
     usage,
     totalUsage: usage,
-    modelInputMessages: input.messages.map(cloneMessage),
+    modelInputMessages: modelInputMessages.map(cloneMessage),
   };
 }

@@ -13,7 +13,7 @@ index 6d750787b..6d9fcd2ec 100644
 +    if (ref && !posted) throw new Error("The preview is gone");
      if (posted) {
        this.checkRepairDeadline();
-       const deleted = await captureDiscordCall(() => posted.delete());
+       const deleted = await captureDiscordCall(() => this.runWrite(() => posted.delete()));
        if (deleted.isErr()) {
          const { error } = deleted;
 -        const isGone =

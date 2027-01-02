@@ -80,6 +80,7 @@ export type SchedulePort = {
   readonly allowsCheck: (schedule: Schedule) => boolean | undefined;
   readonly previousDelivery?: (
     wakeId: string,
+    schedule: Schedule,
   ) => "accepted" | "damaged" | "unavailable" | undefined;
   readonly recordMissed?: (
     schedule: Schedule,
@@ -696,24 +697,28 @@ export class ScheduleService {
     }
   }
 
-  /** Returns whether the conversation took the run. */
-  async #deliver(stored: Schedule, pendingRun: ScheduledRun): Promise<boolean> {
-    const port = this.#port;
-    const now = this.#now();
-    if (!port || this.#stopping.signal.aborted) return false;
-    const previous =
-      pendingRun.text === null ? undefined : port.previousDelivery?.(pendingRun.wakeId);
+  #reconcile(stored: Schedule, pendingRun: ScheduledRun) {
+    if (pendingRun.text === null) return undefined;
+    const previous = this.#port?.previousDelivery?.(pendingRun.wakeId, stored);
     if (previous === "accepted") {
       this.#settleRun(stored, pendingRun, {
         lastRunAt: pendingRun.retry?.startedAt ?? stored.updatedAt,
         lastError: null,
       });
-      return true;
+      return previous;
     }
-    if (previous === "damaged") {
-      this.#miss(stored, pendingRun, "The stored request was damaged.");
-      return false;
-    }
+    if (previous === "damaged") this.#miss(stored, pendingRun, "The stored request was damaged.");
+    return previous;
+  }
+
+  /** Returns whether the conversation took the run. */
+  async #deliver(stored: Schedule, pendingRun: ScheduledRun): Promise<boolean> {
+    const port = this.#port;
+    const now = this.#now();
+    if (!port || this.#stopping.signal.aborted) return false;
+    const previous = this.#reconcile(stored, pendingRun);
+    // A deadline stops new sends, but a prior send can still have a receipt.
+    if (previous !== undefined) return previous === "accepted";
     if (isHeartbeatDiscovery(stored) && pendingRun.dueAt < this.#discoverySince) {
       this.#settleRun(stored, pendingRun, { lastError: "Skipped a missed heartbeat." });
       return false;
@@ -725,8 +730,7 @@ export class ScheduleService {
       this.#miss(schedule, run, "Delivery time or attempts ran out.");
       return false;
     }
-    if (previous === "unavailable" || port.mustWait(schedule) || (run.retry && run.retry.at > now))
-      return false;
+    if (port.mustWait(schedule) || (run.retry && run.retry.at > now)) return false;
     // The note can change until now, but a repeated delivery must have the same text.
     const text =
       run.text ??
@@ -788,8 +792,11 @@ export class ScheduleService {
         this.#endClosed(schedule);
         return false;
       case "unavailable":
-        this.#retryLater(schedule, { ...run, retry, text: delivered.retryText }, delivered.detail);
-        return false;
+        return this.#retryLater(
+          schedule,
+          { ...run, retry, text: delivered.retryText },
+          delivered.detail,
+        );
     }
   }
 
@@ -804,7 +811,7 @@ export class ScheduleService {
     return { attempt: attempt + 1, at: delay === undefined ? null : now + delay, startedAt };
   }
 
-  #retryLater(schedule: Schedule, run: ScheduledRun, detail: string): void {
+  #retryLater(schedule: Schedule, run: ScheduledRun, detail: string): boolean {
     const willRetry = run.retry?.at !== null && this.#now() < deliveryDeadline(schedule, run);
     logger.warn("schedule run could not start", {
       scheduleId: schedule.scheduleId,
@@ -815,14 +822,18 @@ export class ScheduleService {
       detail,
     });
     if (!willRetry) {
+      // Even the last attempt can commit and then lose its acknowledgement.
+      const previous = this.#reconcile(schedule, run);
+      if (previous !== undefined) return previous === "accepted";
       this.#miss(
         schedule,
         run,
         "The conversation could not take the run within its delivery budget.",
       );
-      return;
+      return false;
     }
     this.#settleRun(schedule, run, { lastError: detail, pendingRun: run });
+    return false;
   }
 
   #miss(schedule: Schedule, run: ScheduledRun, detail: string): void {

@@ -342,12 +342,14 @@ export class CustomCommandManager {
     command: LoadedCustomCommand;
     args: unknown[];
     context: CustomCommandContext;
+    beforeExecute?: () => void;
   }): Promise<ResultType<CustomCommandResult, CustomCommandExecutionFailed>> {
     const commandName = params.command.def.name;
     const entrypointPath = params.command.entrypointPath;
     const imported = await importCustomCommandModule({ commandName, entrypointPath });
     if (imported.isErr()) return Result.err(imported.error);
     const commandModule = imported.value;
+    params.beforeExecute?.();
     return await settleCustomCommand({
       commandName,
       run: () => commandModule.execute(params.args, params.context),

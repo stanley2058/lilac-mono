@@ -1,4 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import * as utils from "@stanley2058/lilac-utils";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
@@ -18,6 +22,7 @@ import {
 } from "@stanley2058/lilac-event-bus";
 
 import {
+  HEARTBEAT_DISCOVERY_ID,
   HEARTBEAT_OWNER,
   SCHEDULE_LIMITS,
   type ScheduleCheck,
@@ -213,6 +218,7 @@ async function startHeartbeatWithRequests(
     lifecycle,
     requests,
     schedules,
+    scheduleStore: store,
     texts: () => requests.map(({ data }) => String(data.messages[0]?.content)),
     /** Keep polling while a busy session finishes or its quiet period passes. */
     async poll(ms: number) {
@@ -475,48 +481,110 @@ describe("heartbeat service", () => {
     await stop();
   });
 
-  it("releases a wake with a damaged delivery ID and reports only the lost explicit reminder", async () => {
-    const rawOptions: { publishFailure: Error | null } = {
-      publishFailure: new Error("acknowledgement lost"),
-    };
-    const store = new SqliteRequestDeliveryStore({
-      dbPath: ":memory:",
-      codecs: coreRequestDeliveryCodecs,
-    });
-    const { followUp, schedules, pass, requests, stop } = await startHeartbeatWithRequests({
-      bus: createLilacBus(createHeartbeatRawBus(rawOptions)),
-      deliveries: {
-        answers: store.answers,
-        state: () =>
-          Result.ok({ state: "terminal", outcome: { kind: "failed", code: "record-damaged" } }),
-      },
-    });
-    try {
-      const reminder = followUp({ kind: "at", at: START + WAKE_MS });
-      await pass(WAKE_MS);
-      expect(requests).toHaveLength(0);
-      expect(schedules.find(reminder.scheduleId).unwrap()?.pendingRun).not.toBeNull();
-      rawOptions.publishFailure = null;
-      await pass(SCHEDULE_LIMITS.pollMs);
-      expect(requests).toHaveLength(0);
-      expect(schedules.find(reminder.scheduleId).unwrap()).toMatchObject({
-        pendingRun: null,
-        lastError: expect.stringContaining("damaged"),
+  it.each(["accepted", "terminal", "completed"])(
+    "reconciles the %s wake after a lost acknowledgement and reports only a lost reminder",
+    async (stage) => {
+      const rawOptions: { publishFailure: Error | null } = {
+        publishFailure: new Error("acknowledgement lost"),
+      };
+      const directory = mkdtempSync(path.join(tmpdir(), "damaged-wake-"));
+      const dbPath = path.join(directory, "delivery.db");
+      const store = new SqliteRequestDeliveryStore({
+        dbPath,
+        codecs: coreRequestDeliveryCodecs,
       });
-      expect(store.answers.pendingDisruptions(HEARTBEAT_OWNER.sessionId).unwrap()).toEqual([
-        {
-          key: expect.stringContaining("schedule:"),
-          text: expect.stringContaining(reminder.scheduleId),
-        },
-      ]);
-      await pass(WAKE_MS - SCHEDULE_LIMITS.pollMs);
-      expect(requests).toHaveLength(1);
-      expect(requests[0]?.data.runPolicy).toBe("idle_only_global");
-    } finally {
-      await stop();
-      store.close();
-    }
-  });
+      const { followUp, schedules, scheduleStore, pass, poll, requests, stop } =
+        await startHeartbeatWithRequests({
+          bus: createLilacBus(createHeartbeatRawBus(rawOptions)),
+          deliveries: store,
+        });
+      try {
+        const reminder = followUp({ kind: "at", at: START + WAKE_MS });
+        await pass(WAKE_MS);
+        expect(requests).toHaveLength(0);
+        const sessionId = HEARTBEAT_OWNER.sessionId;
+        for (const id of [reminder.scheduleId, HEARTBEAT_DISCOVERY_ID]) {
+          const requestDeliveryId = scheduleStore.get(id).unwrap()!.pendingRun!.wakeId;
+          const requestId = `heartbeat:${requestDeliveryId}`;
+          const headers = {
+            request_id: requestId,
+            session_id: sessionId,
+            request_client: "unknown",
+          };
+          const data = { requestDeliveryId, queue: "prompt" as const, messages: [] };
+          store
+            .prepare({
+              requestDeliveryId,
+              requestId,
+              envelope: { headers, data },
+              inputHandles: [],
+              createdAt: START,
+            })
+            .unwrap();
+          store
+            .accept({
+              requestDeliveryId,
+              work: {
+                requestDeliveryId,
+                requestId,
+                requestClient: "unknown",
+                sessionId,
+                headers,
+                data,
+              },
+              inputReferences: [],
+              acceptedAt: START,
+            })
+            .unwrap();
+          if (stage !== "accepted")
+            store
+              .terminalize({
+                requestDeliveryId,
+                outcome:
+                  stage === "completed"
+                    ? { kind: "completed" }
+                    : { kind: "failed", code: "record-damaged" },
+                terminalAt: START + WAKE_MS,
+                transportCommitRequired: false,
+              })
+              .unwrap();
+        }
+        const database = new Database(dbPath);
+        if (stage === "accepted")
+          database.run("UPDATE request_delivery_records SET accepted_work_json = '{'");
+        if (stage === "completed")
+          database.run("UPDATE request_delivery_records SET input_cleanup_json = '{'");
+        database.close();
+        rawOptions.publishFailure = null;
+        // One accepted wake per session per tick. The reminder and discovery share this session.
+        await poll(2 * SCHEDULE_LIMITS.pollMs);
+        expect(requests).toHaveLength(0);
+        expect(scheduleStore.get(HEARTBEAT_DISCOVERY_ID).unwrap()?.pendingRun).toBeNull();
+        expect(schedules.find(reminder.scheduleId).unwrap()).toMatchObject({
+          pendingRun: null,
+          lastError: stage === "completed" ? null : expect.stringContaining("damaged"),
+          lastRunAt: stage === "completed" ? START + WAKE_MS : null,
+        });
+        expect(store.answers.pendingDisruptions(HEARTBEAT_OWNER.sessionId).unwrap()).toEqual(
+          stage === "completed"
+            ? []
+            : [
+                {
+                  key: expect.stringContaining("schedule:"),
+                  text: expect.stringContaining(reminder.scheduleId),
+                },
+              ],
+        );
+        await pass(WAKE_MS - 2 * SCHEDULE_LIMITS.pollMs);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.data.runPolicy).toBe("idle_only_global");
+      } finally {
+        await stop();
+        store.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("sends a wake again after the bus refused it, and reports a Panic", async () => {
     const rawOptions: { publishFailure: Error | null } = {

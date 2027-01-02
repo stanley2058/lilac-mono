@@ -109,12 +109,15 @@ class RelayEventCorrelationInvalid extends TaggedError("RelayEventCorrelationInv
 }> {}
 
 type CmdRequestDeliveryError =
+  | AnswerStoreFailed
   | CmdRequestRequiredHeadersMissing
   | CmdRequestCancelFailed
   | RelayEventCorrelationInvalid;
 
 function applyCmdRequestDeliveryPolicy(error: CmdRequestDeliveryError): DeliveryDisposition {
   switch (error._tag) {
+    case "AnswerStoreFailed":
+      return "retry";
     case "CmdRequestRequiredHeadersMissing":
       return "dead-letter";
     case "CmdRequestCancelFailed":
@@ -139,6 +142,7 @@ class CmdSurfaceReplyTargetInvalid extends TaggedError("CmdSurfaceReplyTargetInv
 }> {}
 
 type CmdSurfaceDeliveryError =
+  | AnswerStoreFailed
   | CmdSurfaceRequiredHeadersMissing
   | CmdSurfaceReanchorFailed
   | CmdSurfaceReplyTargetInvalid
@@ -146,6 +150,8 @@ type CmdSurfaceDeliveryError =
 
 function applyCmdSurfaceDeliveryPolicy(error: CmdSurfaceDeliveryError): DeliveryDisposition {
   switch (error._tag) {
+    case "AnswerStoreFailed":
+      return "retry";
     case "CmdSurfaceRequiredHeadersMissing":
       return "dead-letter";
     case "CmdSurfaceReanchorFailed":
@@ -515,7 +521,7 @@ type ActiveRelay = {
   sessionId: string;
   stopTyping(): Promise<void>;
   stop(): Promise<void>;
-  cancel(): Promise<void>;
+  cancel(): Promise<ResultType<void, AnswerStoreFailed>>;
   hasEnded(): boolean;
   /** Whether it has not read the end of the answer, and nothing has come for a while. */
   isWaiting(): boolean;
@@ -525,7 +531,7 @@ type ActiveRelay = {
     inheritReplyTo: boolean;
     mode?: "steer" | "interrupt";
     replyTo?: MsgRef;
-  }): Promise<void>;
+  }): Promise<ResultType<void, AnswerStoreFailed>>;
 };
 
 export function mergeContinuationText(existing: string, continuation: string): string {
@@ -637,12 +643,14 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           }),
       })
     : undefined;
-  const cancelAnswer = (requestId: string): void => {
-    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
+  const cancelAnswer = (requestId: string, answer: StoredAnswer | null): boolean => {
+    if (answer?.failed) return false;
     answerWrites?.add(requestId, {
       write: (store) => store.cancel(requestId),
-      isOutdated: (current) => (current?.run ?? 0) > (answer?.run ?? Infinity),
+      isOutdated: (current) =>
+        current?.failed === true || (current?.run ?? 0) > (answer?.run ?? Infinity),
     });
+    return true;
   };
 
   const pruneTerminalLifecycleCache = (nowMs: number) => {
@@ -716,7 +724,9 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
 
       const relay = activeRelays.get(requestId);
       if (relay && relay.sessionId !== sessionId) return correlationError();
-      cancelAnswer(requestId);
+      const answer = params.answers?.get(requestId) ?? Result.ok(null);
+      if (answer.isErr()) return Result.err(answer.error);
+      if (!cancelAnswer(requestId, answer.value)) return Result.ok(undefined);
       if (!relay) {
         logger.debug("relay.event.ignored", {
           requestId,
@@ -732,7 +742,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         relay.cancel(),
       );
       return cancelled.match<ResultType<void, CmdRequestDeliveryError>>({
-        ok: () => Result.ok(undefined),
+        ok: (result) => result,
         err: (error) => {
           logger.error(
             "failed to cancel active relay",
@@ -826,7 +836,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         }),
       );
       return reanchored.match<ResultType<void, CmdSurfaceDeliveryError>>({
-        ok: () => Result.ok(undefined),
+        ok: (result) => result,
         err: (error) => {
           logger.error(
             "reanchor failed",
@@ -1592,6 +1602,24 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       if (notice && !notice.ref) messages.removed(notice.key);
     };
 
+    // A clock rollback can put the delivery's end before relay startup. Only its receipt sets the deadline.
+    const readWritePermission = (): ResultType<boolean, AnswerStoreFailed> => {
+      if (!params.answers) return Result.ok(true);
+      const read = params.answers.get(requestId);
+      if (read.isErr()) return Result.err(read.error);
+      const current = read.value;
+      // The first live run can still be waiting for the store to take its number.
+      if (current === null || current.settledRun >= current.run)
+        return Result.ok(run === undefined && Date.now() < requestStartedAtMs + ANSWER_REPAIR_MS);
+      if (firstRun !== undefined && current.firstRun !== firstRun) return Result.ok(false);
+      return Result.ok(!endExpiredRepair(current));
+    };
+    const mayStillWrite = (): boolean => {
+      const allowed = answerValueOr(readWritePermission(), undefined, logger, requestId);
+      if (allowed === undefined) scheduleContinuation(requestId);
+      return allowed === true;
+    };
+
     const buildStartOpts = (
       overrideReplyTo: MsgRef | undefined,
       token: number,
@@ -1610,7 +1638,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         mayLackFiles: readSoFar.mayLackFiles,
         isOfOtherRequest,
         messageOwnership: ownership,
-        ...(stored?.ended ? { repairDeadlineMs: repairDeadline(stored) } : {}),
+        mayStillWrite,
         lane: ofLane,
         withoutPreview: input.ended !== undefined || pendingMoves.length > 0,
         onMessageCreated: publishCreatedForToken(token),
@@ -1785,14 +1813,6 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     let lastOutputAt = relayStartedAt;
     let hasReadEnd = false;
     let cancelTimeout: (() => void) | null = null;
-    const mayStillWrite = (): boolean => {
-      if (!params.answers) return true;
-      if (stored?.ended) return !endExpiredRepair(stored);
-      if (Date.now() - relayStartedAt < ANSWER_REPAIR_MS) return true;
-      const current = findUnsettledAnswer(requestId);
-      if (current === undefined) scheduleContinuation(requestId);
-      return !!current && !endExpiredRepair(current);
-    };
     const stopWaiting = () => {
       if (stopped) return;
       if (!mayStillWrite()) {
@@ -1861,7 +1881,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
           runBusToAdapterBestEffort({
             operation: "cleanup-skipped-output",
             effect: async () => {
-              await cleanup({ ref: decoded.value });
+              if (!mayStillWrite()) return;
+              await cleanup({ ref: decoded.value, mayStillWrite });
               messages.removedRef(ref);
               const unlinked = params.transcriptStore?.unlinkSurfaceMessage?.({
                 requestId,
@@ -2234,7 +2255,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
               const notice = await adapter.sendMsg(
                 sessionRef,
                 { text: FAILED_OUTPUT_NOTICE, style: "plain" },
-                { cardKey: key },
+                { cardKey: key, mayStillWrite },
               );
               if (notice.isErr()) {
                 isRefused = surfaceRetryAfterMs(notice.error) === null;
@@ -2861,6 +2882,25 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     await startTyping();
     if (stopped) await stopTyping();
 
+    // The bus can redeliver a control. Keep its relay alive until the receipt can be read.
+    const applyControl = async (
+      apply: () => Promise<void>,
+    ): Promise<ResultType<void, AnswerStoreFailed>> => {
+      let result: ResultType<void, AnswerStoreFailed> = Result.ok(undefined);
+      await enqueue(async () => {
+        if (stopped) return;
+        const allowed = readWritePermission();
+        if (allowed.isErr()) {
+          result = Result.err(allowed.error);
+          return;
+        }
+        if (!allowed.value) return await relayStop();
+        await repeatMoves(() => true);
+        await apply();
+      });
+      return result;
+    };
+
     return {
       sessionId,
       stopTyping,
@@ -2876,19 +2916,15 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         fileRetries.cancel();
         // An output that waits to repeat a write holds the queue until it is aborted.
         const aborted = finishing ? abortForCancel() : null;
-        await enqueue(async () => {
-          if (stopped) return;
-          if (!mayStillWrite()) return await relayStop();
-          await repeatMoves(() => true);
+        const applied = await applyControl(async () => {
           await superviseBusToAdapterCleanup([() => aborted ?? abortForCancel(), endAnswer]);
         });
+        if (applied.isErr()) return applied;
         await outputStopped;
+        return applied;
       },
-      reanchor: async (reanchorInput) => {
-        await enqueue(async () => {
-          if (stopped) return;
-          if (!mayStillWrite()) return await relayStop();
-          await repeatMoves(() => true);
+      reanchor: (reanchorInput) =>
+        applyControl(async () => {
           const nextReplyTo = reanchorInput.inheritReplyTo ? currentReplyTo : reanchorInput.replyTo;
           const move = {
             requestId,
@@ -2901,8 +2937,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
             nextReplyTo,
             reanchorInput.mode === "interrupt" ? "reanchor_interrupt" : "reanchor",
           );
-        });
-      },
+        }),
     };
   }
 
@@ -3136,8 +3171,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
   }
 
   /** The final text that the run has stored. Only a run that completed has all of its answer in it. */
-  function findStoredEnd(answer: StoredAnswer): string | undefined {
-    const { requestId, cancelled, completed, startedAt } = answer;
+  function findStoredEnd(answer: StoredAnswer, use: "replay" | "compare"): string | undefined {
+    const { requestId, cancelled, completed, startedAt, terminalAt } = answer;
     const read = params.transcriptStore?.getRequestTranscript?.({ requestId });
     if ((cancelled && !completed) || !read) return undefined;
     const transcript = adaptToolResultToHost(
@@ -3146,7 +3181,23 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       ),
     );
     // The request can have had an answer before this one.
-    return transcript && transcript.updatedTs >= startedAt ? transcript.finalText : undefined;
+    if (!transcript) return undefined;
+    if (terminalAt === null || terminalAt >= startedAt)
+      return transcript.updatedTs >= startedAt ? transcript.finalText : undefined;
+    // The clock can move back before or after the transcript is saved. Only the first answer
+    // rules out another delivery's transcript. A save on the new clock can only confirm visible text.
+    if (
+      !completed ||
+      answer.firstRun !== 1 ||
+      answer.requestDeliveryId === null ||
+      transcript.requestId !== requestId ||
+      transcript.sessionId !== answer.sessionId ||
+      transcript.requestClient !== answer.platform
+    )
+      return undefined;
+    if (transcript.updatedTs >= startedAt) return transcript.finalText;
+    if (use === "compare" && transcript.updatedTs <= terminalAt) return transcript.finalText;
+    return undefined;
   }
 
   /** What Redis has lost of an answer, from what this process has read and what the run has stored. */
@@ -3158,7 +3209,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
     const known = found.last === null ? readOutputs.get(requestId) : undefined;
     const { last, finalRun } = known ? endOfReadOutput(known) : found;
     const isLost = completed && last !== undefined && finalRun < run;
-    const finalText = isLost ? findStoredEnd(answer) : undefined;
+    const finalText = isLost ? findStoredEnd(answer, "replay") : undefined;
     if (finalText === undefined) return known;
     const { start, events, files } = known ?? found;
     const cursor = last ?? "0-0";
@@ -3188,8 +3239,8 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
       return;
     }
     if (!answer) return scheduleContinuation(requestId, attempt + 1);
-    if (!answer.ended) return scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
     if (endExpiredRepair(answer)) return;
+    if (!answer.ended) return scheduleContinuation(requestId, 0, WAITING_RELAY_LOOK_MS);
     rememberInterruptedAnswer(answer);
     const { sessionId, run, firstRun, cancelled, completed } = answer;
     using _starting = markStarting(requestId);
@@ -3226,7 +3277,7 @@ export async function bridgeBusToAdapter<P extends RegisteredSurfacePlatform>(pa
         ended: {
           cancelled: isCancelled,
           endsAfter: isEndKnown ? undefined : endsAfter,
-          storedEnd: isEndKnown ? undefined : findStoredEnd(answer),
+          storedEnd: isEndKnown ? undefined : findStoredEnd(answer, "compare"),
           attempt,
         },
         known: isAhead ? undefined : known,

@@ -157,7 +157,7 @@ Each command has a supervisor process, so a lost session ends its unfinished com
 
 `packages/workflow/src/schedules` owns schedules: the `schedule` tool runs the agent again in the conversation where it created one, or in the heartbeat, with a note that it keeps between runs. Workflow triggers are separate: they start workflow runs. A due run never waits for its conversation: it steers the request that is at work, or starts one. Runs reach a conversation as job wakes (`deliverJobWake`, `publishJobWake`), which `apps/core/src/runtime/schedule-port.ts` connects. `packages/surface-native/src/schedules.ts` decides who sees a schedule in the web app.
 
-One-time reminders run until the earlier of explicit expiry and seven days after the original due time. A separate expiry notification does not run the original instruction. A recurring schedule catches up at most once per missed interval and keeps its original cadence. Heartbeat discovery skips missed wakes. A reminder addressed to the heartbeat keeps the schedule's deadlines. Retry budgets include time offline.
+The [scheduler](packages/workflow/src/schedules/schedule-service.ts) owns deadlines, retry budgets and recurring catch-up. The original delivery window travels with the wake so [Core](apps/core/src/surface/bridge/bus-agent-runner/scheduled-wake.ts) can enforce it after a queue delay or restart.
 
 ### Context and orchestration
 

@@ -1692,8 +1692,13 @@ export class NativeStore {
   }
 
   hasCommand(actorId: string, commandId: string): NativeStoreResult<boolean> {
+    // The command row commits with the mutation. Its replay payload can be unreadable afterward.
     return nativeStoreTransaction(this.db, () =>
-      this.readRecord("command", commandKey(actorId, commandId)).map((record) => record !== null),
+      Result.ok(
+        this.db
+          .query("SELECT 1 FROM native_records WHERE kind='command' AND id=?")
+          .get(commandKey(actorId, commandId)) !== null,
+      ),
     );
   }
 

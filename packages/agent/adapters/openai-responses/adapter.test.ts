@@ -16,6 +16,7 @@ import {
   type AgentExecution,
 } from "../../agent-adapter";
 import { AgentExecutor } from "../../agent-executor";
+import { buildGeneratedMessage, generatedMessageMetadata } from "../../generated-message";
 import { MAX_LENGTH_RECOVERIES } from "../../agent-runtime-support";
 import { AiSdkPiAgent } from "../../ai-sdk-pi-agent";
 import { textStream } from "../../tests/test-support";
@@ -802,6 +803,122 @@ describe("OpenAI Responses native execution", () => {
     });
   });
 
+  for (const nativeToolSearch of [true, false])
+    test(`sends a notice discovered during an accepted steer's tool before the successor (search: ${nativeToolSearch})`, async () => {
+      const started = Promise.withResolvers<void>();
+      const result = Promise.withResolvers<string>();
+      const notice = buildGeneratedMessage({
+        kind: "restart_notice",
+        id: "gap",
+        content: "Core downtime during lookup. Verify results.",
+      });
+      let interrupted = false;
+      const { socket, agent, retained } = fixture(
+        {
+          debug: { captureModelViewMessages: true },
+          deferredToolNames: () => ["extra"],
+          tools: {
+            lookup: tool({
+              inputSchema: z.object({}),
+              execute: () => {
+                started.resolve();
+                return result.promise;
+              },
+            }),
+            find_tools: tool({ inputSchema: z.object({}), execute: () => "ok" }),
+            extra: tool({ inputSchema: z.object({}), execute: () => "ok" }),
+          },
+          beforeStep: () => agent.setActiveTools(new Set(["lookup", "find_tools"])),
+        },
+        { nativeToolSearch },
+      );
+      agent.setDecorateRequestPayload((messages) =>
+        interrupted && !messages.some((message) => generatedMessageMetadata(message)?.id === "gap")
+          ? [...messages, notice]
+          : [...messages],
+      );
+      const run = agent.prompt("question");
+      await socket.nextSend();
+      socket.created("r1");
+      const first = agent.steer("correction");
+      expect((await socket.nextSend()).type).toBe("response.steer");
+      socket.accepted("r1");
+      socket.finished("r1", "", false, [
+        { type: "function_call", id: "fc", call_id: "call", name: "lookup", arguments: "{}" },
+      ]);
+      await started.promise;
+      interrupted = true;
+      result.resolve("saved");
+      const successor = await socket.nextSend();
+      expect(successor.previous_response_id).toBe("r1");
+      expect(JSON.stringify(successor.input)).toContain("Core downtime during lookup");
+      expect(successor.input).toMatchObject([
+        { type: "function_call_output", call_id: "call" },
+        { role: "user" },
+      ]);
+      expect(agent.getLatestModelView()?.messages.at(-1)).toEqual(notice);
+      socket.created("r2", "r1");
+      interrupted = false;
+      const second = agent.steer("another correction");
+      expect(await socket.nextSend()).toMatchObject({
+        type: "response.steer",
+        previous_response_id: "r2",
+      });
+      socket.accepted("r2", "s2");
+      socket.finished("r2", "parent", true);
+      socket.created("r3", "r2");
+      socket.finished("r3", "done");
+      await run;
+      expect(retained).toEqual([first, second]);
+      expect(
+        agent.state.messages.filter((message) => generatedMessageMetadata(message)?.id === "gap"),
+      ).toHaveLength(1);
+    });
+
+  test("a tool selection change during a steer leaves its inherited step intact", async () => {
+    const selected = new Set(["find_tools"]);
+    const notice = buildGeneratedMessage({
+      kind: "restart_notice",
+      id: "gap",
+      content: "Core downtime during tool lookup.",
+    });
+    const { agent, socket, retained } = fixture(
+      {
+        tools: {
+          find_tools: tool({
+            inputSchema: z.object({}),
+            execute: () => {
+              selected.add("extra");
+              return "found extra";
+            },
+          }),
+          extra: tool({ inputSchema: z.object({}), execute: () => "ok" }),
+        },
+        beforeStep: () => agent.setActiveTools(new Set(selected)),
+        decorateRequestPayload: (messages) =>
+          selected.has("extra") ? [...messages, notice] : [...messages],
+      },
+      { nativeToolSearch: false },
+    );
+    const run = agent.prompt("question");
+    const first = await socket.nextSend();
+    socket.created("r1");
+    const steer = agent.steer("correction");
+    expect((await socket.nextSend()).type).toBe("response.steer");
+    socket.accepted("r1");
+    socket.finished("r1", "", true, [
+      { type: "function_call", id: "fc", call_id: "search", name: "find_tools", arguments: "{}" },
+    ]);
+    const continuation = await socket.nextSend();
+    expect(continuation.tools).toEqual(first.tools);
+    expect(JSON.stringify(continuation.input)).toContain("Core downtime during tool lookup");
+    socket.created("r2", "r1");
+    socket.finished("r2", "done");
+    await run;
+    expect(retained).toEqual([steer]);
+    expect(hasText(agent, "correction")).toBe(true);
+  });
+
   test("returns tool results once on the same socket despite repeated pending notifications", async () => {
     let calls = 0;
     const toolStarted = Promise.withResolvers<void>();
@@ -1097,6 +1214,23 @@ describe("OpenAI Responses native execution", () => {
         reachContinuation,
       };
     }
+
+    test("rechecks dispatch before repeating an unread first request over SSE", async () => {
+      const { agent, socket, run, fallbackPrompts } = oversizedFixture("auto");
+      let rejected = false;
+      let attempts = 0;
+      agent.subscribe((event) => {
+        if (event.type !== "model_request_sent") return;
+        attempts++;
+        if (rejected) throw new Error("the reminder expired before SSE fallback");
+      });
+      await socket.nextSend();
+      rejected = true;
+      socket.events.push(tooLarge());
+      expect(await run).toBeDefined();
+      expect(attempts).toBe(2);
+      expect(fallbackPrompts).toEqual([]);
+    });
 
     test("repeats the first request over SSE", async () => {
       const { agent, socket, run, fallbackPrompts } = oversizedFixture("auto");
@@ -1519,10 +1653,17 @@ describe("OpenAI Responses native execution", () => {
     agent.steer("returned correction");
     await socket.nextSend();
     socket.accepted("r1");
+    const notice = buildGeneratedMessage({
+      kind: "restart_notice",
+      id: "pending",
+      content: "Verify the pending action.",
+    });
+    agent.setDecorateRequestPayload((messages) => [...messages, notice]);
     socket.finished("r1", "", false, [
       { type: "function_call", id: "fc", call_id: "call", name: "lookup", arguments: "{}" },
     ]);
-    await socket.nextSend();
+    expect(JSON.stringify((await socket.nextSend()).input)).toContain("Verify the pending action.");
+    agent.setDecorateRequestPayload(undefined);
     agent.steer("later correction");
     socket.emit({
       type: "response.steer.failed",
@@ -1544,6 +1685,9 @@ describe("OpenAI Responses native execution", () => {
     socket.finished("r3", "done");
     await run;
     expect(socket.sent.filter((request) => request.type === "response.create")).toHaveLength(3);
+    expect(
+      agent.state.messages.filter((message) => generatedMessageMetadata(message)?.id === "pending"),
+    ).toHaveLength(1);
   });
 
   test("a control admitted during socket cleanup runs once on a fresh attempt", async () => {

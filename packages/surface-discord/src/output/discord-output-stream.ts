@@ -223,6 +223,10 @@ function finalDiscordMessageResult(
 type DiscordNonceOptions = { readonly nonce: string; readonly enforceNonce: true };
 type DiscordCreateOptions = DiscordNonceOptions & Pick<MessageCreateOptions, "flags">;
 type DiscordPartContent = Pick<MessageCreateOptions, "content" | "embeds" | "files">;
+type DiscordUpload = Pick<SurfaceAttachment, "filename" | "bytes"> & { description?: string };
+type DiscordPart = Pick<MessageCreateOptions, "content" | "embeds"> & {
+  files?: readonly DiscordUpload[];
+};
 
 /** For how long Discord answers a repeated nonce with the first message. */
 const NONCE_LIFETIME_MS = 5 * 60_000;
@@ -658,9 +662,9 @@ function discordFileLimitBytes(channel: Channel): number {
 }
 
 type AttachmentBatch = {
-  batch: SurfaceAttachment[];
-  rest: SurfaceAttachment[];
-  skipped: SurfaceAttachment[];
+  batch: DiscordUpload[];
+  rest: DiscordUpload[];
+  skipped: DiscordUpload[];
 };
 
 /**
@@ -668,12 +672,12 @@ type AttachmentBatch = {
  * boosted guilds accept files larger than the budget.
  */
 function takeAttachmentBatch(
-  attachments: readonly SurfaceAttachment[],
+  attachments: readonly DiscordUpload[],
   maxFiles: number,
   fileLimitBytes: number,
 ): AttachmentBatch {
-  const batch: SurfaceAttachment[] = [];
-  const skipped: SurfaceAttachment[] = [];
+  const batch: DiscordUpload[] = [];
+  const skipped: DiscordUpload[] = [];
   let bytes = 0;
   let index = 0;
   for (; index < attachments.length; index++) {
@@ -696,7 +700,7 @@ function formatMib(bytes: number): string {
 }
 
 function skippedAttachmentNotice(
-  skipped: readonly SurfaceAttachment[],
+  skipped: readonly DiscordUpload[],
   fileLimitBytes: number,
 ): string {
   const lines = skipped.map(
@@ -725,7 +729,7 @@ async function fetchTextChannelResult(
   return Result.ok(ch);
 }
 
-function toDiscordFiles(attachments: readonly SurfaceAttachment[]): MessageCreateOptions["files"] {
+function toDiscordFiles(attachments: readonly DiscordUpload[]): MessageCreateOptions["files"] {
   if (attachments.length === 0) return undefined;
 
   // Discord infers the mime-type from the filename; passing `contentType` is not part of the public
@@ -733,6 +737,7 @@ function toDiscordFiles(attachments: readonly SurfaceAttachment[]): MessageCreat
   return attachments.map((a) => ({
     attachment: Buffer.from(a.bytes),
     name: a.filename,
+    ...(a.description ? { description: a.description } : {}),
   }));
 }
 
@@ -766,7 +771,7 @@ async function captureDiscordCall<T>(call: () => Promise<T>): Promise<ResultType
   return Result.ok(captured.value);
 }
 
-function showsText(message: Message, { content, embeds = [] }: DiscordPartContent): boolean {
+function showsText(message: Message, { content, embeds = [] }: DiscordPart): boolean {
   const descriptions = embeds.map((embed) =>
     embed instanceof EmbedBuilder ? (embed.data.description ?? "") : "",
   );
@@ -799,23 +804,29 @@ function lettersOf(text: string | null | undefined): string {
   return (text ?? "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 }
 
-function hasFilesOf(message: Message, { files = [] }: DiscordPartContent): boolean {
-  const names = [...message.attachments.values()].map(({ name }) => lettersOf(name));
-  return files.every((file, index) => {
-    if (typeof file !== "object" || !("name" in file)) return true;
-    return names[index] === lettersOf(file.name);
+function missingFiles(
+  message: Message,
+  files: readonly DiscordUpload[],
+  counted?: Set<string>,
+): DiscordUpload[] {
+  const attached = [...message.attachments.values()].filter(({ id }) => !counted?.has(id));
+  return files.filter(({ filename }) => {
+    const index = attached.findIndex(({ name }) => name === filename);
+    if (index < 0) return true;
+    counted?.add(attached[index]!.id);
+    attached.splice(index, 1);
+    return false;
   });
 }
 
-function showsContent(
-  message: Message,
-  content: DiscordPartContent,
-  mayLackFiles = false,
-): boolean {
-  const count = content.files?.length ?? 0;
+function showsContent(message: Message, content: DiscordPart, mayLackFiles = false): boolean {
   if (!showsText(message, content)) return false;
-  if (mayLackFiles) return message.attachments.size >= count;
-  return message.attachments.size === count && hasFilesOf(message, content);
+  const files = content.files ?? [];
+  if (mayLackFiles) return missingFiles(message, files).length === 0;
+  const names = [...message.attachments.values()].map(({ name }) => lettersOf(name));
+  return (
+    names.length === files.length && files.every((file, i) => names[i] === lettersOf(file.filename))
+  );
 }
 
 /** A message that shows the answer while it is written, and offers to cancel it. */
@@ -877,8 +888,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   private textAcc = "";
   private previewTextAcc = "";
-  private pendingAttachments: SurfaceAttachment[] = [];
-  private readonly skippedAttachments = new Set<SurfaceAttachment>();
+  private pendingAttachments: DiscordUpload[] = [];
+  private readonly countedAttachments = new Set<string>();
+  private readonly retainedMessages = new Map<string, Message>();
+  private matchedFileReply: Message | undefined;
+  private readonly skippedAttachments = new Set<DiscordUpload>();
   private fileLimitBytes = DISCORD_DEFAULT_FILE_LIMIT_BYTES;
 
   private firstMsg: Message | null = null;
@@ -921,6 +935,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       client: Client;
       sessionRef: SessionRef;
       opts?: StartOutputOpts;
+      runWrite?: <T>(write: () => Promise<T>) => Promise<T>;
       rewriteText?: (text: string) => string;
       markdownTableRender?: MarkdownTableRenderOptions;
       renderTableImages?: typeof renderDiscordTableImages;
@@ -1115,7 +1130,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     if (posted && !isReplaced && (isDone(posted) || this.mayStillChange(posted))) return;
     if (posted) {
       this.checkRepairDeadline();
-      const deleted = await captureDiscordCall(() => posted.delete());
+      const deleted = await captureDiscordCall(() => this.runWrite(() => posted.delete()));
       if (deleted.isErr()) {
         const { error } = deleted;
         const isGone =
@@ -1134,14 +1149,16 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const channel = await this.fetchFinalChannel(channelId);
     this.checkRepairDeadline();
     const repeated = await captureDiscordCall<Message>(() =>
-      channel.send({
-        nonce: key,
-        enforceNonce: true,
-        content: REPLYING_PLACEHOLDER,
-        components: this.buildCancelComponents(false),
-        flags: MessageFlags.SuppressNotifications,
-        allowedMentions: { parse: [], repliedUser: false },
-      }),
+      this.runWrite<Message>(() =>
+        channel.send({
+          nonce: key,
+          enforceNonce: true,
+          content: REPLYING_PLACEHOLDER,
+          components: this.buildCancelComponents(false),
+          flags: MessageFlags.SuppressNotifications,
+          allowedMentions: { parse: [], repliedUser: false },
+        }),
+      ),
     );
     if (repeated.isErr()) {
       if (!isUncertainFailure(repeated.error)) return null;
@@ -1260,12 +1277,14 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   private async recoverFinalPart(
     part: string,
-    content: DiscordPartContent,
+    content: DiscordPart,
     repliesTo: string | undefined,
   ): Promise<Message | undefined> {
     const recorded = this.messages.find(part);
     if (recorded?.ref) {
-      const posted = await this.retryFinal(() => this.fetchPosted(recorded.ref!));
+      const posted =
+        this.retainedMessages.get(recorded.ref.messageId) ??
+        (await this.retryFinal(() => this.fetchPosted(recorded.ref!)));
       if (posted) return posted;
       this.messages.removed(recorded.key);
     }
@@ -1555,9 +1574,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     });
   }
 
+  private runWrite<T>(write: () => Promise<T>): Promise<T> {
+    return this.deps.runWrite?.(write) ?? write();
+  }
+
   private checkRepairDeadline(): void {
-    const deadline = this.deps.opts?.repairDeadlineMs;
-    if (deadline === undefined || Date.now() < deadline) return;
+    if (this.deps.opts?.mayStillWrite?.() !== false) return;
     this.finalRetries.cancel();
     this.done.resolve();
     return adaptToolResultToHost(
@@ -1583,7 +1605,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const { key } = claimed;
     const startedAt = Date.now();
     const sent = await captureDiscordCall(() =>
-      create({ nonce: key, enforceNonce: true, ...options }),
+      this.runWrite(() => create({ nonce: key, enforceNonce: true, ...options })),
     );
     // An earlier attempt can still arrive, and gives a new message once this one is deleted.
     const isLost = sent.match({ ok: () => false, err: isUncertainFailure });
@@ -1787,7 +1809,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         options.embeds?.some(
           (embed) => embed instanceof EmbedBuilder && embed.data.color === Colors.Yellow,
         ) === true);
-    const edited = await editMessage(message, options);
+    const edited = await this.runWrite(() => editMessage(message, options));
     // The client cache can still return the deleted chunk when the pusher asks for a replacement.
     if (edited.kind === "not-found") {
       this.messages.removedRef(asDiscordMsgRef(message.channelId, message.id));
@@ -1820,31 +1842,48 @@ export class DiscordOutputStream implements SurfaceOutputStream {
   /** Posts a part of the finished answer, unless an earlier start of Core has posted it. */
   private async createFinalMessage(
     part: string,
-    content: DiscordPartContent,
+    requested: DiscordPart,
     repliesTo: string | undefined,
     create: (options: DiscordCreateOptions & DiscordPartContent) => Promise<Message>,
+    overflow?: DiscordUpload[],
   ): Promise<Message> {
     this.postedParts.add(part);
-    const posted = await this.recoverFinalPart(part, content, repliesTo);
+    const empty = !requested.content && !requested.embeds?.length && !requested.files?.length;
+    const fallback = empty ? { ...requested, content: "*<empty_string>*" } : requested;
+    const posted = await this.recoverFinalPart(part, fallback, repliesTo);
     const recorded = this.messages.find(part);
+    if (empty && !posted && !recorded && this.matchedFileReply) {
+      this.noteShown(this.matchedFileReply);
+      return this.matchedFileReply;
+    }
     if (posted) this.noteShown(posted);
+    const body = this.deps.opts?.mayLackFiles && posted?.attachments.size ? requested : fallback;
+    const content = posted ? {} : { ...body, files: toDiscordFiles(body.files ?? []) };
     const message =
       posted ??
       (await this.retryFinal(() =>
         this.createOnce(part, (once) => create({ ...once, ...content })),
       ));
     const mayLackFiles = this.deps.opts?.mayLackFiles;
-    if (!recorded || showsContent(message, content, mayLackFiles)) return message;
-    const keepsFiles = mayLackFiles && message.attachments.size >= (content.files?.length ?? 0);
+    if (!recorded || (!mayLackFiles && showsContent(message, body))) return message;
+    const retained = mayLackFiles ? [...message.attachments.keys()].map((id) => ({ id })) : [];
+    const files = mayLackFiles
+      ? missingFiles(message, body.files ?? [], this.countedAttachments)
+      : (body.files ?? []);
+    // A partial replay cannot take back files that only Discord remembers. Carry the excess to the next reply.
+    const available = DISCORD_MAX_FILES_PER_MESSAGE - retained.length;
+    if (files.length > available) overflow?.unshift(...files.slice(available));
+    const added = toDiscordFiles(files.slice(0, available));
     const edit = {
-      content: content.content ?? null,
-      embeds: content.embeds ?? [],
-      ...(!keepsFiles && (content.files || message.attachments.size > 0)
-        ? { files: content.files ?? [], attachments: [] }
+      content: body.content ?? null,
+      embeds: body.embeds ?? [],
+      ...(added || (!mayLackFiles && message.attachments.size > 0)
+        ? { files: added ?? [], attachments: retained }
         : {}),
     };
+    if (!added && mayLackFiles && showsText(message, body)) return message;
     await this.retryFinal(async () => {
-      const edited = await editMessage(message, edit);
+      const edited = await this.runWrite(() => editMessage(message, edit));
       if (edited.kind === "failed") return adaptToolResultToHost(Result.err(edited.cause));
     });
     return message;
@@ -1862,7 +1901,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     const fetched = await retryTemporary(
       this.finalRetries,
       // An out-of-order gateway update can make a completed reply look like a live preview again.
-      () => captureDiscordCall(() => this.fetchPosted(ref, { force: true })),
+      () =>
+        captureDiscordCall(() => {
+          this.checkRepairDeadline();
+          return this.fetchPosted(ref, { force: true });
+        }),
       discordRetryAfterMs,
     );
     this.isRecoveryOverdue = false;
@@ -2167,10 +2210,11 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       if (chunk.length === 0) break;
       const msg = await this.createFinalMessage(
         `files:${this.lane}:${index}`,
-        { files: toDiscordFiles(chunk) },
+        { files: chunk },
         replyTo.id,
         (options) =>
           replyTo.reply({ ...options, allowedMentions: { parse: [], repliedUser: false } }),
+        rest,
       );
       created.push(asDiscordMsgRef(this.deps.sessionRef.channelId, msg.id));
       this.lastMsg = msg;
@@ -2182,9 +2226,9 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
   /** Records files over the per-file limit so the terminal notice can name them. */
   private takeUploadBatch(
-    attachments: readonly SurfaceAttachment[],
+    attachments: readonly DiscordUpload[],
     maxFiles: number,
-  ): { batch: SurfaceAttachment[]; rest: SurfaceAttachment[] } {
+  ): { batch: DiscordUpload[]; rest: DiscordUpload[] } {
     const { batch, rest, skipped } = takeAttachmentBatch(
       attachments,
       maxFiles,
@@ -2223,19 +2267,39 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     return [...created, ...notice];
   }
 
+  /** Lost events can change batch boundaries. Count every retained upload before filling an earlier reply. */
+  private async matchVisibleFiles(finalParts: number): Promise<void> {
+    if (!this.deps.opts?.mayLackFiles) return;
+    for (const { part, ref } of this.messages.list()) {
+      if (this.pendingAttachments.length === 0) break;
+      if (!ref || !part || this.retainedMessages.has(ref.messageId)) continue;
+      const [kind, index] = part.split(":");
+      // Inline reanchors split the file list. A preview carries the whole answer across moves.
+      if (kind !== "final" && !this.isPreviewMode() && Number(index) !== this.lane) continue;
+      const final = kind === "final" && Number(index) < finalParts;
+      if (!final && !this.isPartOfAnswer(part)) continue;
+      const posted = await this.retryFinal(() => this.fetchPosted(ref, { force: true }));
+      if (!posted) continue;
+      this.retainedMessages.set(ref.messageId, posted);
+      if (this.dropAttachedFiles(posted) && kind === "files") this.matchedFileReply = posted;
+    }
+  }
+
   /** Leaves out the files that an earlier start of Core has attached to the message. */
   private dropAttachedFiles(target: Message): boolean {
     const pending = this.pendingAttachments;
-    const attached = [...target.attachments.values()].map(({ name }) => name);
-    this.pendingAttachments = pending.filter(({ filename }) => {
-      const index = attached.indexOf(filename);
-      if (index >= 0) attached.splice(index, 1);
-      return index < 0;
-    });
+    this.pendingAttachments = missingFiles(
+      target,
+      pending,
+      this.deps.opts?.mayLackFiles ? this.countedAttachments : undefined,
+    );
     return this.pendingAttachments.length < pending.length;
   }
 
-  private async attachPendingFiles(target: Message, mayHaveFiles: boolean): Promise<MsgRef[]> {
+  private async attachPendingFiles(anchor: Message, mayHaveFiles: boolean): Promise<MsgRef[]> {
+    if (!mayHaveFiles && this.deps.opts?.mayLackFiles) return this.flushPendingAttachments(anchor);
+    await this.matchVisibleFiles(0);
+    const target = this.retainedMessages.get(anchor.id) ?? anchor;
     const wasAttached = mayHaveFiles && this.dropAttachedFiles(target);
     if (this.pendingAttachments.length === 0) return [];
     if (wasAttached) return this.flushPendingAttachments(target);
@@ -2254,10 +2318,12 @@ export class DiscordOutputStream implements SurfaceOutputStream {
 
     const keepAttachmentIds = [...target.attachments.keys()].map((id) => ({ id }));
     this.checkRepairDeadline();
-    const edited = await editMessage(target, {
-      files: toDiscordFiles(filesForFinal),
-      attachments: keepAttachmentIds.length > 0 ? keepAttachmentIds : undefined,
-    });
+    const edited = await this.runWrite(() =>
+      editMessage(target, {
+        files: toDiscordFiles(filesForFinal),
+        attachments: keepAttachmentIds.length > 0 ? keepAttachmentIds : undefined,
+      }),
+    );
 
     if (edited.kind !== "edited") {
       // Discord can have attached them although it did not say so.
@@ -2303,12 +2369,13 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       completeLastChunk: true,
     });
 
+    const displayChunks = chunks.length > 0 ? chunks : ["*<empty_string>*"];
+    await this.matchVisibleFiles(displayChunks.length);
     const { batch: filesForLastMessage, rest: overflowAttachments } = this.takeUploadBatch(
       this.pendingAttachments,
       DISCORD_MAX_FILES_PER_MESSAGE,
     );
 
-    const displayChunks = chunks.length > 0 ? chunks : ["*<empty_string>*"];
     const createdMsgs: Message[] = [];
     let parent: Message | null = null;
 
@@ -2331,7 +2398,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
       const previous: Message | null = parent;
       const content = {
         embeds: [emb],
-        files: isLast ? toDiscordFiles(filesForLastMessage) : undefined,
+        files: isLast ? filesForLastMessage : undefined,
       };
       const msg: Message = await this.createFinalMessage(
         `final:${i}`,
@@ -2351,6 +2418,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
                 ...options,
                 allowedMentions: this.getAllowedMentions({ isReply: false, isFinalLane: true }),
               }),
+        overflowAttachments,
       );
 
       createdMsgs.push(msg);
@@ -2424,6 +2492,7 @@ export class DiscordOutputStream implements SurfaceOutputStream {
     this.fileLimitBytes = discordFileLimitBytes(channel);
     const channelFetchedAt = performance.now();
     const displayChunks = await this.buildFinalPlainChunks();
+    await this.matchVisibleFiles(displayChunks.length);
     if (imageOutput) {
       outputLogger.debug("table_image.output.prepared", {
         ...logContext,
@@ -2478,16 +2547,8 @@ export class DiscordOutputStream implements SurfaceOutputStream {
             ]
           : undefined;
 
-      let files = isLast ? toDiscordFiles(filesForLastMessage) : undefined;
-      if (chunk.tableImage) {
-        files = [
-          {
-            attachment: Buffer.from(chunk.tableImage.bytes),
-            name: chunk.tableImage.filename,
-            description: chunk.tableImage.description,
-          },
-        ];
-      }
+      let files = isLast ? filesForLastMessage : [];
+      if (chunk.tableImage) files = [chunk.tableImage];
       const sendStartedAt = performance.now();
       if (imageOutput) {
         outputLogger.debug("table_image.output.send.start", {
@@ -2497,15 +2558,20 @@ export class DiscordOutputStream implements SurfaceOutputStream {
         });
       }
       const text = chunk.text.trim() ? chunk.text : undefined;
-      const isEmpty = !text && !embeds && !files;
       const content = {
-        content: isEmpty ? "*<empty_string>*" : text,
+        content: text,
         embeds,
         files,
       };
       const chained = this.usesFlatPreviewFinalText() ? undefined : createdMsgs.at(-1)?.id;
       const repliesTo = i === 0 ? this.deps.opts?.replyTo?.messageId : chained;
-      const msg = await this.createFinalMessage(`final:${i}`, content, repliesTo, sendChunk);
+      const msg = await this.createFinalMessage(
+        `final:${i}`,
+        content,
+        repliesTo,
+        sendChunk,
+        overflowAttachments,
+      );
 
       if (imageOutput) {
         outputLogger.debug("table_image.output.send.complete", {

@@ -196,13 +196,16 @@ export function requestChecks(state: CoreState): Check {
           };
         if (row.writing) {
           request.writer ??= state.core;
-          request.writingOn ??= simulation.wallNow;
+          request.writingOn ??= simulation.wallOf("core");
         }
         if (row.state !== "terminal") {
           // A cancel that has found nothing to end leaves no record, so Core can be told of it again. A wake whose
           // model has failed has told nobody of the job, so Core tries it again.
           // The workflow engine can ask for an agent again whose record Core has thrown away after a week.
-          if (expired.delete(id)) request.outcome = undefined;
+          if (expired.delete(id)) {
+            request.outcome = undefined;
+            delete request.terminalAt;
+          }
           if (!request.outcome || request.outcome.code === "control-target-absent") continue;
           // After a restart, Core also sends one again that it had delivered, and ends it here.
           const isWake = request.requestId.includes(":wake:");
@@ -218,6 +221,7 @@ export function requestChecks(state: CoreState): Check {
         request.outcome = outcome;
         request.endedAt = simulation.now;
         request.endedOn = simulation.wallNow;
+        request.terminalAt = row.terminalAt ?? simulation.wallOf("core");
         ended.push(() => requireEnd(request, row, outcome));
       }
       // What ends at once can explain each other.

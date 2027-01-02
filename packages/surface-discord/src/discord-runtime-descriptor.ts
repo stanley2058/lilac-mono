@@ -44,8 +44,9 @@ export function createDiscordWorkflowProgressPort(
 async function adaptDiscordSkippedOutputCleanupResultToHost(
   adapter: SurfaceAdapter,
   ref: Parameters<SurfaceAdapter["deleteMsg"]>[0],
+  mayStillWrite?: () => boolean,
 ): Promise<void> {
-  adaptToolResultToHost(await adapter.deleteMsg(ref));
+  adaptToolResultToHost(await adapter.deleteMsg(ref, mayStillWrite));
 }
 
 export function createDiscordRelayPolicy(adapter: SurfaceAdapter): SurfaceRelayPolicy<"discord"> {
@@ -61,8 +62,8 @@ export function createDiscordRelayPolicy(adapter: SurfaceAdapter): SurfaceRelayP
       decodeReanchorTarget: discordSurfaceProtocol.refs.decodeMessageRef,
     },
     finalization: {
-      cleanupSkippedOutput: async ({ ref }) =>
-        adaptDiscordSkippedOutputCleanupResultToHost(adapter, ref),
+      cleanupSkippedOutput: async ({ ref, mayStillWrite }) =>
+        adaptDiscordSkippedOutputCleanupResultToHost(adapter, ref, mayStillWrite),
     },
   };
 }

@@ -1,14 +1,25 @@
 import {
   parseRequestControlFromRaw,
+  parseSubagentMetaFromRaw,
+  isJobWakeRequestRaw,
   parseWorkflowRequestHintFromRaw,
   preserveAgentRunnerRaw,
   getChainMessageIdsFromRaw,
   type AgentRunnerRaw,
 } from "../surface/bridge/bus-agent-runner/raw";
-import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
+import { Result, type Result as ResultType } from "better-result";
+import {
+  QuestionStoreFailed,
+  type QuestionCall,
+} from "@stanley2058/lilac-surface-contracts/question-domain";
+import {
+  RequestDeliverySqliteFailure,
+  type createCoreRequestDelivery,
+} from "@stanley2058/lilac-request-delivery";
 import { isHeartbeatSessionId } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
 import {
   type AgentRunJournal,
+  type SqliteAgentRunJournal,
   type AgentRunRecoveryHead,
 } from "@stanley2058/lilac-request-delivery/agent-run-journal";
 
@@ -17,6 +28,43 @@ type AgentRunRecoveryJoinLogger = {
 };
 
 type CoreRequestDeliveryStore = ReturnType<typeof createCoreRequestDelivery>["store"];
+
+/** A card may already be visible before the first checkpoint, or outlive a terminal journal entry. */
+export function ownsDeferredQuestion(
+  store: Pick<CoreRequestDeliveryStore, "load">,
+  journal: Pick<SqliteAgentRunJournal, "isTerminal">,
+  call: Pick<QuestionCall, "requestDeliveryId" | "requestId" | "sessionId">,
+): ResultType<boolean, QuestionStoreFailed> {
+  const unread = ({ code, message }: { code: string; message: string }) =>
+    new QuestionStoreFailed({ operation: "read-question-owner", code, message });
+  const delivery = store.load(call.requestDeliveryId);
+  if (delivery.isErr()) {
+    if (RequestDeliverySqliteFailure.is(delivery.error)) return Result.err(unread(delivery.error));
+    return Result.ok(false);
+  }
+  if (delivery.value.state !== "accepted") return Result.ok(false);
+  const { work } = delivery.value;
+  if (
+    work.requestDeliveryId !== call.requestDeliveryId ||
+    work.requestId !== call.requestId ||
+    work.sessionId !== call.sessionId ||
+    work.requestClient !== "discord" ||
+    work.data.queue !== "prompt" ||
+    isHeartbeatSessionId(work.sessionId)
+  )
+    return Result.ok(false);
+  const raw = preserveAgentRunnerRaw({ data: work.data });
+  if (
+    parseWorkflowRequestHintFromRaw(raw) ||
+    isJobWakeRequestRaw(raw) ||
+    parseSubagentMetaFromRaw(raw).profile !== "primary"
+  )
+    return Result.ok(false);
+  return journal
+    .isTerminal(call.requestDeliveryId)
+    .map((terminal) => !terminal)
+    .mapError(unread);
+}
 
 function compareAgentRunRecoveryHeads(
   left: AgentRunRecoveryHead,

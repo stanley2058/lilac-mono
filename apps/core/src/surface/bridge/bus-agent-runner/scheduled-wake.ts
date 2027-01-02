@@ -3,17 +3,57 @@ import { SCHEDULE_LIMITS } from "@stanley2058/lilac-workflow/schedules/schedule-
 import { Result, type Result as ResultType } from "better-result";
 import type { DisruptionStore } from "./downtime";
 import { BusAgentRunnerOperationFailed } from "./errors";
-import { isJobWakeRequestRaw, scheduledWakeFrom } from "./raw";
+import { isJobWakeRequestRaw, parseRequestControlFromRaw, scheduledWakeFrom } from "./raw";
+import { corePrimaryLineageInputEnd } from "./lineage";
 import type { Enqueued } from "./session-queue";
 
-/** Once the agent has started, its checkpoint owns recovery. This bounds only the initial handoff. */
+export function hasWakeDeadline(entry: Enqueued): boolean {
+  const heartbeat = isHeartbeatSessionId(entry.sessionId);
+  if (heartbeat && entry.runPolicy === "idle_only_global") return true;
+  return (
+    (heartbeat || isJobWakeRequestRaw(entry.raw)) &&
+    scheduledWakeFrom(entry.raw)?.deadline !== undefined
+  );
+}
+
+export function isScheduledControl(entry: Enqueued): boolean {
+  return (
+    entry.queue !== "prompt" &&
+    !entry.journalHandle &&
+    isJobWakeRequestRaw(entry.raw) &&
+    scheduledWakeFrom(entry.raw) !== undefined &&
+    !parseRequestControlFromRaw(entry.raw).cancel
+  );
+}
+
+export function expiredWakeOutcome(entry: Enqueued) {
+  return {
+    kind: entry.requestClient === "native" ? "cancelled" : "abandoned",
+    code: "schedule-expired",
+  } as const;
+}
+
+/** A preflight checkpoint can contain the prompt and answers from earlier turns. */
+export function hasWakeOutput(entry: Enqueued): boolean {
+  const recovery = entry.recovery;
+  if (!recovery) return false;
+  if (recovery.finishedReply || recovery.partialText) return true;
+  const start = recovery.response?.start ?? corePrimaryLineageInputEnd(entry.corePrimaryLineage);
+  return (
+    start !== undefined &&
+    recovery.checkpointMessages
+      .slice(start)
+      .some((message) => message.role === "assistant" || message.role === "tool")
+  );
+}
+
 export function skipScheduledWake(
   entry: Enqueued,
   startedAt: number,
   now: number,
   store: DisruptionStore | undefined,
 ): ResultType<boolean, BusAgentRunnerOperationFailed> {
-  if (entry.recovery) return Result.ok(false);
+  if (hasWakeOutput(entry)) return Result.ok(false);
   const heartbeat = isHeartbeatSessionId(entry.sessionId);
   if (heartbeat && entry.runPolicy === "idle_only_global") {
     const at = entry.promptComposedTs;

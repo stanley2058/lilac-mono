@@ -2,6 +2,11 @@ import { decodeWorkflowCallInput, type DecodedWorkflowCallInput } from "./workfl
 import { Semaphore } from "./workflow-semaphore";
 import { deriveRequestDeliveryId } from "@stanley2058/lilac-event-bus/request-delivery-id";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
+import {
+  RetryBudget,
+  retryTemporary,
+  type RetryClock,
+} from "@stanley2058/lilac-utils/retry-temporary";
 import path from "node:path";
 
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
@@ -181,6 +186,7 @@ type DurableAgentFallback = NonNullable<DurableResolvedModelRequest["fallbacks"]
 const TERMINAL_RECEIPT_WAIT_MS = 250;
 const IDLE_CANCEL_QUIESCENCE_WAIT_MS = 10_000;
 const UNAVAILABLE_RETRY_MS = 1_000;
+const STORAGE_RETRY_LIMIT_MS = 15_000;
 
 type ActiveRun = {
   controller: AbortController;
@@ -516,6 +522,7 @@ export class WorkflowEngine {
       runClaimHeartbeatMs?: number;
       receiptPollMs?: number;
       unavailableRetryMs?: number;
+      retryClock?: RetryClock;
       loadSnapshot?: (revision: WorkflowRevision) => Promise<string>;
       compileSource?: (source: string, sourceSha256: string) => CompiledWorkflowSource;
       beforePromptPublication?: (input: {
@@ -850,13 +857,24 @@ export class WorkflowEngine {
     if (!sessionId || !recordDisruption || this.stopping || signal?.aborted) return;
     const key = `workflow:${run.runId}:${step}`;
     const text = `Workflow ${run.runId}, ${step}. ${detail}`;
-    const notice = await this.repeatWhile(
-      isTemporarySqliteFailure,
+    // The run still holds its slot until the original upload failure reaches the workflow store.
+    const budget = new RetryBudget(this.input.retryClock, STORAGE_RETRY_LIMIT_MS);
+    const stop = signal ? AbortSignal.any([this.shutdown.signal, signal]) : this.shutdown.signal;
+    const cancel = () => budget.cancel();
+    using cleanup = new DisposableStack();
+    stop.addEventListener("abort", cancel, { once: true });
+    cleanup.defer(() => stop.removeEventListener("abort", cancel));
+    const notice = await retryTemporary(
+      budget,
       async () => recordDisruption(sessionId, key, text),
-      () => signal?.aborted === true,
+      (error) => (isTemporarySqliteFailure(error) ? 0 : null),
     );
     if (notice.isErr())
-      this.logger.error("Workflow expiry notice was not saved", { code: notice.error.code });
+      this.logger.error("Workflow expiry notice was not saved", {
+        runId: run.runId,
+        step,
+        code: notice.error.code,
+      });
   }
 
   /** Announces what the store already holds. */

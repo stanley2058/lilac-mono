@@ -127,7 +127,8 @@ export function missingOf(state: CoreState, request: Request): string | undefine
     if (endsOf(requestId).includes("failed")) return undefined;
     // Whoever has the message last tells its user, also of a stored request that is damaged.
     const isTold = (taker: Request): boolean =>
-      taker.outcome?.code === "intake-failed" && hasOwnNotice(state, taker);
+      (taker.outcome?.code === "intake-failed" || taker.outcome?.code === "record-damaged") &&
+      hasOwnNotice(state, taker);
     const isExcused = (taker: string): boolean =>
       isUnread(state, taker) ||
       state.damaged.has(taker) ||
