@@ -1,6 +1,7 @@
 import type { ModelCall } from "../../models/language-model";
 import { REQUEST } from "../../models/model-prompt";
 import { isSummary } from "../../models/model-summaries";
+import { isGluedToARun } from "./schedule-defects";
 import type { Check, CoreState } from "./state";
 
 const VERSIONED = new RegExp(String.raw`${REQUEST.source}(?: \(version \d+\))?`, "gu");
@@ -52,7 +53,7 @@ export function modelChecks(state: CoreState): Check {
       ["tool result", call.results, repeatedResult(call)],
     ] as const) {
       if (repeated === undefined) continue;
-      if (isInVersions(call, repeated)) continue;
+      if (isInVersions(call, repeated) || isGluedToARun(call, repeated)) continue;
       simulation.violation({
         invariant: "prompt-has-no-repetition",
         operation: what,

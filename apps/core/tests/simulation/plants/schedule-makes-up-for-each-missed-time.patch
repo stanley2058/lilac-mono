@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The next run of a schedule is one interval after the last one, also when that has passed already. After a
+downtime a conversation gets all the runs that it has missed. `scheduled-time-runs-once` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -643,7 +643,7 @@
+           updatedAt: now,
+         });
+       }
+-      return nextRunAfter(current, now, current.nextRunAt ?? now).map((nextRunAt) => {
++      return nextRunAfter(current, current.nextRunAt ?? now, current.nextRunAt ?? now).map((nextRunAt) => {
+         // Without a run, a schedule that has an expiry still owes its last one.
+         const isCompleted = nextRunAt === null && (!!outcome.pendingRun || !current.expiresAt);
+         return {

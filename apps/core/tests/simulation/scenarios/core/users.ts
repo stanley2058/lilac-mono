@@ -113,7 +113,7 @@ export class Users {
   #toolsFor(index: number): DecisionValue {
     const { simulation, parameters, model } = this.state;
     if (isBusy(model.conduct.kind)) return simulation.choose(`many:message-${index}`, [0, 2, 3, 5]);
-    const needsTools = ["jobs", "questions", "tools", "subagents"].includes(
+    const needsTools = ["jobs", "questions", "tools", "subagents", "schedules"].includes(
       String(parameters.extra),
     );
     return simulation.choose(`${needsTools ? "wants" : "tools"}:message-${index}`, [0, 1, 2]);

@@ -27,6 +27,7 @@ import { questionChecks } from "./question-checks";
 import { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
 import { runWork } from "./run-work";
+import { scheduleWork } from "./schedule-work";
 import { subagentWork } from "./subagent-work";
 import { toolChecks } from "./tool-checks";
 import { toolJobChecks } from "./tool-job-checks";
@@ -36,7 +37,16 @@ import { toolStatusChecks } from "./tool-status-checks";
 import type { Users } from "./users";
 
 /** Work that a case has besides its messages. Most have none, so that they stay fast. */
-export const EXTRAS = ["none", "none", "none", "jobs", "questions", "cards", "tools"] as const;
+export const EXTRAS = [
+  "none",
+  "none",
+  "none",
+  "jobs",
+  "questions",
+  "cards",
+  "tools",
+  "schedules",
+] as const;
 
 export type ExtraWork = {
   readonly extendCore: ExtendCore;
@@ -47,6 +57,8 @@ export type ExtraWork = {
   prepareRun(run: WorkflowRun): WorkflowRun;
   /** What Core still has to do for it, without what lies in the hands of users. */
   unfinished(): readonly string[];
+  /** What the case waits for besides, such as a later time. Core can have nothing to do until then. */
+  awaited(): readonly string[];
   /** What can happen to Core because of it. Asked after every event. */
   disturb(core: SimulatedProcess): void;
   /** The case comes to its end. Users keep nothing waiting any more. */
@@ -60,6 +72,7 @@ export const NO_EXTRA: ExtraWork = {
   needsRun: false,
   prepareRun: (run) => run,
   unfinished: () => [],
+  awaited: () => [],
   disturb() {},
   afterFaults() {},
   close() {},
@@ -234,6 +247,8 @@ export async function extraWork(
       return cardWork(state, production, users);
     case "tools":
       return toolWork(state, production, users);
+    case "schedules":
+      return scheduleWork(state, production);
     case "subagents":
       return subagentWork(state, production, users);
     case "runs":

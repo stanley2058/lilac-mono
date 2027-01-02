@@ -1,0 +1,28 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The service keeps the note that it has first read, so later runs of the same Core do not have the changes.
+`scheduled-run-has-the-latest-note` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -232,6 +232,7 @@
+   readonly #reportPanic: ((panic: Panic) => void) | undefined;
+   readonly #stopping = new AbortController();
+   readonly #checks = new Map<string, Promise<void>>();
++  readonly #notes = new Map<string, Pick<Schedule, "note" | "noteRevision">>();
+   readonly #retries = new Map<string, { attempt: number; at: number }>();
+   #port: SchedulePort | null = null;
+   #timer: ReturnType<typeof setInterval> | null = null;
+@@ -676,7 +677,9 @@
+     if (port.mustWait(stored) || (retry && retry.at > now)) return false;
+     const last = lastRunAfterExpiry(stored, pendingRun, now);
+     const run = last?.pendingRun ?? pendingRun;
+-    const schedule = { ...stored, ...last };
++    const { note, noteRevision } = this.#notes.get(stored.scheduleId) ?? stored;
++    this.#notes.set(stored.scheduleId, { note, noteRevision });
++    const schedule = { ...stored, ...last, note, noteRevision };
+     // The note can change until now, but a repeated delivery must have the same text.
+     const text =
+       run.text ??

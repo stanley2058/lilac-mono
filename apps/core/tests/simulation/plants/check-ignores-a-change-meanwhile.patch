@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The outcome of a check starts its run although somebody has paused the schedule while the check ran.
+`scheduled-run-is-wanted` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -630,7 +630,7 @@
+         current.runRequestedAt !== decided.runRequestedAt ||
+         current.expiresAt !== decided.expiresAt ||
+         current.check?.command !== decided.check?.command;
+-      if (isOutdated) return Result.ok(null);
++      if (isOutdated && current.state === "active") return Result.ok(null);
+       if (isRequested)
+         return Result.ok({ ...current, ...outcome, runRequestedAt: null, updatedAt: now });
+       if (isExpired) {

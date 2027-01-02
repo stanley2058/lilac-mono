@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The router does not look whether a request is at work when it gets a scheduled run, and starts another one.
+`scheduled-run-joins-the-work` must notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -2466,7 +2466,7 @@
+       participantUserIds: [userId],
+       ...(origin ? {} : { authenticatedActor: { platform: "discord", userId } }),
+     };
+-    const active = input.isScheduled ? await settledRequestIn(input.sessionId) : undefined;
++    const active = missed ? await settledRequestIn(input.sessionId) : undefined;
+     // The router can still hold a request that has ended, because it reads of the end later.
+     if (active && active.requestId !== missed?.endedRequestId) {
+       return steerScheduledRun(active, {

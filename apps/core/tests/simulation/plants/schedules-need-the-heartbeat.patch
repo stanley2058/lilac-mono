@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+Core starts the schedules only together with the heartbeat, so nothing runs without it.
+`schedule-runs-on-time` must notice.
+
+diff --git a/apps/core/src/runtime/request-pipeline-start.ts b/apps/core/src/runtime/request-pipeline-start.ts
+--- a/apps/core/src/runtime/request-pipeline-start.ts
++++ b/apps/core/src/runtime/request-pipeline-start.ts
+@@ -332,7 +332,7 @@
+   parts.deadLetters.attach(agentRunner.endDeadLetteredRequest);
+   if (pipeline.native) await recoverNativeSurface(pipeline.native);
+   if (pipeline.jobs) startJobWakes(pipeline.jobs, pipeline, requestDelivery.store);
+-  if (parts.schedulePort) pipeline.schedules?.start(parts.schedulePort());
++  if (parts.schedulePort && pipeline.heartbeat) pipeline.schedules?.start(parts.schedulePort());
+   logger.debug("Bus agent runner started");
+ 
+   const resumed = await resumeAcceptedAgentRuns({

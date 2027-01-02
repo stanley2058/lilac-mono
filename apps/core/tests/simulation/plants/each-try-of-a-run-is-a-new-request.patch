@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The router gives each delivery of a scheduled run its own ID, so a repeated one is a second request.
+`scheduled-run-comes-once` must notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -2446,7 +2446,7 @@
+ 
+     const isDm = guildId === undefined;
+     const target = {
+-      requestDeliveryId: input.wakeId,
++      requestDeliveryId: missed ? input.wakeId : crypto.randomUUID(),
+       takesOver: missed && {
+         requestDeliveryId: missed.requestDeliveryId,
+         outcome: { kind: "abandoned" as const, code: "target-ended" },

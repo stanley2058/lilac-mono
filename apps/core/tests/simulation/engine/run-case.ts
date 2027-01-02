@@ -44,6 +44,8 @@ export interface Scenario {
   /** How many cases of a campaign it gets for each one of a scenario without a share. */
   readonly share?: number;
   readonly limits: Limits;
+  /** Other limits, for the cases that need them. */
+  limitsFor?(parameters: Parameters): Limits | undefined;
   /** From the end of faults until everything must be settled. */
   readonly recoveryMs: number;
   readonly rates: Readonly<Record<string, readonly number[]>>;
@@ -111,7 +113,8 @@ export async function runCase(input: {
   // Core shortens the middle of a long path, and then what is left of it has to be the same in each run.
   const directory = path.join(temporary, "directory");
   await mkdir(directory);
-  const simulation = new Simulation(input.chooser, scenario.limits);
+  const limits = scenario.limitsFor?.(parameters) ?? scenario.limits;
+  const simulation = new Simulation(input.chooser, limits);
   const world = await scenario.create({ simulation, production, parameters, directory });
   let outcome: Outcome = { kind: "passed" };
   let reported: readonly string[] = [];
@@ -135,7 +138,7 @@ export async function runCase(input: {
   process.on("unhandledRejection", onUnhandled);
   process.on("uncaughtException", onUnhandled);
   try {
-    await drive(simulation, world, scenario);
+    await drive(simulation, world, scenario, limits);
   } catch (error) {
     if (!(error instanceof SimulationStopped)) throw error;
     outcome = error.outcome;
@@ -166,7 +169,12 @@ export async function runCase(input: {
   };
 }
 
-async function drive(simulation: Simulation, world: World, scenario: Scenario): Promise<void> {
+async function drive(
+  simulation: Simulation,
+  world: World,
+  scenario: Scenario,
+  limits: Limits,
+): Promise<void> {
   let checkedAt: number | undefined;
   let waiting: { readonly moment: number; readonly for: readonly string[] } | undefined;
   /** At the same moment, a check and the question what is outstanding would find the same again. */
@@ -198,8 +206,8 @@ async function drive(simulation: Simulation, world: World, scenario: Scenario): 
   };
   while (!world.submitted || outstanding().length > 0) {
     if (!(await advance())) break;
-    if (simulation.now > scenario.limits.virtualMs / 2) break;
-    if (simulation.executed > scenario.limits.events / 2) break;
+    if (simulation.now > limits.virtualMs / 2) break;
+    if (simulation.executed > limits.events / 2) break;
   }
   const settled = async (): Promise<void> => {
     // The world expects more from now on, and no line says so.

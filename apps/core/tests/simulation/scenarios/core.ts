@@ -74,6 +74,7 @@ const SIMPLEST = {
   output: "default",
   extra: "none",
   editing: "patch",
+  lookups: "steady",
   talk: "none",
   gate: "off",
   stops: "at the end",
@@ -105,6 +106,11 @@ export const core: Scenario = {
   name: "core",
   share: 4,
   limits: { events: 300_000, eventsPerInstant: 10_000, virtualMs: 40 * MINUTE_MS },
+  // The faults of half a case have to last longer than the lookups of a conversation that fail.
+  limitsFor: ({ extra, lookups }) =>
+    extra === "schedules" && lookups === "fail"
+      ? { ...core.limits, events: 900_000, virtualMs: 110 * MINUTE_MS }
+      : undefined,
   // Core only gives up on a tool that says nothing after ten minutes, retries included, and then one more message follows.
   recoveryMs: 12 * MINUTE_MS,
   rates: {
@@ -141,6 +147,12 @@ export const core: Scenario = {
     quit: [0, 0.2],
     cancels: [0.2, 0.8],
     question: [0.5],
+    schedule: [0.6],
+    hears: [0.3, 0.8],
+    repeats: [0, 0.3],
+    check: [0.3, 0.8],
+    lookup: [0.3, 0.6],
+    silence: [0.9],
     answers: [0.5, 0.9],
     presses: [0.6, 0.9],
     away: [0, 0.5],
@@ -208,8 +220,11 @@ export const core: Scenario = {
     // Drawn last, so that the other cases stay what they were.
     const waits = parameters.workflow === "none" && random() < 0.25;
     const chosen = waits ? { ...parameters, workflow: "reply" } : parameters;
-    const equipped =
-      chosen.extra === "tools" ? { ...chosen, editing: pick("patch", "edit", "anchors") } : chosen;
+    const equipped = {
+      ...chosen,
+      ...(chosen.extra === "tools" ? { editing: pick("patch", "edit", "anchors") } : {}),
+      ...(chosen.extra === "schedules" ? { lookups: rarely("steady", "fail") } : {}),
+    };
     const server = rarely("steady", pick("restarts", "loses", "full"));
     const conduct = conductFor(equipped, pick);
     const drawn = { ...equipped, server, conduct, stored: rarely("whole", "damaged") };
@@ -511,7 +526,8 @@ export const core: Scenario = {
         if (!faultFree || !live?.generation.alive) return;
         // A stop with work that takes longer than its limit only counts when nothing else can hold it up.
         const isCalm = lastWorkMs === 0 || simulation.now > state.troubledUntil + ENDS_WITHIN_MS;
-        if (!closing && isCalm && unfinished().length === 0 && talk.done && !talk.resume()) {
+        const isAtRest = unfinished().length === 0 && extra.awaited().length === 0;
+        if (!closing && isCalm && isAtRest && talk.done && !talk.resume()) {
           // Another request is under way when Core ends, whatever became of the others.
           closing = true;
           model.streams.leastWorkMs = lastWorkMs;
@@ -524,7 +540,12 @@ export const core: Scenario = {
         else if (ended === "ending" && live.generation !== ending) ended = "yes";
       },
       outstanding() {
-        const waiting = [...unfinished(), ...heartbeats.missing, ...lives.missing];
+        const waiting = [
+          ...unfinished(),
+          ...extra.awaited(),
+          ...heartbeats.missing,
+          ...lives.missing,
+        ];
         const arriving = state.live ? chat.gateway.onTheWayTo(state.live.generation) : [];
         waiting.push(...arriving.map((id) => `${id} is on its way`));
         if (!users.done || (faultFree && users.sent < total + 1))

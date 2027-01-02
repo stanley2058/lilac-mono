@@ -1,0 +1,16 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A schedule ends at its expiry without a last run. `ended-schedule-had-its-last-run` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -637,6 +637,7 @@
+         return Result.ok({
+           ...current,
+           ...outcome,
++          pendingRun: null,
+           state: "ended" as const,
+           endReason: "expired" as const,
+           nextRunAt: null,

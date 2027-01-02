@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+Core deletes a schedule as soon as it has ended, so nobody can give it a new time. `schedule-is-kept` must
+notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -518,7 +518,7 @@
+     const now = this.#now();
+     this.#logFailure(
+       "delete-ended",
+-      this.#store.deleteEndedBefore(now - SCHEDULE_LIMITS.endedRetentionMs),
++      this.#store.deleteEndedBefore(now),
+     );
+     for (const scheduleId of this.#ids("list-due", this.#store.listDueIds(now))) {
+       this.#decide(scheduleId, now);

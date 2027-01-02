@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A run that waited past the expiry of its schedule does not say that it is the last one.
+`schedule-expires-once` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -674,7 +674,7 @@
+     const retry = this.#retries.get(pendingRun.wakeId);
+     if (!port || this.#stopping.signal.aborted) return false;
+     if (port.mustWait(stored) || (retry && retry.at > now)) return false;
+-    const last = lastRunAfterExpiry(stored, pendingRun, now);
++    const last = undefined as ReturnType<typeof lastRunAfterExpiry>;
+     const run = last?.pendingRun ?? pendingRun;
+     const schedule = { ...stored, ...last };
+     // The note can change until now, but a repeated delivery must have the same text.

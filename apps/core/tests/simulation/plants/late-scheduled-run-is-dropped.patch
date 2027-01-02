@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A scheduled run that came too late for the request that it joined gets no request of its own.
+`scheduled-run-reaches-a-model` must notice.
+
+diff --git a/packages/surface-discord/src/discord-request-router.ts b/packages/surface-discord/src/discord-request-router.ts
+--- a/packages/surface-discord/src/discord-request-router.ts
++++ b/packages/surface-discord/src/discord-request-router.ts
+@@ -2187,7 +2187,7 @@
+   async function resubmitMissedScheduledRun(
+     input: DiscordMissedScheduledRun,
+   ): Promise<DiscordMissedInputOutcome> {
+-    if (stopping) return "deferred";
++    if (input.isWaiting()) return "settled";
+     await reloadCoreConfigIfNeeded();
+     const { sessionId, origins, promptText, requestDeliveryId, endedRequestId } = input;
+     const isFinal = (error: Error): boolean =>

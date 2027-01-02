@@ -36,6 +36,8 @@ export function settlingChecks(
       // Each piece of work that ends shows that the others still have their turn.
       if (current.length < known.length || known.some((item) => !current.includes(item)))
         since = simulation.now;
+      // Nobody asks for the run of a schedule at the time it comes.
+      if (known.length === 0) since = simulation.now;
       // An outage of Discord can delay a start for longer than Core then needs for its work.
       if (life !== state.live) since = simulation.now;
       life = state.live;

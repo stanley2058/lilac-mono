@@ -1,7 +1,8 @@
 import type { ModelCall } from "../../models/language-model";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
-import { isInFull, type SummaryCall } from "../../models/model-summaries";
+import { isInFull, isSummary, type SummaryCall } from "../../models/model-summaries";
+import { SCHEDULED_RUN } from "../../models/schedule-rows";
 import type { Check, RunState } from "./state";
 
 const RESULT = new RegExp(`^TOOL_RESULT ${TOOL} id=(\\S+):`, "gmu");
@@ -58,6 +59,8 @@ export class HistoryChecks implements Check {
     const newest = inputs.at(-1);
     if (newest === undefined) return;
     if (isInFull(texts, newest)) return;
+    // A summary is the start of a prompt, so a run that stands outside it came after the message.
+    if (texts.some((text) => !isSummary(text) && SCHEDULED_RUN.test(text))) return;
     this.#complain("prompt-has-its-request", "newest", `Only a summary has ${newest}`);
   }
 

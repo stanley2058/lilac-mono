@@ -1,0 +1,17 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A run that somebody has asked the heartbeat for waits as long as others use Core, like its own look for work.
+`scheduled-run-is-handed-over` must notice.
+
+diff --git a/apps/core/src/heartbeat/heartbeat-service.ts b/apps/core/src/heartbeat/heartbeat-service.ts
+--- a/apps/core/src/heartbeat/heartbeat-service.ts
++++ b/apps/core/src/heartbeat/heartbeat-service.ts
+@@ -249,7 +249,6 @@
+ 
+   const mustWait: HeartbeatService["mustWait"] = (schedule) => {
+     if (stopped || !cfg.surface.heartbeat.enabled) return true;
+-    if (!isHeartbeatDiscovery(schedule)) return false;
+     forgetEndedRequests(outstandingHeartbeatRequestIds);
+     if (outstandingHeartbeatRequestIds.size > 0) return true;
+     if (now() < blockedUntil) return true;

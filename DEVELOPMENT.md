@@ -381,7 +381,7 @@ to read:
 
 | Parameter                  | What it adds                                                                                                                                           |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `extra`                    | Background `jobs`, `questions`, workflow `cards` with buttons, or real `tools`                                                                         |
+| `extra`                    | Background `jobs`, `questions`, workflow `cards` with buttons, real `tools`, or `schedules`                                                            |
 | `talk: lively`             | People edit, delete, react, divide, attach files, open threads and cancel from the menu                                                                |
 | `gate: on`                 | The router gate decides in active channels                                                                                                             |
 | `stops: anytime`           | Somebody stops Core at any moment                                                                                                                      |

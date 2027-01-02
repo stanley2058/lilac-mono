@@ -1,5 +1,6 @@
 import type { ModelCall } from "../../models/language-model";
 import type { Generation } from "../../engine/simulation";
+import { SCHEDULED_RUN } from "../../models/schedule-rows";
 import type { Check, CoreState, Request } from "./state";
 
 const NAME = /^heartbeat:/u;
@@ -27,7 +28,11 @@ export function heartbeatChecks(state: CoreState): HeartbeatCheck {
   let life: Generation | undefined;
 
   const requestOf = (call: ModelCall): Request | undefined => requests.get(call.deliveryId);
-  const isOfHeartbeat = (call: ModelCall): boolean => isHeartbeat(requestOf(call)?.requestId ?? "");
+  /** A run that somebody has asked the heartbeat for has its own time, and waits for nobody. */
+  const isOfHeartbeat = (call: ModelCall): boolean => {
+    const { requestId = "", texts = [] } = requestOf(call) ?? {};
+    return isHeartbeat(requestId) && !texts.some((text) => SCHEDULED_RUN.test(text));
+  };
 
   const isFirstOf = (call: ModelCall): boolean =>
     model.calls.find(({ deliveryId }) => deliveryId === call.deliveryId) === call;

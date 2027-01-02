@@ -1,0 +1,17 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A pause leaves the run that waits for its conversation, so a schedule that is off still runs.
+`schedule-tool-does-what-it-says` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -193,7 +193,6 @@
+         state: "paused" as const,
+         nextRunAt: null,
+         runRequestedAt: null,
+-        pendingRun: null,
+       });
+     }
+     const isStarting = enabled === true || (timing !== undefined && schedule.state === "ended");

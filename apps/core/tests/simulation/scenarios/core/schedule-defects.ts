@@ -1,0 +1,26 @@
+import type { ModelCall } from "../../models/language-model";
+import { SCHEDULED_RUN } from "../../models/schedule-rows";
+import type { Request } from "./state";
+
+/** Defects of production that are reported and not yet fixed. Each of these goes away with its defect. */
+
+/**
+ * When a message and a scheduled run steer a request together, one prompt message has both, and `sectionKey` of
+ * discord-input.ts takes the run for a part of the message. So history does not see that the stored turn has the
+ * message, and gives it once more.
+ */
+export function isGluedToARun({ texts }: ModelCall, name: string): boolean {
+  return texts.some((text) => {
+    const messageAt = text.search(new RegExp(String.raw`${name}(?!\d)`, "u"));
+    return messageAt >= 0 && SCHEDULED_RUN.test(text.slice(messageAt).split("<LILAC_META")[0]!);
+  });
+}
+
+/**
+ * A request whose stored row is damaged before it is published ends. `#settleFailedPreparation` of coordinator.ts then
+ * refuses the same run each time, although it will never have another request, so the schedule tries for nothing. For the
+ * wake of the heartbeat itself, KNOWN-LIMITS.md has this.
+ */
+export function isRefusedForGood({ outcome }: Request): boolean {
+  return outcome?.code === "record-damaged";
+}

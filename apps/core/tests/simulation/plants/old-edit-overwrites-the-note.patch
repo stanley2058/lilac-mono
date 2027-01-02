@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A change of a note is taken although the model has read an older one. `schedule-tool-does-what-it-says` must
+notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -152,7 +152,7 @@
+   schedule: Schedule,
+   note: NonNullable<UpdateScheduleInput["note"]>,
+ ): ResultType<Pick<Schedule, "note" | "noteRevision">, ScheduleInvalid | ScheduleConflict> {
+-  if (note.revision !== schedule.noteRevision) {
++  if (note.revision > schedule.noteRevision) {
+     return Result.err(
+       new ScheduleConflict({
+         message: `The note is at revision ${schedule.noteRevision}, not ${note.revision}. Read it again with action 'get', then repeat your change.`,

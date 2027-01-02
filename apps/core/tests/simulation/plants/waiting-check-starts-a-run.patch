@@ -1,0 +1,17 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A check that has found nothing counts as passed. `schedule-check-decides` must notice.
+
+diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
+--- a/packages/workflow/src/schedules/schedule-service.ts
++++ b/packages/workflow/src/schedules/schedule-service.ts
+@@ -896,7 +896,7 @@
+ /** Commands such as `grep` exit with 1 when they find nothing, and with another code when they fail. */
+ function checkOutcome({ exitCode }: ScheduleCheckOutput): ScheduleCheckResult["outcome"] {
+   if (exitCode === 0) return "passed";
+-  return exitCode === 1 ? "waiting" : "failed";
++  return exitCode === 1 ? "passed" : "failed";
+ }
+ 
+ function describeFailedCheck({ exitCode, output }: ScheduleCheckOutput): string {

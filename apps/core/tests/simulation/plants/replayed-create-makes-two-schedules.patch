@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+The tool does not tell a repeated call from a new one, so a turn that runs again makes its schedule twice.
+`schedule-tool-does-what-it-says` must notice.
+
+diff --git a/apps/core/src/tools/schedule.ts b/apps/core/src/tools/schedule.ts
+--- a/apps/core/src/tools/schedule.ts
++++ b/apps/core/src/tools/schedule.ts
+@@ -429,7 +429,7 @@
+           .andThen((caller) =>
+             runScheduleAction(input.service, args, {
+               ...caller,
+-              launchKey: `${request.requestDeliveryId ?? request.requestId}:${toolCallId}`,
++              launchKey: crypto.randomUUID(),
+               cwd: input.cwd,
+               users,
+             }),
