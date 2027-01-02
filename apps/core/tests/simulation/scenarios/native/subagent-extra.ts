@@ -21,14 +21,6 @@ const LIMITS: Domain = [64, 2];
 const LEAST_WORK: Domain = [0, 40];
 const GENERATED = "subagent-delegate";
 
-/**
- * A known defect: `cancelNativeSession` of the runner ends a run without a word to its subagents, unlike a stop on
- * Discord. They go on until Core looks for those without a parent.
- */
-function nativeStopLeavesSubagents(state: NativeState, parent: string): boolean {
-  return state.cancelled.has(parent);
-}
-
 /** An agent with the tools of Core that has others work for it. */
 export async function subagentExtra(
   state: NativeState,
@@ -49,9 +41,7 @@ export async function subagentExtra(
   const workspace = createWorkspace(directory);
   const maxActiveRuns = Number(simulation.choose("limit:runs", LIMITS));
   const tables = new WorkflowTables(simulation, path.join(directory, DATABASES.workflows));
-  const work = subagentChecks(state, agent, tables, (parent) =>
-    nativeStopLeavesSubagents(state, parent),
-  );
+  const work = subagentChecks(state, agent, tables);
   const views = new AgentViews(state, tables);
   const checks = [thoughts, work, views];
   return {

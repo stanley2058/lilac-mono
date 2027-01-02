@@ -72,6 +72,38 @@ test.each<Story>([
     ],
   },
   {
+    what: "a run whose target just ended gets its own request while it is still due",
+    decisions: {
+      ...EVERY_MINUTE,
+      "schedule:expires(schedule-1)": 140,
+      "time:core#1>model-3": 20_000,
+    },
+    history: [
+      ["0 core#1", "create schedule-1"],
+      ["60000 core#1", ...DUE, TOLD, "delete schedule-1"],
+    ],
+  },
+  {
+    what: "a run that expires during handoff leaves a notice and only the expiry reaches the model",
+    decisions: {
+      ...EVERY_MINUTE,
+      "schedule:expires(schedule-1)": 140,
+      "time:core#1>model-3": 20_000,
+      "pause:core@core#1>redis/18.commit(cmd.request 1798761660000-0) executed": 300_000,
+      "time:core#1>model-4": 70_000,
+    },
+    history: [
+      ["0 core#1", "create schedule-1"],
+      ["60000 core#1", ...DUE],
+      [
+        "360000 core#1",
+        "hands over a run of schedule-1: expired",
+        "run of schedule-1 is accepted",
+        TOLD,
+      ],
+    ],
+  },
+  {
     what: "one run makes up for all that Core has missed",
     decisions: {
       ...EVERY_MINUTE,
@@ -206,17 +238,51 @@ test("the tries of a run come ever later, and then every ten minutes", () => {
   ]);
 });
 
+test.each(["due", "expired"] as const)(
+  "an unconfirmed %s publication stops at the receipt deadline even with retries left",
+  (reason) => {
+    const startedAt = DUE_AT + 10_000;
+    const run = lastRun("every", { reason });
+    const pending = {
+      reason,
+      wakeId: "wake",
+      dueAt: DUE_AT,
+      checkOutput: null,
+      text: "published",
+      retry: { attempt: 1, at: startedAt + 5_000, startedAt },
+    };
+    const published = { ...run, row: { ...run.row!, pending } };
+    const refused = { ...run, row: { ...run.row!, pending: { ...pending, text: null } } };
+    expect(mayGiveUp(published, 1, startedAt + WEEK_MS - 1)).toBe(false);
+    expect(mayGiveUp(published, 1, startedAt + WEEK_MS)).toBe(true);
+    expect(mayGiveUp(refused, 1, startedAt + WEEK_MS)).toBe(false);
+  },
+);
+
 test.each<[what: string, run: RunAttempt, failures: number, mayGiveUp: boolean]>([
   ["a run with tries left", lastRun("at", { reason: "requested" }), 6, false],
   ["a run that a user can ask for again", lastRun("at", { reason: "requested" }), 7, true],
   ["the only run", lastRun("at"), 7, false],
   ["the last run of several", lastRun("every"), 7, true],
   ["the word that it is over", lastRun("at", { reason: "expired", expiresAt: DUE_AT }), 7, true],
+  ["the only run before a week", lastRun("at", { startedOn: DUE_AT + WEEK_MS - 1 }), 7, false],
+  [
+    "a long expiry capped at a week",
+    lastRun("at", { expiresAt: DUE_AT + 2 * WEEK_MS, startedOn: DUE_AT + WEEK_MS }),
+    1,
+    true,
+  ],
+  [
+    "an early expiry before the first retry",
+    lastRun("at", { expiresAt: DUE_AT + 1, startedOn: DUE_AT + 1 }),
+    1,
+    true,
+  ],
   ["the only run after a week", lastRun("at", { startedOn: DUE_AT + WEEK_MS }), 7, true],
   ["a run with the last one still to come", lastRun("at", { expiresAt: DUE_AT + 1 }), 7, false],
   ["a run that is over", lastRun("at", { expiresAt: DUE_AT + 1, startedOn: DUE_AT + 1 }), 7, true],
 ])("whether Core may give up on %s", (_what, run, failures, expected) => {
-  expect(mayGiveUp(run, failures)).toBe(expected);
+  expect(mayGiveUp(run, failures, run.startedOn)).toBe(expected);
 });
 
 test("edits of a note follow one another", () => {

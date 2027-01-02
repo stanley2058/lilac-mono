@@ -11,10 +11,13 @@ export function toolStatusChecks(state: CoreState): Check {
   const { simulation } = state;
   const ended = new Set<string>();
 
-  const unendedIn = (requestId: string): string | undefined => {
+  const unendedIn = (requestId: string, deliveryId: string): string | undefined => {
     const running = new Set<string>();
     let newest = 0;
     for (const { fields } of state.outputEvents(requestId)) {
+      // A cancel and its target share a request ID. Only the delivery that ran the tool owns its status.
+      const { json } = JSON.parse(fields.headers!) as { json: { request_delivery_id?: string } };
+      if (json.request_delivery_id && json.request_delivery_id !== deliveryId) continue;
       const {
         run = 0,
         toolCallId,
@@ -36,12 +39,7 @@ export function toolStatusChecks(state: CoreState): Check {
       for (const { id, requestId, outcome } of state.requests.values()) {
         if (outcome?.kind !== "completed" || ended.has(id)) continue;
         ended.add(id);
-        // A cancel of a queued message is a delivery of its request too, and ends before the run.
-        const isGoingOn = [...state.requests.values()].some(
-          (other) => other.requestId === requestId && !other.outcome,
-        );
-        if (isGoingOn) continue;
-        const unended = unendedIn(requestId);
+        const unended = unendedIn(requestId, id);
         // Without Redis nothing can say that a tool has ended. The last text replaces what the reply shows of it.
         const isUnsent = simulation.unsentCalls.some((call) =>
           call.includes(`publish-output(out.req.${requestId})`),

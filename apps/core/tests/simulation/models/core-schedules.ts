@@ -15,10 +15,14 @@ export function createCoreSchedules(
   {
     production: { process },
     pipeline,
+    requests,
     directory,
     closing,
     fatal,
-  }: Pick<Parameters<ExtendCore>[0], "production" | "pipeline" | "directory" | "closing" | "fatal">,
+  }: Pick<
+    Parameters<ExtendCore>[0],
+    "production" | "pipeline" | "requests" | "directory" | "closing" | "fatal"
+  >,
   options: {
     readonly runCheck?: RunScheduleCheck;
     /** Puts something between the service and the surfaces. */
@@ -37,6 +41,7 @@ export function createCoreSchedules(
       schedulePort: () =>
         wrap(
           createSchedulePort({
+            requests,
             runner: () => pipeline.agentRunner ?? null,
             isBashDisabled: () => false,
             safetyMode: () => "trusted",

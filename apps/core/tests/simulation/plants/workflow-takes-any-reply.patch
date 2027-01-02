@@ -1,5 +1,6 @@
 scenario: core
 cases: 3000
+parameters: workflow=reply
 A workflow takes the message of a stranger as the reply that it waits for. The invariant wait-ends-with-its-reply must
 notice.
 

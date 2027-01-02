@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { PromptedCall } from "./models/tools/prompt";
-import { hasAsidesOf, hasEndOf } from "./scenarios/core/context-checks";
+import { hasAsidesOf, hasEndOf, historyStart } from "./scenarios/core/context-checks";
 
 const skip: PromptedCall = {
   id: "channel-1/message-1/tool-2/6",
@@ -42,5 +42,24 @@ describe("hasAsidesOf", () => {
     expect(hasAsidesOf([silence], [])).toBe(false);
     const answered = { answer: "read channel-1/message-1", aside: undefined };
     expect(hasAsidesOf([work, answered], [work.aside])).toBe(false);
+  });
+});
+
+describe("historyStart", () => {
+  const known = ["joined", "outside", "begin", "missing", "end"].map((name) => ({ name }));
+  const inputs = ["joined", "begin", "end"];
+  const began = { queue: "prompt", inputs: ["begin"], outcome: { kind: "completed" } };
+
+  it.each([
+    { kind: "abandoned", code: "target-ended" },
+    { kind: "completed", code: "absorbed-into-active-control" },
+  ])("starts at the first real prompt after a $code delivery", (outcome) => {
+    const joined = [
+      { queue: "prompt", inputs: ["joined"], outcome },
+      { queue: "steer", inputs: ["joined"], outcome: { kind: "completed" } },
+    ];
+    expect(historyStart(known, inputs, joined)).toBe(-1);
+    expect(historyStart(known, inputs, [...joined, began])).toBe(2);
+    expect(historyStart(known, inputs, [...joined, { ...began, inputs: ["joined"] }])).toBe(0);
   });
 });

@@ -1,7 +1,7 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import path from "node:path";
 import type { Parameters } from "../../engine/run-case";
-import type { Generation, Simulation } from "../../engine/simulation";
+import type { ClockReading, Generation, Simulation } from "../../engine/simulation";
 import type { SimulatedBlobs } from "../../models/blob-store";
 import type { SimulatedCore } from "../../models/core-base";
 import { namesIn, type SimulatedModel } from "../../models/language-model";
@@ -44,7 +44,7 @@ export type Request = {
   /** What it brings, and the names that this has. Core writes some of them itself. */
   readonly texts: readonly string[];
   readonly inputs: readonly string[];
-  readonly recorder: Generation | undefined;
+  accepted?: { generation: Generation | undefined; clock: ClockReading; on: number };
   readonly recordedAt: number;
   state: Row["state"];
   streamId: string | null;
@@ -244,6 +244,12 @@ export class NativeState implements LifeState, WorkState {
     request.streamId = row.streamId ?? request.streamId;
     if (request.state === row.state) return;
     request.state = row.state;
+    if (row.state === "accepted")
+      request.accepted = {
+        generation: this.core,
+        clock: simulation.clockReading("core"),
+        on: simulation.wallOf("core"),
+      };
     if (row.state !== "terminal") return;
     request.outcome = JSON.parse(row.outcome!) as Outcome;
     request.endedBy = this.core;
@@ -276,7 +282,6 @@ export class NativeState implements LifeState, WorkState {
       queue: data.queue,
       texts,
       inputs: texts.flatMap(namesIn),
-      recorder: this.core,
       recordedAt: this.simulation.now,
       state: "prepared",
       streamId: row.streamId,

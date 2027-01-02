@@ -1,0 +1,18 @@
+scenario: core
+cases: 600
+parameters: extra=schedules
+A reminder that starts late reaches the model as if it were on time.
+"late-schedule-tells-the-model" must notice even if the model answers successfully.
+
+diff --git a/packages/workflow/src/schedules/schedule-prompt.ts b/packages/workflow/src/schedules/schedule-prompt.ts
+--- a/packages/workflow/src/schedules/schedule-prompt.ts
++++ b/packages/workflow/src/schedules/schedule-prompt.ts
+@@ -36,7 +36,7 @@
+   const current = formatTimeInZone(now, schedule.timezone);
+   switch (reason) {
+     case "due": {
+-      if (now - dueAt <= SCHEDULE_LIMITS.pollMs) return `It is due now: ${current}.`;
++      if (now >= dueAt) return `It is due now: ${current}.`;
+       return `It was due at ${due} and starts late, at ${current}. ${delay(schedule, dueAt, now)} Check whether the work is still needed before acting.`;
+     }
+     case "requested":

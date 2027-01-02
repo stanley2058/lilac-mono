@@ -90,6 +90,8 @@ type Upload = { readonly completion: BlobUpload["completion"]; settled: boolean 
 export class SimulatedBlobs {
   /** How many operations have failed, for work that fails with one of them. */
   failures = 0;
+  /** Deadlines already past when a staged upload reaches validation, by the hash of its bytes. */
+  readonly expiredStarts = new Map<string, number[]>();
   /** When the last one did. */
   failedAt = Number.NEGATIVE_INFINITY;
   /** Told of each life that begins to wait for an answer that never comes. */
@@ -135,7 +137,7 @@ export class SimulatedBlobs {
       if (fate === "silent") this.onHang(generation);
     };
     const store = await this.connect();
-    return new FaultyBlobStore(this.simulation, generation, store, failed);
+    return new FaultyBlobStore(this.simulation, generation, store, failed, this.expiredStarts);
   }
 }
 
@@ -149,12 +151,19 @@ class FaultyBlobStore implements BlobStore {
     private readonly generation: Generation,
     private readonly store: BlobStore,
     private readonly failed: (fate: string) => void,
+    private readonly expiredStarts: Map<string, number[]>,
   ) {}
 
   startStagedUpload(input: Parameters<BlobStore["startStagedUpload"]>[0]) {
-    return this.#upload("startStagedUpload", input.source, (source) =>
-      this.store.startStagedUpload({ ...input, source }),
-    );
+    return this.#upload("startStagedUpload", input.source, (source) => {
+      const { stagingExpiresAt, expectedSha256 } = input;
+      if (expectedSha256 && stagingExpiresAt <= this.generation.wallNow()) {
+        const expired = this.expiredStarts.get(expectedSha256) ?? [];
+        expired.push(stagingExpiresAt);
+        this.expiredStarts.set(expectedSha256, expired);
+      }
+      return this.store.startStagedUpload({ ...input, source });
+    });
   }
 
   startUpload(input: Parameters<BlobStore["startUpload"]>[0]) {

@@ -1,3 +1,4 @@
+import type { ModelCall } from "../../models/language-model";
 import { isSummary } from "../../models/model-summaries";
 import type { Report } from "../../models/subagent-prompt";
 import type { Order, SubagentModel, SubagentPrompt } from "../../models/subagents";
@@ -24,7 +25,10 @@ const ACCEPTED = /"disposition":"(?:steered|started|queued)"/u;
 
 type End = { readonly at: number; readonly state: string; readonly by: Generation };
 
-export type SubagentCheck = Check & { unfinished(): readonly string[] };
+export type SubagentCheck = Check & {
+  readonly rows: SubagentRows;
+  unfinished(): readonly string[];
+};
 
 /** Core calls its database `workflow.db` without the native surface, and `workflows.db` with it. */
 const WORKFLOW_STATEMENT = /^workflows?\.db /u;
@@ -39,6 +43,37 @@ export function subagentsStopFrom(
   return Math.max(endedAt, disturbedUntil) + LOOKS_AGAIN_EVERY_MS;
 }
 
+/** A prepared steer still has a delivery attempt. A lost one instead has a notice for its sender. */
+export function steerDelivery(
+  state: Pick<WorkState, "requests" | "rows">,
+  calls: readonly Pick<ModelCall, "startedAt" | "deliveryId" | "texts">[],
+  note: Pick<Order, "name" | "deliveryId">,
+): "pending" | "check child" | "parent told" | "parent unaware" {
+  const { requests } = state;
+  const steer = [...requests.values()].find(
+    (request) => request.queue === "steer" && request.texts.includes(`${note.name} has work`),
+  );
+  if (!steer) return "check child";
+  if (state.rows().some((row) => row.id === steer.id && row.state !== "terminal")) return "pending";
+  const { endedAt, outcome } = steer;
+  if (
+    endedAt === undefined ||
+    (outcome?.code !== "record-damaged" &&
+      outcome?.code !== "intake-failed" &&
+      outcome?.code !== "target-expired")
+  )
+    return "check child";
+  const parent = requests.get(note.deliveryId)?.channel;
+  for (const call of calls) {
+    if (call.startedAt < endedAt || requests.get(call.deliveryId)?.channel !== parent) continue;
+    if (call.texts.some((text) => text.includes(steer.id) && text.includes("no confirmed result")))
+      return "parent told";
+    // Intake can settle in the same millisecond as an already composed prompt.
+    if (call.startedAt > endedAt) return "parent unaware";
+  }
+  return "pending";
+}
+
 /**
  * What an agent orders from others is done once, and it hears of each end once. A subagent goes on for as long as its
  * parent does, also over a restart, and not longer.
@@ -47,7 +82,6 @@ export function subagentChecks(
   state: WorkState,
   agent: SubagentModel,
   tables: WorkflowTables,
-  isLeftByAStop: (parent: string) => boolean = () => false,
 ): SubagentCheck {
   const { simulation, model, requests, cancelled, parameters } = state;
   const rows = new SubagentRows(state, tables);
@@ -141,8 +175,6 @@ export function subagentChecks(
   const stopFrom = (parent: string): number | undefined => {
     const endedAt = parentEnds.get(parent);
     if (endedAt === undefined) return undefined;
-    if (isLeftByAStop(parent))
-      return Math.max(endedAt, simulation.disturbedUntil) + LOOKS_AGAIN_EVERY_MS;
     const { failedStatements } = state.live!.generation;
     return subagentsStopFrom(endedAt, simulation.disturbedUntil, failedStatements);
   };
@@ -308,8 +340,16 @@ export function subagentChecks(
   };
 
   /** A subagent does what it is told later too, unless it is stopped before. */
-  const requireNote = ({ name, runId, kind }: Order): void => {
-    deadlines.require(name, read.has(name) || isLostOrWaits(runId), () =>
+  const requireNote = ({ name, runId, kind, deliveryId }: Order): void => {
+    if (read.has(name)) return;
+    const delivery = steerDelivery(state, model.calls, { name, deliveryId });
+    if (delivery === "parent unaware")
+      violation(
+        "note-reaches-its-subagent",
+        "failed intake",
+        `Core lost ${name}, but the next prompt of its sender says nothing about the loss`,
+      );
+    deadlines.require(name, delivery !== "check child" || isLostOrWaits(runId), () =>
       violation(
         "note-reaches-its-subagent",
         kind,
@@ -328,6 +368,7 @@ export function subagentChecks(
   };
 
   return {
+    rows,
     check() {
       if (!state.live) return;
       follow();

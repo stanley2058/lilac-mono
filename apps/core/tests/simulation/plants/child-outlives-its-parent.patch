@@ -3,24 +3,14 @@ cases: 400
 Nothing cancels the children of a request that is cancelled, neither with it nor later, as those of an orphan.
 `subagent-ends-with-its-parent` must notice them.
 
-diff --git a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts b/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
-index e00aa02e0..2caa8f876 100644
---- a/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
-+++ b/apps/core/src/surface/bridge/bus-agent-runner/controls.ts
-@@ -121,5 +121,5 @@
-     notifyWaiters?.();
-     settle(async () => {
--      await Promise.all([liveParent?.cancelAll("parent request aborted"), jobsStopped]);
-+      await jobsStopped;
-     });
-   };
 diff --git a/packages/workflow/src/workflow-live-parent-bridge.ts b/packages/workflow/src/workflow-live-parent-bridge.ts
-index 044c637c1..a96fd8ed2 100644
 --- a/packages/workflow/src/workflow-live-parent-bridge.ts
 +++ b/packages/workflow/src/workflow-live-parent-bridge.ts
-@@ -1156,4 +1156,5 @@ export class WorkflowLiveParentBridge {
- 
+@@ -621,2 +621,3 @@
+       cancelAll: async (detail: string) => {
++        if (detail.startsWith("parent request")) return;
+         const transitions = this.input.store.cancelLiveParentRunsAndSuppress({
+@@ -1163,2 +1164,3 @@
    private async reconcileOrphans(): Promise<void> {
 +    if (this.orphanHandlingEnabled) return;
      const unfinished = this.input.unfinishedRequestIds();
-     if (unfinished.isErr()) {

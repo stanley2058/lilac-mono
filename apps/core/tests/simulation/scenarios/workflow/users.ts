@@ -98,6 +98,7 @@ export class Users {
       readonly outages: boolean;
       /** How many operations of the blob storage have failed. */
       readonly blobFailures: () => number;
+      readonly isStopping: (generation: Generation) => boolean;
       /** Who asks, and where, by the IDs of the platform. */
       readonly asker?: Asker;
       readonly schedules?: Map<string, Schedule>;
@@ -108,14 +109,17 @@ export class Users {
 
   /** The definition is there before anybody uses it. */
   async coreIsReady(core: Core): Promise<void> {
-    while (this.#version === 0)
+    while (this.#version === 0 && !this.input.isStopping(core.generation))
       await this.#save(core, 1).catch((error) => this.#pauses(core, error));
+    if (this.input.isStopping(core.generation)) return;
     this.core = core;
     for (const act of this.#waiting.splice(0)) act();
   }
 
   /** Waits before another attempt, when only the storage has failed. */
   async #pauses({ generation }: Core, error: unknown): Promise<void> {
+    if (error instanceof SimulationStopped) throw error;
+    if (this.input.isStopping(generation)) return;
     if (!(error instanceof StorageFailed)) throw error;
     await new Promise<void>((resolve) => {
       generation.after("user asks again", RETRY_MS, resolve);
@@ -134,7 +138,7 @@ export class Users {
     const { simulation } = this.input;
     const attempt = (): void => {
       const { core } = this;
-      if (!core?.generation.alive) {
+      if (!core?.generation.alive || this.input.isStopping(core.generation)) {
         this.#waiting.push(attempt);
         return;
       }
@@ -142,17 +146,21 @@ export class Users {
       if (generation.blockedUntil > simulation.now) return again(generation.blockedUntil);
       let done = act === this.#ending;
       generation.onEnd(() => {
-        if (!done) this.#waiting.push(attempt);
+        // The generation unwinds in reverse order. Retry interrupted calls before later requests made during shutdown.
+        if (!done) this.#waiting.unshift(attempt);
       });
       generation.task(name, async () => {
         const settled = await act(core).then(
           () => "",
           (error: unknown) => {
             if (error instanceof SimulationStopped) throw error;
+            // Keep the onEnd retry when shutdown closed a store underneath the tool.
+            if (this.input.isStopping(generation)) return undefined;
             if (error instanceof StorageFailed) again(simulation.now + RETRY_MS);
             return error instanceof Error ? error.message : String(error);
           },
         );
+        if (settled === undefined) return;
         done = true;
         if (settled) generation.note(`${name} failed: ${settled}`);
       });

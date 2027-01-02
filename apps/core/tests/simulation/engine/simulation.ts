@@ -19,6 +19,8 @@ const VARIANTS = Array.from({ length: 4_096 }, (_, index) => index) as unknown a
 /** How far the clocks of two hosts that both follow NTP can be apart. */
 const SKEWS: Domain = [0, 40, -40, 2_000, -2_000];
 
+export type ClockReading = { readonly offset: number; readonly rewound: number };
+
 export type Violation = {
   readonly invariant: string;
   readonly operation: string;
@@ -97,8 +99,6 @@ export class Simulation {
   timersUntil: number | undefined;
   readonly #kinds = new Map<string, boolean>();
   #variant: number | undefined;
-  /** Whether the code of a process may be running. */
-  inEvent = false;
   #view: object | undefined;
   /** Counts what a check can see. */
   #changes = 0;
@@ -106,10 +106,10 @@ export class Simulation {
   #canHaveChanged = true;
   #lookedAt = Number.NEGATIVE_INFINITY;
   readonly #stores: Array<() => boolean> = [];
-  /** A life ended inside the event that runs. */
+  /** A life ended and its callbacks may still be unwinding. */
   #cut = false;
   /** How far the wall clock of a host is off. */
-  readonly #clocks = new Map<string, number>();
+  readonly #clocks = new Map<string, ClockReading>();
   /** How often a wall clock was changed. A period that spans a change has no known length on that clock. */
   clockChanges = 0;
   /** The calls that never left their process, because the connection broke before them. */
@@ -137,12 +137,24 @@ export class Simulation {
 
   /** The wall clock of one host. */
   wallOf(host: string): number {
-    return this.wallNow + (this.#clocks.get(host) ?? 0);
+    return this.wallNow + (this.#clocks.get(host)?.offset ?? 0);
+  }
+
+  /** Offset from elapsed time and total backward corrections, including those later undone. */
+  clockReading(host: string): ClockReading {
+    return {
+      offset: this.wallOf(host) - this.now,
+      rewound: this.#clocks.get(host)?.rewound ?? 0,
+    };
   }
 
   /** Sets the wall clock of one host forward or back. What waits for a time that has passed since goes on. */
   setClock(host: string, ms: number): void {
-    this.#clocks.set(host, (this.#clocks.get(host) ?? 0) + ms);
+    const previous = this.#clocks.get(host);
+    this.#clocks.set(host, {
+      offset: (previous?.offset ?? 0) + ms,
+      rewound: (previous?.rewound ?? 0) + Math.max(0, -ms),
+    });
     this.clockChanges += 1;
     this.note(`the clock of ${host} jumps by ${ms} ms`);
   }
@@ -347,12 +359,13 @@ export class Simulation {
 
   /** Runs one event and all work that it makes ready. Returns the event, or undefined when none is left. */
   async step(generations: Iterable<Generation>): Promise<string | undefined> {
+    // The driver can kill a process between events. Its callbacks still belong to the previous clock tick.
+    if (this.#cut) await this.settle([]);
     const event = this.#next();
     if (!event) return undefined;
     this.#atInstant = event.at === this.now ? this.#atInstant + 1 : 1;
     this.now = event.at;
     this.#executed += 1;
-    this.#cut = false;
     this.#canHaveChanged = true;
     this.event = event.id;
     this.timersUntil = event.isTimer ? (event.late?.timersUntil ?? event.at) : undefined;
@@ -361,10 +374,8 @@ export class Simulation {
       return event.id;
     }
     this.note(event.id, event.isIdle);
-    this.inEvent = true;
     this.#run(event);
     await this.settle(generations);
-    this.inEvent = false;
     this.#requireBudget();
     return event.id;
   }
@@ -388,6 +399,7 @@ export class Simulation {
     while (filesBusy());
     // The host reports what a life that was cut off left unhandled in a turn of its own.
     if (this.#cut) await hostTurn();
+    this.#cut = false;
     if (this.#stopped) throw this.#stopped;
     for (const generation of generations) {
       if (generation.stalled.length === 0) continue;

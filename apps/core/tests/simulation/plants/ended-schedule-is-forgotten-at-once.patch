@@ -7,8 +7,8 @@ notice.
 diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
 --- a/packages/workflow/src/schedules/schedule-service.ts
 +++ b/packages/workflow/src/schedules/schedule-service.ts
-@@ -518,7 +518,7 @@
-     const now = this.#now();
+@@ -538,7 +538,7 @@
+     this.#lastTick = now;
      this.#logFailure(
        "delete-ended",
 -      this.#store.deleteEndedBefore(now - SCHEDULE_LIMITS.endedRetentionMs),

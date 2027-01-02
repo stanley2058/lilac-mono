@@ -36,6 +36,26 @@ function followed(tools: ToolSet): ToolSet {
   };
 }
 
+function watchBash(tools: ToolSet, pending: Set<string>): ToolSet {
+  const bash = tools.bash;
+  if (!bash?.execute) return tools;
+  const { execute } = bash;
+  return {
+    ...tools,
+    bash: {
+      ...bash,
+      async execute(input, options) {
+        pending.add(options.toolCallId);
+        try {
+          return await execute(input, options);
+        } finally {
+          pending.delete(options.toolCallId);
+        }
+      },
+    },
+  };
+}
+
 /** Adds the simulated tools to those of Core, and chooses how the model changes files. */
 function withSimulated(
   manager: CoreToolPluginManager,
@@ -61,8 +81,10 @@ function withSimulated(
           : { editingToolMode: editing === "patch" ? "apply_patch" : "edit_file" }),
       });
       if (built.isErr()) return built;
+      const pendingBash = new Set<string>();
       if (requestId)
         onRun({
+          pendingBash,
           requestId,
           deliveryId: requestDeliveryId,
           sessionId,
@@ -71,7 +93,10 @@ function withSimulated(
         });
       return built.map((toolset) => ({
         ...toolset,
-        tools: { ...watch(followed(toolset.tools), requestDeliveryId), ...simulated },
+        tools: {
+          ...watch(watchBash(followed(toolset.tools), pendingBash), requestDeliveryId),
+          ...simulated,
+        },
         directToolNames: new Set([...toolset.directToolNames, ...names]),
         genericOutputNormalizerBypassTools: new Set([
           ...toolset.genericOutputNormalizerBypassTools,

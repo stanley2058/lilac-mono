@@ -11,8 +11,8 @@ index 6d750787b..d3d008e3b 100644
          return retryAfterMs !== null && (await this.finalRetries.wait(retryAfterMs));
        },
        getFirstMessageEditExtras: (isStreaming) => ({
--        components: isStreaming || this.keepsCancelButton ? buildCancelComponents(true) : [],
-+        components: buildCancelComponents(true),
+-        components: isStreaming || this.keepsCancelButton ? this.buildCancelComponents(true) : [],
++        components: this.buildCancelComponents(true),
        }),
      });
      const pusher = this.embedPusher;

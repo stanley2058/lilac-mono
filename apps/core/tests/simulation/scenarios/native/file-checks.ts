@@ -23,12 +23,20 @@ export class FileChecks implements Check {
     const { model, simulation } = this.state;
     const tries = model.begunFiles.filter((begun) => begun === file).length;
     const count = turn.files.filter((sent) => sent === file).length;
+    // Recovery rolls back a file when the tool call never reached its checkpoint.
+    const sent = model.filesInPlace.get(file);
+    const interrupted =
+      sent &&
+      model.calls.some(({ prompted }) =>
+        prompted.some(({ id, isInterrupted }) => id === sent && isInterrupted),
+      );
     // An agent that has said nothing does what it was told once it is asked again, for the answer to that.
     const isMissing =
       count === 0 &&
       turn.state === "complete" &&
       turn.answer !== "" &&
-      model.filesInPlace.has(file) &&
+      sent !== undefined &&
+      !interrupted &&
       !hasLostOutput(this.state, requestId);
     if (count <= tries && !isMissing) return;
     simulation.violation({

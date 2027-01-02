@@ -1,16 +1,20 @@
 scenario: core
 cases: 1500
+parameters: server=loses, conduct=failing, extra=none, chat=outages, shutdown=kill, workflow=none
 Redis has lost the output of a run that failed, and the relay says that the answer is cut although the chat shows its
 end. The invariant work-settles-in-one-life must notice.
 
 diff --git a/apps/core/src/surface/bridge/subscribe-from-bus.ts b/apps/core/src/surface/bridge/subscribe-from-bus.ts
 --- a/apps/core/src/surface/bridge/subscribe-from-bus.ts
 +++ b/apps/core/src/surface/bridge/subscribe-from-bus.ts
-@@ -2035,7 +2035,7 @@
+@@ -2091,10 +2091,7 @@
        const shown = await readShownText(messages.list());
        if (shown.isErr()) return surfaceRetryAfterMs(shown.error) === null ? "cut" : "unread";
        // A message that still streams has an indicator behind its text.
--      return withoutWhitespace(shown.value).endsWith(end) ? "whole" : "cut";
+-      const text = withoutWhitespace(shown.value);
+-      return text.endsWith(end) || (platform === "discord" && text.endsWith(end + "⚪"))
+-        ? "whole"
+-        : "cut";
 +      return "cut";
      };
  

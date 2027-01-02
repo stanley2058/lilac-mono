@@ -4,12 +4,11 @@ parameters: extra=tools
 The page shows a tool that has failed as done. `complete-turn-shows-its-tools` must notice.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 2210b4a6f..808e6c7f1 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -3771,5 +3771,5 @@ export async function startBusAgentRunner(params: {
-       const stepId = nativeToolSteps.get(toolCallId) ?? nativeStepId();
-       nativeToolSteps.set(toolCallId, stepId);
+@@ -3899,5 +3899,5 @@
+       const stepId = prior?.stepId ?? nativeStepId();
+       nativeToolSteps.set(toolCallId, { stepId, ended: status === "end" });
 -      const terminalState = ok === false ? "failed" : "complete";
 +      const terminalState = "complete";
        nativeOutput?.activity({

@@ -40,7 +40,7 @@ export type RunParts = {
 
 /** Workflows that users and triggers start, stop and go on with, while the agents of Core work for them. */
 export async function startRuns(
-  state: WorkState & { readonly directory: string },
+  state: WorkState & Pick<CoreState, "directory" | "stopping">,
   production: Production,
   users: RunPeople,
   database: string,

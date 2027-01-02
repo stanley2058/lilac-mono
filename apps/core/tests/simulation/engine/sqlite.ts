@@ -49,6 +49,7 @@ class FollowedDatabase {
   readonly #faults: Map<string, FileFault>;
   #closed = false;
   #busyTimeoutMs = 0;
+  #hasWrites = false;
 
   constructor(
     private readonly database: Database,
@@ -68,7 +69,9 @@ class FollowedDatabase {
     if (statement.busyTimeoutMs !== undefined) this.#busyTimeoutMs = statement.busyTimeoutMs;
     if (statement.creates && this.#has(statement.creates)) return act();
     const inTransaction = database.inTransaction;
+    if (!inTransaction) this.#hasWrites = false;
     this.#requireWorking(statement, inTransaction, label);
+    if (inTransaction && statement.kind === "change") this.#hasWrites = true;
     const lasts = statement.kind === (inTransaction ? "commit" : "change");
     return lasts && generation.canBeCut ? generation.perform(label, act) : act();
   }
@@ -101,6 +104,12 @@ class FollowedDatabase {
     const present = this.#faults.get(file);
     const isPresent = present && !simulation.faultsStopped && present.until > generation.time;
     let fault = isPresent ? present : undefined;
+    // SQLite syncs no journal for a SELECT-only transaction. Keep later commits numbered as in saved cases.
+    if (statement.kind === "commit" && inTransaction && !this.#hasWrites) {
+      if (!fault && simulation.includes("sqlite"))
+        simulation.uniqueId(`sqlite:${generation.id}!${label}`);
+      return;
+    }
     if (!fault && domain && simulation.includes("sqlite")) {
       const key = simulation.uniqueId(`sqlite:${generation.id}!${label}`);
       const chosen = String(simulation.choose(key, domain));

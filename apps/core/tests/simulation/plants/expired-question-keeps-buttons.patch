@@ -1,5 +1,6 @@
 scenario: core
 cases: 300
+parameters: extra=questions
 The card of a question that nobody answered in time still offers its answers. The invariant
 ended-question-offers-nothing must notice.
 

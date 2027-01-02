@@ -454,6 +454,7 @@ export const core: Scenario = {
           fatal: (error) => life.fatal(generation, error),
           logs: createLogs(simulation, state.logs),
           keepLog: keepLogs(simulation, state.logs),
+          onRecover: (work) => state.noteRecoveredSafety(generation, work),
           interrupted: state.interrupted,
           onDeaf(topic, mode) {
             // The relay ends the reader of an output that it gives up.
@@ -487,6 +488,9 @@ export const core: Scenario = {
       attempts += 1;
       const what = `starts ${RUN}${attempts === 1 ? "" : ` (${attempts})`}`;
       users.act(what, delay, (core) => {
+        // This user invokes Core directly. Entering a busy turn would reset its clock ahead of pending arrivals.
+        const wait = core.generation.blockedUntil - simulation.now;
+        if (wait > 0) return startRun(wait);
         if (state.workflowRun(RUN)) {
           runs += 1;
           return;

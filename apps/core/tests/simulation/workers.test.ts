@@ -111,3 +111,30 @@ test.each<Story>([
     ...history,
   ]);
 });
+
+test("a workflow start during shutdown waits for the next Core", async () => {
+  const run = await runCase({
+    scenario: scenarioNamed("workers"),
+    production,
+    parameters: { ...core.exhaustive[0]!, messages: 2, extra: "runs", stops: "anytime" },
+    chooser: new RecordedChooser({
+      "gap:message-2": 40_000,
+      "gap:run-12": 200,
+      "stop:core@core#1>model.request~2 executed": 1_000,
+    }),
+    sharedHost: true,
+  });
+  const events = run.trace.filter((line) =>
+    /core#1 receives SIGTERM|user starts run-12|core#2 ready|run-12 exists|run-12 ended/u.test(
+      line,
+    ),
+  );
+  expect(events.map((line) => line.replace(/^\d+ /u, ""))).toEqual([
+    "core#1 receives SIGTERM",
+    "user starts run-12",
+    "core#2 ready",
+    "run-12 exists",
+    `run-12 ended: ${WELL}`,
+  ]);
+  expect(run.outcome).toEqual({ kind: "passed" });
+});

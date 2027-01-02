@@ -7,7 +7,7 @@ import { unfinished as isActive, type Schedule } from "../workflow/schedule";
 import { WorkflowTables } from "../workflow/tables";
 import { Users as WorkflowUsers, type Asker, type Core } from "../workflow/users";
 import { workflowLimitsOf } from "../../models/model-conduct";
-import type { WorkState } from "./state";
+import type { CoreState, WorkState } from "./state";
 import { GAPS } from "./users";
 
 const MINUTE_MS = 60_000;
@@ -49,7 +49,7 @@ export class RunUsers {
   #isLate = false;
 
   constructor(
-    private readonly state: WorkState & { readonly directory: string },
+    private readonly state: WorkState & Pick<CoreState, "directory" | "stopping">,
     private readonly users: RunPeople,
     private readonly tables: WorkflowTables,
     input: {
@@ -68,6 +68,7 @@ export class RunUsers {
         (workflowLimitsOf(state.model.conduct.kind).idleTimeoutMs ?? IDLE_TIMEOUT_MS) + 1_000,
       outages: parameters.redis === "outages" || parameters.server === "full",
       blobFailures: () => 0,
+      isStopping: (generation) => state.stopping.has(generation),
       asker: users.asker,
       runs() {
         tables.refresh();

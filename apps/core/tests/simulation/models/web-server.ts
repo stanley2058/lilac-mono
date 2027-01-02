@@ -62,7 +62,7 @@ export type RequestObserver = (request: Request) => ObservedRequest;
 export type ObservedRequest = {
   answered(status: number): void;
   /** The server sends a message over the socket that this request opened. */
-  sends(): void;
+  sends(data: unknown): void;
 };
 const UNOBSERVED: ObservedRequest = { answered() {}, sends() {} };
 
@@ -95,6 +95,10 @@ export class SimulatedWebServer {
 
   get isServing(): boolean {
     return this.#live !== undefined;
+  }
+
+  get wallNow(): number {
+    return this.#live?.generation.wallNow() ?? this.simulation.wallNow;
   }
 
   /** Until when the server does not notice that a connection is gone. */

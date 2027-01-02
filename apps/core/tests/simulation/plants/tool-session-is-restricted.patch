@@ -1,16 +1,16 @@
 scenario: tools
 cases: 200
-Every request of Discord that a crash interrupted goes on without the tools for files.
-`trusted-session-has-its-tools` must notice.
+parameters: kit=files
+A trusted request loses its tools after recovery despite intact identity and saved mode.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 02113395..65a3a53f 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -4197,5 +4197,5 @@ export async function startBusAgentRunner(params: {
-           let safetyMode: SessionSafetyMode =
-             next.restoredSafetyMode ??
--            (next.requestClient === "discord" && discordSessionContext === undefined
-+            (next.requestClient === "discord" && (discordSessionContext === undefined || next.recovery)
-               ? "restricted"
-               : resolveSessionSafetyMode(
+@@ -5264,6 +5264,7 @@
+             next.acceptedWork = work;
+             requireCurrentInput();
+           }
++          if (next.recovery && next.requestClient === "discord") safetyMode = "restricted";
+           runSafetyMode = safetyMode;
+
+           const additionalSessionPrompts = await waitForPreAgent(

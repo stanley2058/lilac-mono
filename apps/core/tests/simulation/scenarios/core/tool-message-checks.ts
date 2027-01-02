@@ -10,14 +10,6 @@ import { newAnswers, serverUseOf, type ServerUse, type ToolAnswer } from "./tool
 /** How the product says that an effect can be there although its call failed. */
 const UNSURE = /may have|may or may not|may still|might have/iu;
 
-/**
- * FINDING: a send whose reply is lost fails with `surface_unavailable`, which calls itself retryable and does not
- * say that the message can be there (`surfaceFailure` in src/tool-server/tools/surface.ts). Cases note each one.
- * Set this to false to have them fail.
- */
-const ALLOWS_UNTOLD_SENDS = true;
-const UNTOLD_SEND = '\\"code\\":\\"surface_unavailable\\"';
-
 type ReadMessage = { readonly message: { readonly richText: string } | null };
 type Reactions = ReadonlyArray<{
   readonly emoji: string;
@@ -41,13 +33,12 @@ export function toolMessageChecks(
     });
 
   const requireSent = (answer: ToolAnswer): void => {
-    const { asked, call, said } = answer;
+    const { asked, said } = answer;
     const sent = history.withText(noteOf(asked.id)).length;
     if (said.kind === "value" && sent !== 1)
       violate("sent-message-is-there", answer, `The chat has had it ${sent} times`);
-    if (said.kind !== "error" || sent === 0 || UNSURE.test(call.output!)) return;
-    if (ALLOWS_UNTOLD_SENDS && call.output!.includes(UNTOLD_SEND))
-      return simulation.note(`ALLOWED unsure-send-is-told: ${asked.id} is in the chat`);
+    if (said.kind !== "error" || sent === 0) return;
+    if (UNSURE.test(said.text) && !said.text.includes('"retryable":true')) return;
     violate("unsure-send-is-told", answer, `The chat has the message`);
   };
 

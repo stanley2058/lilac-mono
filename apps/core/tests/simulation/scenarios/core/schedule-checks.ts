@@ -2,7 +2,6 @@ import type { Generation } from "../../engine/simulation";
 import type { RunAttempt, SimulatedSchedules, ScheduleUse } from "../../models/schedules";
 import type { ScheduleRow, ScheduleRows } from "../../models/schedule-rows";
 import { Deadlines } from "./deadline";
-import { isFailedWithoutATry, isRefusedForGood } from "./schedule-defects";
 import type { RunReach } from "./schedule-reach";
 import type { Check, CoreState, RunState } from "./state";
 
@@ -43,16 +42,28 @@ export function nextTryAfter(failures: number): number {
   return failures === 0 ? 0 : TRIES_AGAIN_AFTER_MS[Math.min(failures - 1, last)]!;
 }
 
-/** Whether Core may drop a run that it could not hand over. None makes up for the only one of a schedule. */
-export function mayGiveUp(attempt: RunAttempt, failures: number): boolean {
-  if (failures <= TRIES_AGAIN_AFTER_MS.length) return false;
-  const { reason, row, dueAt, expiresAt, startedOn } = attempt;
-  if (row?.timing.kind !== "at" || row.nextRunAt !== null || !IN_TIME.has(reason)) return true;
-  return startedOn >= (expiresAt ?? dueAt + LAST_RUN_IS_KEPT_MS);
+type TimedRun = Pick<RunAttempt, "reason" | "expiresAt" | "dueAt" | "row">;
+
+export function executionDeadline(run: TimedRun): number {
+  if (run.reason === "expired") return Infinity;
+  const expiry = run.expiresAt ?? Infinity;
+  if (run.row?.timing.kind !== "at" && run.reason !== "requested") return expiry;
+  return Math.min(expiry, run.dueAt + LAST_RUN_IS_KEPT_MS);
 }
 
-function isFailed({ outcome }: RunAttempt): boolean {
-  return outcome === "failed" || outcome === "unavailable";
+function deadline(run: TimedRun): number {
+  // An attempted publication can outlive the receipt that would prevent a second send.
+  const pending = run.row?.pending;
+  const confirmBy = pending?.text
+    ? (pending.retry?.startedAt ?? run.dueAt) + LAST_RUN_IS_KEPT_MS
+    : Infinity;
+  return Math.min(executionDeadline(run), confirmBy);
+}
+
+export function mayGiveUp(attempt: TimedRun, failures: number, now: number): boolean {
+  if (now >= deadline(attempt)) return true;
+  if (failures <= TRIES_AGAIN_AFTER_MS.length) return false;
+  return attempt.row?.timing.kind !== "at" || !IN_TIME.has(attempt.reason);
 }
 
 /** Whether the change begins a new count of its times. */
@@ -115,6 +126,32 @@ export function scheduleChecks(
         other.epoch === epoch &&
         other.attempts.length > 0,
     );
+
+  const requireTiming = ({ id, attempts, name }: Wake): void => {
+    const first = schedules.readers.get(id)?.[0];
+    if (!first) return;
+    // An unconfirmed retry carries the text of the original publication.
+    const run = attempts.find(({ text }) => first.texts.some((part) => part.includes(text)));
+    if (!run || run.reason !== "due") return;
+    const { text, row } = run;
+    // The write that reserves delivery can take time after the prompt has been composed.
+    const composedAt = row?.pending?.retry?.startedAt ?? run.startedOn;
+    if (composedAt - run.dueAt <= LOOKS_EVERY_MS) return;
+    const seconds = Math.floor((composedAt - run.dueAt) / 1000);
+    const skipped =
+      row?.timing.kind === "every" ? Math.floor(seconds / (row.timing.minutes * 60)) : 0;
+    if (
+      text.includes("was due at") &&
+      text.includes(`${seconds} seconds late`) &&
+      (!skipped || text.includes(`Skipped ${skipped} later occurrence`))
+    )
+      return;
+    violation(
+      "late-schedule-tells-the-model",
+      run.reason,
+      `The first model input for ${name} omits its due time, ${seconds} seconds of delay or ${skipped} skipped occurrences`,
+    );
+  };
 
   /** A paused schedule still runs when somebody asks for it after the pause. */
   const isAskedFor = ({ name, reason }: RunAttempt): boolean => {
@@ -217,6 +254,12 @@ export function scheduleChecks(
   const follow = (attempt: RunAttempt): void => {
     const { wakeId, name, scheduleId } = attempt;
     const wake = wakeOf(wakeId, { id: scheduleId, name });
+    if (attempt.startedOn >= deadline(attempt))
+      violation(
+        "schedule-expires-once",
+        "late attempt",
+        `${name} starts ${attempt.reason} after its deadline`,
+      );
     requireWanted(attempt);
     requireText(attempt, wake);
     if (wake.attempts.length === 0) {
@@ -227,11 +270,16 @@ export function scheduleChecks(
     wake.attempts.push(attempt);
   };
 
-  const isAccepted = ({ attempts }: Wake): boolean =>
-    attempts.some(({ outcome }) => outcome === "accepted");
-
-  const failuresOf = ({ attempts }: Wake, generation: Generation | undefined): number =>
-    attempts.filter((attempt) => attempt.generation === generation && isFailed(attempt)).length;
+  const isAccepted = ({ id, attempts }: Wake): boolean => {
+    if (attempts.some(({ outcome }) => outcome === "accepted")) return true;
+    if (attempts.length === 0 || requests.get(id)?.outcome?.code === "record-damaged") return false;
+    return (
+      state.records.read(
+        "SELECT 1 FROM request_delivery_records WHERE request_delivery_id = ? AND state IN ('accepted', 'terminal')",
+        id,
+      ).length > 0
+    );
+  };
 
   const isPutAway = ({ endReason, session }: ScheduleRow): boolean =>
     endReason === "conversation_closed" && reach.wasClosed(session);
@@ -252,8 +300,23 @@ export function scheduleChecks(
           endedAt >= wake.seenAt,
       );
     if (isAccepted(wake) || isPaused) return;
-    const last = wake.attempts.at(-1);
-    if (last && mayGiveUp(last, failuresOf(wake, last.generation))) {
+    const now = simulation.wallOf("core");
+    const damaged = requests.get(id)?.outcome?.code === "record-damaged";
+    // The expiry notice can be accepted between observations. requireLastRun verifies that delivery.
+    if (
+      before.pending?.text === null &&
+      before.expiresAt !== null &&
+      now >= before.expiresAt &&
+      after.endReason === "expired" &&
+      (!after.pending || after.pending.reason === "expired")
+    )
+      return;
+    const run = { ...before.pending!, row: before, expiresAt: before.expiresAt };
+    const missed = run.text === null ? "Missed" : "Missed delivery confirmation";
+    if (
+      (damaged || mayGiveUp(run, wake.attempts.length, now)) &&
+      after.lastError?.includes(damaged ? "damaged" : missed)
+    ) {
       givenUp.add(id);
       return;
     }
@@ -269,6 +332,13 @@ export function scheduleChecks(
     if (row.state !== "ended" || row.pending || isPutAway(row)) return;
     // A check that waits leaves nothing to tell.
     if (row.endReason === "completed" && row.hasCheck && row.lastOutcome === "waiting") return;
+    if (
+      row.timing.kind === "at" &&
+      row.lastError?.includes("Missed") &&
+      simulation.wallOf("core") >=
+        Math.min(row.expiresAt ?? Infinity, row.timing.at + LAST_RUN_IS_KEPT_MS)
+    )
+      return;
     const epoch = epochs.get(row.id) ?? 0;
     const isTold = [...wakes.values()].some(
       (wake) =>
@@ -276,7 +346,12 @@ export function scheduleChecks(
         // A new time does not take back a run that was on its way.
         wake.epoch >= epoch - 1 &&
         (isAccepted(wake) || givenUp.has(wake.id)) &&
-        (row.endReason !== "expired" || wake.attempts.at(-1)!.reason === "expired"),
+        (row.endReason !== "expired" ||
+          wake.attempts.at(-1)?.reason === "expired" ||
+          // A user can remove the expiry after a one-time reminder was already reported missed.
+          (row.timing.kind === "at" &&
+            givenUp.has(wake.id) &&
+            wake.attempts.at(-1)?.dueAt === row.timing.at)),
     );
     if (isTold) return;
     violation(
@@ -318,8 +393,8 @@ export function scheduleChecks(
     const open = wake?.attempts.find(
       ({ generation, endedAt }) => generation === core && endedAt === undefined,
     );
-    const failures = wake ? failuresOf(wake, core) : 0;
-    const triedAt = wake?.attempts.at(-1)?.endedAt ?? 0;
+    const failures = wake?.attempts.length ?? 0;
+    const triedAt = wake?.attempts.at(-1)?.at ?? 0;
     const since = open ? open.at : failures === 0 ? 0 : triedAt + nextTryAfter(failures);
     const isBusyWithOther = !open && [...wakes.values()].some(isOpenIn(core));
     deadlines.require(
@@ -381,6 +456,7 @@ export function scheduleChecks(
       }
       const rows = stored.all();
       followRows(rows);
+      for (const wake of wakes.values()) requireTiming(wake);
       reach.look([...wakes.values()]);
       if (!life?.alive) return;
       const core = life;
@@ -396,8 +472,6 @@ export function scheduleChecks(
       const now = simulation.wallOf("core");
       return stored.all().flatMap((row) => {
         const { name, state: at, nextRunAt, expiresAt, pending, runRequestedAt } = row;
-        const request = pending && requests.get(pending.wakeId);
-        if (request && isRefusedForGood(request)) return [];
         if (pending || runRequestedAt !== null) return [`${name} has a run that nobody has taken`];
         if (at !== "active") return [];
         const next = Math.min(nextRunAt ?? Infinity, expiresAt ?? Infinity);
@@ -408,5 +482,5 @@ export function scheduleChecks(
 }
 
 function isBroken(verdict: string): boolean {
-  return verdict === "fails" || verdict === "hangs" || isFailedWithoutATry(verdict);
+  return verdict === "fails" || verdict === "hangs";
 }

@@ -1,0 +1,49 @@
+{
+  "simulator": 4,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "active",
+    "messages": 1,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "none",
+    "editing": "patch",
+    "lookups": "steady",
+    "talk": "lively",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "safety": "trusted",
+    "host": "local"
+  },
+  "decisions": {
+    "talk:talk-1": "guest-mention",
+    "gap:talk-1": 10,
+    "send:core#1>discord/list(channel-1).request": 700,
+    "reply:core#1<gateway/1.create(message-21)": 4800,
+    "talk:talk-2": "reply-any",
+    "talk:talk-3": "delete",
+    "gap:talk-3": 3000
+  },
+  "observed": {
+    "revision": "2682b934245ea3299e656154558ff2cb40bbee7a",
+    "violation": {
+      "invariant": "work-settles-in-one-life",
+      "operation": "M is in no request",
+      "detail": "Nothing has disturbed Core for 180000 ms, but channel-1/message-21 is in no request"
+    },
+    "traceHash": "675239fbdb43fbc7"
+  }
+}

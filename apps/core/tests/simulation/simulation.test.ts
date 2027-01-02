@@ -118,6 +118,28 @@ describe("simulated lifetimes", () => {
     expect(lost.executed).toEqual([2]);
   });
 
+  test("a crash between events lets pending callbacks unwind before the next clock tick", async () => {
+    const seen: number[] = [];
+    const scenario = scenarioOf((simulation) => {
+      const process = new SimulatedProcess(simulation, "core", (generation) => {
+        if (generation.number !== 1) return;
+        const end = Promise.withResolvers<void>();
+        generation.onEnd(end.resolve);
+        running.run(generation, () => {
+          seen.push(Date.now());
+          void end.promise.then(() => seen.push(Date.now()));
+        });
+      });
+      process.startAfter(0);
+      return { processes: [process], outstanding: () => (process.starts < 2 ? ["restart"] : []) };
+    });
+    const result = await run(scenario, { "crash:core@core starts (1)": 100 });
+    expect(result.outcome).toEqual({ kind: "passed" });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(result.virtualMs).toBe(100);
+  });
+
   test("commands on every connection are sent again after an outage, or fail when it is long", async () => {
     const play = async (duration: number) => {
       const events: string[] = [];

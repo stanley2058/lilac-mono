@@ -38,10 +38,8 @@
     "crash:core@core#6>redis/3 waited 500 ms~9": 100,
     "send:core#7>redis.xpending(cmd.request)~2": 40,
     "sqlite:core#7!request-delivery.db INSERT request_delivery_input_messages": "full/60000",
-    "reply:core#67>redis/18.xgroup-create(cmd.request)": 30001,
-    "stop:core@core#67>redis/14.xreadgroup(cmd.surface)~8 executed": 0,
-    "blob:core#68!blobs.startUpload transfer": "slow/40000",
-    "pause:core@core#68>redis/20.xread(evt.request)~19 answered": 61000
+    "blob:core#7!blobs.startUpload transfer": "slow/40000",
+    "pause:core@core#7>redis/20.xread(evt.request)~779 answered": 61000
   },
   "observed": {
     "revision": "1dba6a5ac737adfbfb2b6fb72243c3865ea6147e",

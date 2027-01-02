@@ -168,6 +168,29 @@ describe("a database", () => {
   const BEGIN = "sqlite:core#1!rows.db BEGIN~2";
   const COMMIT = "sqlite:core#1!rows.db COMMIT~2";
 
+  test("a read-only handoff has no bytes to sync at commit", async () => {
+    const events: string[] = [];
+    const life: Play["life"] = async (_, __, directory) => {
+      const db = openRows(directory);
+      const read = db.transaction(() => db.query("SELECT * FROM rows").all());
+      read.immediate();
+      events.push("read");
+      const insert = db.transaction(() => db.run("INSERT INTO rows VALUES ('next')"));
+      try {
+        insert.immediate();
+      } catch (error) {
+        if (!(error instanceof SQLiteError)) throw error;
+        events.push(error.code ?? error.message);
+      }
+    };
+    const result = await play(
+      { production, create: () => ({ life }) },
+      { "sqlite:core#1!rows.db COMMIT": "ioerr/0", [COMMIT]: "ioerr/0" },
+    );
+    expect(result.outcome).toEqual(PASSED);
+    expect(events).toEqual(["read", "SQLITE_IOERR_FSYNC"]);
+  });
+
   test("whose lock ends in time only takes longer", async () => {
     const { events, rows } = await write({ [BEGIN]: "busy/2000" });
     expect(events.slice(0, 3)).toEqual(["0 wrote 1", "3000 wrote 2", "4000 wrote 3"]);

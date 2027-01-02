@@ -5,23 +5,14 @@ Core tells the agent that Discord does not have its message, although it can onl
 `unsure-relay-is-told-as-unsure` must notice.
 
 diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
-index 85e7b2017..8020fb0ae 100644
 --- a/packages/surface-discord/src/discord-adapter.ts
 +++ b/packages/surface-discord/src/discord-adapter.ts
-@@ -1788,7 +1788,15 @@ export class DiscordAdapter
+@@ -1795,7 +1795,7 @@
+       return new SurfaceUnavailable({
+         platform: "discord",
+         operation: "send-message",
+-        message: unconfirmedDiscordSend(input.channelId),
++        message: "Discord has not taken the message",
        });
-       return message.id;
      });
--    return sent.map((messageId) => {
-+    const told = sent.mapError(
-+      () =>
-+        new SurfaceUnavailable({
-+          platform: "discord",
-+          operation: "send-message",
-+          message: "Discord has not taken the message",
-+        }),
-+    );
-+    return told.map((messageId) => {
-       store.bindRelayMessage({
-         nonce: input.origin.nonce,
-         channelId: input.channelId,
+     return told.map((messageId) => {

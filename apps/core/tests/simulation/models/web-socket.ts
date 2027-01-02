@@ -186,7 +186,7 @@ export class ServerSocket {
     readonly data: unknown,
     readonly connection: Connection,
     readonly live: SocketHost,
-    private readonly onSend: () => void,
+    private readonly onSend: (data: unknown) => void,
   ) {}
 
   open(): void {
@@ -203,7 +203,7 @@ export class ServerSocket {
 
   send(message: string): number {
     if (!this.#open) return 0;
-    this.onSend();
+    this.onSend(this.data);
     return this.connection.toClient(message);
   }
 

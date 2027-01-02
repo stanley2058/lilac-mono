@@ -3,7 +3,6 @@ import { Deadlines } from "../core/deadline";
 import type { Check } from "../core/state";
 import { TERMINAL, type WorkflowTables } from "../workflow/tables";
 import type { Scene } from "../client/scene";
-import { hasMissedWorkflowEvents } from "./losses";
 import type { NativeState } from "./state";
 
 type Shown = {
@@ -23,9 +22,7 @@ const ON_NATIVE = `
 export class RunViews implements Check {
   readonly #deadlines: Deadlines;
   readonly #marks: Deadlines;
-  /** When each run was first stored. */
-  readonly #since = new Map<string, number>();
-  #isResting = false;
+  #restingSince?: number;
 
   constructor(
     private readonly state: NativeState,
@@ -44,10 +41,9 @@ export class RunViews implements Check {
   check(): void {
     if (!this.state.live?.generation.alive) return;
     for (const run of this.tables.read<Shown>(ON_NATIVE)) {
-      if (!this.#since.has(run.id)) this.#since.set(run.id, this.state.simulation.now);
       this.#requireCard(run);
     }
-    if (this.#isResting) this.requireMarks();
+    if (this.#restingSince !== undefined) this.requireMarks();
   }
 
   #requireCard({ id, state, thread, message }: Shown): void {
@@ -64,13 +60,11 @@ export class RunViews implements Check {
     );
   }
 
-  #hasMissed({ id }: Shown): boolean {
-    return hasMissedWorkflowEvents(this.state, this.#since.get(id) ?? this.state.simulation.now);
-  }
-
   /** From when nothing else waits any more. */
   requireMarks(): void {
-    this.#isResting = true;
+    this.#restingSince ??= this.state.simulation.now;
+    // Maintenance re-reads the active runs once a minute if the workflow stream was trimmed.
+    const repairBy = this.#restingSince + 60_000;
     const runs = this.tables.read<Shown>(ON_NATIVE);
     const isActive = ({ state }: Shown): boolean => !TERMINAL.has(state);
     const wrong = new Map<string, string>();
@@ -79,21 +73,22 @@ export class RunViews implements Check {
       for (const { id, hasActiveWorkflow = false } of session.list?.threads ?? []) {
         const own = runs.filter(({ thread }) => thread === id);
         if (hasActiveWorkflow === own.some(isActive)) continue;
-        // Only a run that the page should show can be one that it has missed the start of.
-        const causes = hasActiveWorkflow ? own : own.filter(isActive);
-        if (!causes.some((run) => this.#hasMissed(run)))
-          wrong.set(`${session.generation.id} ${id}`, hasActiveWorkflow ? "stays" : "is missing");
+        wrong.set(`${session.generation.id} ${id}`, hasActiveWorkflow ? "stays" : "is missing");
       }
     }
     for (const key of this.#marks.open)
       if (!wrong.has(key)) this.#marks.require(key, true, () => {});
     for (const [key, operation] of wrong)
-      this.#marks.require(key, false, () =>
-        this.state.simulation.violation({
-          invariant: "mark-of-a-workflow-is-true",
-          operation,
-          detail: `The mark of an active workflow ${operation} for ${key}`,
-        }),
+      this.#marks.require(
+        key,
+        false,
+        () =>
+          this.state.simulation.violation({
+            invariant: "mark-of-a-workflow-is-true",
+            operation,
+            detail: `The mark of an active workflow ${operation} for ${key}`,
+          }),
+        repairBy,
       );
   }
 

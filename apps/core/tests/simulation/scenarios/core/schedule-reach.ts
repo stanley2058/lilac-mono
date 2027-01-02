@@ -1,6 +1,6 @@
 import type { SimulatedSchedules } from "../../models/schedules";
 import { Deadlines } from "./deadline";
-import type { Wake } from "./schedule-checks";
+import { executionDeadline, type Wake } from "./schedule-checks";
 import type { CoreState, JobState, Request, RunRequest } from "./state";
 
 const ENDED_LATE = "target-ended";
@@ -19,8 +19,8 @@ type Carrying = {
   idsOf(wake: Wake): readonly string[];
   /** Whether the surface still keeps the run for a later request. */
   isWaiting(wake: Wake): boolean;
-  /** Whether users have taken the run away, or its conversation. */
-  isGone(wake: Wake): boolean;
+  /** Whether the surface has cancelled the run or recorded its expiry. */
+  isGone(wake: Wake, request: RunRequest | undefined): boolean;
 };
 
 export function readerChecks(
@@ -41,13 +41,13 @@ export function readerChecks(
     );
 
   const requireReader = (wake: Wake): void => {
-    if (isGone(wake)) {
-      heard.add(wake.id);
-      return;
-    }
     const request = idsOf(wake)
       .flatMap((id) => requests.get(id) ?? [])
       .at(-1);
+    if (isGone(wake, request)) {
+      heard.add(wake.id);
+      return;
+    }
     const outcome = request?.outcome;
     const isLeft = !isWaiting(wake) && (!request || outcome?.code === ENDED_LATE);
     deadlines.require(
@@ -125,7 +125,19 @@ export function discordReach(state: CoreState, schedules: SimulatedSchedules): R
     ...readerChecks(state, schedules, {
       idsOf: ({ id }) => schedules.idsOf(id, requests),
       isWaiting: () => false,
-      isGone: () => false,
+      isGone(wake, request) {
+        if (request?.outcome?.code !== ENDED_LATE) return false;
+        const run = wake.attempts.at(-1);
+        if (!run?.row || simulation.wallOf("core") < executionDeadline(run)) return false;
+        const key = `schedule:${wake.scheduleId}:${run.dueAt}:expired`;
+        return (
+          state.records.read(
+            "SELECT 1 FROM conversation_disruptions WHERE session_id = ? AND key = ?",
+            run.row.session,
+            key,
+          ).length > 0
+        );
+      },
     }),
     wasClosed: () => false,
     look(wakes) {

@@ -1,0 +1,18 @@
+scenario: tools
+cases: 200
+parameters: kit=surface, chat=outages, safety=trusted
+Core recommends retrying a send whose reply it lost, even though the message can be in the chat.
+`unsure-send-is-told` must notice.
+
+diff --git a/apps/core/src/tool-server/tools/surface.ts b/apps/core/src/tool-server/tools/surface.ts
+--- a/apps/core/src/tool-server/tools/surface.ts
++++ b/apps/core/src/tool-server/tools/surface.ts
+@@ -1864,7 +1864,7 @@
+           return failure;
+         return serverToolFailure({
+           ...failure,
+-          retryable: false,
++          retryable: true,
+           message: unconfirmedDiscordSend(target.sessionRef.channelId),
+         });
+       });

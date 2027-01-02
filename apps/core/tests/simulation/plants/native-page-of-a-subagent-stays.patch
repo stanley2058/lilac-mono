@@ -4,12 +4,10 @@ parameters: extra=subagents
 The page of a subagent does not hear of the end of its run. `page-of-a-subagent-is-true` must notice.
 
 diff --git a/packages/surface-native/src/subagents.ts b/packages/surface-native/src/subagents.ts
-index 02c8af0b4..db455c90f 100644
 --- a/packages/surface-native/src/subagents.ts
 +++ b/packages/surface-native/src/subagents.ts
-@@ -568,5 +568,4 @@ export class NativeSubagents {
-       if (!root) return Result.ok(undefined);
-       const stream = yield* this.options.native.findAgentStream(runId);
--      if (stream) yield* this.settle(run, stream);
-       this.options.native.notifyDisplayChanged(root.threadId);
+@@ -573,3 +573,3 @@
        return Result.ok(undefined);
+-    return this.options.native.settleAgentStream(stream, states[run.state]);
++    return Result.ok(undefined);
+   }

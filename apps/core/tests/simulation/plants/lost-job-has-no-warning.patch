@@ -1,0 +1,14 @@
+scenario: core
+cases: 500
+A lost job gives no warning to check the command's effects before repeating it. job-news-is-true must notice.
+
+diff --git a/packages/execution/src/jobs/job-events.ts b/packages/execution/src/jobs/job-events.ts
+--- a/packages/execution/src/jobs/job-events.ts
++++ b/packages/execution/src/jobs/job-events.ts
+@@ -30,6 +30,4 @@
+             createdAt: job.createdAt,
+             recordedLostAt: job.endedAt,
+-            recovery:
+-              "The command's outcome is unknown. Captured output may be incomplete. Verify its effects before running it again.",
+           }
+         : {}),

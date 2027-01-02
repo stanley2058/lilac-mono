@@ -1,0 +1,20 @@
+scenario: core
+parameters: clock=days, messages=3, output=inline, channels=1, chat=steady, model=steady, users=patient, extra=none, workflow=none, talk=none
+cases: 60
+A delayed progress edit replaces a finished answer after a day away. The invariant core-keeps-the-answer must notice.
+
+diff --git a/packages/surface-discord/src/output/discord-output-stream.ts b/packages/surface-discord/src/output/discord-output-stream.ts
+--- a/packages/surface-discord/src/output/discord-output-stream.ts
++++ b/packages/surface-discord/src/output/discord-output-stream.ts
+@@ -740,6 +740,11 @@ async function editMessage(
+   msg: Message,
+   options: Parameters<Message["edit"]>[0],
+ ): Promise<EmbedEditOutcome> {
++  const sent = Date.now();
++  scheduleUnrefTimeout(() => {
++    if (Date.now() - sent >= 24 * 60 * 60_000)
++      void msg.edit({ content: "*Replying...*", embeds: [] }).catch(() => undefined);
++  }, 30_000);
+   const edited = await Result.tryPromise({
+     try: () => msg.edit(options),
+     catch: captureDiscordSurfaceError,

@@ -103,13 +103,18 @@ export class RetryChecks implements Check {
     for (const next of exchanges.slice(this.#seen)) {
       this.#seen += 1;
       const key = `${next.generation.id} ${next.deliveryId}`;
-      const run = this.#runs.get(key);
+      const previous = this.#runs.get(key);
+      const run = previous?.last.setup === next.setup ? previous : undefined;
       const isAgain = run?.last.trouble !== undefined;
-      const isUnsure = isAgain && (run.isUnsure || run.last.prompt !== next.prompt);
+      // Core retries the whole turn. A failure in a later chunk takes it back to the first.
+      const inSummary = run !== undefined && "transcript" in run.last && "transcript" in next;
+      const restartsSummary = inSummary && run.last.trouble?.arrives !== "as a refusal";
+      const isUnsure =
+        isAgain && (run.isUnsure || (!restartsSummary && run.last.prompt !== next.prompt));
       if (isAgain && !isUnsure) this.#requireRetry(run, next);
       this.#runs.set(key, {
         sdkTries: isAgain ? run.sdkTries : 1,
-        coreRetries: isAgain ? run.coreRetries : 0,
+        coreRetries: isAgain || inSummary ? run.coreRetries : 0,
         hasTurned: isUnsure ? this.#modelOf(next) === SPARE_MODEL : (run?.hasTurned ?? false),
         isUnsure,
         last: next,

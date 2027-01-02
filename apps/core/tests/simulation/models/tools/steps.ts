@@ -44,6 +44,8 @@ export type EquippedRun = {
   readonly generation: Generation;
   readonly at: number;
   readonly isRestricted: boolean;
+  /** A command can exit before its tool finishes capturing output. */
+  readonly pendingBash: ReadonlySet<string>;
   /** The names of its tools. */
   readonly tools: readonly string[];
 };

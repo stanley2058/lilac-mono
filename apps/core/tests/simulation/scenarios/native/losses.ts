@@ -15,15 +15,3 @@ export function noteEndless(state: NativeState): void {
     if (turnId) history.endless.add(turnId);
   }
 }
-
-/**
- * A known defect: the bus trims what all groups have acknowledged, also when the native surface, which reads the events
- * of workflows without a group, has not read it yet. What it shows of a run that existed by then stays until Core starts
- * again.
- */
-export function hasMissedWorkflowEvents({ redis, live }: NativeState, runSince: number): boolean {
-  const startedAt = Math.max(live?.generation.startedAt ?? 0, runSince);
-  return redis.gaps.some(
-    ({ key, at }) => key === redis.streamKey("evt.workflow") && at >= startedAt,
-  );
-}

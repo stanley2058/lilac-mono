@@ -6,6 +6,7 @@ import type { Production } from "../production";
 import type { ExtendCore } from "./core-extension";
 import {
   deliveryOf,
+  namesIn,
   type Act,
   type Call,
   type ModelCall,
@@ -59,11 +60,24 @@ export type QuestionNews = {
   /** Without one, the tool has only told of its failure. */
   readonly answers: readonly StoredAnswer[] | undefined;
   readonly status: string;
-  /** The model has not answered since it is there. */
+  /** New to this request, with no assistant reply since. */
   readonly isFresh: boolean;
   /** The message before it, which tells an old place in the history from a new one. */
   readonly follows: string;
 };
+
+/** A failed or cancelled run can leave an answer in history without an assistant reply after it. */
+export function isQuestionHistory<News extends Pick<QuestionNews, "name" | "follows" | "call">>(
+  news: News,
+  earlier: readonly News[],
+  asker: string | undefined,
+): boolean {
+  if (!asker || asker === news.call.deliveryId) return false;
+  return earlier.some(
+    (other) =>
+      other.call !== news.call && other.name === news.name && other.follows === news.follows,
+  );
+}
 
 type ToolOutput = {
   readonly done?: string;
@@ -145,12 +159,21 @@ export class SimulatedQuestions implements ModelExtension {
 
   act(call: ModelCall, prompt: Prompt, usual: UsualAct): Act {
     const answeredAt = prompt.findLastIndex(({ role }) => role === "assistant");
+    const writtenAt = prompt.findLastIndex(
+      (message) =>
+        message.role === "user" &&
+        message.content.some((part) => part.type === "text" && namesIn(part.text).length > 0),
+    );
     const fresh = new Set<string>();
     for (const [index, message] of prompt.entries()) {
-      const isFresh = index > answeredAt;
       const follows = JSON.stringify(prompt[index - 1]);
       for (const found of this.#newsIn(message)) {
-        this.news.push({ call, isFresh, follows, ...found });
+        const news = { call, follows, ...found };
+        const isHistory =
+          index < writtenAt &&
+          isQuestionHistory(news, this.news, this.asked.get(found.name)?.deliveryId);
+        const isFresh = index > answeredAt && !isHistory;
+        this.news.push({ ...news, isFresh });
         if (isFresh) fresh.add(found.name);
       }
     }

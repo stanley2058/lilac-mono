@@ -1,7 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { Domain } from "../../engine/decisions";
-import { CHANNEL_MS } from "../../models/browser-channel";
 import { CookieJar } from "../../models/browser-http";
 import type { BrowserProfile } from "../../models/browser-storage";
 import { IdentityProvider } from "../../models/identity-provider";
@@ -10,7 +9,7 @@ import type { ClientSession } from "../../models/native-client";
 import { SESSION_COOKIE } from "../../models/native-sign-in";
 import type { ObservedRequest } from "../../models/web-server";
 import { OWNER } from "../../native-production";
-import type { SignedInDevice } from "../../sign-in-production";
+import type { Principal, SignedInDevice } from "../../sign-in-production";
 import { kindOf, type Scene } from "./scene";
 
 const HOUR_S = 60 * 60;
@@ -23,6 +22,8 @@ const PATIENCE_MS = 60_000;
 const AFTERMATH_MS = 10_000;
 /** Core works on a sign-out for so long at most. A session that begins in the meantime can end with the others. */
 const SIGN_OUT_MS = 15 * 60_000;
+/** bootstrap.ts accepts a sign-out notice for one second, including delayed delivery to a paused page. */
+const NOTICE_FRESH_MS = 1_000;
 /** What these paths answer needs no session, or ends one. */
 const OPEN_PATHS = /^\/api\/auth\/(?:info|session|logout)/u;
 /**
@@ -184,7 +185,10 @@ export class SignOuts {
     // The answer with a new session can be lost, so that no browser ever has it.
     const isKnown = browsers.some(({ ids }) => ids.has(id));
     const asked = browsers.some(({ ids, askedAt }) => askedAt >= from && (ids.has(id) || !isKnown));
-    if (asked) return;
+    const expired = [...this.#rows.values()].some(
+      (row) => row.id === id && row.expires_at * 1_000 <= this.scene.web.wallNow,
+    );
+    if (asked || expired) return;
     this.scene.simulation.violation({
       invariant: "a-session-ends-for-a-reason",
       operation: "session",
@@ -200,7 +204,7 @@ export class SignOuts {
   }
 
   #expire(): void {
-    const { wallNow } = this.scene.simulation;
+    const { wallNow } = this.scene.web;
     if (wallNow < this.#expiresFirst) return;
     const live = [...this.#rows.values()].filter((row) => row.expires_at * 1_000 > wallNow);
     for (const { id, expires_at: expiresAt } of this.#rows.values())
@@ -210,7 +214,9 @@ export class SignOuts {
 
   #sessionOf(token: string | undefined): string | undefined {
     const row = token ? this.#rows.get(hashOf(token)) : undefined;
-    return row && !this.#endedAt.has(row.id) ? row.id : undefined;
+    return row && row.expires_at * 1_000 > this.scene.web.wallNow && !this.#endedAt.has(row.id)
+      ? row.id
+      : undefined;
   }
 
   #follow(request: Request): ObservedRequest {
@@ -229,8 +235,10 @@ export class SignOuts {
           detail: `Core answers ${status} to a request whose session had ended before`,
         });
       },
-      sends: () => {
-        if (id === undefined || !this.#endedAt.has(id)) return;
+      sends: (data) => {
+        const { principal } = (data as { context: { principal: Principal } }).context;
+        const id = principal.sessionId;
+        if (!this.#endedAt.has(id) && principal.expiresAt * 1_000 > this.scene.web.wallNow) return;
         this.scene.simulation.violation({
           invariant: "an-ended-session-gets-nothing",
           operation: "update",
@@ -247,7 +255,7 @@ export class SignOuts {
     record.signsOut((commandId) => history.inputs.some((input) => input.commandId === commandId));
     this.#aftermath = simulation.now + AFTERMATH_MS;
     const id = this.#sessionOf(cookies.value(SESSION_COOKIE));
-    if (id === undefined || running > 0 || endedAt + CHANNEL_MS >= session.usedSince) return;
+    if (id === undefined || running > 0 || endedAt + NOTICE_FRESH_MS >= session.usedSince) return;
     simulation.violation({
       invariant: "a-page-is-not-signed-out-without-a-reason",
       operation: kindOf(session),

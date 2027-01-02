@@ -5,6 +5,8 @@ import { SimulatedModel, type ModelCall } from "./models/language-model";
 import type { AuthoritativeHistory } from "./models/native-history";
 import { SimulatedRedis } from "./models/redis";
 import { AgentAnswers } from "./scenarios/native/answers";
+import { FileChecks } from "./scenarios/native/file-checks";
+import { PromptChecks } from "./scenarios/native/prompt-checks";
 import { NativeState, type Request } from "./scenarios/native/state";
 
 const ID = "request-1";
@@ -71,4 +73,77 @@ test("a stopped answer may be the error of its run only when that run has told t
   const completed = world("completed", "read ask-1");
   completed.tell("failed");
   expect(completed.agrees("canceled", FAILURE)).toBe(false);
+});
+
+function afterRestart(reason: "news" | "length" | "none") {
+  const simulation = new Simulation(new RecordedChooser({}), {
+    events: 100,
+    eventsPerInstant: 100,
+    virtualMs: 60_000,
+  });
+  const answer = "read ask-1";
+  const first = {
+    deliveryId: ID,
+    generation: 1,
+    inputs: ["ask-1"],
+    results: [],
+    answered: new Set<string>(),
+    answers: [],
+    texts: [],
+    answer,
+    complete: true,
+  } as unknown as ModelCall;
+  const answered = { answered: new Set(["ask-1"]), answers: [answer] };
+  const second = {
+    ...first,
+    ...(reason === "news" ? answered : {}),
+    answer: reason === "news" ? "job report" : answer,
+    isTooLong: reason === "length",
+    complete: reason !== "news",
+  };
+  const resumed = { ...first, ...answered, generation: 2, complete: false };
+  const calls = reason === "none" ? [first, resumed] : [first, second, resumed];
+  const state = { simulation, requests: new Map(), model: { calls } } as unknown as NativeState;
+  return new PromptChecks(state, (call) => reason === "news" && call === second);
+}
+
+test("a restart can continue a job report about a question already answered", () => {
+  afterRestart("news").check();
+});
+
+test("a length-limited answer can have the same words as an earlier whole answer", () => {
+  afterRestart("length").check();
+});
+
+test("a restart alone cannot ask the model to repeat a complete answer", () => {
+  expect(() => afterRestart("none").check()).toThrow("has an answer to each");
+});
+
+test("an interrupted file can roll back, but its successful retry must appear", () => {
+  const file = "for-ask-1.pdf";
+  const filesInPlace = new Map([[file, "first"]]);
+  const state = {
+    simulation: new Simulation(new RecordedChooser({}), {
+      events: 100,
+      eventsPerInstant: 100,
+      virtualMs: 60_000,
+    }),
+    lostOutputs: new Set<string>(),
+    model: {
+      begunFiles: [file, file],
+      filesInPlace,
+      calls: [{ prompted: [{ id: "first", isInterrupted: true }] }],
+    },
+    history: {
+      inputs: [{ text: "ask-1", turnId: "turn", requestId: ID }],
+      thread: () => ({ deleted: false }),
+      latest: () => ({
+        turns: [{ id: "turn", state: "complete", answer: "read ask-1", files: [] }],
+      }),
+    },
+  } as unknown as NativeState;
+  const check = new FileChecks(state);
+  check.check();
+  filesInPlace.set(file, "retry");
+  expect(() => check.check()).toThrow("has for-ask-1.pdf 0 times");
 });

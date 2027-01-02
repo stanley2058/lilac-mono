@@ -405,7 +405,7 @@ export class Talk {
   #cancelAt({ id, channel }: ChatMessage, core: Generation): void {
     const { simulation, chat, requests, cancelled, routed } = this.state;
     simulation.note(`${GUEST} cancels at ${id}`);
-    chat.cancelRequestOf(id, GUEST);
+    const command = chat.cancelRequestOf(id, GUEST);
     // Discord tells the user at once that the bot does not react.
     if (receptionOf(this.state) !== "open") return;
     const name = `${channel}/${id}`;
@@ -416,7 +416,8 @@ export class Talk {
     if (!routed.has(name)) this.state.cancelledEarly.add(`discord:${channel}:${id}`);
     const answer = chat.answers.find((shown) => shown.id === id);
     // Core can wait for the reply of Discord to a message that the chat shows. Its button then tells what it is for.
-    const shownFor = answer?.requestId ?? answer?.cancels;
+    const shownFor = answer?.cancels ?? answer?.requestId;
+    const cancel = answer && !answer.cancels ? { at, core, menu: command } : { at, core };
     const ofChannel = [...requests.values()].filter((request) => request.channel === channel);
     // The run can have ended while the chat still waits for the rest. The answer then ends with what it shows.
     const unshown = ofChannel.filter(
@@ -426,15 +427,16 @@ export class Talk {
         missingOf(this.state, request) !== undefined,
     );
     for (const { requestId } of unshown) {
-      if (!cancelled.has(requestId)) cancelled.set(requestId, { deliveryId: undefined, at, core });
+      if (!cancelled.has(requestId)) cancelled.set(requestId, { deliveryId: undefined, ...cancel });
     }
     const open = ofChannel.filter((request) => !request.outcome);
     for (const { requestId, names, inputs } of open) {
       const isAbout = inputs.includes(name) || requestId === shownFor;
       if (!isAbout && !names.has(name)) continue;
+      if (answer && !answer.cancels && cancelled.get(requestId)?.deliveryId) continue;
       // One that has the message only for context can end too, but nobody has asked for that.
       const run = open.find((other) => other.requestId === requestId && other.queue === "prompt");
-      cancelled.set(requestId, { deliveryId: isAbout ? run?.id : undefined, at, core });
+      cancelled.set(requestId, { deliveryId: isAbout ? run?.id : undefined, ...cancel });
     }
   }
 

@@ -1,5 +1,6 @@
 scenario: tools
 cases: 600
+parameters: kit=files, host=remote
 An edit whose runner ends before it answers is reported as failed, although the file can have it.
 `failed-change-leaves-nothing` must notice.
 

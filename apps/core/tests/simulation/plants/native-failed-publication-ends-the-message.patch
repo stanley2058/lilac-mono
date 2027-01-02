@@ -3,11 +3,10 @@ cases: 300
 A message fails for good when its request is not published at the first try. `a-message-ends` or `only-a-user-cancels-a-message` must notice.
 
 diff --git a/packages/surface-native/src/execution.ts b/packages/surface-native/src/execution.ts
-index 71798cb02..4e948fc1a 100644
 --- a/packages/surface-native/src/execution.ts
 +++ b/packages/surface-native/src/execution.ts
-@@ -824,5 +824,5 @@ export function createNativeExecution(options: {
-       err: (error) => {
+@@ -851,5 +851,5 @@
+         }
          options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
 -        if (!isPermanentPublishFailure(error)) return Result.ok(error);
 +        if (error === null) return Result.ok(error);

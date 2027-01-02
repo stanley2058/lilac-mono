@@ -118,14 +118,25 @@ export class PromptChecks implements Check {
     // A message that Core writes itself, for example about a job, is a reason to speak too.
     if (this.state.requests.get(call.deliveryId)?.inputs.length === 0) return;
     if (call.inputs.length === 0 || this.hasNews(call) || isToldToContinue(call.texts)) return;
+    const earlier = this.state.model.calls.slice(0, this.#calls - 1);
+    const prior = earlier.findLast(({ deliveryId }) => deliveryId === call.deliveryId);
+    // A restart can resume an interrupted continuation or response to news about an earlier answer.
+    if (
+      prior &&
+      prior.generation !== call.generation &&
+      !prior.complete &&
+      (this.hasNews(prior) || isToldToContinue(prior.texts))
+    )
+      return;
     // The model has said it to its end. A text without an end is one to go on with, also when only the end is missing.
     const shown = call.answers.join("");
-    const cutOff = new Set(
-      this.state.model.calls
-        .filter(({ deliveryId, complete }) => deliveryId === call.deliveryId && !complete)
-        .map(({ answer }) => answer),
-    );
-    const said = this.state.model.calls.flatMap(({ complete, isTooLong, answer }) =>
+    const cutOff = new Set<string>();
+    for (const attempt of earlier) {
+      if (attempt.deliveryId !== call.deliveryId || !attempt.answer) continue;
+      if (attempt.complete && !attempt.isTooLong) cutOff.delete(attempt.answer);
+      else cutOff.add(attempt.answer);
+    }
+    const said = earlier.flatMap(({ complete, isTooLong, answer }) =>
       complete && !isTooLong && answer && !cutOff.has(answer) && shown.includes(answer)
         ? [answer]
         : [],

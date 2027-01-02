@@ -5,11 +5,9 @@ Core sends a relayed message once more when Discord has not answered, also when 
 `relay-comes-once` must notice.
 
 diff --git a/packages/surface-discord/src/discord-adapter.ts b/packages/surface-discord/src/discord-adapter.ts
-index 85e7b2017..63df2bc7b 100644
 --- a/packages/surface-discord/src/discord-adapter.ts
 +++ b/packages/surface-discord/src/discord-adapter.ts
-@@ -1777,15 +1777,17 @@ export class DiscordAdapter
-       );
+@@ -1780,7 +1780,6 @@
      }
      const sent = await captureDiscordOperation("send-message", async () => {
 -      const message = await channel.send({
@@ -18,7 +16,7 @@ index 85e7b2017..63df2bc7b 100644
 -        nonce: input.origin.nonce,
          enforceNonce: true,
          allowedMentions: { parse: [], users: [botUserId], repliedUser: false },
-         ...(input.replyToMessageId
+@@ -1788,5 +1787,8 @@
            ? { reply: { messageReference: input.replyToMessageId, failIfNotExists: false } }
            : {}),
 -      });
@@ -28,4 +26,3 @@ index 85e7b2017..63df2bc7b 100644
 +        .catch(() => channel.send({ ...relayed, nonce: input.origin.nonce.split("").reverse().join("") }));
        return message.id;
      });
-     return sent.map((messageId) => {

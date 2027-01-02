@@ -1,3 +1,4 @@
+import type { CoreAcceptedRequestWork } from "@stanley2058/lilac-request-delivery";
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { SurfaceAdapter } from "@stanley2058/lilac-surface-contracts/adapter";
@@ -62,6 +63,7 @@ export async function startSimulatedCore(input: {
   readonly onDeaf: (topic: string, mode: string) => void;
   /** Keeps the warnings and errors of the chat adapter, which has a logger of its own. */
   readonly keepLog?: ReturnType<typeof keepLogs>;
+  readonly onRecover?: (work: CoreAcceptedRequestWork) => void;
   /** Core exists and is about to start. From now on it can be stopped. */
   readonly onCreated?: (core: SimulatedCore) => void;
   /** The entries that Redis no longer delivers, because each attempt outlived its lease or its Core. */
@@ -256,7 +258,7 @@ export async function startSimulatedCore(input: {
         (router) => core.order.stop.retainResidualRouter(pipeline, router),
         () => {},
       ),
-    startAgentRunner({ surfaces, journal: recovered }) {
+    async startAgentRunner({ surfaces, journal: recovered }) {
       const tools = model.toolSet(
         generation,
         fileSender({
@@ -269,7 +271,7 @@ export async function startSimulatedCore(input: {
           nativeOutput: pipeline.native?.attachmentOutput,
         }),
       );
-      return core.runner.startBusAgentRunner({
+      const runner = await core.runner.startBusAgentRunner({
         bus,
         blobStore,
         requestDelivery: coordinator,
@@ -302,6 +304,14 @@ export async function startSimulatedCore(input: {
         reportFatalPanic: fatal,
         ...extension.equip?.(tools),
       });
+      const resume = runner.resumeAcceptedDelivery;
+      return {
+        ...runner,
+        resumeAcceptedDelivery(record, head) {
+          input.onRecover?.(record.work);
+          return resume(record, head);
+        },
+      };
     },
     createEngine: () =>
       new workflow.engine.WorkflowEngine({
@@ -310,6 +320,8 @@ export async function startSimulatedCore(input: {
         dataDir: directory,
         blobStore,
         subscriptionId: "engine",
+        recordDisruption: (sessionId, key, text) =>
+          base.store.answers.recordDisruption(sessionId, key, text),
         loadSnapshot: async (revision) =>
           (await extension.loadSnapshot?.(revision)) ?? input.workflowSource,
         reportFatalError: fatal,

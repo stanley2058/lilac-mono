@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import type { Generation } from "../../engine/simulation";
 import type { CommandHost, StartedCommand } from "../../models/runner/process";
 import type { ToolAgent, ToolPrompt } from "../../models/tools/agent";
 import { EFFECT, LONG_SERVICE } from "../../models/tools/plan";
@@ -51,6 +52,7 @@ export function toolChecks(
   let checkedPrompts = 0;
   let checkedCommands = 0;
   let checkedStops = 0;
+  let pendingCleanup: Generation | undefined;
 
   const violate = (invariant: string, operation: string, detail: string): void =>
     simulation.violation({ invariant, operation, detail });
@@ -218,10 +220,16 @@ export function toolChecks(
       for (const prompt of prompts.slice(checkedPrompts)) {
         checkedPrompts += 1;
         requirePrompt(prompt);
-        // In a case with one session, nothing but a command that still runs can need such a file here.
         const { channels, workflow } = state.parameters;
         if (channels === 1 && workflow === "none" && running.size === 0)
-          requireNoTemporaryFiles("model call");
+          pendingCleanup = prompt.call.generation;
+      }
+      if (
+        pendingCleanup?.alive &&
+        !steps.runs.some((run) => run.generation === pendingCleanup && run.pendingBash.size > 0)
+      ) {
+        requireNoTemporaryFiles("model call");
+        pendingCleanup = undefined;
       }
       for (const started of host.commands.slice(checkedCommands))
         running.add({ ...started, startedAt: simulation.now });

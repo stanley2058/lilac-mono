@@ -21,12 +21,6 @@ const NATIVE_NAME = /\bask-\w+/u;
 const CHAT_NAME = /\bchannel-\d+\/message-\d+/u;
 /** What a result has to say of a message that may be in the chat although the send has failed. */
 const UNSURE = /may|might|unknown|unclear|uncertain|not sure|could not confirm|whether/iu;
-/**
- * A known defect: `captureDiscordOperation` in discord-adapter.ts hands on the error of the last attempt as it is, and
- * nobody says that the message can be in the chat. So these words do not count.
- */
-const BARE_ERROR =
-  /^(?:5\d\d|The socket connection was closed unexpectedly|.*operation was aborted.*)$/iu;
 
 function isCancelled({ outcome }: Row): boolean {
   return outcome?.includes('"cancelled"') ?? false;
@@ -93,8 +87,7 @@ export class RelayChecks implements Check {
   }
 
   /**
-   * A known property: the agent of a conversation acts for whoever began it, also when somebody else with the right to
-   * write there asks. So a guest without an account reaches Discord with the one of the owner.
+   * A shared conversation acts for its starter. Every authorized editor uses that starter's linked account.
    */
   #userOf(asked: AskedCall): string | undefined {
     const input = this.#inputOf(asked);
@@ -166,7 +159,7 @@ export class RelayChecks implements Check {
 
   /** An agent that takes the message for lost sends it again. */
   #requireDoubt(relay: Relay, { output }: Answered): void {
-    if (!relay.posted || UNSURE.test(output) || BARE_ERROR.test(output)) return;
+    if (!relay.posted || UNSURE.test(output)) return;
     this.#complain(
       "unsure-relay-is-told-as-unsure",
       relay.mode,

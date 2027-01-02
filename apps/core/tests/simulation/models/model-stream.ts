@@ -8,8 +8,15 @@ export type StreamPart =
     ? Part
     : never;
 
+/** What a run was set up with, and when. */
+export type AgentSetup = {
+  readonly system: string;
+  readonly at: number;
+};
+
 /** One request to the provider, as far as it has come. */
 export type Exchange = {
+  readonly setup: AgentSetup;
   readonly generation: Generation;
   readonly deliveryId: string;
   readonly startedAt: number;

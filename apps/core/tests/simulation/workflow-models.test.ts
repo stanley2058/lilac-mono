@@ -41,6 +41,57 @@ test.each(Object.keys(CRONS) as Zone[])("the %s cron fires when production says"
   }
 });
 
+test(
+  "a pause interrupted by shutdown is retried before a later resume",
+  async () => {
+    const trace = await traceOf(
+      { plan: "reply", shutdown: "stop" },
+      {
+        "hold:run-1": 3_000,
+        "answer:run-1": 10,
+        "stall:core@core#1>redis/7.begin-fresh(evt.workflow 1798761600000-1) answered": "<65000",
+      },
+    );
+    expect(trace).toContain("core#2 workflow.run.pause(run-1): changed false");
+    expect(trace).toContain("core#2 workflow.run.resume(run-1): changed true");
+    expect(trace).toContain("run-1 ended: succeeded");
+  },
+  CASE_TIMEOUT_MS,
+);
+
+test(
+  "after a clock rollback the final probe waits for the sleeping runs to release capacity",
+  async () => {
+    const trace = await traceOf(
+      { plan: "nap", maxActive: 2, runs: 2 },
+      { "clock:core@core#1/interval(250)~4": -HOUR_MS },
+    );
+    expect(trace).toContain("the clock of core jumps by -3600000 ms");
+    expect(trace).toContain("run-8 ended: succeeded");
+    expect(trace).toContain("run-9 ended: succeeded");
+  },
+  CASE_TIMEOUT_MS,
+);
+
+test.each([
+  ["step", 2],
+  ["run", 3],
+] as const)(
+  "an expired %s upload releases its workflow slot without another execution",
+  async (_, upload) => {
+    const trace = await traceOf(
+      { plan: "large", maxActive: 1 },
+      {
+        [`blob:core#1!blobs.startStagedUpload~${upload}`]: "slow/40000",
+        "suspend:core@core#1/interval(250)~8": 25 * HOUR_MS,
+      },
+    );
+    expect(trace).toContain("run-1 ended: failed Workflow artifact upload expired");
+    expect(trace).toContain("run-9 ended: succeeded");
+  },
+  CASE_TIMEOUT_MS,
+);
+
 describe("a workflow whose program", () => {
   const cases = [
     ["dies", "exited with code 137"],

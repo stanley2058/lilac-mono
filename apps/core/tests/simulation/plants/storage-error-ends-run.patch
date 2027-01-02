@@ -5,10 +5,16 @@ diff --git a/packages/workflow/src/workflow-engine.ts b/packages/workflow/src/wo
 index 5d315701b..03644b0e3 100644
 --- a/packages/workflow/src/workflow-engine.ts
 +++ b/packages/workflow/src/workflow-engine.ts
-@@ -2930,7 +2930,13 @@ export class WorkflowEngine {
+@@ -2986,14 +2986,14 @@ export class WorkflowEngine {
        if (finalState === "succeeded" && resultBytes > WORKFLOW_INLINE_VALUE_BYTES) {
          const signal = this.ownedClaims.get(current.runId)?.signal;
--        const stored = await this.storeValue(finalResult, revision.limits.maxResultBytes, signal);
+-        const stored = await this.storeValue(
+-          current,
+-          "result",
+-          finalResult,
+-          revision.limits.maxResultBytes,
+-          signal,
+-        );
 +        const written = await writeWorkflowValueArtifact({
 +          blobStore: this.input.blobStore,
 +          workflowStore: this.input.store,
@@ -16,8 +22,9 @@ index 5d315701b..03644b0e3 100644
 +          maxBytes: revision.limits.maxResultBytes,
 +        });
 +        const stored = written.mapError((error) => workflowExecutionFailure(error));
+         if (this.stopping || signal?.aborted) return Result.ok(undefined);
          const failure = stored.match({ ok: () => null, err: (error) => error });
--        if (failure && !failure.temporary && !signal?.aborted)
-+        if (failure && !signal?.aborted)
+-        if (failure && !failure.temporary)
++        if (failure)
            return await this.finishRun(original, "failed", null, failure.message);
          resultArtifact = yield* stored;

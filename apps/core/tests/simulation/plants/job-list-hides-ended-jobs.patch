@@ -1,16 +1,14 @@
 scenario: core
 cases: 1500
-parameters: extra=tools, safety=trusted
+parameters: extra=tools, safety=trusted, conduct=plain
 `job` lists only what still runs, so an agent cannot find the output of a job that has ended. `job-list-is-true` must
 notice.
 
 diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
 --- a/packages/execution/src/jobs/job-service.ts
 +++ b/packages/execution/src/jobs/job-service.ts
-@@ -558,5 +558,5 @@ export class JobService {
- 
-   list(sessionId: string): ResultType<JobRecord[], JobServiceError> {
--    return this.#store.listForSession(sessionId, 50);
-+    return this.#store.listActiveForSession(sessionId);
-   }
- 
+@@ -566,3 +566,3 @@
+     const limit = options.limit ?? JOB_LIMITS.listPageSize;
+-    return this.#store.listForSession(sessionId, options, limit + 1).map((rows) => {
++    return this.#store.listForSession(sessionId, { ...options, status: "active" }, limit + 1).map((rows) => {
+       if (rows.length <= limit) return { jobs: rows };

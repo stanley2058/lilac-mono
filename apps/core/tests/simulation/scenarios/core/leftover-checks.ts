@@ -1,7 +1,8 @@
 import { cancelButtonOf, isPreview, isUnfinished, saysRestIsLost } from "../../models/discord/view";
 import { withoutLostFiles } from "./answers";
+import { ANSWER_REPAIR_MS } from "./keep-checks";
 import { hasLostItsStorage, isUnread } from "./losses";
-import type { CoreState, Request } from "./state";
+import { latestOutput, type CoreState, type Request } from "./state";
 
 /** The relay posts this when it cannot tell the end of an answer. */
 const CUT_ANSWER = "This answer could not be posted in full. Ask me to send it again.";
@@ -36,9 +37,11 @@ function falselyLost(state: CoreState): readonly string[] {
 function falselyCut(state: CoreState): readonly string[] {
   const notices = state.chat.answers.filter(({ text }) => text === CUT_ANSWER);
   if (notices.length === 0 || hasLostItsStorage(state)) return [];
-  const hasEnd = ({ requestId }: Request): boolean => {
-    const end = state.outputsOf(requestId).at(-1)?.text;
-    if (end === undefined || !state.hasTranscriptOf(requestId)) return false;
+  const hasEnd = ({ requestId, endedOn }: Request): boolean => {
+    const end = latestOutput(state.outputsOf(requestId))?.text;
+    if (end === undefined) return false;
+    const expired = endedOn !== undefined && state.simulation.wallNow - endedOn >= ANSWER_REPAIR_MS;
+    if (!expired && !state.hasTranscriptOf(requestId)) return false;
     return state.chat.finishedFor(requestId).includes(end);
   };
   const requests = [...state.requests.values()];
@@ -59,7 +62,9 @@ function isSilent(state: CoreState, requestId: string): boolean {
   const isForNone = joined.every(({ inputs }) =>
     inputs.every((name) => state.unanswered.has(name)),
   );
-  return (joined.length === 1 || isForNone) && state.outputsOf(requestId).at(-1)?.text === "";
+  return (
+    (joined.length === 1 || isForNone) && latestOutput(state.outputsOf(requestId))?.text === ""
+  );
 }
 
 /**
@@ -90,14 +95,23 @@ function answersForNobody(state: CoreState): readonly string[] {
   return [...new Set([...state.requests.values()].map(({ requestId }) => requestId))]
     .filter((requestId) => isSilent(state, requestId))
     .flatMap((requestId) => {
+      let owesStop = state.cancelled.has(requestId);
       const messages = chat.answers
         .filter((answer) => answer.requestId === requestId)
-        .map(({ id, text, complete }) => ({
-          id,
-          text: withoutLostFiles(state, requestId, text),
-          complete,
-          files: chat.server.get(id)!.payload.attachments.map(({ filename }) => filename),
-        }));
+        .map(({ id, text, complete }) => {
+          const message = chat.server.get(id)!;
+          const said = withoutLostFiles(state, requestId, text);
+          // A stopped preview keeps the quiet flag even after it has its final notice.
+          const stopped =
+            said === "Cancelled." && owesStop && !isUnfinished(message) && !cancelButtonOf(message);
+          if (stopped) owesStop = false;
+          return {
+            id,
+            text: stopped ? "" : said,
+            complete: complete || stopped,
+            files: message.payload.attachments.map(({ filename }) => filename),
+          };
+        });
       return unaskedOf(messages, state.filesOf(requestId));
     });
 }

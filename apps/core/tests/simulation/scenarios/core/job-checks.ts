@@ -98,6 +98,16 @@ export function jobChecks(
         "end",
         `${news.name} is ${news.status} ${news.exitCode} for the model, but ${row.status} ${row.exitCode} for Core`,
       );
+    if (
+      news.status === "lost" &&
+      (!news.recovery?.includes("outcome is unknown") ||
+        !news.recovery.includes("Verify its effects"))
+    )
+      violation(
+        "job-news-is-true",
+        "lost",
+        `The prompt for ${news.name} does not explain what to verify before repeating the command`,
+      );
     // Core does not wait for a slow disk for ever, and says so.
     if (options.isDiskSlow && news.outputTail.includes(ENDED_EARLY)) return;
     if (news.status === "exited" && !news.outputTail.endsWith(`${news.name} is through\n`)) {

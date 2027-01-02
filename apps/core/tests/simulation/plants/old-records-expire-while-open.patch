@@ -1,5 +1,6 @@
 scenario: core
 cases: 1000
+parameters: clock=jumps
 Maintenance deletes the record of a request half an hour after it was made, also if it has not ended. A clock that
 jumps ahead lets `known-request-is-kept` notice.
 

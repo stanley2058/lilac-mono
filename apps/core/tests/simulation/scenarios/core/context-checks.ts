@@ -38,6 +38,25 @@ export function hasAsidesOf(
   return asides.every((aside) => answers.some((text) => text.includes(aside)));
 }
 
+/** Older controls can reappear with their run's answer, outside the continuous history of the channel. */
+export function historyStart(
+  known: readonly { readonly name: string }[],
+  inputs: readonly string[],
+  requests: Iterable<Pick<Request, "queue" | "inputs" | "outcome">>,
+): number {
+  const starts = new Set<string>();
+  for (const { queue, inputs: messages, outcome } of requests) {
+    if (
+      queue !== "prompt" ||
+      outcome?.kind === "abandoned" ||
+      outcome?.code === "absorbed-into-active-control"
+    )
+      continue;
+    for (const name of messages) starts.add(name);
+  }
+  return known.findIndex(({ name }) => inputs.includes(name) && starts.has(name));
+}
+
 /** A prompt has what the conversation before it says. */
 export function contextChecks(state: CoreState): Check {
   const { simulation, model, chat } = state;
@@ -217,16 +236,9 @@ export function contextChecks(state: CoreState): Check {
         const at = inputs.indexOf(name);
         return at >= 0 && at < inputs.indexOf(oldest);
       });
-    // A message that joined a running request comes with the answer to that, also when its time is long past.
-    const beganItsRun = (name: string): boolean => {
-      const own = [...state.requests.values()].find(({ inputs }) => inputs.includes(name));
-      const begin = [...state.requests.values()].find(
-        ({ requestId }) => requestId === own?.requestId,
-      );
-      return begin?.inputs.includes(name) ?? false;
-    };
-    const first = known.findIndex(({ name }) => call.inputs.includes(name) && beganItsRun(name));
+    const first = historyStart(known, call.inputs, state.requests.values());
     const last = known.findLastIndex(({ name }) => request.inputs.includes(name));
+    if (first < 0 || first >= last) return;
     const between = known.slice(first, last);
     const gap = between.find(
       ({ name }) => !call.inputs.includes(name) && isSettled(name) && !isCutOff(name),

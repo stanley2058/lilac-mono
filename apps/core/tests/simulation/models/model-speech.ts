@@ -1,4 +1,5 @@
 import type { ModelConduct } from "./model-conduct";
+import { tokenCount } from "./model-summaries";
 import type { StreamPart } from "./model-stream";
 import type { Generation } from "../engine/simulation";
 
@@ -54,20 +55,24 @@ export function isToldToContinue(texts: readonly string[]): boolean {
   return texts.at(-1)?.startsWith(CONTINUE) ?? false;
 }
 
-export function finish(reason: "stop" | "tool-calls" | "length", inputTokens: number): StreamPart {
+export function finish(
+  reason: "stop" | "tool-calls" | "length",
+  inputTokens: number,
+  outputTokens = 1,
+): StreamPart {
   return {
     type: "finish",
     finishReason: { unified: reason, raw: reason.replace("-", "_") },
     usage: {
       inputTokens: { total: inputTokens, noCache: inputTokens, cacheRead: 0, cacheWrite: 0 },
-      outputTokens: { total: 1, text: 1, reasoning: 0 },
+      outputTokens: { total: outputTokens, text: outputTokens, reasoning: 0 },
     },
   };
 }
 
 /** The parts of a plain text, as a provider sends them. */
 export function plainText(whole: string, inputTokens: number): readonly StreamPart[] {
-  return [...text("answer", whole), finish("stop", inputTokens)];
+  return [...text("answer", whole), finish("stop", inputTokens, tokenCount(whole.length))];
 }
 
 function sayAnswer(way: string, answer: string, name: string, tokens: number): Speech {
@@ -82,7 +87,10 @@ function sayAnswer(way: string, answer: string, name: string, tokens: number): S
     case "silent":
       return { ...said, answer: NO_REPLY, isSilent: true, parts: plainText(NO_REPLY, tokens) };
     case "too long":
-      return { ...said, parts: [...text("answer", answer), finish("length", tokens)] };
+      return {
+        ...said,
+        parts: [...text("answer", answer), finish("length", tokens, tokenCount(answer.length))],
+      };
     default:
       return { ...said, parts: plainText(answer, tokens) };
   }

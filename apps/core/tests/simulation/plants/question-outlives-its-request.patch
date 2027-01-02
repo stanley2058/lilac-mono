@@ -1,5 +1,6 @@
 scenario: core
 cases: 3000
+parameters: extra=questions
 A request that ends leaves the question open that it does not wait for. The invariant question-ends-with-its-request
 must notice.
 

@@ -24,15 +24,6 @@ const FATES: Domain = [
   "status/429",
   "status/503",
 ];
-/**
- * FINDING: `read` of a remote file waits for a stalled server without end (`readRemoteMedia` in
- * packages/execution/src/fs/remote-media-download.ts), and its conversation waits with it. Here the connection is lost
- * after two minutes, and cases note each one. Set this to false to have them fail.
- */
-const ALLOWS_ENDLESS_DOWNLOADS = true;
-const ENDLESS_MS = 120_000;
-/** What `read` gets. Web tools give up after a time of their own. */
-const REMOTE_FILE = "/picture.png";
 /** A page that always takes longer than an impatient agent waits, but less than production does. */
 const LATE_PAGE = "/late";
 const LATE_MS = 6_000;
@@ -186,24 +177,13 @@ class Exchange {
       cancel: () => this.ended(),
     });
     this.#head.resolve(new Response(stream, { headers: { "content-type": type } }));
-    if (fate === "stalls") return this.#stall();
+    if (fate === "stalls") return;
     generation.after(`${id} goes on`, 0, () => {
       if (this.visit.endedAt !== undefined) return;
       if (fate === "cut") return this.#fail(new TypeError("The socket connection was closed"));
       this.#body!.enqueue(bytes.slice(half));
       this.#body!.close();
       this.ended();
-    });
-  }
-
-  #stall(): void {
-    const { generation, id, url } = this.visit;
-    if (!ALLOWS_ENDLESS_DOWNLOADS || url.pathname !== REMOTE_FILE) return;
-    generation.simulation.disturb(ENDLESS_MS);
-    generation.after(`${id} breaks off`, ENDLESS_MS, () => {
-      if (this.visit.endedAt !== undefined) return;
-      generation.note(`ALLOWED endless-download: ${id}`);
-      this.#fail(new TypeError("The socket connection was closed"));
     });
   }
 

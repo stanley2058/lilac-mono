@@ -1,28 +1,39 @@
 import { MODELS } from "../../models/core-settings";
 import type { PromptedCall } from "../../models/tools/prompt";
 import { saidBy } from "../../models/tools/answers";
-import type { Look, SubagentModel, SubagentPrompt } from "../../models/subagents";
+import type { Look, Order, SubagentModel, SubagentPrompt } from "../../models/subagents";
 import type { Check, CoreState } from "./state";
+import type { SubagentRow, SubagentRows } from "./subagent-rows";
 
 const [, OTHER_MODEL] = MODELS;
-
-/**
- * FINDING: an order without a model takes the one of the run before it from the policy of that run, which is not
- * there as long as that run waits. The order then goes to the main model (`followUpSubagent` in
- * src/tools/orchestrate.ts). Cases note each one. Set this to false to have them fail.
- */
-const ALLOWS_FORGOTTEN_MODELS = true;
 
 type Listed = { readonly items: ReadonlyArray<{ readonly ref: string; readonly state: string }> };
 type Shown = { readonly ref: string; readonly state: string; readonly items: readonly unknown[] };
 
+/** Follow the runs that each order named. Their turns can reach the conversation out of order. */
+export function modelChangeFor(
+  requestId: string,
+  runs: readonly Pick<SubagentRow, "id" | "name" | "request">[],
+  orders: ReadonlyMap<string, Pick<Order, "hasNewModel" | "runId">>,
+): string | undefined {
+  let run = runs.find((candidate) => candidate.request === requestId);
+  while (run) {
+    const order = orders.get(run.name);
+    if (order?.hasNewModel) return run.name;
+    if (!order?.runId) return undefined;
+    run = runs.find((candidate) => candidate.id === order.runId);
+  }
+  return undefined;
+}
+
 /** An agent that looks at the work it has given away sees what it has already been told of. */
-export function subagentLookChecks({ simulation }: CoreState, agent: SubagentModel): Check {
+export function subagentLookChecks(
+  { simulation, requests }: CoreState,
+  agent: SubagentModel,
+  rows: SubagentRows,
+): Check {
   let checked = 0;
   const judged = new Set<string>();
-  /** The orders with another model that a later one has lost. */
-  const forgotten = new Set<string>();
-
   const require = (look: Look, call: PromptedCall, isTrue: boolean, detail: string): void => {
     if (isTrue) return;
     simulation.violation({
@@ -59,25 +70,12 @@ export function subagentLookChecks({ simulation }: CoreState, agent: SubagentMod
     require(look, call, isWhole, `The run has said "${report.finalText}"`);
   };
 
-  /** Whether an order came after the change, but before the run that the change is for. */
-  const isForgotten = (change: string, orders: readonly string[]): boolean => {
-    const began = agent.prompts.findIndex(
-      (prompt) => prompt.call.inputs.length === 0 && prompt.orders.includes(change),
-    );
-    const later = orders.slice(orders.indexOf(change) + 1);
-    return later.some((name) => agent.orders.get(name)!.prompts <= began);
-  };
-
-  /** A subagent keeps the model that an order has given it. Nothing gives it back the first one. */
   const requireModel = ({ call, orders }: SubagentPrompt): void => {
     if (call.inputs.length > 0 || orders.length === 0) return;
-    const change = orders.findLast((name) => agent.orders.get(name)?.hasNewModel);
+    const request = requests.get(call.deliveryId);
+    if (!request) return;
+    const change = modelChangeFor(request.requestId, rows.all(), agent.orders);
     if ((call.model === OTHER_MODEL) === (change !== undefined)) return;
-    if (ALLOWS_FORGOTTEN_MODELS && change && isForgotten(change, orders)) {
-      if (!forgotten.has(change)) simulation.note(`ALLOWED subagent-has-its-model: ${change}`);
-      forgotten.add(change);
-      return;
-    }
     simulation.violation({
       invariant: "subagent-has-its-model",
       operation: change ? "other" : "main",

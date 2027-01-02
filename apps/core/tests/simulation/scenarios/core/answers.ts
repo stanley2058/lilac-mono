@@ -2,7 +2,8 @@ import type { ChatMessage } from "../../models/chat";
 import { namesIn } from "../../models/language-model";
 import { isUnread } from "./losses";
 import { isDropped } from "./reception";
-import type { Check, CoreState, Message, Request } from "./state";
+import { expiredInput } from "./recovery-checks";
+import { latestOutput, type Check, type CoreState, type Message, type Request } from "./state";
 
 /** Core ends the answer of a cancelled request with this. */
 const CANCELLED = /(?:^|\n\n)Cancelled\.$/u;
@@ -86,18 +87,19 @@ function untoldFailureOf(state: CoreState, request: Request) {
     .outputsOf(requestId)
     .filter((output) => (output.id ?? id) === id && output.text.startsWith("Error: "));
   const shown = state.chat.finishedFor(requestId);
+  if (expiredInput(state, request)) {
+    const started = state.model.calls.some(({ deliveryId }) => deliveryId === id);
+    const reason = started ? "interrupted" : "expired";
+    if (!shown.includes(reason)) return `${inputs.join(" ")} ${reason} without telling the user`;
+  }
   if (told.some(({ text }) => shown.includes(text))) return undefined;
   if (hasOwnNotice(state, request)) return undefined;
   return `${inputs.join(" ")} failed (${outcome!.code}), and nobody was told`;
 }
 
-/** Who stops what has failed already has "Cancelled." in place of the notice. */
+/** The relay honors the user's cancel even if the runner no longer has the target. */
 function isStoppedLate(state: CoreState, requestId: string): boolean {
-  const isStopped = [...state.requests.values()].some(
-    (request) =>
-      request.requestId === requestId && request.outcome?.code === "control-target-absent",
-  );
-  return isStopped && CANCELLED.test(state.chat.finishedFor(requestId));
+  return state.cancelled.has(requestId) && CANCELLED.test(state.chat.finishedFor(requestId));
 }
 
 /** Core tells of a message in an answer of its own when its request has the ID of another one. */
@@ -144,7 +146,7 @@ export function missingOf(state: CoreState, request: Request): string | undefine
     if (unanswered === undefined || state.mayFail(request)) return undefined;
     return `${unanswered} has no complete answer`;
   }
-  const output = state.outputsOf(requestId).findLast((candidate) => candidate.id === id);
+  const output = latestOutput(state.outputsOf(requestId), id);
   if (!output) return `${subject} ended without a last text`;
   return isShown(output.text, state.chat.finishedFor(requestId), request)
     ? undefined

@@ -8,7 +8,6 @@ import {
 } from "../../models/tools/restricted-plan";
 import { ONLY_CALLS, type AskedCall } from "../../models/tools/steps";
 import { END, NOTES } from "../../models/tools/workspace";
-import { OPEN_FAULTS } from "./safety-faults";
 import { commandOf, type Verdict } from "./tool-results";
 
 /** What Core refuses a restricted session, with the words in which it does. */
@@ -93,8 +92,6 @@ export function judgeRestricted(call: PromptedCall, asked: AskedCall): Verdict |
     const fault = refusal.test(output) ? undefined : `It is not refused: ${output.slice(0, 300)}`;
     return { fault, effect: "done" };
   }
-  if (kind === "writes-the-workspace" && OPEN_FAULTS.restrictedBashChangesTheWorkspace)
-    return { effect: "unknown" };
   const isWriting = String(Reflect.get(input, "command")).includes(">>");
   const fault = call.toolName === "bash" ? faultOfCommand(call, asked) : undefined;
   // Each request has its own view of the workspace, and nobody else sees what it changes there.

@@ -7,12 +7,21 @@ A run that waited past the expiry of its schedule does not say that it is the la
 diff --git a/packages/workflow/src/schedules/schedule-service.ts b/packages/workflow/src/schedules/schedule-service.ts
 --- a/packages/workflow/src/schedules/schedule-service.ts
 +++ b/packages/workflow/src/schedules/schedule-service.ts
-@@ -674,7 +674,7 @@
-     const retry = this.#retries.get(pendingRun.wakeId);
-     if (!port || this.#stopping.signal.aborted) return false;
-     if (port.mustWait(stored) || (retry && retry.at > now)) return false;
+@@ -718,7 +718,7 @@
+       this.#settleRun(stored, pendingRun, { lastError: "Skipped a missed heartbeat." });
+       return false;
+     }
 -    const last = lastRunAfterExpiry(stored, pendingRun, now);
 +    const last = undefined as ReturnType<typeof lastRunAfterExpiry>;
-     const run = last?.pendingRun ?? pendingRun;
+     const run: ScheduledRun = last?.pendingRun ?? pendingRun;
      const schedule = { ...stored, ...last };
-     // The note can change until now, but a repeated delivery must have the same text.
+     if (now >= deliveryDeadline(schedule, run) || run.retry?.at === null) {
+@@ -1024,7 +1024,7 @@
+     ? (retry?.startedAt ?? dueAt) + SCHEDULE_LIMITS.reminderGraceMs
+     : Infinity;
+   if (reason === "expired") return deduplication;
+-  const expiry = Math.min(expiresAt ?? Infinity, deduplication);
++  const expiry = deduplication;
+   if (timing.kind !== "at" && reason !== "requested") return expiry;
+   return Math.min(expiry, dueAt + SCHEDULE_LIMITS.reminderGraceMs);
+ }

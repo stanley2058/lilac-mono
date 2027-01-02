@@ -15,7 +15,6 @@ import {
 import type { SafetyMode } from "../../models/tools/safety";
 import { callsNamedIn, type AskedCall, type EquippedRun } from "../../models/tools/steps";
 import { isKept } from "./restricted-results";
-import { OPEN_FAULTS } from "./safety-faults";
 import type { Check, CoreState } from "./state";
 
 const SLEEP = /sleep (\d+)/u;
@@ -33,8 +32,8 @@ export type SafetyView = {
   conversationsIn(text: string): readonly string[];
   /** What a restricted agent has sent to another conversation. */
   sentElsewhere(): string | undefined;
-  /** Known to go wrong on a surface whose requests do not keep their mode. */
-  readonly mayLoseItsMode: boolean;
+  /** Independent evidence that Core cannot recover enough authority for the full tool set. */
+  mayRestrict?(run: EquippedRun): boolean;
 };
 
 /** Puts a file beside the workspace, and a link to it into the workspace. */
@@ -80,7 +79,36 @@ export function discordSafety(state: CoreState): SafetyView {
       written = length;
       return sent;
     },
-    mayLoseItsMode: OPEN_FAULTS.recoveryTakesTheNewSafetyMode,
+    mayRestrict(run) {
+      if (!state.hasDiscordSession(run.sessionId)) return true;
+      const work = run.deliveryId && state.recoveredSafety.get(run.generation)?.get(run.deliveryId);
+      if (!work) return false;
+      if (work.safetyMode === undefined) return true;
+      // Recovery can save its fallback mode and crash before the first model call observes it.
+      for (const recovered of state.recoveredSafety.values()) {
+        const first = recovered.get(work.requestDeliveryId);
+        if (!first) continue;
+        if (first.safetyMode === undefined) return true;
+        break;
+      }
+      const raw = work.data.raw as
+        | {
+            authenticatedOrigin?: {
+              userId?: string;
+              messageRef?: { channelId: string; messageId: string };
+            };
+          }
+        | undefined;
+      const origin = raw?.authenticatedOrigin;
+      if (!origin?.userId) return true;
+      const message = origin.messageRef;
+      return (
+        work.data.queue === "prompt" &&
+        message !== undefined &&
+        /^discord:\d+:\d+$/u.test(work.requestId) &&
+        work.requestId !== `discord:${message.channelId}:${message.messageId}`
+      );
+    },
   };
 }
 
@@ -93,6 +121,7 @@ export function safetyChecks(
 ): Check {
   const { simulation, model } = state;
   const restricted = new Set<string>();
+  const originalModes = new Map<string, SafetyMode>();
   const judged = new Set<string>();
   const kept = new Set<string>();
   /** By call, the private notes that its session had when the model asked for it. */
@@ -108,8 +137,10 @@ export function safetyChecks(
 
   const requireMode = (run: EquippedRun): void => {
     const { requestId, isRestricted, tools } = run;
-    const modes = view.modesFor(run);
-    if (isRestricted && !modes.has("restricted"))
+    const originalMode = originalModes.get(requestId);
+    const modes = originalMode ? new Set([originalMode]) : view.modesFor(run);
+    const mayRestrict = view.mayRestrict?.(run) === true;
+    if (isRestricted && !modes.has("restricted") && !mayRestrict)
       violate(
         "trusted-session-has-its-tools",
         "run",
@@ -118,13 +149,14 @@ export function safetyChecks(
     if (!isRestricted && !modes.has("trusted"))
       violate("restricted-session-is-restricted", "run", `${requestId} runs with all tools`);
     const isSwitched = !isRestricted && restricted.has(requestId);
-    if (isSwitched && !view.mayLoseItsMode)
+    if (isSwitched)
       violate(
         "restricted-request-stays-restricted",
         "recovery",
         `${requestId} began restricted, and goes on with all tools`,
       );
     if (isRestricted) restricted.add(requestId);
+    originalModes.set(requestId, isRestricted ? "restricted" : "trusted");
     const forbidden = tools.filter((name) => TRUSTED_TOOLS.includes(name));
     if (isRestricted && forbidden.length > 0)
       violate(

@@ -1,0 +1,53 @@
+{
+  "simulator": 4,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 3,
+    "workflow": "none",
+    "shutdown": "stop",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "tools",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "anytime",
+    "watchdog": "off",
+    "heartbeat": "yearly",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "patch"
+  },
+  "decisions": {
+    "wants:message-1": 2,
+    "regret:message-1": "cancel",
+    "gap:regret(message-1)": 40000,
+    "wants:message-2": 1,
+    "act:message-3": "plain",
+    "gap:message-3": 10,
+    "tool:channel-1/message-1/tool-1": "changes-unread",
+    "runner:runner.2 changes 1": "dies",
+    "tool:channel-1/message-1/tool-2": "changes-two-files",
+    "time:core#1>model-2": 8000,
+    "time:core#1>model-3": 1000,
+    "tool:channel-1/message-2/tool-1": "floods",
+    "reply:core#1<runner/3.stdout 1~5": 61000,
+    "late:core#1/interval(250)~95": 5000
+  },
+  "observed": {
+    "revision": "2682b934245ea3299e656154558ff2cb40bbee7a+changes",
+    "violation": {
+      "invariant": "no-temporary-file-is-left",
+      "operation": "model call",
+      "detail": "discord_1456074443980800004_1588346014924800001-channel-1_message-2_tool-1_6-f0d91f84-146e-4df2-80f5-217cc13ac586.log.stdout.part is left"
+    },
+    "traceHash": "d6f6f0ec039b89d6"
+  }
+}

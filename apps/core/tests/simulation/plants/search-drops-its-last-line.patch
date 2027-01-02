@@ -1,6 +1,6 @@
 scenario: core
 cases: 600
-parameters: extra=tools, safety=trusted
+parameters: extra=tools, safety=trusted, conduct=plain
 `grep` leaves out the last line that it has found, and says nothing of it. `result-is-of-its-call` must notice.
 
 diff --git a/packages/coding-tools/src/search-output.ts b/packages/coding-tools/src/search-output.ts

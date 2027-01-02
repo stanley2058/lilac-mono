@@ -4,6 +4,7 @@ import type { CoreState } from "./state";
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+const SLEEPS: Domain = [0, 120 * MINUTE_MS, DAY_MS + 60 * MINUTE_MS, 8 * DAY_MS];
 /** Somebody sets the clock of the host, or it follows a time server after a long drift. */
 const JUMPS: Domain = [0, MINUTE_MS, -MINUTE_MS, 60 * MINUTE_MS];
 const MOST_JUMPS = 2;
@@ -36,9 +37,18 @@ export class Calendar {
     private readonly isSettled: () => boolean,
   ) {}
 
+  #sleep(ms: number): void {
+    if (ms === 0) return;
+    this.state.keepOutputs();
+    this.state.simulation.disturb(0);
+    this.state.simulation.suspend(ms);
+  }
+
   /** The scenario asks this after each event, as it asks for crashes. */
   disturbAround(event: string): void {
     const { simulation, parameters } = this.state;
+    if (simulation.includes("sleep"))
+      this.#sleep(Number(simulation.choose(`sleep:core@${event}`, SLEEPS)));
     if (parameters.clock !== "jumps" || this.#jumps === MOST_JUMPS) return;
     const jump = Number(simulation.choose(`jump:core@${event}`, JUMPS));
     if (jump === 0) return;

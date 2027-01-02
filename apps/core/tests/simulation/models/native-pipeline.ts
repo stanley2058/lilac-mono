@@ -291,6 +291,7 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         bus,
         blobStore,
         requestDelivery: coordinator,
+        answers: base.store.answers,
         ...part.runner(),
         resubmitMissedInput: async () => "deferred",
         ...(journal ? { agentRunJournal: journal } : {}),
@@ -324,6 +325,8 @@ export async function startNativePipeline(input: NativePipelineInput): Promise<S
         dataDir: directory,
         blobStore,
         subscriptionId: "engine",
+        recordDisruption: (sessionId, key, text) =>
+          base.store.answers.recordDisruption(sessionId, key, text),
         loadSnapshot: async (revision) =>
           (await extension.loadSnapshot?.(revision)) ??
           generation.unsupported("a workflow of no extra"),

@@ -64,6 +64,22 @@ test.each<Story>([
     ],
   },
   {
+    what: "an undelivered run becomes the expiry notice before its next retry",
+    decisions: {
+      ...EVERY,
+      "schedule:expires(schedule-1)": 140,
+      "lookup:schedule-1.1": 40_000,
+    },
+    history: [
+      "1 core#1 create schedule-1",
+      "65 core#1 run of schedule-1 is unavailable",
+      "70 core#1 run of schedule-1 is unavailable",
+      "100 core#1 run of schedule-1 is unavailable",
+      "145 core#1 run of schedule-1 is accepted",
+      "145 core#1 tells the model of schedule-1",
+    ],
+  },
+  {
     what: "a run is tried until its conversation can be reached",
     decisions: { ...ONCE, "lookup:schedule-1.1": 40_000 },
     history: [

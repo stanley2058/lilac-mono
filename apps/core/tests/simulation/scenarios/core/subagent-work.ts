@@ -68,7 +68,7 @@ export async function subagentWork(
         },
       };
     },
-    checks: [check, subagentLookChecks(state, agent)],
+    checks: [check, subagentLookChecks(state, agent, check.rows)],
     unfinished: () => check.unfinished(),
     close: () => tables.close(),
   };

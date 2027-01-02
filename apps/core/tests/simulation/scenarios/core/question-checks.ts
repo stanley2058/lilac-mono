@@ -1,5 +1,5 @@
 import type { Generation } from "../../engine/simulation";
-import type { QuestionNews, SimulatedQuestions, StoredAnswer } from "../../models/questions";
+import type { SimulatedQuestions, StoredAnswer } from "../../models/questions";
 import { Deadlines } from "./deadline";
 import type { QuestionUsers } from "./question-users";
 import type { Check, CoreState } from "./state";
@@ -24,22 +24,6 @@ const RECHECKS_AFTER_MS = 2 * 60_000;
 /** What a user has said with an answer that Core keeps. */
 function valueOf({ answer }: StoredAnswer): string {
   return answer.kind === "option" ? answer.optionId : answer.text;
-}
-
-/**
- * Whether another request finds the answer where the run that asked has left it. The history keeps the answer to the
- * question of a cancelled run, but no reply to it, so the answer looks new to every message that goes on from there.
- */
-export function isLeftByCancelledRun<News extends Pick<QuestionNews, "name" | "follows" | "call">>(
-  news: News,
-  all: readonly News[],
-  asker: { readonly deliveryId: string; readonly isCancelled: boolean },
-): boolean {
-  if (!asker.isCancelled || asker.deliveryId === news.call.deliveryId) return false;
-  return all.some(
-    (other) =>
-      other.call !== news.call && other.name === news.name && other.follows === news.follows,
-  );
 }
 
 export type QuestionCheck = Check & { unfinished(): readonly string[] };
@@ -137,10 +121,7 @@ export function questionChecks(
       // What another request has waited for is history here, also when that request has no answer yet.
       const asked = questions.asked.get(name);
       const isHistory = asked?.mode === "sync" && asked.deliveryId !== call.deliveryId;
-      const deliveryId = asked?.deliveryId ?? "";
-      const isCancelled = requests.get(deliveryId)?.outcome?.kind === "cancelled";
-      const isLeft = isLeftByCancelledRun(news, questions.news, { deliveryId, isCancelled });
-      if (news.isFresh && isKnown && !isHistory && !isLeft)
+      if (news.isFresh && isKnown && !isHistory)
         violation("answer-comes-once", "run", `A model gets the answer to ${name} as new again`);
     }
   };

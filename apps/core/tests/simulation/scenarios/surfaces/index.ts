@@ -240,6 +240,7 @@ export const surfaces: Scenario = {
           fatal: (error) => life.fatal(generation, error),
           logs: createLogs(simulation, chatState.logs),
           keepLog: keepLogs(simulation, chatState.logs),
+          onRecover: (work) => chatState.noteRecoveredSafety(generation, work),
           interrupted: chatState.interrupted,
           onDeaf(topic, mode) {
             if (topic.startsWith("out.req.") || (topic === "evt.adapter" && mode === "tail"))

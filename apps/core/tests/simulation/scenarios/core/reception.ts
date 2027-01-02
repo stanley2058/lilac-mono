@@ -21,8 +21,8 @@ export type Arrival = {
   /** The life of Core whose router took this entry for handled. */
   handledBy?: Generation;
   handledAt?: number;
-  /** The life of Core that says in its log that it leaves the message without a request. */
-  givenUpBy?: Generation;
+  /** Backfill can report a drop again after the original listener has stopped. */
+  givenUpBy?: Set<Generation>;
 };
 
 /** What the adapter logs of an event that the bus did not take. */
@@ -74,7 +74,9 @@ export function receptionChecks(state: CoreState): Check {
       const written = [...state.messages.values()].find(({ id }) => id === name);
       // Without a fault, a stop has the time that it needs.
       if (!written || troubledUntil < written.writtenAt) continue;
-      arrivals.set(name, { ...arrivals.get(name), givenUpBy: generation });
+      const arrival = arrivals.get(name) ?? {};
+      (arrival.givenUpBy ??= new Set()).add(generation);
+      arrivals.set(name, arrival);
     }
   };
 
@@ -156,5 +158,5 @@ export function isDropped(state: CoreState, message: Message): boolean {
   if (entry !== undefined && !handledBy) return isLostByRedis(state, entry);
   const holder = handledBy ?? told ?? message.core;
   if (!holder || holder.alive) return false;
-  return givenUpBy === holder || !stopped.has(holder);
+  return givenUpBy?.has(holder) === true || !stopped.has(holder);
 }

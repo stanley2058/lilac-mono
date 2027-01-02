@@ -203,10 +203,11 @@ export class SimulatedChat {
   }
 
   /** Chooses the command that cancels the request of a message from its menu. */
-  cancelRequestOf(id: string, user = USER): void {
+  cancelRequestOf(id: string, user = USER): string {
     this.#actions += 1;
     const name = `command-${this.#actions}`;
     this.server.interactions.send(name, user, id, { command: CANCEL_COMMAND });
+    return name;
   }
 
   /** Oldest first. */

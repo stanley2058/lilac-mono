@@ -1,6 +1,9 @@
 import type { HistoryTurn, StoredInput } from "../../models/native-history";
+import { RecoveryChecks } from "../core/recovery-checks";
 import type { Check } from "../core/state";
 import type { NativeState, Request } from "./state";
+
+const DAY_MS = 24 * 60 * 60_000;
 
 /** What a turn is after its request has ended in this way. */
 const TURN_STATES: Readonly<Record<string, readonly string[]>> = {
@@ -11,6 +14,7 @@ const TURN_STATES: Readonly<Record<string, readonly string[]>> = {
 
 /** The request delivery and the native store keep the end of a message each on their own. They have to agree. */
 export class RequestChecks implements Check {
+  readonly #recovery: RecoveryChecks<Request>;
   readonly #ended = new Set<string>();
   readonly #agreed = new WeakSet<HistoryTurn>();
   #refusals = 0;
@@ -29,7 +33,9 @@ export class RequestChecks implements Check {
       /** Whether Redis stays away for longer than its client waits. */
       readonly hasOutages: boolean;
     },
-  ) {}
+  ) {
+    this.#recovery = new RecoveryChecks(state, (request) => this.#expired(request));
+  }
 
   check(): void {
     const refusals = this.state.core?.failedStatements.length ?? 0;
@@ -41,11 +47,14 @@ export class RequestChecks implements Check {
       this.#requireReason(request);
       this.#requireReader(request);
     }
+    this.#recovery.check();
   }
 
   #requireReason(request: Request): void {
     const { state, input } = this;
-    if (request.outcome!.kind !== "failed" || input.hasOutages) return;
+    if (request.outcome!.kind !== "failed") return;
+    if (request.outcome!.code === "interactive-expired") return this.#requireExpiry(request);
+    if (input.hasOutages) return;
     // The checks of its workflow know why an agent without a conversation can fail.
     if (request.inputId === undefined) return;
     if (state.isGivenUp(request) || state.core!.failedStatements.length > 0) return;
@@ -56,6 +65,28 @@ export class RequestChecks implements Check {
       invariant: "request-does-not-fail",
       operation: `${request.queue} ${request.outcome!.code}`,
       detail: `${state.nameOf(request)} failed, although its model answers`,
+    });
+  }
+
+  #expired(request: Request): boolean {
+    if (request.queue !== "prompt" || !request.inputId) return false;
+    const { simulation, model } = this.state;
+    let progress = this.state.inputOf(request)?.createdAt ?? request.accepted?.on;
+    if (progress === undefined) return false;
+    for (const confirmed of model.confirmed.get(request.id) ?? []) {
+      // A result reaching Core after the deadline cannot bring the request back to life.
+      if (confirmed - progress >= DAY_MS) return true;
+      progress = confirmed;
+    }
+    return simulation.wallOf("core") - progress >= DAY_MS;
+  }
+
+  #requireExpiry(request: Request): void {
+    if (this.#expired(request)) return this.#recovery.expired(request);
+    this.state.simulation.violation({
+      invariant: "request-does-not-fail",
+      operation: `${request.queue} interactive-expired`,
+      detail: `${this.state.nameOf(request)} expired without evidence of a day without progress`,
     });
   }
 

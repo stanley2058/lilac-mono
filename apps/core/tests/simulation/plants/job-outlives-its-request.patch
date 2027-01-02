@@ -5,13 +5,13 @@ An await job is not stopped when its request ends. The invariant job-leaves-no-p
 diff --git a/packages/execution/src/jobs/job-service.ts b/packages/execution/src/jobs/job-service.ts
 --- a/packages/execution/src/jobs/job-service.ts
 +++ b/packages/execution/src/jobs/job-service.ts
-@@ -576,5 +576,5 @@
+@@ -679,5 +679,5 @@
+     });
      await Promise.all(
-       jobs
--        .filter((job) => job.mode === "await")
-+        .filter(() => false)
-         .map((job) =>
-           this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+-      jobs.map((job) =>
++      jobs.filter(() => false).map((job) =>
+         this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+       ),
 @@ -595,5 +595,5 @@
      await Promise.all(
        jobs

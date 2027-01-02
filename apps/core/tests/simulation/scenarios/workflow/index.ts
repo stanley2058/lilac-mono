@@ -160,6 +160,7 @@ export const workflow: Scenario = {
       maxActiveRuns,
       outages: redisOutages,
       blobFailures: () => blobs.failures,
+      isStopping: (generation) => stopping === generation,
       nameOf: (runId) => runs.nameOf(runId),
       runs() {
         tables.refresh();
@@ -180,7 +181,10 @@ export const workflow: Scenario = {
       nameOf: (runId) => runs.nameOf(runId),
       outages: redisOutages,
     });
+    const notices = new Map<string, string>();
     const runs: RunRules = new RunRules({
+      expiredStarts: blobs.expiredStarts,
+      notices,
       simulation,
       production: modules,
       tables,
@@ -253,6 +257,7 @@ export const workflow: Scenario = {
         redis,
         redisOutages,
         maxActiveRuns,
+        notices,
         ledger,
         hearing,
         checkRequest,
@@ -360,6 +365,18 @@ export const workflow: Scenario = {
         )
         .some(({ deadline }) => deadline > now + LONGEST_WAIT_MS);
 
+    /** Correct the simulated clock if a rollback left every slot asleep beyond the recovery budget. */
+    const finishDelayedWaits = (): void => {
+      if (simulation.clockChanges === 0) return;
+      const now = simulation.wallOf("core");
+      const active = tables.runs().filter(unfinished);
+      if (active.length < maxActiveRuns || !active.every((run) => sleepsFor(run, now))) return;
+      const [wait] = tables.read<{ readonly due: number }>(
+        "SELECT MAX(COALESCE(due_at, deadline_at)) AS due FROM workflow_waits WHERE state = 'pending'",
+      );
+      if (wait) simulation.setClock("core", wait.due - now);
+    };
+
     /** Uploads that nobody has kept go after a day. The result of a run is not one of them. */
     let isTidy = true;
     const tidyBlobs = (): void => {
@@ -408,6 +425,7 @@ export const workflow: Scenario = {
       },
       afterFaults() {
         faultFree = simulation.now;
+        finishDelayedWaits();
         cancelLateTriggers();
         // A new run is under way when Core ends, whatever became of the others.
         submit(LAST_RUN);

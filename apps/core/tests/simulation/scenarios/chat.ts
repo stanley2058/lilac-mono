@@ -30,7 +30,7 @@ const PARTS = 4;
 /** As in relay-answer.ts and subscribe-from-bus.ts. */
 const LATE_WRITES_MS = 75_000;
 const RECHECK_MS = 5_000;
-const ATTEMPTS = 10;
+const OUTAGE_ATTEMPTS = 10;
 const SIMPLEST = { output: "default", messages: 1, chat: "steady" };
 
 type Answer = {
@@ -40,7 +40,8 @@ type Answer = {
   /** What a new life of Core knows of the output, as the answer store does. */
   messages: AnswerMessages;
   cancel: (() => void) | undefined;
-  isCancelled: boolean;
+  /** Retries must repeat the same prefix, also when a new life of Core finishes the cancellation. */
+  cancelledAfter: number | undefined;
   /** A user has deleted a message that was the answer, and not a preview of it. */
   isDamaged: boolean;
   /** The user has all of it, and not only in a preview. */
@@ -169,7 +170,7 @@ export const chatScenario: Scenario = {
         const wasShown = answer.isShown;
         answer.isShown = isShown(answer);
         if (deleted.length === 0 || !wasShown || answer.isShown) continue;
-        if (answer.isDamaged || answer.isCancelled) continue;
+        if (answer.isDamaged || answer.cancelledAfter !== undefined) continue;
         violation(
           "core-keeps-the-answer",
           String(parameters.output),
@@ -195,8 +196,11 @@ export const chatScenario: Scenario = {
       isRepetition: boolean,
     ): Promise<"finished" | "cancelled" | "failed"> => {
       const cancelled = Promise.withResolvers<"cancelled">();
-      answer.cancel = () => cancelled.resolve("cancelled");
-      if (answer.isCancelled && !isRepetition) answer.cancel();
+      let partCount = 0;
+      answer.cancel = () => {
+        answer.cancelledAfter ??= partCount;
+        cancelled.resolve("cancelled");
+      };
       const started = await adapter.startOutput(session, {
         replyTo: refOf(answer.id),
         requestId: `discord:${session.channelId}:${refOf(answer.id).messageId}`,
@@ -212,12 +216,17 @@ export const chatScenario: Scenario = {
       };
       for (const [index, part] of partsOf(answer).entries()) {
         const key = `part:${generation.id}/${answer.id}/${index + 1}`;
-        const wait = isRepetition ? undefined : Bun.sleep(Number(simulation.choose(key, PAUSES)));
-        if ((await Promise.race([wait, cancelled.promise])) === "cancelled") return await cancel();
+        if (answer.cancelledAfter === index) return await cancel();
+        if (!isRepetition && answer.cancelledAfter === undefined) {
+          const wait = Bun.sleep(Number(simulation.choose(key, PAUSES)));
+          if ((await Promise.race([wait, cancelled.promise])) === "cancelled")
+            return await cancel();
+        }
+        partCount += 1;
         const pushed = await output.push(part);
         if (pushed.isErr()) violation("push-does-not-fail", part.type, pushed.error.message);
       }
-      if (answer.isCancelled) return await cancel();
+      if (answer.cancelledAfter !== undefined) return await cancel();
       const finished = await output.finish();
       if (finished.isOk()) return "finished";
       if (isSteady) violation("steady-write", "finish", finished.error.message);
@@ -236,6 +245,7 @@ export const chatScenario: Scenario = {
       let attempt = 0;
       let end: "finished" | "cancelled" | "failed";
       let recheckMs: number | null;
+      // A steady chat must settle by the scenario recovery deadline, even after many timeouts.
       do {
         answer.messages = new modules.answers.AnswerMessages(answer.messages.list());
         end = await writeOnce(generation, connected, answer, attempt > 0);
@@ -244,24 +254,18 @@ export const chatScenario: Scenario = {
         recheckMs = answer.messages.recheckDelayMs();
         attempt += 1;
         if (recheckMs !== null) await Bun.sleep(Math.max(recheckMs, RECHECK_MS));
-      } while (recheckMs !== null && attempt < ATTEMPTS);
+      } while (recheckMs !== null && (isSteady || attempt < OUTAGE_ATTEMPTS));
       answer.state = end;
       if (end === "finished") requireText(answer);
       if (recheckMs === null) return requireTidy(answer, end);
-      if (isSteady)
-        violation(
-          "steady-write",
-          "settle",
-          `${answer.id} is ${end}, and Core still comes back to it`,
-        );
     };
 
     const hear = (generation: Generation, connected: ConnectedChat, event: AdapterEvent): void => {
       if (event.type === "adapter.request.cancel") {
         const answer = answers.get(chat.named(event.requestId).split(":").at(-1)!);
         if (!answer) return;
-        answer.isCancelled = true;
         answer.cancel?.();
+        answer.cancelledAfter ??= 0;
         return;
       }
       if (event.type !== "adapter.message.created") return;
@@ -332,7 +336,7 @@ export const chatScenario: Scenario = {
             state: "asked",
             messages: new modules.answers.AnswerMessages(),
             cancel: undefined,
-            isCancelled: false,
+            cancelledAfter: undefined,
             isDamaged: false,
             isShown: false,
             writers: new Set(),

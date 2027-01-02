@@ -22,7 +22,7 @@ import {
   type Prompt,
 } from "./model-prompt";
 import { isToldToContinue, plainText, speak, type Act, type Call } from "./model-speech";
-import { ModelStreams, type Exchange } from "./model-stream";
+import { ModelStreams, type AgentSetup, type Exchange } from "./model-stream";
 import { deliveryOf, modelTools, SEND_FILE, TOOL, type ToolRun } from "./model-tools";
 import {
   isSummary,
@@ -38,14 +38,7 @@ export { fileFor, instruction, isJobOutput, namesIn, type Prompt, type Wish } fr
 export type { Act, Call } from "./model-speech";
 export { deliveryOf, type ToolRun } from "./model-tools";
 
-/** What a run was set up with, and when. */
-export type AgentSetup = {
-  readonly system: string;
-  readonly at: number;
-};
-
 export type ModelCall = Exchange & {
-  readonly setup: AgentSetup;
   /** The messages of users in the prompt, in its order. */
   readonly inputs: readonly string[];
   /** The calls of the tool whose results are in the prompt. */
@@ -109,6 +102,8 @@ export class SimulatedModel {
   readonly summaries: SummaryCall[] = [];
   /** Both, in the order in which Core has asked. */
   readonly exchanges: Exchange[] = [];
+  /** Wall times of finished steps and successful tools, by delivery, independent of the runner's deadline. */
+  readonly confirmed = new Map<string, number[]>();
   readonly tools: ToolRun[] = [];
   readonly streams: ModelStreams;
   extension: ModelExtension | undefined;
@@ -117,7 +112,7 @@ export class SimulatedModel {
   /** Those among them that the tool knows to be sent. */
   readonly sentFiles: string[] = [];
   /** The files whose last try has succeeded. A restart can undo an earlier one, and then the agent tries again. */
-  readonly filesInPlace = new Set<string>();
+  readonly filesInPlace = new Map<string, string>();
 
   constructor(
     readonly simulation: Simulation,
@@ -155,10 +150,21 @@ export class SimulatedModel {
           modelId: "simulated",
           doStream: (call) =>
             isSummaryRequest(call.prompt)
-              ? this.#summarize(generation, deliveryId, call)
+              ? this.#summarize(generation, deliveryId, setup, call)
               : this.#stream(generation, deliveryId, spec, setup, call),
         });
       const agent = new Agent({ ...options, model: modelOf(specOf(options.model)) });
+      agent.subscribe((event) => {
+        if (!deliveryId || !generation.alive) return;
+        if (
+          event.type !== "turn_end" &&
+          !(event.type === "tool_execution_end" && event.outcome === "success")
+        )
+          return;
+        const steps = this.confirmed.get(deliveryId) ?? [];
+        steps.push(this.simulation.wallOf("core"));
+        this.confirmed.set(deliveryId, steps);
+      });
       const setContext = agent.setContext.bind(agent);
       agent.setContext = (context) => {
         deliveryId = deliveryOf(context);
@@ -175,8 +181,14 @@ export class SimulatedModel {
     };
   }
 
-  #begin(generation: Generation, deliveryId: string, { prompt }: CallOptions): Exchange {
+  #begin(
+    generation: Generation,
+    deliveryId: string,
+    setup: AgentSetup,
+    { prompt }: CallOptions,
+  ): Exchange {
     return {
+      setup,
       prompt: Bun.hash(JSON.stringify(prompt)).toString(36),
       generation,
       deliveryId,
@@ -195,9 +207,14 @@ export class SimulatedModel {
     return tokens > context ? tooLong(tokens, context) : undefined;
   }
 
-  async #summarize(generation: Generation, deliveryId: string, options: CallOptions) {
+  async #summarize(
+    generation: Generation,
+    deliveryId: string,
+    setup: AgentSetup,
+    options: CallOptions,
+  ) {
     const summary = {
-      ...this.#begin(generation, deliveryId, options),
+      ...this.#begin(generation, deliveryId, setup, options),
       ...summarize(options.prompt),
     };
     this.summaries.push(summary);
@@ -255,8 +272,7 @@ export class SimulatedModel {
     const paired = callsIn(prompt);
     const tokens = this.conduct.kind === "small" ? tokensOf(options) : 1;
     const call: ModelCall = {
-      ...this.#begin(generation, deliveryId, options),
-      setup,
+      ...this.#begin(generation, deliveryId, setup, options),
       inputs,
       results,
       isCompacted: all.some(isSummary),

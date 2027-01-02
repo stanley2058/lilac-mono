@@ -136,6 +136,9 @@ test("every plant of the repository can be read", async () => {
   expect(plants.length).toBeGreaterThan(0);
   for (const { name, scenario, parameters } of plants) {
     expect(scenarioNames()).toContain(scenario);
+    // The worker applies overrides after conductFor has picked a model for the original extra.
+    if (scenario === "core" && parameters.extra === "tools")
+      expect(parameters.conduct, name).toBe("plain");
     // Some parameters are drawn only with others.
     const drawn = new Set(
       Array.from({ length: 200 }, (_, seed) =>

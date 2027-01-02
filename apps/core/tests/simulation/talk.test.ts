@@ -13,7 +13,7 @@ const FACTS =
   /^(?:core#1 model reads|the workflow takes|core#1 routes|gate |guest cancels|channel-1\/message-21 ended)/u;
 
 /** What Core makes of the acts of a lively chat until it ends for the first time. */
-async function play(decisions: Decisions, others = {}): Promise<readonly string[]> {
+async function play(decisions: Decisions, others = {}, keep = FACTS): Promise<readonly string[]> {
   const scenario = scenarioNamed("core");
   const chooser = new RecordedChooser(decisions);
   const parameters = { ...scenario.exhaustive[0]!, mode: "active", talk: "lively", ...others };
@@ -21,7 +21,7 @@ async function play(decisions: Decisions, others = {}): Promise<readonly string[
   expect(run.outcome).toEqual({ kind: "passed" });
   expect(Object.keys(decisions).filter((key) => !(key in run.decisions))).toEqual([]);
   const facts = run.trace.map((line) => line.replace(/^\d+ /u, "").trim());
-  return facts.filter((line) => FACTS.test(line));
+  return facts.filter((line) => keep.test(line));
 }
 
 type Case = {
@@ -70,6 +70,25 @@ test.each<Case>([
 ])("$what", async ({ decisions, others, first }) => {
   const facts = await play(decisions, others);
   expect(facts[0]).toBe(first);
+});
+
+test("a workflow start cannot let an edit overtake its message while Core is busy", async () => {
+  const facts = await play(
+    {
+      "cpu:core#1@core#1<discord/create(channel-1).response arrives": 900,
+      "gap:run-1": 3_000,
+      "talk:talk-1": "guest-mention",
+      "gap:talk-1": 200,
+      "talk:talk-2": "edit",
+      "gap:talk-2": 3_000,
+    },
+    { workflow: "pair" },
+    /^core#1<gateway\/1\.(?:create|update)\(message-21\)/u,
+  );
+  expect(facts).toEqual([
+    "core#1<gateway/1.create(message-21) arrives",
+    "core#1<gateway/1.update(message-21) arrives",
+  ]);
 });
 
 test("a prompt has older messages as they are after an edit and a deletion", async () => {

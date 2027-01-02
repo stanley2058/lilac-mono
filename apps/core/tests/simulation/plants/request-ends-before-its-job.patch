@@ -6,9 +6,9 @@ diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/su
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
 @@ -6610,5 +6610,5 @@
-               continue;
              }
--            if (params.jobs?.hasActiveAwait(next.requestId)) {
-+            if (params.jobs?.hasActiveAwait(next.requestId) && Date.now() < 0) {
+             awaitJobRetries = undefined;
+-            if (awaitingJob) {
++            if (awaitingJob && Date.now() < 0) {
                runWait.enterIdleWait();
                runSpeed.enterIdleWait();

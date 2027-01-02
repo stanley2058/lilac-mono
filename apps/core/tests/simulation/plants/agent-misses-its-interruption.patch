@@ -1,0 +1,17 @@
+scenario: core
+cases: 20
+parameters: messages=1, model=steady, shutdown=kill, workflow=none, extra=none, conduct=plain, talk=none
+The model gives the same successful answer without learning of the interruption.
+`agent-knows-of-disruption` must notice.
+
+diff --git a/packages/agent/generated-message.ts b/packages/agent/generated-message.ts
+--- a/packages/agent/generated-message.ts
++++ b/packages/agent/generated-message.ts
+@@ -21,6 +21,7 @@ export function buildGeneratedMessage(input: {
+   threadIds?: readonly string[];
+ }): UserModelMessage {
++  if (input.kind === "restart_notice") return { role: "user", content: "Continue." };
+   const parts: UserContent =
+     typeof input.content === "string" ? [{ type: "text", text: input.content }] : input.content;
+   return {
+     role: "user",

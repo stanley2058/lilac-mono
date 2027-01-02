@@ -51,6 +51,7 @@ const USES: Domain = [
 const HEARS: Domain = ["answer", SKIP_REPLY, "note", "run_now", "pause", "delete"];
 const KINDS: Domain = ["at", "every", "cron"];
 const AFTER_S: Domain = [10, 45, 130];
+const AFTER_SLEEP_S: Domain = [...AFTER_S, 25 * 60 * 60 + 45];
 const CRONS = ["* * * * *", "*/2 * * * *"] as const;
 /** After the first run is certain to be due. */
 const EXPIRES_S: Domain = ["never", 140, 260];
@@ -428,7 +429,7 @@ export class SimulatedSchedules implements ModelExtension {
       allowsCheck: (schedule) => {
         const failures = generation.failedStatements.length;
         const isAllowed = port.allowsCheck(schedule);
-        if (!isAllowed && generation.failedStatements.length > failures)
+        if (isAllowed === false && generation.failedStatements.length > failures)
           this.checks.push({
             name: schedule.title,
             generation,
@@ -628,7 +629,7 @@ export class SimulatedSchedules implements ModelExtension {
       isOutdated: false,
     });
     const kind = choose("kind", KINDS);
-    const at = Number(choose("after", AFTER_S));
+    const at = Number(choose("after", this.simulation.includes("sleep") ? AFTER_SLEEP_S : AFTER_S));
     const expires = choose("expires", EXPIRES_S);
     const hasCheck = choose("check", ["none", "has one"]) === "has one";
     const timing = {

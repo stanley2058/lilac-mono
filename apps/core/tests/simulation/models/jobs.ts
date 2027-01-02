@@ -65,6 +65,7 @@ export type JobNews = {
   readonly status: string;
   readonly exitCode: number | null;
   readonly outputTail: string;
+  readonly recovery?: string;
   /** The model has not answered since it is there. */
   readonly isFresh: boolean;
   /** Somebody has written after it, so the history has it: Core adds what is new at the end. */

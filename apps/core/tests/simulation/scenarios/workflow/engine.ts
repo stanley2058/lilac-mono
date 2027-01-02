@@ -24,6 +24,7 @@ export async function startWorkflowCore(input: {
   readonly redisOutages: boolean;
   readonly maxActiveRuns: number;
   readonly ledger: AgentLedger;
+  readonly notices: Map<string, string>;
   readonly hearing: Hearing;
   readonly checkRequest: (work: AcceptedWork, policy: object) => void;
   readonly fail: (error: unknown) => void;
@@ -61,6 +62,10 @@ export async function startWorkflowCore(input: {
     dataDir: input.directory,
     blobStore,
     subscriptionId: "engine",
+    recordDisruption(sessionId, key, text) {
+      input.notices.set(`${sessionId}:${key}`, text);
+      return production.Result.ok(undefined);
+    },
     reportFatalError: fail,
   });
   const runner = new WorkflowRunner({

@@ -1,7 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 import { missingOf } from "./scenarios/core/answers";
-import { isWaitingForRequest } from "./scenarios/core/reception";
-import type { CoreState, Outcome, Request } from "./scenarios/core/state";
+import { isDropped, isWaitingForRequest, receptionChecks } from "./scenarios/core/reception";
+import type { CoreState, Message, Outcome, Request } from "./scenarios/core/state";
 
 const NAME = "channel-1/message-1";
 
@@ -45,6 +45,28 @@ const missing = (late: Request, taker: Request, notice = "") =>
   );
 
 describe("missingOf", () => {
+  it("requires a user cancel and a visible end when the relay stops the intake notice", () => {
+    const failed = request("failed", 1, 2, {
+      inputs: [NAME],
+      outcome: { kind: "failed", code: "intake-failed" },
+    });
+    const noticeId = "discord:channel-1:message-1";
+    const check = (cancel: string, shown: string) =>
+      missingOf(
+        {
+          requests: new Map([[failed.id, failed]]),
+          cancelled: new Map([[cancel, {}]]),
+          outputsOf: () => [],
+          lostOutputs: new Set(),
+          chat: { harmed: new Set(), finishedFor: (id: string) => (id === noticeId ? shown : "") },
+        } as unknown as CoreState,
+        failed,
+      );
+    expect(check(noticeId, "Cancelled.")).toBeUndefined();
+    expect(check("other", "Cancelled.")).toContain("nobody was told");
+    expect(check(noticeId, "")).toContain("nobody was told");
+  });
+
   it("lets a message that came too late twice share the fate of the run that has it at last", () => {
     const taker = promptAt(5, { kind: "cancelled" });
     expect(missing(first, taker)).toBeUndefined();
@@ -69,6 +91,33 @@ describe("missingOf", () => {
       `${NAME} has no complete answer`,
     );
   });
+});
+
+test("a second report of a dropped message preserves the report of its actual listener", () => {
+  const first = { alive: false };
+  const second = { alive: false };
+  const message = { id: "message-1", writtenAt: 10 } as Message;
+  const logs = [first, second].map((generation) => ({
+    generation,
+    message: "Discord event was dropped",
+    context: { messageId: message.id },
+  }));
+  const state = {
+    messages: new Map([[1, message]]),
+    logs,
+    arrivals: new Map(),
+    stopping: new Set([first, second]),
+    stopped: new Set([first, second]),
+    redis: { streams: new Map(), streamKey: () => "evt.adapter", acknowledgements: [] },
+    simulation: { disturbedUntilOn: () => 20 },
+    chat: { named: String, gateway: { toldOf: () => first } },
+  } as unknown as CoreState;
+  receptionChecks(state).check();
+  expect(isDropped(state, message)).toBe(true);
+  state.arrivals.clear();
+  logs.shift();
+  receptionChecks(state).check();
+  expect(isDropped(state, message)).toBe(false);
 });
 
 describe("isWaitingForRequest", () => {

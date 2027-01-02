@@ -4,13 +4,12 @@ The answer keeps the text of an attempt that failed, before the text of the next
 must notice.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 618ea36..eb48923 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -6196,5 +6196,5 @@ export async function startBusAgentRunner(params: {
-               (event.type === "messages_reset" && event.reason === "recovery")
-             ) {
--              nativeOutput?.reset(crypto.randomUUID(), nativeStepId());
+@@ -6857,5 +6857,5 @@
+               );
+               const textOnly = retainsCurrentTurn || undefined;
+-              nativeOutput?.reset(crypto.randomUUID(), nativeStepId(), textOnly);
 +              nativeOutput?.stepEnd("error");
-               if (event.type === "messages_reset") {
-                 const retainedToolCallIds = toolCallIdsFromMessages(event.messages);
+               if (event.type === "messages_reset" && !retainsCurrentTurn) {
+                 stableFinalText = attemptStartFinalText;

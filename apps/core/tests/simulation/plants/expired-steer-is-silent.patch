@@ -1,0 +1,15 @@
+scenario: workers
+cases: 400
+Core expires a steer without telling its sender. note-reaches-its-subagent must notice at the next prompt.
+
+diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
+--- a/apps/core/src/surface/bridge/bus-agent-runner.ts
++++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
+@@ -2437,3 +2437,7 @@
+             const expired = controlTargetExpired(state, entry);
++            if (requestControl.autoFollowUp) {
++              await terminalizeProjectedDelivery("abandoned", "target-expired");
++              return;
++            }
+             if (expired.isErr()) {
+               intakeError = expired.error;

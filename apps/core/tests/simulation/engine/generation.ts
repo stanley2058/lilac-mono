@@ -113,7 +113,7 @@ export class Generation {
   readonly #tasks = new Set<string>();
   #alive = true;
   #ending = false;
-  /** The event inside which the life was cut off. */
+  /** How many events had started when this life ended. */
   #cutIn: number | undefined;
   #pausedUntil = 0;
   #turnEnd = 0;
@@ -147,7 +147,7 @@ export class Generation {
     return this.#alive && this.#waits === 0 ? [...this.#tasks] : [];
   }
 
-  /** The life was cut off inside the event that still runs. What it does from then on has no effect. */
+  /** A cut life may unwind until the next event. Its callbacks have no effect. */
   get fading(): boolean {
     return this.#cutIn === this.simulation.executed;
   }
@@ -616,7 +616,6 @@ export class Generation {
       }
     }
     this.#ending = false;
-    if (!this.simulation.inEvent) return;
     this.#cutIn = this.simulation.executed;
     this.simulation.lifeWasCut();
   }

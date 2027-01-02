@@ -1,7 +1,8 @@
+import type { CoreAcceptedRequestWork } from "@stanley2058/lilac-request-delivery";
 import path from "node:path";
 import type { SimulatedBlobs } from "../../models/blob-store";
 import type { Parameters } from "../../engine/run-case";
-import type { Generation, Simulation } from "../../engine/simulation";
+import type { ClockReading, Generation, Simulation } from "../../engine/simulation";
 import type { SimulatedChat } from "../../models/chat";
 import type { SimulatedProcesses } from "../../models/child-processes";
 import { REQUEST_DB, TRANSCRIPT_DB, WORKFLOW_DB, type SimulatedCore } from "../../models/core";
@@ -63,9 +64,23 @@ export type Message = {
 export type Output = {
   /** The delivery whose run has published it. Nothing for a request that intake could not take in. */
   readonly id: string | undefined;
+  readonly run: number | undefined;
   readonly text: string;
   readonly at: number;
 };
+
+/** Older runs can publish after their successors. Intake errors have no run. */
+export function latestOutput(outputs: readonly Output[], delivery?: string): Output | undefined {
+  let latest: Output | undefined;
+  let newestRun = 0;
+  for (const output of outputs) {
+    if (delivery !== undefined && output.id !== delivery) continue;
+    if (output.run !== undefined && output.run < newestRun) continue;
+    newestRun = output.run ?? newestRun;
+    latest = output;
+  }
+  return latest;
+}
 
 /** What the router made of messages. */
 export type Request = {
@@ -77,8 +92,8 @@ export type Request = {
   /** What Core took the mode of the channel for when it made the prompt. */
   readonly mode: string | undefined;
   readonly recordedAt: number;
-  /** The life of Core that recorded it. */
-  readonly recorder: Generation | undefined;
+  /** The clock of Core at acceptance. A prepared delivery can wait before it joins the queue. */
+  accepted?: { generation: Generation | undefined; clock: ClockReading };
   /** The messages that it is about, without the ones that are there for context. */
   readonly inputs: readonly string[];
   /** All messages of users that its prompt has. */
@@ -91,11 +106,15 @@ export type Request = {
   endedOn: number | undefined;
   /** The life of Core that wrote the last output. */
   writer: Generation | undefined;
+  /** When the journal first held a terminal outcome, even if delivery was still pending. */
+  writingOn?: number;
 };
 
 export type Cancel = {
   /** The run that it was meant for. */
   readonly deliveryId: string | undefined;
+  /** The interaction that tells whether a reply without a button still controls the run. */
+  readonly menu?: string;
   readonly at: number;
   readonly core: Generation;
 };
@@ -156,6 +175,7 @@ export class CoreState {
   /** What users cancelled, by the ID of the request. */
   readonly cancelled = new Map<string, Cancel>();
   readonly logs: LogEntry[] = [];
+  readonly recoveredSafety = new Map<Generation, Map<string, CoreAcceptedRequestWork>>();
   /** The messages that are in a request, as its subject or for context. */
   readonly routed = new Set<string>();
   /** The messages that Core has recorded as what a request answers. */
@@ -225,6 +245,7 @@ export class CoreState {
   readonly records: StoredRows;
   readonly workflows: StoredRows;
   readonly #transcripts: StoredRows;
+  readonly #discord: StoredRows;
 
   constructor(
     readonly simulation: Simulation,
@@ -241,6 +262,20 @@ export class CoreState {
     this.records = stored(REQUEST_DB, "agent_run_wal_events");
     this.workflows = stored(WORKFLOW_DB, "workflow_schema_migrations");
     this.#transcripts = stored(TRANSCRIPT_DB, "request_transcripts");
+    this.#discord = stored("discord-surface.db", "discord_sessions");
+  }
+
+  noteRecoveredSafety(generation: Generation, work: CoreAcceptedRequestWork): void {
+    const records = this.recoveredSafety.get(generation) ?? new Map();
+    records.set(work.requestDeliveryId, work);
+    this.recoveredSafety.set(generation, records);
+  }
+
+  hasDiscordSession(sessionId: string): boolean {
+    return (
+      this.#discord.read("SELECT 1 FROM discord_sessions WHERE channel_id = ?", sessionId).length >
+      0
+    );
   }
 
   /** Discord can fail requests without a disturbance of the simulation. */
@@ -339,9 +374,12 @@ export class CoreState {
 
   /** Redis keeps an output for a day, and can lose the last ones. What it told Core before that stays true. */
   keepOutputs(keyspace = this.redis.keyspace): void {
-    for (const { requestId } of this.requests.values()) {
-      const topic = `out.req.${this.chat.withIds(requestId)}`;
-      const entries = keyspace.stream(this.redis.streamKey(topic))?.entries ?? [];
+    // Intake can publish a notice under an ID with no request of its own.
+    const prefix = this.redis.streamKey("out.req.");
+    for (const key of keyspace.keys()) {
+      if (!key.startsWith(prefix) || keyspace.typeOf(key) !== "stream") continue;
+      const topic = `out.req.${key.slice(prefix.length)}`;
+      const entries = keyspace.stream(key)!.entries;
       this.#expired.set(topic, this.#withExpired(topic, entries));
     }
     this.#published.clear();
@@ -398,10 +436,12 @@ export class CoreState {
     const known = this.#outputs.get(entry);
     if (known) return known;
     const { fields } = entry;
+    const { json } = JSON.parse(fields.data!) as { json: { run?: number; finalText: string } };
     const output = {
       id: (JSON.parse(fields.headers!) as { json: Record<string, string> }).json
         .request_delivery_id,
-      text: (JSON.parse(fields.data!) as { json: { finalText: string } }).json.finalText,
+      run: json.run,
+      text: json.finalText,
       at: Number(fields.ts),
     };
     this.#outputs.set(entry, output);
@@ -464,6 +504,7 @@ export class CoreState {
     this.records.close();
     this.workflows.close();
     this.#transcripts.close();
+    this.#discord.close();
   }
 }
 

@@ -1,5 +1,6 @@
 import type { CorePreparedRequestEnvelope } from "@stanley2058/lilac-request-delivery";
 import { isJobOutput, namesIn } from "../../models/language-model";
+import { expiredInput, RecoveryChecks } from "./recovery-checks";
 import type { Check, CoreState, Outcome, Request, Row } from "./state";
 
 /** As superjson writes it. */
@@ -8,6 +9,7 @@ type StoredEnvelope = { readonly json: CorePreparedRequestEnvelope };
 /** Follows every request in the database of Core from its first record to its end. */
 export function requestChecks(state: CoreState): Check {
   const { simulation, parameters, requests, routed } = state;
+  const recovery = new RecoveryChecks(state, (request) => expiredInput(state, request));
   /** When a database has last refused something, and how often in this life of Core. */
   let refusedAt = Number.NEGATIVE_INFINITY;
   let refusals = 0;
@@ -80,7 +82,6 @@ export function requestChecks(state: CoreState): Check {
       queue: data.queue,
       mode: (data.raw as { readonly sessionMode?: string } | undefined)?.sessionMode,
       recordedAt: simulation.now,
-      recorder: state.core,
       inputs,
       names: new Set(named.flat()),
       texts: texts.flat(),
@@ -93,11 +94,14 @@ export function requestChecks(state: CoreState): Check {
 
   /** Only a cancel of the request, or a message that interrupts its session, ends a request without an answer. */
   const requireCancel = (request: Request, subject: string): void => {
-    const { requestId, channel, inputs } = request;
+    const { requestId, channel } = request;
     const isInterrupted = [...state.messages.values()].some(
       (message) => message.channel === channel && message.interrupts,
     );
-    // A user can also cancel at a message for which there is no request yet.
+    // A message can join the run as a steer before the menu action reaches the router.
+    const inputs = [...requests.values()].flatMap((other) =>
+      other.requestId === requestId ? other.inputs : [],
+    );
     const isAsked = [requestId, ...inputs.map((name) => `discord:${name.replace("/", ":")}`)].some(
       (id) => state.cancelled.has(id) || state.cancelledEarly.has(id),
     );
@@ -114,6 +118,7 @@ export function requestChecks(state: CoreState): Check {
     const subject = inputs.join(" ") || requestId;
     simulation.note(`${subject} ended: ${outcome.kind} ${outcome.code ?? ""}`);
     if (inputs.length === 0) return;
+    if (expiredInput(state, request)) return recovery.expired(request);
     if (
       outcome.kind === "failed" &&
       !state.isGivenUp(row) &&
@@ -184,7 +189,15 @@ export function requestChecks(state: CoreState): Check {
       for (const [id, row] of current) {
         if (!requests.has(id)) recordRequest(row, current);
         const request = requests.get(id)!;
-        if (row.writing) request.writer ??= state.core;
+        if (row.state === "accepted")
+          request.accepted ??= {
+            generation: state.core,
+            clock: simulation.clockReading("core"),
+          };
+        if (row.writing) {
+          request.writer ??= state.core;
+          request.writingOn ??= simulation.wallNow;
+        }
         if (row.state !== "terminal") {
           // A cancel that has found nothing to end leaves no record, so Core can be told of it again. A wake whose
           // model has failed has told nobody of the job, so Core tries it again.
@@ -209,6 +222,7 @@ export function requestChecks(state: CoreState): Check {
       }
       // What ends at once can explain each other.
       for (const look of ended) look();
+      recovery.check();
     },
   };
 }

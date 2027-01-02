@@ -4,6 +4,7 @@ import type { SandboxFaults } from "../../models/workflow-sandbox-faults";
 import type { WorkflowProduction } from "../../production";
 import type { Hearing } from "./hearing";
 import { agentLimits, markOf, StepFailed, type Plan } from "./plans";
+import { CHANNEL } from "./records";
 import { unfinished, type TriggerRules } from "./schedule";
 import { isOpen, TERMINAL, type RunRow, type StepRow, type WorkflowTables } from "./tables";
 
@@ -23,6 +24,8 @@ type Input = {
   readonly production: Pick<WorkflowProduction, "definition">;
   readonly tables: WorkflowTables;
   readonly ledger: AgentLedger;
+  readonly expiredStarts: ReadonlyMap<string, number[]>;
+  readonly notices: ReadonlyMap<string, string>;
   readonly hearing: Hearing;
   readonly sandboxes: SandboxFaults;
   readonly triggers: TriggerRules;
@@ -156,6 +159,11 @@ export class RunRules {
         return;
       }
       case "failed":
+        if (
+          receipt?.state === "resolved" &&
+          this.#uploadExpired(step.runId, step.id, receipt.output, step.error)
+        )
+          return;
         if (receipt?.state !== "failed" || receipt.detail !== step.error)
           broken(`failed with ${step.error}, but its agent did not`);
         return;
@@ -188,7 +196,31 @@ export class RunRules {
     );
   }
 
+  #uploadExpired(runId: string, step: string, value: unknown, detail: string | null): boolean {
+    if (!detail?.startsWith("Workflow artifact upload expired")) return false;
+    const { production, expiredStarts, notices } = this.input;
+    const text = notices.get(`${CHANNEL}:workflow:${runId}:${step}`);
+    if (!text?.includes(detail) || !detail.includes("Check completed steps")) return false;
+    const hash = production.definition.canonicalJsonSha256({
+      format: "lilac-workflow-value",
+      encoding: "canonical-json",
+      value: value as Parameters<typeof production.definition.canonicalJsonSha256>[0],
+      version: 1,
+    });
+    const deadlines = expiredStarts.get(hash);
+    if (!deadlines) return false;
+    const at = deadlines.findIndex((deadline) => detail.includes(new Date(deadline).toISOString()));
+    if (at < 0) return false;
+    deadlines.splice(at, 1);
+    return true;
+  }
+
   #requireFailure(run: RunRow, evaluation: Evaluation): void {
+    if (
+      evaluation.kind === "returned" &&
+      this.#uploadExpired(run.id, "result", evaluation.value, run.detail)
+    )
+      return;
     if (evaluation.kind === "failed" && evaluation.details.has(run.detail ?? "")) return;
     this.#failedBySandbox += 1;
     const { deaths } = this.input.sandboxes;

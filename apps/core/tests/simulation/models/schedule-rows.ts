@@ -28,6 +28,7 @@ export type ScheduleRow = {
   readonly nextRunAt: number | null;
   readonly runRequestedAt: number | null;
   readonly pending: ScheduledRun | null;
+  readonly lastError: string | null;
   readonly lastOutcome: "passed" | "waiting" | "failed" | null;
   readonly updatedAt: number;
   readonly revision: number;
@@ -53,7 +54,7 @@ export class ScheduleRows {
       `SELECT s.schedule_id AS id, s.title AS name, s.platform, s.session_id AS session, s.owner_user_id AS user, s.timing_json AS timing,
          s.check_json IS NOT NULL AS hasCheck, s.expires_at AS expiresAt, s.state, s.end_reason AS endReason,
          s.next_run_at AS nextRunAt, s.run_requested_at AS runRequestedAt, s.pending_run_json AS pending,
-         json_extract(s.last_check_json, '$.outcome') AS lastOutcome, s.updated_at AS updatedAt,
+         json_extract(s.last_check_json, '$.outcome') AS lastOutcome, s.last_error AS lastError, s.updated_at AS updatedAt,
          s.note_revision AS revision, n.note
        FROM schedules AS s
        JOIN schedule_notes AS n ON n.schedule_id = s.schedule_id AND n.revision = s.note_revision

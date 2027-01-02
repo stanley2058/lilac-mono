@@ -6,12 +6,12 @@ diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/su
 index 0211339..b1d497f 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -2225,4 +2225,8 @@ export async function startBusAgentRunner(params: {
-             };
- 
+@@ -2438,4 +2438,8 @@ export async function startBusAgentRunner(params: {
+               return;
+             }
 +            if (requestControl.cancel) {
 +              await terminalizeProjectedDelivery("completed", "active-cancel-applied");
 +              return;
 +            }
-             if (requestControl.cancel && requestControl.cancelQueued) {
-               const matchedEntries: Enqueued[] = [];
+             const stopsDequeued =
+               requestControl.cancel &&

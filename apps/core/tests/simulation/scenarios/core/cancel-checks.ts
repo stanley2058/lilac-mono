@@ -13,6 +13,10 @@ export function cancelChecks(state: CoreState): Check {
   const applied = new Map<string, Cancel>();
 
   const learn = (): void => {
+    for (const [requestId, { menu }] of cancelled) {
+      if (menu && state.chat.server.interactions.get(menu).notice === "Nothing to cancel here.")
+        cancelled.delete(requestId);
+    }
     for (const { id, requestId, outcome } of requests.values()) {
       if (outcome?.code !== "active-cancel-applied" || applied.has(id)) continue;
       const cancel = cancelled.get(requestId);

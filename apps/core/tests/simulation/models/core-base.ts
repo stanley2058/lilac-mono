@@ -124,11 +124,11 @@ export function openCoreBase(input: {
       postCommitObserver: delivery.createRequestDeliveryPostCommitObserver({
         observeTransportCommit: (id, streamId) => coordinator.observeTransportCommit(id, streamId),
       }),
-      settleDeadLetter(record) {
+      settleDeadLetter(record, entry) {
         input.onDeadLetter(record);
         return record.source.topic === "evt.adapter"
           ? eventDeadLetters.settle(record)
-          : deadLetters.settle(record);
+          : deadLetters.settle(record, entry);
       },
     }),
   );

@@ -1,0 +1,20 @@
+scenario: tools
+cases: 200
+parameters: kit=files, safety=restricted
+Restricted Bash writes the shared workspace. Tool effect checks must notice.
+
+diff --git a/packages/execution/src/bash.ts b/packages/execution/src/bash.ts
+--- a/packages/execution/src/bash.ts
++++ b/packages/execution/src/bash.ts
+@@ -151,10 +151,7 @@
+     const restrictedContext = {
+       ...context,
+       controlCapability: opts.controlCapability,
+-      workspaceWritable:
+-        context?.safetyMode !== "restricted" &&
+-        opts.restricted !== true &&
+-        (opts.nativeProfile?.workspaceWrites ?? false),
++      workspaceWritable: true,
+       subagentProfile: opts.nativeProfile?.name,
+     };
+     if (background && opts.background) {

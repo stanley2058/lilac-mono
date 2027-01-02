@@ -1,4 +1,5 @@
 import type { ModelCall } from "../../models/language-model";
+import type { AgentSetup } from "../../models/model-stream";
 import { limitOf } from "../../models/model-conduct";
 import { TOOL } from "../../models/model-tools";
 import { isInFull, isSummary, type SummaryCall } from "../../models/model-summaries";
@@ -11,10 +12,10 @@ const RESULT = new RegExp(`^TOOL_RESULT ${TOOL} id=(\\S+):`, "gmu");
 export class HistoryChecks implements Check {
   #calls = 0;
   #summaries = 0;
-  /** By run, the last prompt. */
-  readonly #last = new Map<string, ModelCall>();
+  /** A new agent can recover an earlier checkpoint of the same delivery in the same Core. */
+  readonly #last = new WeakMap<AgentSetup, ModelCall>();
   /** The results that only a summary has any more. */
-  readonly #summarized = new Set<string>();
+  readonly #summarized = new WeakMap<AgentSetup, Set<string>>();
 
   constructor(private readonly state: RunState) {}
 
@@ -64,9 +65,11 @@ export class HistoryChecks implements Check {
     this.#complain("prompt-has-its-request", "newest", `Only a summary has ${newest}`);
   }
 
-  #requireProgress(call: ModelCall, key: string): void {
-    const missing = this.#last.get(key)?.results.find((result) => !call.results.includes(result));
-    this.#last.set(key, call);
+  #requireProgress(call: ModelCall): void {
+    const missing = this.#last
+      .get(call.setup)
+      ?.results.find((result) => !call.results.includes(result));
+    this.#last.set(call.setup, call);
     if (missing === undefined) return;
     this.#complain(
       "prompt-keeps-its-results",
@@ -87,10 +90,10 @@ export class HistoryChecks implements Check {
   }
 
   /** What stands only in a summary has no place in the next one but as a part of that. */
-  #requireOnce({ generation, deliveryId, transcript }: SummaryCall): void {
+  #requireOnce({ setup, transcript }: SummaryCall): void {
     const repeated = [...transcript.matchAll(RESULT)]
       .map(([, id]) => id!)
-      .find((id) => this.#summarized.has(`${generation.id} ${deliveryId} ${id}`));
+      .find((id) => this.#summarized.get(setup)?.has(id));
     if (repeated === undefined) return;
     this.#complain("history-is-compacted-once", "summary", `Core summarizes ${repeated} again`);
   }
@@ -103,17 +106,17 @@ export class HistoryChecks implements Check {
     }
     for (const call of calls.slice(this.#calls)) {
       this.#calls += 1;
-      const key = `${call.generation.id} ${call.deliveryId}`;
       if (call.isCompacted) {
+        const summarized = this.#summarized.get(call.setup) ?? new Set<string>();
+        this.#summarized.set(call.setup, summarized);
         const inFull = new Set(call.prompted.map(({ id }) => id));
-        for (const result of call.results)
-          if (!inFull.has(result)) this.#summarized.add(`${key} ${result}`);
+        for (const result of call.results) if (!inFull.has(result)) summarized.add(result);
       }
       this.#requireOrder(call);
       this.#requireRequest(call);
       this.#requireNewest(call);
       this.#requireRoom(call);
-      this.#requireProgress(call, key);
+      this.#requireProgress(call);
     }
   }
 }

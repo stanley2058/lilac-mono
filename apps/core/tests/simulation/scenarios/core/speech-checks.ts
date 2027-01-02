@@ -1,7 +1,7 @@
 import type { ModelCall } from "../../models/language-model";
 import { NO_REPLY } from "../../models/model-speech";
 import type { RetryChecks } from "./retry-checks";
-import type { Check, CoreState, Request } from "./state";
+import { latestOutput, type Check, type CoreState, type Request } from "./state";
 
 function paragraphsOf(text: string): readonly string[] {
   return text.split("\n\n").filter((paragraph) => paragraph !== "" && paragraph !== NO_REPLY);
@@ -109,7 +109,7 @@ export class SpeechChecks implements Check {
       if (!outcome || outcome.code || inputs.length === 0 || this.#checked.has(id)) continue;
       this.#checked.add(id);
       if (cancelled.has(requestId)) continue;
-      const output = this.state.outputsOf(requestId).findLast((candidate) => candidate.id === id);
+      const output = latestOutput(this.state.outputsOf(requestId), id);
       if (!output) continue;
       if (outcome.kind === "failed") this.#requireReason(request, output.text);
       if (outcome.kind === "completed") this.#requireSpeech(request, output.text);

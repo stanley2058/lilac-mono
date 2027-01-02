@@ -1,0 +1,45 @@
+{
+  "simulator": 4,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "outages",
+    "output": "preview",
+    "extra": "questions",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "damaged"
+  },
+  "decisions": {
+    "wants:message-1": 2,
+    "random:variant": 2909,
+    "gap:message-2": 200,
+    "uses:channel-1/message-1/tool-1/1": "deferred",
+    "uses:channel-1/message-1/tool-2/2": "deferred",
+    "net:core#1>model.part~6": "refused",
+    "act:message-3": "reply"
+  },
+  "observed": {
+    "revision": "2682b934245ea3299e656154558ff2cb40bbee7a+changes",
+    "violation": {
+      "invariant": "answer-comes-once",
+      "operation": "run",
+      "detail": "A model gets the answer to question-1 as new again"
+    },
+    "traceHash": "ac0792cb404d2951"
+  }
+}

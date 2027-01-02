@@ -1,18 +1,16 @@
 scenario: tools
 cases: 200
 parameters: kit=files
-A request of a restricted session that a crash interrupted goes on with all tools.
-`restricted-session-is-restricted` must notice.
+A restricted request gains full tools after recovery.
 
 diff --git a/apps/core/src/surface/bridge/bus-agent-runner.ts b/apps/core/src/surface/bridge/bus-agent-runner.ts
-index 2210b4a6f..1dd18072f 100644
 --- a/apps/core/src/surface/bridge/bus-agent-runner.ts
 +++ b/apps/core/src/surface/bridge/bus-agent-runner.ts
-@@ -4904,6 +4904,7 @@ export async function startBusAgentRunner(params: {
-           });
-           let safetyMode: SessionSafetyMode =
-             next.restoredSafetyMode ??
-+            (next.recovery ? "trusted" : undefined) ??
-             (next.requestClient === "discord" && discordSessionContext === undefined
-               ? "restricted"
-               : resolveSessionSafetyMode(
+@@ -5264,6 +5264,7 @@
+             next.acceptedWork = work;
+             requireCurrentInput();
+           }
++          if (next.recovery && next.requestClient === "discord") safetyMode = "trusted";
+           runSafetyMode = safetyMode;
+
+           const additionalSessionPrompts = await waitForPreAgent(

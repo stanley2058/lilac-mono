@@ -28,7 +28,6 @@ export function startersFor(safety: string): readonly string[] {
  * for a guest at any time. A message keeps what was so when its run was prepared.
  */
 export class NativeSafety implements SafetyView, Check {
-  readonly mayLoseItsMode = false;
   readonly #users: StoredRows;
   readonly #history: Entry[] = [];
   readonly #offered = new Set<string>();

@@ -11,6 +11,10 @@ const SPEAKER = /^(USER|ASSISTANT|TOOL|GENERATED CONTEXT):$/u;
 const SUMMARY_LINE = /^- (?:user|assistant|tool): .*$/gmu;
 const CHARACTERS_PER_TOKEN = 4;
 
+export function tokenCount(characters: number): number {
+  return Math.ceil(characters / CHARACTERS_PER_TOKEN);
+}
+
 /** A request of Core for a summary of the older part of a conversation. */
 export type SummaryCall = Exchange & {
   /** What it is a summary of. */
@@ -91,5 +95,5 @@ export function withoutRepetition(texts: readonly string[]): readonly string[] {
 /** About as many as a provider counts, with the definitions of the tools. */
 export function tokensOf({ prompt, tools = [] }: CallOptions): number {
   const characters = JSON.stringify(prompt).length + JSON.stringify(tools).length;
-  return Math.ceil(characters / CHARACTERS_PER_TOKEN);
+  return tokenCount(characters);
 }

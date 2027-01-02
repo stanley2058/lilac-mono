@@ -36,10 +36,11 @@ describe("leftovers", () => {
   const requestId = "discord:channel-1:message-1";
   const PREVIEW = { attachments: [], components: [], content: "", embeds: [], flags: 1 << 12 };
   const names = ["channel-1/message-1", "channel-1/message-2"];
-  const leftAfter = (unanswered: readonly string[], joined = names) =>
+  const leftAfter = (unanswered: readonly string[], joined = names, text = "", cancelled = false) =>
     leftovers({
       parameters: { channels: 1 },
       unanswered: new Set(unanswered),
+      cancelled: new Set(cancelled ? [requestId] : []),
       requests: new Map(
         joined.map((name) => [
           name,
@@ -51,7 +52,7 @@ describe("leftovers", () => {
       outputsOf: () => [{ text: "" }],
       filesOf: () => [],
       chat: {
-        answers: [{ id: "reply-1", requestId, text: "", complete: false }],
+        answers: [{ id: "reply-1", requestId, text, complete: false }],
         harmed: new Set(),
         leftoversIn: () => [],
         server: new Map([["reply-1", { payload: PREVIEW }]]),
@@ -62,6 +63,14 @@ describe("leftovers", () => {
     const found = ["reply-1 is left over as a preview"];
     expect(leftAfter(names.slice(0, 1), names.slice(0, 1))).toEqual(found);
     expect(leftAfter(names)).toEqual(found);
+  });
+
+  it("accepts only the final cancellation notice for a silent run that was stopped", () => {
+    const found = ["reply-1 is left over as a preview"];
+    expect(leftAfter(names, names, "Cancelled.", true)).toEqual([]);
+    expect(leftAfter(names, names, "Cancelled.")).toEqual(found);
+    expect(leftAfter(names, names, "More to come", true)).toEqual(found);
+    expect(leftAfter(names, names, "", true)).toEqual(found);
   });
 
   it("leaves the answer to a message before the one that needs none", () => {

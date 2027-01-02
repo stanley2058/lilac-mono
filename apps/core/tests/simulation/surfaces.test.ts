@@ -104,7 +104,7 @@ test.each<Story>([
       "channel-1/message-1 ended: completed",
       "chat has reply-1 in channel-1 for message-1",
       "relay channel-1/message-101 comes for user",
-      "core#1 orchestrate ask-1/tool-1/3 fails The socket connection was closed unexpectedly",
+      "core#1 orchestrate ask-1/tool-1/3 fails Discord may have received the message. Check channel <id> before sending it again.",
       COMPLETED,
       "channel-1/message-101 ended: completed",
       "chat has reply-2 in channel-1 for message-101",
@@ -143,7 +143,11 @@ test.each<Story>([
   const told = run.trace
     .map((line) => line.replace(/^\d+ /u, "").trim())
     .filter((line) => TOLD.test(line));
-  expect(told.map((line) => line.replace(RESULT, "$1 $2: $3"))).toEqual([...history]);
+  expect(
+    told.map((line) =>
+      line.replace(RESULT, "$1 $2: $3").replace(/Check channel \d+/u, "Check channel <id>"),
+    ),
+  ).toEqual([...history]);
 });
 
 test("the heartbeat sees what its owner has planned on both surfaces", async () => {

@@ -6,7 +6,6 @@ import type { RunAttempt, SimulatedSchedules } from "../../models/schedules";
 import { Deadlines } from "../core/deadline";
 import type { Check } from "../core/state";
 import type { Scene } from "../client/scene";
-import { keepsItsCard } from "./schedule-defects";
 import { inputOf, sessionOf, threadIn } from "./schedule-reach";
 import type { NativeState } from "./state";
 
@@ -14,8 +13,6 @@ import type { NativeState } from "./state";
 export class ScheduleViews implements Check {
   readonly #deadlines: Deadlines;
   readonly #closed = new Set<string>();
-  /** The turns that have shown more than the card of their run. */
-  readonly #spoken = new Set<string>();
   /** The schedules that Core has to end, because their conversation was put away in this life of it. */
   readonly #ending = new Map<string, Generation>();
 
@@ -97,11 +94,10 @@ export class ScheduleViews implements Check {
     const note = /<schedule_note>\n(.*)\n<\/schedule_note>/su.exec(text)?.[1] ?? "";
     const isOpening = input.mode !== "steer";
     const others = [...turn.messages.keys()].filter((id) => id !== input.messageId);
-    if (others.length > 0) this.#spoken.add(turn.id);
     if (card !== undefined) {
       if (card !== `${isOpening ? "system" : "user"}: ${scheduleCardOf(name, note)}`)
         this.#violation("scheduled-run-has-its-card", "other", `${name} is shown as ${card}`);
-      if (isOver && isOpening && others.length === 0 && !keepsItsCard(turn, this.#spoken))
+      if (isOver && isOpening && others.length === 0)
         this.#violation("silent-run-leaves-no-trace", "card", `${name} has a card without a word`);
       return;
     }
