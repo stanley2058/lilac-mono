@@ -81,33 +81,42 @@ function fixture() {
 }
 
 describe("GitHub webhook dispatch", () => {
-  it("selects the recent comment page and owns the latest issue request", async () => {
+  it("owns the latest issue request without fetching thread comments", async () => {
     const f = fixture();
     const result = await f.run("issue_comment", f.comment, "delivery-one");
-    expect(f.pages).toEqual([3, 4]);
+    expect(f.pages).toEqual([]);
     expect(getGithubLatestRequestForSession(f.session)).toBe(result.requestId);
     expect(f.publications[0]?.payload.raw).toMatchObject({
       authenticatedActor: { platform: "github", userId: "stanley" },
     });
     clearGithubRequest(result.requestId!);
   });
-  it("tells the model how much of a long command is missing", async () => {
+  it.each(["/lilac", "@lilac"])("keeps the full request after %s", async (trigger) => {
     const f = fixture();
-    const comment = { ...f.comment.comment, body: `/lilac ${"x".repeat(4_250)}` };
+    const request = `Check this log:\n${"x".repeat(4_250)}\nOnly report failures.`;
+    const body = `~~~text\nbuild failed\n~~~\n${trigger} ${request}`;
+    const comment = { ...f.comment.comment, body };
     const result = await f.run("issue_comment", { ...f.comment, comment });
-    const prompt = JSON.stringify(f.publications[0]?.payload);
-    expect(prompt).toContain(`@stanley: ${"x".repeat(4_000)}\\n`);
-    expect(prompt).toContain("the last 250 characters of the trigger message were left out");
+    expect(f.publications[0]?.payload.messages).toEqual([
+      { role: "user", content: expect.stringContaining(`@stanley: ${body}`) },
+    ]);
     clearGithubRequest(result.requestId!);
   });
-  it("includes context when the trigger starts a new page", async () => {
+  it("includes issue details and tells the agent how to read comments on demand", async () => {
     const f = fixture();
-    f.api.getIssue = async () => ({ title: "issue", body: null, comments: 31 });
-    f.api.listIssueComments = async ({ page }) => [
-      { id: page ?? 1, body: page === 1 ? "previous context" : "/lilac hello" },
-    ];
-    const result = await f.run("issue_comment", f.comment);
-    expect(JSON.stringify(f.publications)).toContain("previous context");
+    const repo = f.comment.repository.full_name;
+    const issueUrl = `https://github.com/${repo}/issues/1`;
+    const comment = { ...f.comment.comment, html_url: `${issueUrl}#issuecomment-123` };
+    f.api.getIssue = async () => ({ title: "Crash", body: "On launch", html_url: issueUrl });
+    const result = await f.run("issue_comment", { ...f.comment, comment });
+    const prompt = JSON.stringify(f.publications[0]?.payload.messages);
+    expect(prompt).toContain(`GitHub thread: ${issueUrl}`);
+    expect(prompt).toContain(`Trigger: ${comment.html_url}`);
+    expect(prompt).toContain("Title: Crash");
+    expect(prompt).toContain("On launch");
+    expect(prompt).not.toContain("Recent comments:");
+    expect(prompt).toContain("surface.messages.list");
+    expect(prompt).toContain(`gh api --paginate repos/${repo}/issues/1/comments`);
     clearGithubRequest(result.requestId!);
   });
   it("removes the acknowledgement when issue setup fails", async () => {

@@ -24,7 +24,7 @@ const redisIsAway: RequestDeliveryPublisher<CorePreparedRequestEnvelope> = {
   classifyFailure: (error) => ({ certainty: "ambiguous", code: error.name }),
 };
 
-it("wakes a Discord session once while Redis is away, and again when that run told nothing", async () => {
+it("waits for the first Discord wake to end before delivering a later job", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "job-wakes-"));
   const blobStore = (await createMemoryBlobStore()).unwrap();
   const { coordinator, store } = createCoreRequestDelivery({
@@ -39,6 +39,7 @@ it("wakes a Discord session once while Redis is away, and again when that run to
   });
   const delivery = createDiscordRequestDelivery({ store, coordinator, publisher: redisIsAway });
   const wakeIds: string[] = [];
+  const first = Promise.withResolvers<void>();
   const repeated = Promise.withResolvers<void>();
   const publishJobWake: DiscordRequestRouter["publishJobWake"] = async ({ wakeId, sessionId }) => {
     wakeIds.push(wakeId);
@@ -53,6 +54,7 @@ it("wakes a Discord session once while Redis is away, and again when that run to
       },
       inputHandles: [],
     });
+    if (wakeIds.length === 1) first.resolve();
     return published.map(() => "accepted" as const);
   };
   let looks = 0;
@@ -72,27 +74,30 @@ it("wakes a Discord session once while Redis is away, and again when that run to
       },
       store,
     );
-    const started = await jobs.start({
-      owner: {
-        requestId: "discord:channel:origin",
-        requestDeliveryId: null,
-        sessionId: "channel",
-        platform: "discord",
-        userId: "owner",
-        originMessageId: "origin",
-        runProfile: "primary",
-      },
-      toolCallId: "tool",
-      mode: "service",
-      label: "build",
-      launch: {
-        kind: "in-process",
-        cwd: directory,
-        redactedCommand: "true",
-        run: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
-      },
-    });
-    started.unwrap();
+    const start = (toolCallId: string) =>
+      jobs.start({
+        owner: {
+          requestId: "discord:channel:origin",
+          requestDeliveryId: null,
+          sessionId: "channel",
+          platform: "discord",
+          userId: "owner",
+          originMessageId: "origin",
+          runProfile: "primary",
+        },
+        toolCallId,
+        mode: "service",
+        label: "build",
+        launch: {
+          kind: "in-process",
+          cwd: directory,
+          redactedCommand: "true",
+          run: async () => ({ stdout: "", stderr: "", exitCode: 0 }),
+        },
+      });
+    (await start("first")).unwrap();
+    await first.promise;
+    (await start("second")).unwrap();
     await looked.promise;
     expect(wakeIds).toHaveLength(1);
 

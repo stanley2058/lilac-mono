@@ -4,9 +4,6 @@ import { StoredRows } from "../../models/sqlite-rows";
 import { WORK_IS_KEPT_MS } from "./context-checks";
 import type { JobState } from "./state";
 
-/** `maxConsecutiveWakes` in job-domain.ts */
-const MOST_WAKES = 10;
-
 export type JobRow = {
   readonly id: string;
   readonly label: string;
@@ -64,18 +61,18 @@ export class JobRows {
     return this.state.simulation.wallNow - request.endedOn > WORK_IS_KEPT_MS;
   }
 
-  /** Whether its user has cancelled the wake. */
+  /** A failed wake leaves its jobs for the next run. */
   #isWakeOver({ wakeId }: JobRow): boolean {
-    return this.state.requests.get(wakeId ?? "")?.outcome?.kind === "cancelled";
+    return !!this.state.requests.get(wakeId ?? "")?.outcome;
   }
 
-  /** Core lets jobs wake a session only so often until a user writes there again. */
+  /** Stop stores 11 in the former wake counter. */
   #isWakeHeldBack({ session }: JobRow): boolean {
     return this.#rows
       .read<{ session: string; wakes: number }>(
         "SELECT session_id AS session, consecutive_wakes AS wakes FROM background_job_wake_budgets",
       )
-      .some((budget) => budget.session === session && budget.wakes >= MOST_WAKES);
+      .some((budget) => budget.session === session && budget.wakes === 11);
   }
 
   close(): void {

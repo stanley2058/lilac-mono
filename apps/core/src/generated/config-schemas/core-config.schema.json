@@ -848,11 +848,11 @@
                 },
                 "maxDepth": {
                   "default": 2,
-                  "description": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
+                  "description": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 2,
-                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
+                  "maximum": 9007199254740991,
+                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
                 },
                 "defaultTimeoutMs": {
                   "default": 180000,
@@ -3433,11 +3433,11 @@
                 },
                 "maxDepth": {
                   "default": 2,
-                  "description": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
+                  "description": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 2,
-                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
+                  "maximum": 9007199254740991,
+                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
                 },
                 "delegatePromptOverlay": {
                   "description": "Free-form guidance appended to the parent-visible subagent_delegate tool description. Use for model selection, escalation, cost, or workflow preferences.",
@@ -6413,11 +6413,11 @@
                 },
                 "maxDepth": {
                   "default": 2,
-                  "description": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
+                  "description": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 2,
-                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
+                  "maximum": 9007199254740991,
+                  "markdownDescription": "Maximum delegation depth, with the primary agent at 0. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`."
                 },
                 "delegatePromptOverlay": {
                   "description": "Free-form guidance appended to the parent-visible subagent_delegate tool description. Use for model selection, escalation, cost, or workflow preferences.",

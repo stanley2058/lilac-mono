@@ -68,7 +68,6 @@ import {
   preserveToolPanic,
 } from "@stanley2058/lilac-utils/tool-result-adapters";
 
-const BASH_NO_OUTPUT_TIMEOUT_MS = 3 * 60 * 1000;
 const DEFAULT_KILL_SIGNAL = "SIGTERM";
 const DEFAULT_BASH_STDIN_MODE: BashStdinMode = "error";
 
@@ -155,9 +154,7 @@ export type BashExecutionError =
       cwd?: string;
     };
 
-type BashTermination =
-  | { type: "aborted" }
-  | { type: "timeout"; timeoutKind: "no_output" | "wall_clock"; timeoutMs: number };
+type BashTermination = { type: "aborted" } | { type: "timeout"; timeoutMs: number };
 
 type CapturedBashStream = {
   readonly text: string;
@@ -338,16 +335,20 @@ function toStartError({ target, cwd }: BashPlace, failure: RunnerFailure): BashE
   };
 }
 
-function toTerminatedError(termination: BashTermination): BashExecutionError {
+function toTerminatedError(
+  termination: BashTermination,
+  signal = DEFAULT_KILL_SIGNAL,
+): BashExecutionError {
   switch (termination.type) {
     case "timeout":
       return {
         ...termination,
-        code: termination.timeoutKind === "no_output" ? "no_output_timeout" : "wall_clock_timeout",
-        signal: DEFAULT_KILL_SIGNAL,
+        code: "wall_clock_timeout",
+        timeoutKind: "wall_clock",
+        signal,
       };
     case "aborted":
-      return { type: "aborted", code: "execution_cancelled", signal: DEFAULT_KILL_SIGNAL };
+      return { type: "aborted", code: "execution_cancelled", signal };
   }
 }
 
@@ -1180,7 +1181,6 @@ export async function executeBash(
     target: target.kind,
     ...(target.kind === "ssh" ? { sshHost: target.host, remoteCwd: place.cwd } : {}),
     timeoutMs,
-    noOutputTimeoutMs: BASH_NO_OUTPUT_TIMEOUT_MS,
     stdinMode: effectiveStdinMode,
     dangerouslyAllow: dangerouslyAllow === true,
     requestId: context?.requestId,
@@ -1237,11 +1237,7 @@ export async function executeBash(
   let isDetached = false;
   let handoffTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const terminate = (
-    reason:
-      | { type: "aborted" }
-      | { type: "timeout"; timeoutKind: "no_output" | "wall_clock"; timeoutMs: number },
-  ) => {
+  const terminate = (reason: BashTermination) => {
     if (termination) return;
     termination = reason;
     controller.abort();
@@ -1259,26 +1255,9 @@ export async function executeBash(
     }
   }
 
-  let noOutputTimer: ReturnType<typeof setTimeout> | null = null;
   let wallClockTimer: ReturnType<typeof setTimeout> | null = null;
-  const resetNoOutputTimer = () => {
-    if (termination) return;
-    if (noOutputTimer) clearTimeout(noOutputTimer);
-    noOutputTimer = setTimeout(
-      () =>
-        terminate({
-          type: "timeout",
-          timeoutKind: "no_output",
-          timeoutMs: BASH_NO_OUTPUT_TIMEOUT_MS,
-        }),
-      BASH_NO_OUTPUT_TIMEOUT_MS,
-    );
-  };
   if (timeoutMs !== undefined) {
-    wallClockTimer = setTimeout(
-      () => terminate({ type: "timeout", timeoutKind: "wall_clock", timeoutMs }),
-      timeoutMs,
-    );
+    wallClockTimer = setTimeout(() => terminate({ type: "timeout", timeoutMs }), timeoutMs);
   }
   const handoff = new AbortController();
   const handoffFor = (source: "stdout" | "stderr") =>
@@ -1288,14 +1267,9 @@ export async function executeBash(
     };
   const onRawOutput = () => {
     if (isDetached) return;
-    resetNoOutputTimer();
     onActivity?.();
   };
   const stopWatchingExecution = () => {
-    if (noOutputTimer) {
-      clearTimeout(noOutputTimer);
-      noOutputTimer = null;
-    }
     if (wallClockTimer) {
       clearTimeout(wallClockTimer);
       wallClockTimer = null;
@@ -1425,32 +1399,15 @@ export async function executeBash(
     };
     if (ended.type === "aborted") {
       logBashWarn("bash aborted", { timeoutMs, ...logFields });
-      return withLimitedBashOutput(
-        {
-          stdout,
-          stderr,
-          exitCode,
-          executionError: { type: "aborted", code: "execution_cancelled", signal },
-        },
-        limitOptions,
-      );
+    } else {
+      logBashWarn("bash timeout", {
+        timeoutMs: ended.timeoutMs,
+        timeoutKind: "wall_clock",
+        ...logFields,
+      });
     }
-
-    const { timeoutKind } = ended;
-    logBashWarn("bash timeout", { timeoutMs: ended.timeoutMs, timeoutKind, ...logFields });
     return withLimitedBashOutput(
-      {
-        stdout,
-        stderr,
-        exitCode,
-        executionError: {
-          type: "timeout",
-          code: timeoutKind === "no_output" ? "no_output_timeout" : "wall_clock_timeout",
-          timeoutMs: ended.timeoutMs,
-          timeoutKind,
-          signal,
-        },
-      },
+      { stdout, stderr, exitCode, executionError: toTerminatedError(ended, signal) },
       limitOptions,
     );
   };
@@ -1495,7 +1452,6 @@ export async function executeBash(
   };
 
   const runExecution = async (): Promise<ResultType<BashToolOutput, BashAdapterError>> => {
-    resetNoOutputTimer();
     // A login shell would source /etc/profile (and friends), which can clobber PATH and diverge from
     // the process environment we want the tool to inherit.
     const { spec, literalSecrets } = await buildBashCommand({

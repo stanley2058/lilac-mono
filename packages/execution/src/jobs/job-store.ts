@@ -49,6 +49,7 @@ export type JobRow = {
   stop_reason: string | null;
   delivery: string;
   wake_id: string | null;
+  wake_accepted: number;
   output_bytes: number;
   output_truncated: number;
   deadline_at: number;
@@ -66,6 +67,12 @@ export class JobStoreCorrupt extends TaggedError("JobStoreCorrupt")<{
 }> {}
 
 export type JobStoreError = JobStoreFailed | JobStoreCorrupt;
+
+export type JobListFilter = {
+  readonly status?: JobStatus | "active";
+  readonly mode?: JobMode;
+  readonly cursor?: Pick<JobRecord, "createdAt" | "jobId">;
+};
 
 function storeFailure(operation: string, cause: Error): JobStoreFailed | undefined {
   const classified = classifyBunSqliteError(cause);
@@ -130,6 +137,7 @@ export function decodeJobRow(row: JobRow): ResultType<JobRecord, JobStoreCorrupt
     stopReason: stopReason?.data ?? null,
     delivery: delivery.data,
     wakeId: row.wake_id,
+    wakeAccepted: row.wake_accepted !== 0,
     outputBytes: row.output_bytes,
     outputTruncated: row.output_truncated !== 0,
     deadlineAt: row.deadline_at,
@@ -165,10 +173,14 @@ export type FinishJobInput = {
   readonly outputTruncated: boolean;
 };
 
+// Older releases stored counts up to 10 and reserved 11 for an explicit Stop.
+const STOP_HOLD = 11;
+
 const ACTIVE_STATES = "('starting','running')";
 
 export class SqliteJobStore {
   readonly #database: Database;
+  #closed = false;
   readonly #now: () => number;
 
   constructor(input: { readonly dbPath: string; readonly now?: () => number }) {
@@ -216,6 +228,14 @@ export class SqliteJobStore {
         definition: "platform IN ('discord', 'native', 'github', 'unknown')",
       }),
     );
+    const hasAcceptance = this.#database
+      .query("SELECT 1 FROM pragma_table_info('background_jobs') WHERE name = 'wake_accepted'")
+      .get();
+    if (!hasAcceptance) {
+      this.#database.run(
+        "ALTER TABLE background_jobs ADD COLUMN wake_accepted INTEGER NOT NULL DEFAULT 0",
+      );
+    }
     this.#database.run(`
       CREATE INDEX IF NOT EXISTS background_jobs_session_idx
         ON background_jobs(session_id, created_at);
@@ -226,8 +246,13 @@ export class SqliteJobStore {
     `);
   }
 
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   close(): void {
     this.#database.close();
+    this.#closed = true;
   }
 
   reserve(input: ReserveJobInput): ResultType<ReserveJobResult, JobStoreError> {
@@ -348,11 +373,31 @@ export class SqliteJobStore {
     ).andThen((row) => (row ? decodeJobRow(row) : Result.ok(null)));
   }
 
-  listForSession(sessionId: string, limit: number): ResultType<JobRecord[], JobStoreError> {
+  listForSession(
+    sessionId: string,
+    { status, mode, cursor }: JobListFilter,
+    limit: number,
+  ): ResultType<JobRecord[], JobStoreError> {
+    const conditions = ["session_id = ?"];
+    const params: (string | number)[] = [sessionId];
+    if (status === "active") conditions.push(`status IN ${ACTIVE_STATES}`);
+    else if (status) {
+      conditions.push("status = ?");
+      params.push(status);
+    }
+    if (mode) {
+      conditions.push("mode = ?");
+      params.push(mode);
+    }
+    if (cursor) {
+      conditions.push("(created_at < ? OR (created_at = ? AND job_id > ?))");
+      params.push(cursor.createdAt, cursor.createdAt, cursor.jobId);
+    }
     return this.list(
       "listForSession",
-      "SELECT * FROM background_jobs WHERE session_id = ? ORDER BY created_at DESC, job_id LIMIT ?",
-      [sessionId, limit],
+      `SELECT * FROM background_jobs WHERE ${conditions.join(" AND ")}
+       ORDER BY created_at DESC, job_id LIMIT ?`,
+      [...params, limit],
     );
   }
 
@@ -454,12 +499,11 @@ export class SqliteJobStore {
     });
   }
 
-  /** False when the session has to wait for a person. A repeated wake spends no budget. */
+  /** Stop holds even an undelivered wake until the next user message. */
   claimWake(input: {
     readonly sessionId: string;
     readonly jobIds: readonly string[];
     readonly wakeId: string;
-    readonly isRepeat?: boolean;
   }): ResultType<boolean, JobStoreError> {
     return runBunSqliteTransaction(
       this.#database,
@@ -473,17 +517,8 @@ export class SqliteJobStore {
                 )
                 .get(input.sessionId),
             );
-            const spent = budget?.consecutive_wakes ?? 0;
-            const claims = spent + (input.isRepeat ? 0 : 1);
-            if (claims > JOB_LIMITS.maxConsecutiveWakes) return Result.ok(false);
+            if (budget?.consecutive_wakes === STOP_HOLD) return Result.ok(false);
             yield* captureStoreOperation("claimWake.write", () => {
-              this.#database
-                .query(
-                  `INSERT INTO background_job_wake_budgets (session_id, consecutive_wakes)
-                   VALUES (?, ?)
-                   ON CONFLICT(session_id) DO UPDATE SET consecutive_wakes = excluded.consecutive_wakes`,
-                )
-                .run(input.sessionId, claims);
               const statement = this.#database.query(
                 "UPDATE background_jobs SET wake_id = ? WHERE job_id = ?",
               );
@@ -496,7 +531,14 @@ export class SqliteJobStore {
     );
   }
 
-  /** Spends more than the whole budget, so that not even a repeated wake is claimed. */
+  acceptWake(sessionId: string, wakeId: string): ResultType<void, JobStoreError> {
+    return captureStoreOperation("acceptWake", () => {
+      this.#database
+        .query("UPDATE background_jobs SET wake_accepted = 1 WHERE session_id = ? AND wake_id = ?")
+        .run(sessionId, wakeId);
+    });
+  }
+
   holdWakes(sessionId: string): ResultType<void, JobStoreError> {
     return captureStoreOperation("holdWakes", () => {
       this.#database
@@ -504,12 +546,12 @@ export class SqliteJobStore {
           `INSERT INTO background_job_wake_budgets (session_id, consecutive_wakes) VALUES (?, ?)
            ON CONFLICT(session_id) DO UPDATE SET consecutive_wakes = excluded.consecutive_wakes`,
         )
-        .run(sessionId, JOB_LIMITS.maxConsecutiveWakes + 1);
+        .run(sessionId, STOP_HOLD);
     });
   }
 
-  resetWakeBudget(sessionId: string): ResultType<void, JobStoreError> {
-    return captureStoreOperation("resetWakeBudget", () => {
+  releaseWakes(sessionId: string): ResultType<void, JobStoreError> {
+    return captureStoreOperation("releaseWakes", () => {
       this.#database
         .query("DELETE FROM background_job_wake_budgets WHERE session_id = ?")
         .run(sessionId);

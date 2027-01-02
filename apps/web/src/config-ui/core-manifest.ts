@@ -961,7 +961,7 @@ export const coreManifest: Manifest<P> = {
             {
               path: "agent.subagents.maxDepth",
               label: "Nesting depth",
-              help: "Maximum delegation levels from `0` to `2`, counting the primary agent as `0`. Child agents also need Can delegate enabled in their permission profile.",
+              help: "The primary agent starts at depth `0`. Each delegation adds one level. Child agents also need Can delegate enabled in their permission profile.",
             },
             {
               path: "agent.subagents.delegatePromptOverlay",

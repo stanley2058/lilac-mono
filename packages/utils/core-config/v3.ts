@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { defaultNativeSurfaceConfig, MODEL_REASONING_EFFORTS } from "./types";
 import { isPermissionProfileName } from "../subagent-profile";
-import { jsonValueSchema, telemetryConfigSchema } from "./v1";
+import { jsonValueSchema, subagentMaxDepthSchema, telemetryConfigSchema } from "./v1";
 import { configUi } from "./ui-meta";
 import {
   agentSchemaFieldsV2,
@@ -145,15 +145,7 @@ const permissionProfilesSchemaV3 = z
 
 const subagentsSchemaV3 = z.object({
   enabled: z.boolean().default(true).describe("Enable delegated child agents. Defaults to true."),
-  maxDepth: z
-    .number()
-    .int()
-    .min(0)
-    .max(2)
-    .default(2)
-    .describe(
-      "Maximum delegation depth, with the primary agent at 0. Allowed range: 0 to 2. Children also need `delegation: true` in their permission profile.\n\nDefault: `2`.",
-    ),
+  maxDepth: subagentMaxDepthSchema,
   delegatePromptOverlay: z
     .string()
     .trim()

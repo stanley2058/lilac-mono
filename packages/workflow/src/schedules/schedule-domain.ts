@@ -71,6 +71,7 @@ export const scheduleCheckResultSchema = z.strictObject({
   at: z.number().int(),
   outcome: z.enum(["passed", "waiting", "failed"]),
   detail: z.string(),
+  unreportedFailure: z.strictObject({ at: z.number().int(), detail: z.string() }).optional(),
 });
 export type ScheduleCheckResult = z.output<typeof scheduleCheckResultSchema>;
 

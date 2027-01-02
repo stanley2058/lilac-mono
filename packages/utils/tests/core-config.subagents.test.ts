@@ -140,26 +140,20 @@ describe("coreConfigInputSchemaV1 agent.subagents", () => {
     ).toThrow();
   });
 
-  it("accepts maxDepth=2 and rejects values above 2", () => {
-    const parsed = coreConfigInputSchemaV1.parse({
-      agent: {
-        subagents: {
-          maxDepth: 2,
-        },
-      },
-    });
-
-    expect(parsed.agent.subagents.maxDepth).toBe(2);
-
-    expect(() =>
-      coreConfigInputSchemaV1.parse({
-        agent: {
-          subagents: {
-            maxDepth: 3,
-          },
-        },
-      }),
-    ).toThrow();
+  it("accepts nonnegative integer delegation depths in every config version", () => {
+    for (const parse of [
+      parseCoreConfigV1ToUniversal,
+      parseCoreConfigV2ToUniversal,
+      parseCoreConfigV3ToUniversal,
+    ]) {
+      const depth = (maxDepth: number) =>
+        parse({ agent: { subagents: { maxDepth } } }).agent.subagents.maxDepth;
+      expect(parse({}).agent.subagents.maxDepth).toBe(2);
+      expect(depth(0)).toBe(0);
+      expect(depth(65)).toBe(65);
+      expect(() => depth(-1)).toThrow();
+      expect(() => depth(1.5)).toThrow();
+    }
   });
 
   it("rejects explore options when model is not set", () => {

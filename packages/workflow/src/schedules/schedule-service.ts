@@ -57,6 +57,10 @@ export type RunScheduleCheck = (
 /** `closed` means that the conversation is gone for good, so the schedule ends. */
 export type ScheduleDelivery = "accepted" | "unavailable" | "closed";
 
+type RunOutcome =
+  | { lastRunAt: number; lastError: null }
+  | { lastError: string; pendingRun?: ScheduledRun };
+
 export type SchedulePort = {
   /** Runs before each look at what is due. */
   readonly prepare?: () => Promise<void>;
@@ -568,6 +572,7 @@ export class ScheduleService {
       at: this.#now(),
       outcome,
       detail: outcome === "failed" ? describeFailedCheck(result) : "",
+      unreportedFailure: schedule.lastCheck?.unreportedFailure,
     };
     const checkFailures = outcome === "failed" ? schedule.checkFailures + 1 : 0;
     logger.info("schedule check done", {
@@ -584,7 +589,9 @@ export class ScheduleService {
     }
     // A schedule that runs once has no later check to wait for.
     const isTimeToTell =
-      checkFailures === SCHEDULE_LIMITS.checkFailuresBeforeRun || schedule.timing.kind === "at";
+      checkFailures === SCHEDULE_LIMITS.checkFailuresBeforeRun ||
+      (checkFailures > SCHEDULE_LIMITS.checkFailuresBeforeRun && !!lastCheck.unreportedFailure) ||
+      schedule.timing.kind === "at";
     if (outcome === "failed" && isTimeToTell) {
       this.#prepareRun(
         schedule,
@@ -747,10 +754,11 @@ export class ScheduleService {
     this.#settleRun(schedule, run, { lastError: detail, pendingRun: run });
   }
 
-  #settleRun(schedule: Schedule, run: ScheduledRun, outcome: Partial<Schedule>): void {
+  #settleRun(schedule: Schedule, run: ScheduledRun, outcome: RunOutcome): void {
     const changed = this.#store.change(schedule.scheduleId, (current) => {
       if (current.pendingRun?.wakeId !== run.wakeId) return Result.ok(null);
-      return Result.ok({ ...current, pendingRun: null, ...outcome });
+      const lastCheck = checkAfterDelivery(current, run, outcome);
+      return Result.ok({ ...current, pendingRun: null, ...outcome, lastCheck });
     });
     this.#logFailure("settle-run", changed, schedule);
   }
@@ -842,6 +850,17 @@ export class ScheduleService {
       });
     }
   }
+}
+
+function checkAfterDelivery(
+  { lastCheck, nextRunAt }: Schedule,
+  run: ScheduledRun,
+  outcome: RunOutcome,
+): ScheduleCheckResult | null {
+  if (!lastCheck) return null;
+  if (outcome.lastError === null) return { ...lastCheck, unreportedFailure: undefined };
+  if (outcome.pendingRun || run.reason !== "check_failing" || nextRunAt === null) return lastCheck;
+  return { ...lastCheck, unreportedFailure: { at: lastCheck.at, detail: lastCheck.detail } };
 }
 
 function newSchedule(now: number) {
