@@ -9,7 +9,10 @@ import {
 } from "@stanley2058/lilac-workflow/durable-workflow-store";
 import { WorkflowLiveParentBridge } from "@stanley2058/lilac-workflow/workflow-live-parent-bridge";
 import { WorkflowSubagentDispatcher } from "@stanley2058/lilac-workflow/workflow-subagent-dispatcher";
-import { WorkflowEngine } from "@stanley2058/lilac-workflow/workflow-engine";
+import {
+  captureWorkflowIdleCancellationPublication,
+  WorkflowEngine,
+} from "@stanley2058/lilac-workflow/workflow-engine";
 import { createTestAnswers } from "../../../../../packages/request-delivery/tests/helpers/answer-store";
 import { AnswerStoreFailed } from "@stanley2058/lilac-request-delivery/answer-store";
 import { createTargetFixture } from "../../tools/agent-target-fixture";
@@ -1897,6 +1900,57 @@ describe("storage errors at intake", () => {
     });
     return runId;
   }
+
+  it("records a workflow receipt when a cancel arrives before the queued agent starts", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "workflow-queued-cancel-"));
+    const store = new DurableWorkflowStore(migratedWorkflowDb(path.join(root, "workflow.db")));
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let calls = 0;
+    await using harness = await startScriptedRunner({
+      durableWorkflowStore: store,
+      doStream: async () => {
+        calls++;
+        started.resolve();
+        await release.promise;
+        return level1TextStep("done");
+      },
+    });
+    const engine = delegatingEngine(harness.bus, store, root);
+    const sessionId = "sub:channel:named:audit";
+    try {
+      await harness.publish({ requestId: "first", sessionId, text: "hold this session" });
+      await started.promise;
+      await engine.start();
+      const runId = await delegateToAgent(store, root);
+      const operation = () => store.listOperations(runId).unwrap()[0];
+      await waitFor(() => operation()?.state === "dispatched");
+      const requestId = operation()!.requestId!;
+      const { dispatchEpoch } = store.getWorkflowRequestDispatchPolicy(requestId).unwrap()!;
+      const lifecycle = await harness.observe(requestId);
+      (
+        await captureWorkflowIdleCancellationPublication(harness.bus, {
+          requestId,
+          sessionId,
+          dispatchEpoch,
+        })
+      ).unwrap();
+      await waitFor(() => lifecycle.states.includes("cancelled"));
+      expect(store.getWorkflowRequestTerminalReceipt(requestId).unwrap()).toMatchObject({
+        requestId,
+        dispatchEpoch,
+        state: "cancelled",
+        detail: "cancelled while queued",
+      });
+      expect(calls).toBe(1);
+    } finally {
+      release.resolve();
+      await harness.runner.waitForIdle();
+      await engine.stop();
+      store.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("fails the agent operation of a workflow whose request cannot be stored", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "workflow-intake-failed-"));

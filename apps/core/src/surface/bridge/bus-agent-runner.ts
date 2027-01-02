@@ -1613,6 +1613,10 @@ export async function startBusAgentRunner(params: {
     }
     while (attempt.pendingGroups.length > 0) {
       const group = attempt.pendingGroups[0]!;
+      for (const queued of group.entries) {
+        if (queued.queue !== "prompt") continue;
+        await recordUnclaimedWorkflowEnd(queued, "cancelled", attempt.detail);
+      }
       if (group.isOwnRequest || !group.isMissedInput) {
         await publishLifecycle({
           bus,
