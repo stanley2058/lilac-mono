@@ -15,7 +15,12 @@ type Drawn = {
 
 export type Job =
   | (JobBase & { readonly kind: "control"; readonly parameters: Parameters })
-  | (JobBase & Drawn & { readonly kind: "seed" })
+  | (JobBase &
+      Drawn & {
+        readonly kind: "seed";
+        /** Take the place of what the seed draws. */
+        readonly forced?: Parameters;
+      })
   | (JobBase &
       Drawn & {
         readonly kind: "mutate";

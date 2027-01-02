@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { plantFiles, readPlant, runPlants, type Plant } from "./campaign/plants";
 import { WorkerPool } from "./campaign/pool";
-import { scenarioNames } from "./scenarios";
+import { seededRandom } from "./engine/decisions";
+import { scenarioNamed, scenarioNames } from "./scenarios";
 
 const PRODUCT = `export const isCorrect = true;
 export const isStable = true;
@@ -12,15 +13,16 @@ export const isStable = true;
 /** A worker that runs no scenario. Its product is one file, and each fourth case looks at it. */
 const WORKER = `import { isCorrect, isStable } from "../../../../../product";
 const fails = (operation) => ({ kind: "violation", violation: { invariant: "is", operation, detail: "" } });
-const outcomeOf = (index) => {
+const outcomeOf = (index, forced) => {
+  if (forced?.place === "nowhere") return { kind: "passed" };
   if (index % 4 !== 3) return { kind: "passed" };
   if (!isStable) return { kind: "defect", detail: "broken" };
   return isCorrect ? { kind: "passed" } : fails("correct");
 };
 process.on("message", ({ jobs }) => {
-  for (const { index } of jobs) {
+  for (const { index, forced } of jobs) {
     process.send({ kind: "started", index });
-    process.send({ kind: "case", index, report: { outcome: outcomeOf(index), decisions: {} } });
+    process.send({ kind: "case", index, report: { outcome: outcomeOf(index, forced), decisions: {} } });
     process.send({ kind: "done", index });
   }
 });
@@ -112,10 +114,34 @@ test(
   TIMEOUT_MS,
 );
 
+test(
+  "a plant names the parameters of its cases",
+  async () => {
+    const { lines } = await run(PRODUCT, {
+      elsewhere: patch(`${HEADER}\nparameters: place=nowhere, count=2`, "isCorrect"),
+      here: patch(`${HEADER}\nparameters: place=here`, "isCorrect"),
+    });
+    expect(lines).toEqual([
+      "elsewhere: MISSED, 40 cases",
+      "here: caught by any/is/correct, after 4 of 40 cases",
+    ]);
+  },
+  TIMEOUT_MS,
+);
+
 test("every plant of the repository can be read", async () => {
   const plants: Plant[] = await Promise.all(
     (await plantFiles(path.join(import.meta.dir, "plants"), [])).map(readPlant),
   );
   expect(plants.length).toBeGreaterThan(0);
-  for (const { scenario } of plants) expect(scenarioNames()).toContain(scenario);
+  for (const { name, scenario, parameters } of plants) {
+    expect(scenarioNames()).toContain(scenario);
+    // Some parameters are drawn only with others.
+    const drawn = new Set(
+      Array.from({ length: 200 }, (_, seed) =>
+        Object.keys(scenarioNamed(scenario).parameters(seededRandom(seed))),
+      ).flat(),
+    );
+    for (const parameter of Object.keys(parameters)) expect(drawn, name).toContain(parameter);
+  }
 });

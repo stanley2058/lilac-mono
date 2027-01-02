@@ -26,6 +26,7 @@ export class Returning {
 
   /** Whether the network still brings something so late that no try can work until then. */
   #isTooSlow({ generation }: ClientSession): boolean {
+    if (generation.isStalledFor(TRY_MS)) return true;
     const latest = this.scene.simulation.now + TRY_MS;
     return LINKS.some((link) => (generation.channels.get(link)?.at ?? 0) > latest);
   }

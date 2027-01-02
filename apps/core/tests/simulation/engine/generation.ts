@@ -194,6 +194,12 @@ export class Generation {
     this.note(`${direction === ">" ? "sends" : "hears"} nothing for ${ms} ms`);
   }
 
+  /** Whether nothing of what is sent now, in one direction or the other, arrives within `ms`. */
+  isStalledFor(ms: number): boolean {
+    const until = Math.max(...Object.values(this.#stalledUntil));
+    return until > this.simulation.now + ms;
+  }
+
   /** Whether no connection to the service exists at this moment. */
   isCutOff(service: string): boolean {
     return (this.#outages.get(service)?.until ?? 0) > this.simulation.now;

@@ -2,6 +2,7 @@ import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { failureOf, type Failure } from "./findings";
 import type { JobOutcome, WorkerPool } from "./pool";
+import type { Parameters } from "../engine/run-case";
 import type { Job } from "./protocol";
 
 /** Small, so that all workers share the first cases, where most plants are caught. */
@@ -13,11 +14,14 @@ export type Plant = {
   readonly file: string;
   readonly scenario: string;
   readonly cases: number;
+  /** What every case has, because the plant does nothing without it. */
+  readonly parameters: Parameters;
   /** No check notices it yet. */
   readonly isExpectedToBeMissed: boolean;
 };
 
 type Found = Pick<Failure, "key" | "kind"> & { readonly cases: number };
+type Drawn = Pick<Plant, "scenario" | "parameters">;
 type Pools = (root: string) => WorkerPool;
 
 export async function plantFiles(directory: string, names: readonly string[]): Promise<string[]> {
@@ -33,6 +37,17 @@ export async function plantFiles(directory: string, names: readonly string[]): P
   return wanted.map((name) => path.join(directory, `${name}${SUFFIX}`));
 }
 
+/** Reads `host=remote, channels=2`. */
+function parametersIn(text: string): Parameters {
+  const pairs = text.split(",").map((pair) => pair.trim().split("="));
+  return Object.fromEntries(
+    pairs.map(([name, value]) => {
+      if (!name || !value) throw new Error(`"${text}" must be a list such as "host=remote"`);
+      return [name, /^\d+$/u.test(value) ? Number(value) : value];
+    }),
+  );
+}
+
 /** Reads the lines before the patch, which `git apply` ignores. */
 export async function readPlant(file: string): Promise<Plant> {
   const lines = (await Bun.file(file).text()).split(/^diff /mu, 1)[0]!.split("\n");
@@ -41,6 +56,7 @@ export async function readPlant(file: string): Promise<Plant> {
   const scenario = value("scenario");
   const cases = Number(value("cases"));
   const expected = value("expected");
+  const parameters = value("parameters");
   if (!scenario || !Number.isInteger(cases) || cases < 1) {
     throw new Error(`${file} must begin with the lines "scenario: <name>" and "cases: <count>"`);
   }
@@ -48,7 +64,14 @@ export async function readPlant(file: string): Promise<Plant> {
     throw new Error(`${file} expects "${expected}". Only "expected: missed" has a meaning.`);
   }
   const name = path.basename(file, SUFFIX);
-  return { name, file, scenario, cases, isExpectedToBeMissed: expected === "missed" };
+  return {
+    name,
+    file,
+    scenario,
+    cases,
+    parameters: parameters === undefined ? {} : parametersIn(parameters),
+    isExpectedToBeMissed: expected === "missed",
+  };
 }
 
 /** Returns why the patch does not apply, if it does not. */
@@ -63,9 +86,9 @@ async function plantIn(directory: string, { file }: Plant): Promise<string | und
   return exitCode === 0 ? undefined : stderr.toString().trim();
 }
 
-function seeded(scenario: string, index: number): Job {
+function seeded({ scenario, parameters }: Drawn, index: number): Job {
   const seed = Number(Bun.hash(`plant/${index}`) & 0xffff_ffffn);
-  return { kind: "seed", index, scenario, seed, repeat: false, avoid: [] };
+  return { kind: "seed", index, scenario, seed, repeat: false, avoid: [], forced: parameters };
 }
 
 function foundIn(scenario: string, index: number, { reports, failure }: JobOutcome): Found[] {
@@ -82,16 +105,16 @@ class Control {
 
   constructor(private readonly pool: WorkerPool) {}
 
-  async hasToo(scenario: string, { key, cases }: Found): Promise<boolean> {
-    const name = `${scenario}/${cases}`;
-    const failures = this.#failures.get(name) ?? this.#play(scenario, cases - 1);
+  async hasToo(drawn: Drawn, { key, cases }: Found): Promise<boolean> {
+    const name = `${drawn.scenario}/${JSON.stringify(drawn.parameters)}/${cases}`;
+    const failures = this.#failures.get(name) ?? this.#play(drawn, cases - 1);
     this.#failures.set(name, failures);
     return (await failures).some((failure) => failure.key === key);
   }
 
-  async #play(scenario: string, index: number): Promise<readonly Found[]> {
-    const outcomes = await this.pool.run([[seeded(scenario, index)]]);
-    return foundIn(scenario, index, outcomes.get(index)!);
+  async #play(drawn: Drawn, index: number): Promise<readonly Found[]> {
+    const outcomes = await this.pool.run([[seeded(drawn, index)]]);
+    return foundIn(drawn.scenario, index, outcomes.get(index)!);
   }
 }
 
@@ -104,11 +127,8 @@ type Search = {
 };
 
 /** Stops at the first case that a check fails only because of the plant. The number of workers does not change it. */
-async function searchFor(
-  { scenario, cases }: Plant,
-  pool: WorkerPool,
-  control: Control,
-): Promise<Search> {
+async function searchFor(plant: Plant, pool: WorkerPool, control: Control): Promise<Search> {
+  const { scenario, cases } = plant;
   const failures = new Map<number, readonly Found[]>();
   const old = new Map<string, Found>();
   let next = 0;
@@ -126,14 +146,14 @@ async function searchFor(
     const isEnough = new AbortController();
     const rest = Array.from({ length: cases }, (_, index) => index)
       .filter((index) => !failures.has(index))
-      .map((index) => seeded(scenario, index));
+      .map((index) => seeded(plant, index));
     await pool.run(inBatches(rest), isEnough.signal, (index, outcome) => {
       failures.set(index, foundIn(scenario, index, outcome));
       if (candidate()) isEnough.abort();
     });
     const found = candidate();
     if (!found) break;
-    if (!(await control.hasToo(scenario, found)))
+    if (!(await control.hasToo(plant, found)))
       return { caught: found, others: [], old: [...old.values()] };
     old.set(found.key, found);
   }
@@ -142,7 +162,7 @@ async function searchFor(
   for (let index = 0; index < cases; index += 1) {
     for (const found of failures.get(index)!) {
       if (old.has(found.key) || others.has(found.key)) continue;
-      const known = (await control.hasToo(scenario, found)) ? old : others;
+      const known = (await control.hasToo(plant, found)) ? old : others;
       known.set(found.key, found);
     }
   }

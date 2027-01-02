@@ -19,7 +19,7 @@ const TIMING: ReadonlySet<string> = new Set(["send", "reply", "late", "order"]);
 /** For a failure without a crash, pause or outage: whether a command failed, came late, or neither. */
 function mildestFault(decisions: Decisions): string {
   const chosen = Object.entries(decisions);
-  const lost = chosen.findLast(([key]) => decisionKind(key) === "net");
+  const lost = chosen.findLast(([key]) => ["net", "post"].includes(decisionKind(key)));
   if (lost) return `a command that is ${lost[1]}`;
   return chosen.some(([key]) => TIMING.has(decisionKind(key))) ? "a delay" : "no fault";
 }

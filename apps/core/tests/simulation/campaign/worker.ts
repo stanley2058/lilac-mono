@@ -65,7 +65,7 @@ async function runJob(job: Job): Promise<void> {
     case "control":
       return single(job.parameters, new RecordedChooser({}), false);
     case "seed": {
-      const parameters = scenario.parameters(seededRandom(job.seed));
+      const parameters = { ...scenario.parameters(seededRandom(job.seed)), ...job.forced };
       const chooser = new SeededChooser(job.seed, scenario.rates);
       return single(parameters, new AvoidingChooser(chooser, job.avoid), job.repeat);
     }

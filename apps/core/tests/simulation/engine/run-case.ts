@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Production } from "../production";
@@ -107,7 +107,10 @@ export async function runCase(input: {
   casesRunning += 1;
   const startedAt = hostNow();
   const { scenario, production, parameters } = input;
-  const directory = await mkdtemp(path.join(tmpdir(), "lilac-simulation-"));
+  const temporary = await mkdtemp(path.join(tmpdir(), "lilac-simulation-"));
+  // Core shortens the middle of a long path, and then what is left of it has to be the same in each run.
+  const directory = path.join(temporary, "directory");
+  await mkdir(directory);
   const simulation = new Simulation(input.chooser, scenario.limits);
   const world = await scenario.create({ simulation, production, parameters, directory });
   let outcome: Outcome = { kind: "passed" };
@@ -144,7 +147,7 @@ export async function runCase(input: {
     for (const simulated of world.processes) simulated.reclaim();
     databases[Symbol.dispose]();
     world.close();
-    await rm(directory, { recursive: true, force: true });
+    await rm(temporary, { recursive: true, force: true });
     process.off("unhandledRejection", onUnhandled);
     process.off("uncaughtException", onUnhandled);
     casesRunning -= 1;

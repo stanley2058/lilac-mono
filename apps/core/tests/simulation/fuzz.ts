@@ -1,12 +1,12 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { Campaign } from "./campaign/campaign";
 import { plantFiles, readPlant, runPlants } from "./campaign/plants";
 import { WorkerPool } from "./campaign/pool";
 import { report } from "./campaign/report";
+import { createScratch } from "./campaign/scratch";
 import {
   CAMPAIGN_FORMAT,
   CampaignStore,
@@ -36,8 +36,6 @@ const MEMORY = "24G";
 /** Enough for a few seconds of work, which is what an interruption repeats. */
 const CASES_PER_ROUND = 1_920;
 const DISK_BYTES = 20 * 1024 ** 3;
-/** Other programs can fill /tmp during a long campaign. */
-const SCRATCH = existsSync("/dev/shm") ? "/dev/shm" : tmpdir();
 const PLANTS = path.join(import.meta.dir, "plants");
 /** Set inside the scope, to the number of workers. */
 const IN_SCOPE = "LILAC_FUZZ_SCOPE_WORKERS";
@@ -160,7 +158,7 @@ async function plantBugs(names: readonly string[]): Promise<boolean> {
   const files = await plantFiles(PLANTS, names);
   const plants = await Promise.all(files.map(readPlant));
   const revision = await testedRevision();
-  const temporary = await mkdtemp(path.join(SCRATCH, "lilac-plants-"));
+  const temporary = await createScratch();
   // Beside the other copies, so that the package manager can link its files instead of copying them.
   await mkdir(STATE_ROOT, { recursive: true });
   const copies = await mkdtemp(path.join(STATE_ROOT, "plants-"));
@@ -205,7 +203,7 @@ async function runCampaign(): Promise<void> {
       stopping.abort();
     });
   }
-  const temporary = await mkdtemp(path.join(SCRATCH, "lilac-fuzz-"));
+  const temporary = await createScratch();
   using pool = new WorkerPool(settings.root, workers, temporary);
   const campaign = new Campaign(settings, store, state, pool, (line) => console.log(line));
   if (values.explore) {

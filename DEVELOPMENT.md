@@ -422,7 +422,11 @@ records a verdict for the whole finding. `--confirmed` says that a real Core or 
 (`--dirty`: of this checkout) and runs up to that many cases, until one fails that passes without the plant. It ends with
 exit code 1 if a plant is missed or no longer applies, or if one of these cases fails without its plant too. It does not
 show that the commit itself is clean: run a campaign for that. `expected: missed` marks a bug that no check catches yet.
-Remove that line when the command says so. Add a plant with every new check.
+Remove that line when the command says so. Add a plant with every new check. A plant that matters only to some cases
+names their parameters in a line such as `parameters: host=remote`, and then every case has them.
+
+While you build one part of the simulator, run only its own plants, tests and short campaigns. Run everything once, after
+all parts are joined.
 
 A new Redis command needs a model that matches Redis. `redis-parity.test.ts` compares the two. `REDIS_PARITY_SEEDS=300`
 compares more seeds. Raise `SIMULATOR_VERSION`

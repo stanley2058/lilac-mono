@@ -1,6 +1,7 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { createScratch } from "./campaign/scratch";
 import { caseFile, readCase, type CaseFile } from "./engine/case-file";
 import { RecordedChooser } from "./engine/decisions";
 import { failureKey, minimize } from "./engine/minimize";
@@ -95,6 +96,9 @@ async function runIn(root: string): Promise<number> {
 const root = values.root ? path.resolve(values.root) : REPOSITORY;
 if (root !== REPOSITORY) process.exit(await runIn(root));
 
+const scratch = await createScratch();
+process.env.TMPDIR = scratch;
+process.once("exit", () => rmSync(scratch, { recursive: true, force: true }));
 silenceProduction(values.logs ? "debug" : undefined);
 const recorded = await readCase(file);
 const production = await loadProduction();
