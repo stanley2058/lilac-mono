@@ -261,14 +261,14 @@ describe("bash background and the job tool", () => {
   it("runs a restricted session's job in restricted Bash", async () => {
     const restricted = { ...context, safetyMode: "restricted" };
     const started = await bash(
-      { command: "printf sandboxed > out.txt; echo $PWD", background: "await" },
+      { command: "printf sandboxed > out.txt; echo $PWD; cat out.txt", background: "await" },
       { context: restricted, modes: ["await"] },
     );
     const ended = await untilEnded(started["job"].jobId);
     expect(ended).toMatchObject({ status: "exited", exitCode: 0, pid: null });
     const read = await job({ action: "read", jobId: ended.jobId });
-    expect(read["output"]).toBe("/workspace\n");
-    expect(readFileSync(path.join(workspace, "out.txt"), "utf8")).toBe("sandboxed");
+    expect(read["output"]).toBe("/workspace\nsandboxed");
+    expect(existsSync(path.join(workspace, "out.txt"))).toBe(false);
   });
 
   it("refuses a request from an unsupported surface", async () => {

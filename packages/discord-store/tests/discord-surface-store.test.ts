@@ -1,5 +1,8 @@
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { DiscordSurfaceStore } from "../src/discord-surface-store";
 
@@ -49,6 +52,49 @@ describe("discord surface store message relations", () => {
     expect(store.getUserName("user")).toBeNull();
     expect(store.getUserIdByUsername("name")).toBeNull();
     expect(store.getChannelName("channel")).toBeNull();
+    store.close();
+  });
+
+  it("upgrades a relay store without inventing fingerprints for old rows", () => {
+    const directory = mkdtempSync(join(tmpdir(), "lilac-old-relays-"));
+    const file = join(directory, "discord-surface.db");
+    try {
+      new DiscordSurfaceStore(file).close();
+      const old = new Database(file);
+      old.run("DROP INDEX idx_discord_relay_messages_pending");
+      old.run("ALTER TABLE discord_relay_messages DROP COLUMN post_hash");
+      old.run(`INSERT INTO discord_relay_messages VALUES
+        ('old', 'channel', 'message', 'native', 'web', 'owner', 'user', 'steer', 1)`);
+      old.close();
+      const reopened = new DiscordSurfaceStore(file);
+      expect(reopened.getRelayMessageByMessageId("channel", "message")).toMatchObject({
+        nonce: "old",
+        post_hash: null,
+      });
+      reopened.close();
+    } finally {
+      rmSync(directory, { recursive: true });
+    }
+  });
+
+  it("matches a pending relay to its reply target until Discord confirms its id", () => {
+    const store = new DiscordSurfaceStore(":memory:");
+    const post = { content: "question", replyToMessageId: "parent" };
+    const relay = {
+      channelId: "channel",
+      sourcePlatform: "native",
+      sourceThreadId: "web",
+      sourceUserId: "owner",
+      discordUserId: "user",
+      mode: "steer",
+      createdTs: 1,
+    };
+    store.insertRelayMessage({ ...relay, nonce: "old" });
+    store.insertRelayMessage({ ...relay, nonce: "new", post });
+    expect(store.findPendingRelayForHistory("channel", 2, { content: "question" })).toBeNull();
+    expect(store.findPendingRelayForHistory("channel", 2, post)?.nonce).toBe("new");
+    store.bindRelayMessage({ nonce: "new", channelId: "channel", messageId: "relay", ts: 3 });
+    expect(store.findPendingRelayForHistory("channel", 2, post)).toBeNull();
     store.close();
   });
 

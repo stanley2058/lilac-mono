@@ -184,7 +184,12 @@ export async function startHeartbeatServiceResult(params: {
       : null;
   }
 
-  const deliver: HeartbeatService["deliver"] = async ({ schedule, wakeId, text }) => {
+  const deliver: HeartbeatService["deliver"] = async ({
+    schedule,
+    wakeId,
+    text,
+    scheduledWake,
+  }) => {
     if (stopped) return Result.ok("unavailable");
     const joinedRequestId = isHeartbeatDiscovery(schedule) ? null : runningWake();
     const requestId = joinedRequestId ?? `heartbeat:${wakeId}`;
@@ -195,6 +200,7 @@ export async function startHeartbeatServiceResult(params: {
       // The look for work must not run beside other work. A follow-up has a time to keep.
       ...(isHeartbeatDiscovery(schedule) ? { runPolicy: "idle_only_global" as const } : {}),
       origin: { kind: "heartbeat", reason: "interval" },
+      ...(scheduledWake ? { raw: { scheduledWake } } : {}),
       messages: [{ role: "user", content: text }],
       ...(modelOverride ? { modelOverride } : {}),
     };

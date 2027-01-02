@@ -713,6 +713,31 @@ describe("AiSdkPiAgent streamText retries", () => {
     expect(model.doStreamCalls).toHaveLength(2);
   });
 
+  it("keeps a new notice on subsequent retries without changing the first prompt", async () => {
+    let calls = 0;
+    const model = mockModel(async () => {
+      if (++calls <= 2) throw retryableApiCallError();
+      return textStream("answer", "recovered");
+    });
+    const notice = "interrupted during backoff";
+    const agent = createAgent({
+      model,
+      beforeProviderRetry: (messages) =>
+        messages.some((message) => message.content === notice)
+          ? []
+          : [{ role: "user", content: notice }],
+    });
+
+    await agent.prompt("retry internally");
+
+    expect(model.doStreamCalls).toHaveLength(3);
+    expect(model.doStreamCalls[1]?.prompt).toEqual([
+      ...model.doStreamCalls[0]!.prompt,
+      { role: "user", content: [{ type: "text", text: notice }] },
+    ]);
+    expect(model.doStreamCalls[2]?.prompt).toEqual(model.doStreamCalls[1]?.prompt);
+  });
+
   it("lets a replacement runtime disable AI SDK retries for only that call", async () => {
     const originalModel = mockModel(async () => {
       throw new Error("original runtime must not be invoked");

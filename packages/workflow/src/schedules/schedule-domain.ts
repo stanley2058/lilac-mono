@@ -22,6 +22,7 @@ export const SCHEDULE_LIMITS = {
   /** One failure can be a passing outage. The agent hears about this many in a row, once. */
   checkFailuresBeforeRun: 3,
   deliveryRetryDelaysMs: [5_000, 30_000, 120_000, 600_000, 600_000, 600_000],
+  reminderGraceMs: 7 * 24 * 60 * 60 * 1000,
   endedRetentionMs: 7 * 24 * 60 * 60 * 1000,
 } as const;
 
@@ -64,6 +65,14 @@ export const scheduledRunSchema = z.strictObject({
   checkOutput: z.string().nullable(),
   /** Set while a delivery is in progress, so that a retry after a crash repeats the same input. */
   text: z.string().nullable(),
+  /** Reserved before publication. A null time means the last attempt has begun. */
+  retry: z
+    .strictObject({
+      attempt: z.number().int().positive(),
+      at: z.number().int().nullable(),
+      startedAt: z.number().int(),
+    })
+    .optional(),
 });
 export type ScheduledRun = z.output<typeof scheduledRunSchema>;
 

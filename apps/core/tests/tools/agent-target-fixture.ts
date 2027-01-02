@@ -48,6 +48,7 @@ type SeedRunInput = {
     parentRequestId?: string;
     sessionName?: string;
     title?: string;
+    model?: string;
   };
   finished?: { result: string };
   queued?: boolean;
@@ -121,6 +122,7 @@ export function createTargetFixture() {
             childSessionId: `sub:${subagent.parentSessionId}:named:${sessionName}`,
             profile: "full",
             sessionName,
+            ...(subagent.model ? { model: subagent.model } : {}),
             ...(subagent.title ? { title: subagent.title } : {}),
             depth: 1,
             reasoning: null,

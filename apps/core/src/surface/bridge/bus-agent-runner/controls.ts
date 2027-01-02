@@ -6,7 +6,7 @@ import {
   discordInputKeys,
   withoutDiscordInput,
 } from "@stanley2058/lilac-surface-discord/discord-input";
-import { parseRequestControlFromRaw } from "./raw";
+import { isJobWakeRequestRaw, parseRequestControlFromRaw } from "./raw";
 import { holdsAllInput, type Enqueued, type SessionQueue } from "./session-queue";
 
 /** Checked again after each await before the agent is used. */
@@ -63,6 +63,26 @@ export async function applyToRunningAgent(
     });
 }
 
+export function cancelRunningAgent(
+  agent: AiSdkPiAgent<ToolSet>,
+  requestId: string,
+  cancelledByRequestId: Set<string>,
+  activeRun: SessionQueue["activeRun"],
+  settle: (operation: () => Promise<void>) => void,
+): void {
+  if (activeRun) activeRun.acceptsInput = false;
+  activeRun?.cancelled.resolve("cancelled");
+  cancelledByRequestId.add(requestId);
+  // Neither an earlier control nor a failure to end the children may keep the agent at work.
+  // A running command can still become an await job, so the stop and the abort must not be apart.
+  const jobsStopped = activeRun?.stopAwaitJobs?.();
+  agent.cancel();
+  activeRun?.notifyWaiters();
+  settle(async () => {
+    await Promise.all([activeRun?.liveParent?.cancelAll("parent request aborted"), jobsStopped]);
+  });
+}
+
 async function applyInTurn(
   agent: AiSdkPiAgent<ToolSet>,
   entry: Enqueued,
@@ -95,7 +115,9 @@ async function applyInTurn(
   }
   // A finalizing run can still be cancelled, but input would start a model call it never reads.
   if (!cancel && !target.acceptsInput()) return "target-ended";
-  const merged = commitMessage(mergeToSingleUserMessage(providerMessages));
+  // The agent joins adjacent strings. Keep wake text out of the preceding Discord message's history key.
+  const separateWake = entry.requestClient === "discord" && isJobWakeRequestRaw(entry.raw);
+  const merged = commitMessage(mergeToSingleUserMessage(providerMessages, separateWake));
   if (!cancel) {
     activeRun?.rememberStoredMessages([merged], [mergeToSingleStoredUserMessage(storedMessages)]);
   }
@@ -112,17 +134,7 @@ async function applyInTurn(
 
   const cancelRun = () => {
     retainAppliedControl({ kind: "pending" });
-    if (activeRun) activeRun.acceptsInput = false;
-    activeRun?.cancelled.resolve("cancelled");
-    cancelledByRequestId.add(entry.requestId);
-    // Neither an earlier control nor a failure to end the children may keep the agent at work.
-    // A running command can still become an await job, so the stop and the abort must not be apart.
-    const jobsStopped = activeRun?.stopAwaitJobs?.();
-    agent.cancel();
-    notifyWaiters?.();
-    settle(async () => {
-      await Promise.all([liveParent?.cancelAll("parent request aborted"), jobsStopped]);
-    });
+    cancelRunningAgent(agent, entry.requestId, cancelledByRequestId, activeRun, settle);
   };
 
   const interruptForSteer = async () => {
@@ -254,7 +266,10 @@ export function userInputText(messages: readonly ModelMessage[]): string {
     .join("\n\n");
 }
 
-export function mergeToSingleUserMessage(messages: ModelMessage[]): ModelMessage {
+export function mergeToSingleUserMessage(
+  messages: ModelMessage[],
+  separateWake = false,
+): ModelMessage {
   const userMessages = messages.filter((m) => m.role === "user");
   if (userMessages.length === 0) {
     return { role: "user", content: "" };
@@ -262,7 +277,7 @@ export function mergeToSingleUserMessage(messages: ModelMessage[]): ModelMessage
 
   const hasMultipart = userMessages.some((m) => typeof m.content !== "string");
 
-  if (hasMultipart) {
+  if (separateWake || hasMultipart) {
     const parts: UserContent = [];
     for (let i = 0; i < userMessages.length; i++) {
       const msg = userMessages[i]!;

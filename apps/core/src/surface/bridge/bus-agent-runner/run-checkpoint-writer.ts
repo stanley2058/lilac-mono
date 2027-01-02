@@ -130,6 +130,7 @@ export function createRunCheckpointWriter(context: {
     canonicalInputIds: readonly AgentInputQueueId[],
     identityProjection: StoredMessageIdentityProjectionV1,
     publishedText: string,
+    lastProgressAt: number,
     response: RunResponse,
     nativeOutputFrontier?: NativeOutputFrontier,
     anthropicThinkingRepaired?: boolean,
@@ -175,6 +176,7 @@ export function createRunCheckpointWriter(context: {
       anthropicThinkingRepaired,
       finishedReply,
       publishedText,
+      lastProgressAt,
       response,
       questionResultIds: run.questionContinuation.checkpoint(messages),
       ...(run.currentTurnUserId ? { currentTurnUserId: run.currentTurnUserId } : {}),
@@ -280,6 +282,7 @@ export function createRunCheckpointWriter(context: {
       anthropicThinkingRepaired: run.anthropicThinkingRepaired,
       finishedReply: messages.at(-1)?.role === "assistant" ? run.finishedReply : undefined,
       publishedText: run.partialText,
+      lastProgressAt: run.lastProgressAt,
       acknowledgeNews: run.news.capture(),
       response,
     };
@@ -361,6 +364,7 @@ export function createRunCheckpointWriter(context: {
         [...canonicalInputIds],
         pending.identityProjection,
         pending.publishedText,
+        pending.lastProgressAt,
         pending.response,
         pending.nativeOutputFrontier,
         pending.anthropicThinkingRepaired,
@@ -500,6 +504,8 @@ export function createRunCheckpointWriter(context: {
       requestId: input.entry.requestId,
       sessionId: input.entry.sessionId,
     });
+    input.entry.lastProgressAt =
+      input.checkpoint.lastProgressAt ?? input.entry.previousRecoveryCheckpointAt;
     input.recovery.checkpointMessages = input.messages;
     input.recovery.nativeOutputFrontier = input.checkpoint.nativeOutput;
     input.recovery.anthropicThinkingRepaired = input.checkpoint.anthropicThinkingRepaired;
@@ -525,6 +531,7 @@ export function createRunCheckpointWriter(context: {
       input.checkpoint,
     );
     delete input.entry.previousRecoveryCheckpoint;
+    delete input.entry.previousRecoveryCheckpointAt;
   };
 
   const fallBackRunCheckpointToAcceptedWork = (input: {
@@ -547,9 +554,11 @@ export function createRunCheckpointWriter(context: {
       });
     }
     delete input.entry.recovery;
+    delete input.entry.lastProgressAt;
     delete input.entry.storedRecoveryCheckpoint;
     delete input.entry.recoveryMcpImages;
     delete input.entry.previousRecoveryCheckpoint;
+    delete input.entry.previousRecoveryCheckpointAt;
     delete input.entry.retainedRequestDeliveries;
     delete input.entry.journalHandle;
     delete input.entry.loadedCatalogIds;

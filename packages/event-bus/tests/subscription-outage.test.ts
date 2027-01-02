@@ -202,6 +202,29 @@ describe("a subscription in an outage of Redis", () => {
     expect((await subscription.done).status).toBe("ok");
   });
 
+  for (const command of ["group read", "recovery"]) {
+    test(`stops without a failure when its ${command} lost the group`, async () => {
+      const interrupted = Promise.withResolvers<void>();
+      const { raw } = fixture((name, args) => {
+        const matches =
+          command === "group read"
+            ? name === "xreadgroup"
+            : name === "eval" && args[0] === CLAIM_RECOVERABLE_SCRIPT;
+        if (matches) return new ReplyError("NOGROUP No such key or consumer group");
+      });
+      const subscription = (
+        await raw.subscribe(
+          "topic",
+          { ...WORK, onInterruption: () => interrupted.resolve() },
+          reader().handle,
+        )
+      ).unwrap();
+      await withinRedisDeadline(interrupted.promise, "group restoration", 2_000);
+      expect((await subscription.stop()).status).toBe("ok");
+      expect((await subscription.done).status).toBe("ok");
+    });
+  }
+
   test("stops without a failure when Redis refuses a command that the stop has overtaken", async () => {
     const asked = Promise.withResolvers<void>();
     const { raw } = fixture((name, args, client) => {

@@ -1,3 +1,4 @@
+import type { createCoreRequestDelivery } from "@stanley2058/lilac-request-delivery";
 import { nativeThreadId } from "@stanley2058/lilac-surface-contracts/native/native-protocol";
 import type { DiscordRequestRouter } from "@stanley2058/lilac-surface-discord/discord-request-router";
 import type { NativeRuntime } from "@stanley2058/lilac-surface-native/runtime";
@@ -23,6 +24,10 @@ function conversationDelivery(
 
 /** Gives each run to the conversation that created its schedule, or to the heartbeat. */
 export function createSchedulePort(surfaces: {
+  readonly requests?: Pick<
+    ReturnType<typeof createCoreRequestDelivery>["store"],
+    "state" | "answers"
+  >;
   readonly runner: () => { readonly isSessionBusy: (sessionId: string) => boolean } | null;
   readonly isBashDisabled: () => boolean;
   readonly safetyMode: (schedule: Schedule) => SessionSafetyMode;
@@ -34,6 +39,20 @@ export function createSchedulePort(surfaces: {
   readonly heartbeat: () => Omit<HeartbeatService, "stopOutcome"> | null;
 }): SchedulePort {
   return {
+    previousDelivery: (wakeId) =>
+      surfaces.requests?.state(wakeId).match({
+        ok: (record) => {
+          if (record.state === "prepared") return undefined;
+          if (record.state === "terminal" && record.outcome.code === "record-damaged")
+            return "damaged" as const;
+          return "accepted" as const;
+        },
+        err: (error) =>
+          error._tag === "RequestDeliveryNotFound" ? undefined : ("unavailable" as const),
+      }),
+    recordMissed: ({ sessionId }, wakeId, text) =>
+      surfaces.requests?.answers.recordDisruption(sessionId, `schedule:${wakeId}`, text) ??
+      Result.ok(undefined),
     prepare: async () => surfaces.heartbeat()?.prepare(),
     formatRun: (schedule, run, now) => {
       if (schedule.platform !== "heartbeat") return undefined;
@@ -54,12 +73,10 @@ export function createSchedulePort(surfaces: {
       if (schedule.platform === "heartbeat") return true;
       if (surfaces.safetyMode(schedule) === "restricted") return false;
       if (schedule.platform !== "native") return true;
-      return (
-        surfaces.native()?.canRunCommands({
-          threadId: nativeThreadId(schedule.sessionId),
-          userId: schedule.userId,
-        }) === true
-      );
+      return surfaces.native()?.canRunCommands({
+        threadId: nativeThreadId(schedule.sessionId),
+        userId: schedule.userId,
+      });
     },
     deliver: async (run) => {
       const { schedule, wakeId, text } = run;
@@ -73,6 +90,7 @@ export function createSchedulePort(surfaces: {
               threadId: nativeThreadId(schedule.sessionId),
               userId: schedule.userId,
               text,
+              scheduledWake: run.scheduledWake,
               scheduledRun: { title: schedule.title, note: schedule.note },
             }),
           );
@@ -84,6 +102,7 @@ export function createSchedulePort(surfaces: {
               origins: [{ messageId: schedule.originMessageId, userId: schedule.userId }],
               promptText: text,
               isScheduled: true,
+              scheduledWake: run.scheduledWake,
             }),
           );
       }

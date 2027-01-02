@@ -118,24 +118,44 @@ export function joinPromptMessageIds(
   return [...ids].toSorted(compareSnowflakes).slice(-PROMPT_MESSAGE_LIMIT);
 }
 
+function* inputSections(messages: readonly (BusMessageV2 | StoredMessageV1)[]) {
+  for (const message of messages) {
+    if (message.role !== "user" || isGeneratedMessage(message)) continue;
+    if (typeof message.content === "string") {
+      yield* splitSections(message.content);
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === "text") yield* splitSections(part.text);
+    }
+  }
+}
+
+/** History and a batch can have many timestamps. Only the originating message dates this input. */
+export function discordInputTime(
+  messages: readonly (BusMessageV2 | StoredMessageV1)[],
+  messageId: string,
+): number | undefined {
+  for (const text of inputSections(messages)) {
+    const meta = parseSurfaceMetadataLine(text)?.meta;
+    if (meta?.platform !== "discord" || meta.message_id !== messageId) continue;
+    if (typeof meta.message_time !== "string") continue;
+    const time = Date.parse(meta.message_time);
+    if (Number.isFinite(time)) return time;
+  }
+  return undefined;
+}
+
 /** The history of a prompt can leave out messages that its reply chain has. */
 export function discordInputMessageIds(
   messages: readonly (BusMessageV2 | StoredMessageV1)[],
 ): Set<string> {
-  return new Set(
-    messages.flatMap((message) => {
-      if (message.role !== "user" || isGeneratedMessage(message)) return [];
-      const parts =
-        typeof message.content === "string"
-          ? [{ type: "text" as const, text: message.content }]
-          : message.content;
-      return parts.flatMap((part) =>
-        part.type === "text"
-          ? splitSections(part.text).flatMap((text) => discordMessageIdOf(text) ?? [])
-          : [],
-      );
-    }),
-  );
+  const ids = new Set<string>();
+  for (const text of inputSections(messages)) {
+    const id = discordMessageIdOf(text);
+    if (id !== undefined) ids.add(id);
+  }
+  return ids;
 }
 
 export function withoutDiscordInput(

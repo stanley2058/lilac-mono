@@ -28,6 +28,7 @@ export type SubagentRunSettings = {
  */
 export function followUpRunSettings(input: {
   readonly policy: WorkflowRequestPolicy | null;
+  readonly targetModel?: string;
   readonly targetReasoning: ModelReasoningEffort | null;
   readonly requested?: SubagentRunSettings;
   /** Resolves the provider the next run's model maps to now, which may differ after a restart. */
@@ -38,7 +39,7 @@ export function followUpRunSettings(input: {
   providerOptionsOverride?: JSONObject;
 } {
   const { policy, requested, config } = input;
-  const previousModel = policy?.model ?? undefined;
+  const previousModel = policy ? (policy.model ?? undefined) : input.targetModel;
   const previous = policy?.resolvedModelRequest;
   // `read` shows the resolved spec. Naming it, or the alias, keeps the previous selection while it
   // still resolves there, because v2 configs accept only aliases for subagents.
@@ -105,6 +106,7 @@ export function subagentFollowUpRegistration(input: {
     depth: target.depth,
     ...followUpRunSettings({
       policy: input.policy,
+      targetModel: target.model,
       targetReasoning: target.reasoning,
       config: input.config,
     }),

@@ -208,7 +208,7 @@ export function appendGeneratedContextLineage(input: {
   /** Stored form: the lineage cannot align with messages whose attachments are loaded as files. */
   canonicalMessages: readonly StoredMessageV1[];
   injectedMessages: readonly ModelMessage[];
-  source?: "conversation-thread-auto-inject" | "heartbeat-context";
+  source?: "conversation-thread-auto-inject" | "heartbeat-context" | "restart-context";
 }): RunCorePrimaryLineage {
   if (input.lineage?.state === "fresh-only") {
     return { ...input.lineage, reason: "synthetic-thread-search-insertion" };

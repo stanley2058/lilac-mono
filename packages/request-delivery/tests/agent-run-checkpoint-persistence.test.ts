@@ -37,12 +37,14 @@ describe("blob-backed agent run checkpoints", () => {
         transcriptStore,
         messages: [{ role: "user", content: "checkpoint" }],
         nativeOutput: { ordinal: 12, position: 7 },
+        lastProgressAt: 42,
         retainedRequestDeliveries: [],
       })
     ).unwrap();
     journal.close();
     const reopened = new SqliteAgentRunJournal({ dbPath: journalDbPath });
     const recovered = reopened.loadRecoveryHeads().unwrap();
+    expect(recovered.heads[0]?.checkpoint?.lastProgressAt).toBe(42);
     expect(recovered.heads[0]?.checkpoint?.nativeOutput).toEqual({ ordinal: 12, position: 7 });
     reopened.close();
     transcriptStore.close();

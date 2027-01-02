@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createMemoryBlobStore, type BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   createAttemptsExhaustedDeadLetterReason,
@@ -114,6 +114,76 @@ describe("dead-lettered requests", () => {
     expect(errors).toEqual([]);
   });
 
+  function unconfirmedRequest() {
+    expect(
+      value(delivery.store.forgetLostPublication({ requestDeliveryId, streamId: STREAM_ID })),
+    ).toBe(true);
+    return {
+      topic: "cmd.request",
+      type: "cmd.request.message",
+      id: STREAM_ID,
+      ts: 3,
+      key: "request-1",
+      headers: { request_id: "request-1", session_id: "session-1", request_client: "discord" },
+      data: { requestDeliveryId, queue: "prompt", messages: [{ role: "user", content: "hello" }] },
+    };
+  }
+
+  test("retains an unconfirmed publication through a failed intake end and a restart", async () => {
+    const message = unconfirmedRequest();
+    const stopped = deadLetters(async () => Result.err(new Error("storage unavailable")));
+    expect((await stopped.settlement.settle(exhausted(), message)).isErr()).toBe(true);
+    expect(value(delivery.store.findByPublication(STREAM_ID))?.state).toBe("prepared");
+    const restarted = deadLetters();
+    value(await restarted.settlement.settle(exhausted()));
+    expect(restarted.ended).toEqual(["request-1 7-0"]);
+    expect(value(delivery.store.state(requestDeliveryId))).toEqual({
+      state: "terminal",
+      outcome: { kind: "failed", code: "intake-failed" },
+    });
+  });
+
+  test("holds a dead letter until its publication can be stored", async () => {
+    const message = unconfirmedRequest();
+    const refused = spyOn(delivery.store, "recordPublication").mockReturnValueOnce(
+      Result.err(
+        new RequestDeliverySqliteFailure({ code: "SQLITE_FULL", message: "out of space" }),
+      ),
+    );
+    try {
+      const { settlement, ended } = deadLetters();
+      expect((await settlement.settle(exhausted(), message)).isErr()).toBe(true);
+      expect(ended).toEqual([]);
+      value(await settlement.settle(exhausted(), message));
+      expect(ended).toEqual(["request-1 7-0"]);
+    } finally {
+      refused.mockRestore();
+    }
+  });
+
+  test("does not end an unconfirmed request for another session or a different publication", async () => {
+    const message = unconfirmedRequest();
+    const { settlement, ended } = deadLetters();
+    value(
+      await settlement.settle(exhausted(), {
+        ...message,
+        headers: { ...message.headers, session_id: "session-2" },
+      }),
+    );
+    value(await settlement.settle(exhausted(), { ...message, id: "8-0" }));
+    value(
+      await settlement.settle(exhausted(), {
+        ...message,
+        data: { ...message.data, requestDeliveryId: crypto.randomUUID() },
+      }),
+    );
+    expect(value(delivery.store.findByPublication(STREAM_ID))).toBeNull();
+    value(delivery.store.recordPublication({ requestDeliveryId, streamId: "8-0", recordedAt: 3 }));
+    value(await settlement.settle(exhausted(), message));
+    expect(ended).toEqual([]);
+    expect(value(delivery.store.state(requestDeliveryId)).state).toBe("prepared");
+  });
+
   test("reports once when Core ends between the report and the stored dead letter", async () => {
     const { settlement, ended } = deadLetters();
     value(await settlement.settle(exhausted()));
@@ -149,7 +219,11 @@ describe("dead-lettered requests", () => {
     const settleWith = (error: RequestDeliverySqliteFailure | RequestDeliveryCodecFailure) =>
       createRequestDeadLetters({
         ...delivery,
-        store: { findByPublication: () => Result.err(error) },
+        store: {
+          findByPublication: () => Result.err(error),
+          load: (id) => delivery.store.load(id),
+          recordPublication: (input) => delivery.store.recordPublication(input),
+        },
         runnerSubscriptionId: "agent-runner",
         logger: { error: () => undefined },
       }).settle(exhausted());

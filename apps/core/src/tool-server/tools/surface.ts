@@ -1,5 +1,6 @@
 import { isMarkedGithubAgentComment } from "@stanley2058/lilac-surface-github/github-comment-marker";
 import type { DiscordSearchService } from "@stanley2058/lilac-discord-store/discord-search-store";
+import { unconfirmedDiscordSend } from "@stanley2058/lilac-discord-store/discord-relay";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { readBunSqlite } from "@stanley2058/lilac-utils/persistence";
 import { z } from "zod";
@@ -1858,7 +1859,15 @@ export class Surface extends DefinedServerTool {
               status: "sent" as const,
               ref,
             })),
-      );
+      ).mapError((failure) => {
+        if (target.sessionRef.platform !== "discord" || failure.code !== "surface_unavailable")
+          return failure;
+        return serverToolFailure({
+          ...failure,
+          retryable: false,
+          message: unconfirmedDiscordSend(target.sessionRef.channelId),
+        });
+      });
       if (sent.status === "queued")
         return Result.ok({
           ok: true as const,

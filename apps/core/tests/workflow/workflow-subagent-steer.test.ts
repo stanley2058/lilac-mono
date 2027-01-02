@@ -95,6 +95,15 @@ function recordDeliveries(bus: ReturnType<typeof createLilacBus>) {
       record: accepted.get(requestDeliveryId),
       source: "new",
     }),
+    hasEnded: (requestDeliveryId: string) => Result.ok(ends.has(requestDeliveryId)),
+    replaceAcceptedWork: ({
+      requestDeliveryId,
+      work,
+    }: Parameters<BusAgentRunnerRequestDelivery["replaceAcceptedWork"]>[0]) => {
+      const record = { ...accepted.get(requestDeliveryId)!, work };
+      accepted.set(requestDeliveryId, record);
+      return Result.ok(record);
+    },
     terminalize: async (end: { requestDeliveryId: string; outcome: unknown }) => {
       ends.set(end.requestDeliveryId, end.outcome);
       return Result.ok(undefined);

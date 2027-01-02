@@ -66,10 +66,15 @@ export type AgentRunnerRetainedRequestDelivery = {
 };
 
 export type Enqueued = {
+  expired?: boolean;
   nativeHistoryProviderState?: HistoryProviderState;
   requestDeliveryId?: string;
+  acceptedWork?: CoreAcceptedRequestWork;
   /** The delivery is recorded as soon as its prompt is put together. */
   promptComposedTs?: number;
+  /** Wall time minus monotonic time in this process, initially sampled at admission. */
+  clockOffset?: number;
+  lastProgressAt?: number;
   /** The messages in the chat that the prompt covers. Undefined when that is not known. */
   promptMessageIds?: readonly string[];
   requestId: string;
@@ -104,6 +109,7 @@ export type Enqueued = {
   storedRecoveryCheckpoint?: StoredMessageV1[];
   recoveryMcpImages?: McpImageCheckpointReference[];
   previousRecoveryCheckpoint?: AgentRunCheckpointV1;
+  previousRecoveryCheckpointAt?: number;
   loadedCatalogIds?: readonly string[];
   questionResultIds?: readonly string[];
   acceptedCorePrimaryLineage?: RunCorePrimaryLineage;
@@ -243,14 +249,26 @@ export function removeQueuedEntriesByReference(
   return before - queue.length;
 }
 
-/** A run that had begun comes before the input that waited for it, whatever order the store lists them in. */
+/** The request owns its deadline and its controls, whatever order the store lists them in. */
 export function enqueueResumed(queue: Enqueued[], entry: Enqueued): void {
-  if (!entry.journalHandle) {
-    queue.push(entry);
+  if (entry.journalHandle) {
+    const lastBegun = queue.findLastIndex(({ journalHandle }) => journalHandle !== undefined);
+    queue.splice(lastBegun + 1, 0, entry);
     return;
   }
-  const lastBegun = queue.findLastIndex(({ journalHandle }) => journalHandle !== undefined);
-  queue.splice(lastBegun + 1, 0, entry);
+  if (entry.queue === "prompt" && !isCancelControlEntry(entry)) {
+    const firstInput = queue.findIndex(({ requestId, raw, journalHandle, queue: mode }) => {
+      if (journalHandle) return false;
+      const control = parseRequestControlFromRaw(raw);
+      if (control.cancel) return isEndedBy({ requestId, control }, entry, queue);
+      return mode !== "prompt" && entry.requestId === requestId;
+    });
+    if (firstInput >= 0) {
+      queue.splice(firstInput, 0, entry);
+      return;
+    }
+  }
+  queue.push(entry);
 }
 
 /** Missed input comes first, because a new request can take it over until its delivery ends. */
@@ -279,7 +297,7 @@ export function groupQueueCancellationEntries(
   return [...groups.values()].sort((a, b) => Number(b.isMissedInput) - Number(a.isMissedInput));
 }
 
-export type UnconsumedControlDisposition = "requeue" | "abandon" | "cancel" | "release";
+export type UnconsumedControlDisposition = "requeue" | "abandon" | "cancel" | "expire" | "release";
 
 /**
  * Unconsumed controls normally go back to the session queue. A run left for recovery keeps
@@ -290,6 +308,7 @@ export function unconsumedControlDisposition(input: {
   readonly terminalPanic: boolean;
   readonly terminalized: boolean;
   readonly cancelled: boolean;
+  readonly expired?: boolean;
   readonly workflowRequest: boolean;
 }): UnconsumedControlDisposition {
   switch (true) {
@@ -297,6 +316,8 @@ export function unconsumedControlDisposition(input: {
       return "release";
     case input.cancelled:
       return "cancel";
+    case input.expired:
+      return "expire";
     case input.workflowRequest:
       return "abandon";
     default:
@@ -352,6 +373,7 @@ export type SessionQueue = {
     anthropicThinkingRepaired?: boolean;
     /** Set while the last model turn ended with a full answer and no other turn has started. */
     finishedReply: FinishedReply | undefined;
+    lastProgressAt: number;
     corePrimaryLineage?: RunCorePrimaryLineage;
     toolAuthority: LineageToolAuthority;
     questionContinuation: QuestionContinuation;
@@ -408,6 +430,7 @@ export type SessionQueue = {
         readonly anthropicThinkingRepaired?: boolean;
         readonly finishedReply?: FinishedReply;
         readonly publishedText: string;
+        readonly lastProgressAt: number;
         readonly acknowledgeNews: () => void;
         readonly response: RunResponse;
       } | null;
@@ -433,8 +456,8 @@ export type SessionQueue = {
  */
 export function isEndedBy(
   { requestId, control }: { readonly requestId: string; readonly control: RequestControl },
-  entry: Enqueued,
-  queue: readonly Enqueued[],
+  entry: Pick<Enqueued, "requestId" | "raw">,
+  queue: readonly Pick<Enqueued, "queue" | "raw">[],
 ): boolean {
   const target = control.cancelQueued ? control.targetMessageId : null;
   if (target !== null && isRequestOfMessage(entry.raw, target)) return true;
@@ -464,10 +487,8 @@ export function takeRecoveredCancel(
   if (!cancel) return null;
   const control = parseRequestControlFromRaw(cancel.raw);
   const cancelledInput = queue.slice(0, cancelIndex).filter((entry) => {
-    if (reservedQueueEntries.has(entry)) return false;
-    if (entry.requestId === first.requestId)
-      return isEndedBy({ requestId: first.requestId, control }, entry, queue);
-    return entry.queue !== "prompt" && parseRequestControlFromRaw(entry.raw).requiresActive;
+    if (reservedQueueEntries.has(entry) || entry.requestId !== first.requestId) return false;
+    return isEndedBy({ requestId: first.requestId, control }, entry, queue);
   });
   removeQueuedEntriesByReference(queue, [cancel, ...cancelledInput]);
   return { cancel, cancelledInput };
@@ -508,7 +529,7 @@ export function mergeQueuedControlsForRecovery(
   for (let index = 0; index < queue.length;) {
     const entry = queue[index]!;
     const control = parseRequestControlFromRaw(entry.raw);
-    const targetsRecoveredRun = entry.requestId === first.requestId || control.requiresActive;
+    const targetsRecoveredRun = entry.requestId === first.requestId;
     const isActiveControl = entry.queue !== "prompt" && !control.cancel && targetsRecoveredRun;
     if (!isActiveControl || entry.journalHandle || reservedQueueEntries.has(entry)) {
       index += 1;
@@ -563,7 +584,8 @@ export function mergeQueuedForSameRequest(
 
   for (let i = 0; i < queue.length;) {
     const next = queue[i]!;
-    const isInputOfRequest = next.requestId === first.requestId && !next.journalHandle;
+    const isInputOfRequest =
+      next.requestId === first.requestId && !next.journalHandle && !isCancelControlEntry(next);
     if (!isInputOfRequest || reservedQueueEntries.has(next)) {
       i += 1;
       continue;

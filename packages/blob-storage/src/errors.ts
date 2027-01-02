@@ -13,6 +13,7 @@ export class BlobInvalidConfiguration extends TaggedError("BlobInvalidConfigurat
 }> {}
 
 export class BlobInvalidInput extends TaggedError("BlobInvalidInput")<{
+  readonly expiredStagingDeadline?: number;
   readonly message: string;
 }> {}
 

@@ -53,12 +53,20 @@ export class AnswerMessages {
 
   /** Takes over a message that was recorded elsewhere. */
   adopt(part: string, ref: MsgRef): void {
+    if (this.hasActiveRef(ref)) return;
     this.#save({ key: newKey(), part, createdAt: Date.now(), ref });
+  }
+
+  hasActiveRef(ref: MsgRef): boolean {
+    return this.list().some(
+      (message) => message.part !== null && message.ref?.messageId === ref.messageId,
+    );
   }
 
   /** Gives a part the message that already shows it, also one that was going to be discarded. */
   take(part: string | null, ref: MsgRef): void {
     const unheard = part === null ? undefined : this.find(part);
+    if (unheard?.ref?.messageId === ref.messageId) return;
     if (unheard) this.removed(unheard.key);
     const known = this.list().find((message) => message.ref?.messageId === ref.messageId);
     this.#save({ ...(known ?? { key: newKey(), createdAt: Date.now(), ref }), part });
@@ -94,7 +102,13 @@ export class AnswerMessages {
     const message = this.#messages.get(key);
     if (!message) return;
     this.#messages.delete(key);
-    if (message.ref) this.#removedIds.add(message.ref.messageId);
+    // The key of a lost send and a later text match can both name the same physical message.
+    const { ref, ...obsolete } = message;
+    if (ref && this.list().some((other) => other.ref?.messageId === ref.messageId)) {
+      this.#storage?.remove(obsolete);
+      return;
+    }
+    if (ref) this.#removedIds.add(ref.messageId);
     this.#storage?.remove(message);
   }
 

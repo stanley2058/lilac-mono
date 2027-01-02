@@ -60,7 +60,7 @@ function select(
       platform: "discord",
       channelId: "chan",
       transcriptStore: storeFor(snapshots),
-    }),
+    }).unwrap(),
     currentRequestId: "current",
     currentMessageIds: new Set(more.currentMessageIds),
     endedTurn: more.endedTurn,

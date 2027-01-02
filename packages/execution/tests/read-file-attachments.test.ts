@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -391,6 +391,32 @@ describe("read attachments", () => {
     controller.abort();
     const model = await read.toModelOutput!({ toolCallId: "aborted-image", input, output });
     expect(model.type).toBe("error-text");
+  });
+
+  it("stops a stalled URL read and tells the model which limit expired", async () => {
+    const deadline = new AbortController();
+    using timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const caller = new AbortController();
+    const read = fsTool(baseDir, {
+      readFileDirectImageSupported: true,
+      readRemoteMedia: async ({ abortSignal }) => {
+        deadline.abort();
+        expect(abortSignal?.aborted).toBe(true);
+        return Result.err(new Error("connection closed"));
+      },
+    }).read;
+    const output = await resolveExecuteResult(
+      read.execute!(
+        { path: "https://example.test/image.png" },
+        { toolCallId: "stalled", messages: [], context: {}, abortSignal: caller.signal },
+      ),
+    );
+    expect(timeout).toHaveBeenCalledWith(120_000);
+    expect(caller.signal.aborted).toBe(false);
+    expect(output).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("timed out after 120s") },
+    });
   });
 
   it("returns URL images through the existing attachment output", async () => {

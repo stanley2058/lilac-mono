@@ -73,6 +73,18 @@ describe("the runs of an answer", () => {
     expect(beginUnstored()).toBeUndefined();
   });
 
+  test("binds an unstored run to the accepted prompt before a newly prepared steer", () => {
+    const { answers, setDelivery, database } = createTestAnswers();
+    setDelivery("request", "accepted");
+    database.run(
+      "INSERT INTO request_delivery_records VALUES ('steer', 'request', 'prepared', 2, NULL, NULL)",
+    );
+    answers
+      .beginUnstoredRun({ requestId: "request", platform: "discord", sessionId: "channel", now: 3 })
+      .unwrap();
+    expect(answers.get("request").unwrap()?.requestDeliveryId).toBe("one");
+  });
+
   test("keeps the runs of a request that has not ended, or whose end may not be shown", () => {
     const { answers, beginRun, setDelivery } = createTestAnswers();
     for (const requestId of ["ended", "open", "unshown"]) beginRun({ requestId, now: 1 });

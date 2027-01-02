@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { buildGeneratedMessage } from "@stanley2058/lilac-agent";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import type { SurfaceOperationResult } from "@stanley2058/lilac-surface-contracts/adapter";
@@ -11,6 +11,7 @@ import type {
   SurfaceMessage,
 } from "@stanley2058/lilac-surface-contracts/types";
 import { Result } from "better-result";
+import { TranscriptStoreSqliteDriverFailure } from "@stanley2058/lilac-transcript/transcript-store";
 import { SnowflakeUtil } from "discord.js";
 import { SurfaceAdapterStub } from "../../surface-contracts/tests/helpers/surface-adapter-stub";
 import { TemporaryTranscriptStore } from "../../transcript/tests/helpers/migrated-transcript-db";
@@ -209,6 +210,69 @@ describe("each message is in a prompt once", () => {
         });
     return composed.unwrap();
   }
+
+  it.each(["message", "plan"])(
+    "does not inherit a reply from the %s across an uncached bot post",
+    async (source) => {
+      const reply = said(3, "ask-reply", "user", source === "message" ? 2 : undefined);
+      const mention = said(5, "<@bot> !continue=20 ask-now");
+      const adapter = new ChannelAdapter([
+        said(1, "ask-before"),
+        said(2, "ask-parent"),
+        reply,
+        said(4, "say-between", "bot"),
+        mention,
+      ]);
+      spyOn(adapter, "planMergeBlockEndingAt").mockImplementation(async (ref) =>
+        Result.ok(ref.messageId === mention.ref.messageId ? [reply.ref, mention.ref] : [ref]),
+      );
+      spyOn(adapter, "planReplyChain").mockImplementation(async (ref) =>
+        Result.ok(
+          ref.messageId === reply.ref.messageId ? [adapter.messages[1]!.ref, reply.ref] : [ref],
+        ),
+      );
+      const result = await composeRecentChannelMessages(adapter, {
+        platform: "discord",
+        botUserId: "bot",
+        botName: "lilac",
+        sessionId: CHANNEL,
+        limit: 20,
+        triggerMsgRef: mention.ref,
+        triggerType: "mention",
+      });
+      expect(result.unwrap().chainMessageIds).toEqual(
+        adapter.messages.map(({ ref }) => ref.messageId),
+      );
+    },
+  );
+
+  it("retries a failed checkpoint lookup instead of treating it as an unlinked post", async () => {
+    const adapter = new ChannelAdapter([said(1, "say-old", "bot"), said(2, "ask-now")]);
+    const read = spyOn(transcripts, "getTranscriptBySurfaceMessage").mockReturnValueOnce(
+      Result.err(
+        new TranscriptStoreSqliteDriverFailure({
+          operation: "read",
+          code: "SQLITE_BUSY",
+          message: "busy",
+        }),
+      ),
+    );
+    const attempt = () =>
+      composeRecentChannelMessages(adapter, {
+        platform: "discord",
+        botUserId: "bot",
+        botName: "lilac",
+        sessionId: CHANNEL,
+        limit: 8,
+        triggerMsgRef: adapter.messages[1]!.ref,
+        transcriptStore: transcripts,
+      });
+    expect((await attempt()).match({ ok: () => "ok", err: (error) => error._tag })).toBe(
+      "SurfaceUnavailable",
+    );
+    expect((await attempt()).unwrap().chainMessageIds).toHaveLength(2);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 
   it("does not repeat a joined message that the summarized conversation has", async () => {
     save({

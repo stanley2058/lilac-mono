@@ -35,6 +35,35 @@ it("gives a key that fits into a Discord nonce", () => {
   expect(new AnswerMessages().claim("final:0").key.length).toBeLessThanOrEqual(25);
 });
 
+it("keeps the original nonce and transcript link when taking the same message again", () => {
+  const writes: string[] = [];
+  const messages = new AnswerMessages([], {
+    save: ({ key }) => void writes.push(key),
+    remove: ({ key }) => void writes.push(key),
+  });
+  const { key } = messages.claim("final:0");
+  messages.created(key, refOf("m_1"));
+  messages.take("final:0", refOf("m_1"));
+  expect(writes).toEqual([key, key]);
+  expect(messages.wasRemoved(refOf("m_1"))).toBe(false);
+});
+
+it("drops the obsolete nonce without unlinking a message still in use", () => {
+  const removed: (string | undefined)[] = [];
+  const messages = new AnswerMessages([], {
+    save: () => {},
+    remove: ({ ref }) => void removed.push(ref?.messageId),
+  });
+  const ref = refOf("m_1");
+  const { key } = messages.claim("preview:0:0");
+  messages.created(key, ref);
+  messages.created(messages.claim("final:0").key, ref);
+  messages.removed(key);
+  expect(removed).toEqual([undefined]);
+  expect(messages.wasRemoved(ref)).toBe(false);
+  expect(messages.find("final:0")?.ref).toEqual(ref);
+});
+
 it("discards a message without a record, unless it can be one whose creation is recorded", () => {
   const messages = new AnswerMessages();
   messages.created(messages.claim("final:0").key, refOf("m_1"));

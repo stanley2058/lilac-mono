@@ -7,6 +7,7 @@ import {
   type CorePrimaryLineageV2,
   type RequestQueueMode,
 } from "@stanley2058/lilac-event-bus";
+import { createFreshOnlyLineage } from "@stanley2058/lilac-event-bus/run-primary-lineage";
 import type { BlobHandleV1, BlobStore } from "@stanley2058/lilac-blob-storage";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import type { Logger } from "@stanley2058/simple-module-logger";
@@ -547,6 +548,7 @@ export async function publishSingleMessage(
     msgRef: MsgRef;
     ingressMessage?: SurfaceMessage;
     transformUserText?: (text: string) => string;
+    contextNotice?: string;
     raw?: Record<string, unknown>;
   }>,
 ): Promise<ResultType<DiscordRequestPublication, DiscordRequestPublishError>> {
@@ -573,8 +575,18 @@ export async function publishSingleMessage(
     transformUserText: params.input.transformUserText,
   });
   if (composed.isErr()) return Result.err(composed.error);
-  const composition = composed.value;
-  if (!composition) return Result.ok({ alreadyHandled: false, messageIds: [] });
+  if (!composed.value) return Result.ok({ alreadyHandled: false, messageIds: [] });
+  // A saved projection holds only the user's text. This notice belongs to the fallback prompt.
+  const composition: RequestCompositionResult = params.input.contextNotice
+    ? {
+        ...composed.value,
+        messages: [
+          { role: "user", content: params.input.contextNotice },
+          ...composed.value.messages,
+        ],
+        corePrimaryLineage: createFreshOnlyLineage("missing-channel-context"),
+      }
+    : composed.value;
   const surfaceMessageResult = ingressMessage
     ? Result.ok(ingressMessage)
     : await params.adapter.readMsg(params.input.msgRef);

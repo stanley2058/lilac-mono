@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +24,7 @@ import { withMessages } from "../../../../packages/surface-discord/tests/helpers
 
 const roots: string[] = [];
 afterEach(async () => {
+  setSystemTime();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -33,7 +34,9 @@ async function replyWait(deadlineAt: number | null = null) {
   roots.push(root);
   const dbPath = migratedWorkflowDb(path.join(root, "workflow.sqlite"));
   let store = new DurableWorkflowStore(dbPath);
+  // The Discord router checks the age of an unclaimed reply against the wall clock.
   let now = 100;
+  setSystemTime(now);
   createRunAndWait(store, {
     runId: "run",
     operationId: "reply",
@@ -134,6 +137,7 @@ async function replyWait(deadlineAt: number | null = null) {
     wait: () => store.getWait("run", "reply").unwrap(),
     setNow: (value: number) => {
       now = value;
+      setSystemTime(now);
     },
     reopenStore: () => {
       store.close();
@@ -209,6 +213,17 @@ it.each(["cancelled", "in need of a person"])("routes a reply to a run that is %
 
   expect(fixture.routed).toEqual(["reply"]);
   expect(fixture.wait()?.state).not.toBe("resolved");
+});
+
+it("lets an open workflow wait consume an eight-day-old reply", async () => {
+  const day = 24 * 60 * 60_000;
+  await using fixture = await replyWait(9 * day);
+  fixture.setNow(100 + 8 * day);
+  await fixture.startRouter();
+  await fixture.send("reply");
+
+  expect(fixture.wait()).toMatchObject({ state: "resolved", result: { messageId: "reply" } });
+  expect(fixture.routed).toEqual([]);
 });
 
 it("does not route a consumed reply that is delivered again after an hour of downtime", async () => {

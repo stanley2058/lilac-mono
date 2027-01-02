@@ -72,7 +72,10 @@ export function workflowReadFailure(message: string) {
 export class NativeWorkflows {
   constructor(
     private readonly options: {
-      native: Pick<NativeStore, "getUser" | "getThread" | "getThreadRecord" | "setWorkflowActive">;
+      native: Pick<
+        NativeStore,
+        "getUser" | "getThread" | "getThreadRecord" | "setWorkflowActive" | "clearEndedWorkflows"
+      >;
       surface: Pick<NativeSurfaceStore, "readMessage">;
       workflows: DurableWorkflowStore;
     },
@@ -92,6 +95,7 @@ export class NativeWorkflows {
 
   seedActive() {
     return Result.gen(function* (this: NativeWorkflows) {
+      const active = new Set<string>();
       let before: { createdAt: number; runId: string } | undefined;
       for (;;) {
         const runs = yield* this.options.workflows
@@ -104,12 +108,16 @@ export class NativeWorkflows {
           .mapError(() => nativeFailure("sqlite", "Workflows are unavailable"));
         for (const run of runs) {
           const threadId = runThreadId(run);
-          if (threadId) this.options.native.setWorkflowActive(threadId, run.runId, true);
+          if (!threadId) continue;
+          active.add(run.runId);
+          this.options.native.setWorkflowActive(threadId, run.runId, true);
         }
         const last = runs.at(-1);
-        if (!last || runs.length < SEED_PAGE_SIZE) return Result.ok(undefined);
+        if (!last || runs.length < SEED_PAGE_SIZE) break;
         before = { createdAt: last.createdAt, runId: last.runId };
       }
+      this.options.native.clearEndedWorkflows(active);
+      return Result.ok(undefined);
     }, this);
   }
 

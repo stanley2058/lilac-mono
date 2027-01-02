@@ -177,6 +177,7 @@ describe("startBusAgentRunner production path", () => {
             requestClient: "discord",
             queue: "prompt",
             raw: originRaw("discord", "user-a", sessionId, "first"),
+            safetyMode: "trusted",
             messages: [
               {
                 role: "user",
@@ -505,8 +506,8 @@ Alex, can you check?`,
         (
           await runner.resumeAcceptedDelivery(accepted, {
             state: "active",
-            createdAt: 1,
-            updatedAt: 2,
+            createdAt: Date.now() - 1,
+            updatedAt: Date.now(),
             handle: { runId: requestDeliveryId, requestId, sessionId: "channel", sequence: 2 },
             checkpoint: {
               version: 1,
@@ -1083,8 +1084,8 @@ it.each([
               sequence: 2,
             },
             state: "active",
-            createdAt: 1,
-            updatedAt: 2,
+            createdAt: Date.now() - 1,
+            updatedAt: Date.now(),
             checkpoint: {
               version: 1,
               messages: await persistMessages(checkpointMessages),

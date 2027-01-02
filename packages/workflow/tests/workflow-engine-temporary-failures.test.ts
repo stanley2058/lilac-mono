@@ -95,6 +95,103 @@ const endOf = (store: DurableWorkflowStore) => {
 const hasEnded = (store: DurableWorkflowStore) => (): boolean =>
   !["queued", "running"].includes(endOf(store).state ?? "");
 
+it("does not read the store when shutdown interrupts the dispatch announcement", async () => {
+  const raw = new LiveCapturingRawBus();
+  await using harness = openWorkflowHarness({ raw });
+  const { store } = harness;
+  createApprovedRun(store);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const publish = raw.publish.bind(raw);
+  spyOn(raw, "publish").mockImplementation(async (message, options) => {
+    if (
+      message.type === lilacEventTypes.EvtWorkflowOperationChanged &&
+      (message.data as { state: string }).state === "dispatched"
+    ) {
+      entered.resolve();
+      await release.promise;
+    }
+    return publish(message, options);
+  });
+  const engine = harness.engine({ subscriptionId: "shutdown-during-dispatch" });
+  await engine.start();
+  await entered.promise;
+  const reads = spyOn(store, "getOperation");
+  const stopping = engine.stop();
+  release.resolve();
+  await stopping;
+  expect(reads).not.toHaveBeenCalled();
+});
+
+it.each([599_999, 600_000, 600_001])(
+  "honors the upload deadline after a %i ms pause",
+  async (gap) => {
+    await using harness = openWorkflowHarness();
+    const { store } = harness;
+    createApprovedRun(store, "run-1", { maxOutputBytes: 200_000 });
+    let attempts = 0;
+    let deadline = 0;
+    let noticeAttempts = 0;
+    const notices: string[] = [];
+    const delayed = new Proxy(blobStore, {
+      get(target, key) {
+        if (key !== "startStagedUpload") {
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+        return (input: Parameters<BlobStore["startStagedUpload"]>[0]) => {
+          deadline = input.stagingExpiresAt;
+          const clock = spyOn(Date, "now").mockReturnValue(deadline - 600_000 + gap);
+          try {
+            return target.startStagedUpload(input);
+          } finally {
+            clock.mockRestore();
+          }
+        };
+      },
+    });
+    const engine = harness.engine({
+      subscriptionId: "expired-artifact",
+      unavailableRetryMs: 1,
+      recordDisruption(sessionId, key, text) {
+        noticeAttempts++;
+        if (gap > 600_000 && noticeAttempts === 1)
+          return Result.err(Object.assign(new Error("busy"), { code: "SQLITE_BUSY" }));
+        notices.push(`${sessionId} ${key} ${text}`);
+        return Result.ok(undefined);
+      },
+      blobStore: delayed,
+      async dispatchAgentRequest() {
+        attempts++;
+        return {
+          state: "resolved",
+          output: String(gap).padEnd(70_000, "x"),
+          detail: null,
+          usage: null,
+        };
+      },
+    });
+    await engine.start();
+    await waitFor(hasEnded(store));
+    expect(attempts).toBe(1);
+    expect(store.countActiveRuns()).toBe(0);
+    if (gap < 600_000) {
+      expect(notices).toHaveLength(0);
+      expect(endOf(store).state).toBe("succeeded");
+      return;
+    }
+    const { state, detail } = endOf(store);
+    expect(state).toBe("failed");
+    expect(detail).toContain("Workflow artifact upload expired");
+    expect(detail).toContain(new Date(deadline).toISOString());
+    expect(detail).toContain("Check completed steps");
+    expect(noticeAttempts).toBe(gap === 600_000 ? 1 : 2);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("channel-1 workflow:run-1:");
+    expect(notices[0]).toContain(detail!);
+  },
+);
+
 describe("WorkflowEngine with a temporary failure", () => {
   it.each([
     ["upload", "startStagedUpload", () => new BlobUploadReservationFailed({ message: "busy" })],

@@ -4,6 +4,7 @@ import type {
   ToolSet,
   TextStreamPart,
   ModelMessage,
+  UserModelMessage,
 } from "ai";
 import { normalizeToolCallInputValue } from "@stanley2058/lilac-utils/tool-call-input-normalization";
 import type { AgentAdapter } from "../../agent-adapter";
@@ -200,6 +201,7 @@ export type AiSdkPiAgentOptions<TOOLS extends ToolSet = ToolSet> = AgentOptions<
     options: Omit<AiSdkPiAgentOptions<TOOLS>, "adapterFactory">,
   ) => AgentAdapter<AgentExecutionHost<TOOLS>>;
   prepareModelCall?: PrepareModelCall;
+  beforeProviderRetry?: (messages: readonly ModelMessage[]) => readonly UserModelMessage[];
   streamTextMaxRetries?: number;
   sendToolsToModel?: boolean;
   experimentalDownload?: DownloadFunction;

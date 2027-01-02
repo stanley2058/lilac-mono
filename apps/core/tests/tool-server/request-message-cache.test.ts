@@ -70,6 +70,38 @@ function trustedUnknownProjection(input: {
 }
 
 describe("request message cache", () => {
+  it.each([true, false])(
+    "keeps cancellation identity out of prompt recovery, cancel first: %s",
+    (cancelFirst) => {
+      const cache = createRequestMessageCache();
+      const prompt = requestMessage({
+        eventId: "prompt",
+        requestId: "discord:channel-1:message-1",
+        raw: {
+          authenticatedOrigin: {
+            platform: "discord",
+            userId: "author",
+            sessionRef: { platform: "discord", channelId: "channel-1" },
+            messageRef: { platform: "discord", channelId: "channel-1", messageId: "message-1" },
+          },
+        },
+      });
+      const cancel = requestMessage({
+        eventId: "cancel",
+        requestId: "discord:channel-1:message-1",
+        messages: [],
+        raw: { cancel: true, userId: "moderator", messageId: "message-1" },
+      });
+      cancel.data.queue = "interrupt";
+      for (const message of cancelFirst ? [cancel, prompt] : [prompt, cancel])
+        expect(cache.cacheMessage(message).status).toBe("ok");
+      expect(cache.getOrigin(prompt.headers!.request_id!)?.authenticatedOrigin?.userId).toBe(
+        "author",
+      );
+      expect(cache.get(prompt.headers!.request_id!)).toEqual(prompt.data.messages);
+    },
+  );
+
   it("preserves structured resources in current-request and alias message caches", () => {
     const cache = createRequestMessageCache();
     const resource = {

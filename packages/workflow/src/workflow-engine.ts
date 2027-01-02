@@ -36,6 +36,7 @@ import {
   errorCode,
   formatTaggedErrorForLog,
   isPanic,
+  isTemporarySqliteFailure,
   type DurableResolvedModelRequest,
 } from "@stanley2058/lilac-utils";
 
@@ -526,6 +527,11 @@ export class WorkflowEngine {
       }) => Promise<void>;
       createDispatchEpoch?: () => string;
       reportFatalError?: (error: Error) => void;
+      recordDisruption?: (
+        sessionId: string,
+        key: string,
+        text: string,
+      ) => ResultType<void, Error & { readonly code: string }>;
       validateAgentSelection?: (input: {
         profile: string;
         model?: string;
@@ -806,6 +812,8 @@ export class WorkflowEngine {
   }
 
   private async storeValue(
+    run: WorkflowRun,
+    step: string,
     value: JsonValue,
     maxBytes: number,
     signal: AbortSignal | undefined,
@@ -821,7 +829,34 @@ export class WorkflowEngine {
         }),
       () => signal?.aborted === true,
     );
-    return stored.mapError((error) => workflowExecutionFailure(error));
+    return stored.match<Promise<WorkflowExecutionResult<WorkflowArtifactReference>>>({
+      ok: async (reference) => Result.ok(reference),
+      err: async (error) => {
+        if (error instanceof WorkflowArtifactIoFailed && error.code === "WORKFLOW_UPLOAD_DEADLINE")
+          await this.reportExpiredUpload(run, step, error.message, signal);
+        return Result.err(workflowExecutionFailure(error));
+      },
+    });
+  }
+
+  private async reportExpiredUpload(
+    run: WorkflowRun,
+    step: string,
+    detail: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const { recordDisruption } = this.input;
+    const sessionId = run.origin.sessionId;
+    if (!sessionId || !recordDisruption || this.stopping || signal?.aborted) return;
+    const key = `workflow:${run.runId}:${step}`;
+    const text = `Workflow ${run.runId}, ${step}. ${detail}`;
+    const notice = await this.repeatWhile(
+      isTemporarySqliteFailure,
+      async () => recordDisruption(sessionId, key, text),
+      () => signal?.aborted === true,
+    );
+    if (notice.isErr())
+      this.logger.error("Workflow expiry notice was not saved", { code: notice.error.code });
   }
 
   /** Announces what the store already holds. */
@@ -1732,6 +1767,10 @@ export class WorkflowEngine {
     signal: AbortSignal,
     reconcile: boolean,
   ): Promise<WorkflowExecutionResult<JsonValue>> {
+    const active = (): WorkflowExecutionResult<void> =>
+      signal.aborted || this.stopping
+        ? Result.err(workflowExecutionFailure("Workflow operation was interrupted"))
+        : Result.ok(undefined);
     const { profile, model, reasoning, options: providerOptions } = input.options;
     const expectedRequestId = workflowAgentRequestId(
       run.runId,
@@ -1792,6 +1831,7 @@ export class WorkflowEngine {
       }
       if (handoff.status === "receipt") {
         result = yield* Result.await(adoptReceipt(handoff.receipt));
+        yield* active();
       } else {
         const agentCwd = input.options.cwd;
         const liveOwner = handoff.status === "live";
@@ -1914,6 +1954,7 @@ export class WorkflowEngine {
             ),
           );
         }
+        yield* active();
         if (!keepsDispatch) {
           const dispatched = yield* captureStoreCall(() =>
             this.input.store.authorizeAgentDispatch({
@@ -1939,6 +1980,7 @@ export class WorkflowEngine {
               this.publishOperation(revision, operation, "dispatched", "queued"),
             ),
           );
+          yield* active();
           current =
             (yield* this.input.store
               .getOperation(run.runId, operation.operationId)
@@ -1970,9 +2012,7 @@ export class WorkflowEngine {
           ),
         );
         if (result.interruption) return Result.err(result.interruption);
-        if (signal.aborted) {
-          return Result.err(workflowExecutionFailure("Workflow operation was interrupted"));
-        }
+        yield* active();
         adoptedTerminalReceipt ||=
           result.source === "receipt" || result.source === "terminal_receipt";
         const isAmbiguous =
@@ -2006,15 +2046,9 @@ export class WorkflowEngine {
       let latest = yield* this.input.store
         .getOperation(run.runId, operation.operationId)
         .mapError((error) => workflowExecutionFailure(error));
-      if (this.stopping) {
-        return Result.err(workflowExecutionFailure("Workflow engine stopped for durable recovery"));
-      }
       const currentRun = yield* this.input.store
         .getRun(run.runId)
         .mapError((error) => workflowExecutionFailure(error));
-      if (signal.aborted) {
-        return Result.err(workflowExecutionFailure("Workflow operation was interrupted"));
-      }
       if (currentRun?.claimedBy !== this.workerId) {
         return Result.err(
           workflowExecutionFailure("Workflow operation lease was lost before completion"),
@@ -2045,6 +2079,7 @@ export class WorkflowEngine {
             this.publishOperation(revision, operation, "dispatched", "queued"),
           ),
         );
+        yield* active();
         latest =
           (yield* this.input.store
             .getOperation(run.runId, operation.operationId)
@@ -2081,8 +2116,15 @@ export class WorkflowEngine {
       let resultArtifact: WorkflowArtifactReference | null = null;
       if (result.state === "resolved" && outputBytes > WORKFLOW_INLINE_VALUE_BYTES) {
         resultArtifact = yield* Result.await(
-          this.storeValue(result.output, revision.limits.maxOperationOutputBytes, signal),
+          this.storeValue(
+            run,
+            operation.operationId,
+            result.output,
+            revision.limits.maxOperationOutputBytes,
+            signal,
+          ),
         );
+        yield* active();
       }
       if (latest.state === "dispatched" && result.state === "resolved") {
         yield* captureStoreCall(() =>
@@ -2100,6 +2142,7 @@ export class WorkflowEngine {
             this.publishOperation(revision, operation, "running", "dispatched"),
           ),
         );
+        yield* active();
       }
       const terminalOperation = yield* this.input.store
         .getOperation(run.runId, operation.operationId)
@@ -2945,9 +2988,16 @@ export class WorkflowEngine {
       let resultArtifact: WorkflowArtifactReference | null = null;
       if (finalState === "succeeded" && resultBytes > WORKFLOW_INLINE_VALUE_BYTES) {
         const signal = this.ownedClaims.get(current.runId)?.signal;
-        const stored = await this.storeValue(finalResult, revision.limits.maxResultBytes, signal);
+        const stored = await this.storeValue(
+          current,
+          "result",
+          finalResult,
+          revision.limits.maxResultBytes,
+          signal,
+        );
+        if (this.stopping || signal?.aborted) return Result.ok(undefined);
         const failure = stored.match({ ok: () => null, err: (error) => error });
-        if (failure && !failure.temporary && !signal?.aborted)
+        if (failure && !failure.temporary)
           return await this.finishRun(original, "failed", null, failure.message);
         resultArtifact = yield* stored;
       }

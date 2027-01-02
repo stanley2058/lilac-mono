@@ -1512,18 +1512,30 @@ describe("workflow subagent convergence", () => {
       subscriptionId: "test-live-parent-own-result",
       unfinishedRequestIds: () => Result.ok(["parent:own"]),
     });
-    const parent = bridge.registerParent({ parentRequestId: "parent:own" });
+    let interrupted = false;
+    const parent = bridge.registerParent({
+      parentRequestId: "parent:own",
+      interruptedCall: (toolCallId) => interrupted && toolCallId === "tool:delegate",
+    });
     await parent.ready;
     const { runId } = await dispatcher.delegate({
       ...registration(projectRoot, "parent:own"),
       mode: "sync",
+      modelOverride: "selected",
     });
+    expect(store.getRun(runId).unwrap()?.completionTarget).toMatchObject({ model: "selected" });
     store.transitionRun({ runId, from: "queued", to: "running", now: 10 });
     store.transitionRun({ runId, from: "running", to: "succeeded", now: 20, result: "done" });
 
     expect(parent.snapshot().hasPendingCompletions).toBe(false);
     expect(parent.listPending()).toEqual([]);
     expect(parent.listUnreadIdentities()).toMatchObject([{ runId, isAwaited: true }]);
+
+    interrupted = true;
+    expect(parent.snapshot().hasPendingCompletions).toBe(true);
+    expect(parent.listPending()).toMatchObject([{ runId, finalText: "done" }]);
+    await parent.read([runId]);
+    expect(parent.listPending()).toEqual([]);
     await parent.close();
     await bridge.stop();
     await bus.close();

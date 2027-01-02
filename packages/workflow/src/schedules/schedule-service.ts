@@ -1,3 +1,4 @@
+import type { ScheduledWake } from "@stanley2058/lilac-surface-contracts/events";
 import { createLogger, formatTaggedErrorForLog, isPanic } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { preserveToolPanic } from "@stanley2058/lilac-utils/tool-result-adapters";
@@ -27,7 +28,7 @@ import {
   type ScheduleRunReason,
   type ScheduleTiming,
 } from "./schedule-domain";
-import { formatScheduledRunText } from "./schedule-prompt";
+import { formatMissedRun, formatScheduledRunText } from "./schedule-prompt";
 import type {
   ScheduleSession,
   ScheduleStoreError,
@@ -69,13 +70,22 @@ export type SchedulePort = {
   readonly deliver: (input: {
     readonly schedule: Schedule;
     readonly wakeId: string;
+    readonly scheduledWake?: ScheduledWake;
     readonly text: string;
   }) => Promise<ResultType<ScheduleDelivery, Error>>;
   /** Whether a run cannot start yet. A conversation at work is no reason, because it takes the run as input. */
   readonly mustWait: (schedule: Schedule) => boolean;
   readonly isClosed: (schedule: Schedule) => boolean;
-  /** Whether the conversation may still run commands. Its settings can change after the create. */
-  readonly allowsCheck: (schedule: Schedule) => boolean;
+  /** Undefined means the lookup failed. It says nothing about the command. */
+  readonly allowsCheck: (schedule: Schedule) => boolean | undefined;
+  readonly previousDelivery?: (
+    wakeId: string,
+  ) => "accepted" | "damaged" | "unavailable" | undefined;
+  readonly recordMissed?: (
+    schedule: Schedule,
+    wakeId: string,
+    text: string,
+  ) => ResultType<void, Error>;
 };
 
 export type CreateScheduleInput = {
@@ -236,7 +246,8 @@ export class ScheduleService {
   readonly #reportPanic: ((panic: Panic) => void) | undefined;
   readonly #stopping = new AbortController();
   readonly #checks = new Map<string, Promise<void>>();
-  readonly #retries = new Map<string, { attempt: number; at: number }>();
+  #lastTick = 0;
+  #discoverySince = 0;
   #port: SchedulePort | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #tick: Promise<void> | null = null;
@@ -474,6 +485,8 @@ export class ScheduleService {
   /** Runs once the runner and surfaces can accept a run. */
   start(port: SchedulePort): void {
     this.#port = port;
+    this.#lastTick = this.#now();
+    this.#discoverySince = this.#lastTick;
     this.#timer ??= setInterval(() => void this.tick(), SCHEDULE_LIMITS.pollMs);
     this.#timer.unref?.();
     void this.tick();
@@ -520,6 +533,9 @@ export class ScheduleService {
     await this.#port?.prepare?.();
     if (!this.#port || this.#stopping.signal.aborted) return;
     const now = this.#now();
+    if (now - this.#lastTick > 2 * SCHEDULE_LIMITS.pollMs)
+      this.#discoverySince = now - SCHEDULE_LIMITS.pollMs;
+    this.#lastTick = now;
     this.#logFailure(
       "delete-ended",
       this.#store.deleteEndedBefore(now - SCHEDULE_LIMITS.endedRetentionMs),
@@ -539,17 +555,21 @@ export class ScheduleService {
       this.#endClosed(schedule);
       return;
     }
-    if (schedule.runRequestedAt !== null) {
-      this.#prepareRun(schedule, { reason: "requested", dueAt: schedule.runRequestedAt });
-      return;
-    }
     if (schedule.expiresAt !== null && schedule.expiresAt <= now) {
       this.#prepareRun(schedule, { reason: "expired", dueAt: schedule.expiresAt });
       return;
     }
+    if (schedule.runRequestedAt !== null) {
+      this.#prepareRun(schedule, { reason: "requested", dueAt: schedule.runRequestedAt });
+      return;
+    }
     const { check, nextRunAt } = schedule;
     if (nextRunAt === null) return;
-    if (!check) {
+    if (isHeartbeatDiscovery(schedule) && nextRunAt < this.#discoverySince) {
+      this.#advance(schedule, {});
+      return;
+    }
+    if (!check || now >= deliveryDeadline(schedule, { reason: "due", dueAt: nextRunAt })) {
       this.#prepareRun(schedule, { reason: "due", dueAt: nextRunAt });
       return;
     }
@@ -562,9 +582,10 @@ export class ScheduleService {
   }
 
   async #check(schedule: Schedule, check: ScheduleCheck, dueAt: number): Promise<void> {
-    const result = this.#port?.allowsCheck(schedule)
-      ? await this.#runCheck(check, this.#stopping.signal)
-      : CHECK_NOT_ALLOWED;
+    const allowed = this.#port?.allowsCheck(schedule);
+    if (allowed === undefined) return;
+    if (this.#now() >= deliveryDeadline(schedule, { reason: "due", dueAt })) return;
+    const result = allowed ? await this.#runCheck(check, this.#stopping.signal) : CHECK_NOT_ALLOWED;
     // A check that the shutdown stopped says nothing. It runs again at the next start.
     if (this.#stopping.signal.aborted) return;
     const outcome = checkOutcome(result);
@@ -647,6 +668,7 @@ export class ScheduleService {
           state: "ended" as const,
           endReason: "expired" as const,
           nextRunAt: null,
+          runRequestedAt: null,
           updatedAt: now,
         });
       }
@@ -678,26 +700,67 @@ export class ScheduleService {
   async #deliver(stored: Schedule, pendingRun: ScheduledRun): Promise<boolean> {
     const port = this.#port;
     const now = this.#now();
-    const retry = this.#retries.get(pendingRun.wakeId);
     if (!port || this.#stopping.signal.aborted) return false;
-    if (port.mustWait(stored) || (retry && retry.at > now)) return false;
+    const previous =
+      pendingRun.text === null ? undefined : port.previousDelivery?.(pendingRun.wakeId);
+    if (previous === "accepted") {
+      this.#settleRun(stored, pendingRun, {
+        lastRunAt: pendingRun.retry?.startedAt ?? stored.updatedAt,
+        lastError: null,
+      });
+      return true;
+    }
+    if (previous === "damaged") {
+      this.#miss(stored, pendingRun, "The stored request was damaged.");
+      return false;
+    }
+    if (isHeartbeatDiscovery(stored) && pendingRun.dueAt < this.#discoverySince) {
+      this.#settleRun(stored, pendingRun, { lastError: "Skipped a missed heartbeat." });
+      return false;
+    }
     const last = lastRunAfterExpiry(stored, pendingRun, now);
-    const run = last?.pendingRun ?? pendingRun;
+    const run: ScheduledRun = last?.pendingRun ?? pendingRun;
     const schedule = { ...stored, ...last };
+    if (now >= deliveryDeadline(schedule, run) || run.retry?.at === null) {
+      this.#miss(schedule, run, "Delivery time or attempts ran out.");
+      return false;
+    }
+    if (previous === "unavailable" || port.mustWait(schedule) || (run.retry && run.retry.at > now))
+      return false;
     // The note can change until now, but a repeated delivery must have the same text.
     const text =
       run.text ??
       port.formatRun?.(schedule, run, now) ??
       formatScheduledRunText(schedule, run, now);
+    const retry = this.#reserveRetry(schedule, run, now);
     const marked = this.#store.change(schedule.scheduleId, (current) => {
-      if (current.pendingRun?.wakeId !== run.wakeId) return Result.ok(null);
-      return Result.ok({ ...current, ...last, pendingRun: { ...run, text } });
+      if (current.pendingRun?.wakeId !== pendingRun.wakeId) return Result.ok(null);
+      return Result.ok({ ...current, ...last, pendingRun: { ...run, text, retry } });
     });
     if (marked.isErr()) {
       this.#logFailure("mark-delivery", marked, schedule);
       return false;
     }
-    const delivered = (await port.deliver({ schedule, wakeId: run.wakeId, text })).match<{
+    if (marked.value?.pendingRun?.wakeId !== run.wakeId) return false;
+    if (this.#now() >= deliveryDeadline(schedule, run)) {
+      this.#miss(schedule, run, "The delivery deadline passed.");
+      return false;
+    }
+    const deadline = deliveryDeadline(schedule, { reason: run.reason, dueAt: run.dueAt });
+    const scheduledWake = isHeartbeatDiscovery(schedule)
+      ? undefined
+      : {
+          scheduleId: schedule.scheduleId,
+          dueAt: run.dueAt,
+          composedAt: run.text === null ? now : retry.startedAt,
+          ...(Number.isFinite(deadline) ? { deadline } : {}),
+          ...(schedule.timing.kind === "every" && run.reason === "due"
+            ? { intervalMs: schedule.timing.minutes * 60_000 }
+            : {}),
+        };
+    const delivered = (
+      await port.deliver({ schedule, wakeId: run.wakeId, text, scheduledWake })
+    ).match<{
       readonly outcome: ScheduleDelivery;
       readonly detail: string;
       readonly retryText: string | null;
@@ -719,46 +782,97 @@ export class ScheduleService {
     switch (delivered.outcome) {
       case "accepted":
         logger.info("schedule run delivered", logFields);
-        this.#retries.delete(run.wakeId);
         this.#settleRun(schedule, run, { lastRunAt: now, lastError: null });
         return true;
       case "closed":
         this.#endClosed(schedule);
         return false;
       case "unavailable":
-        this.#retryLater(schedule, { ...run, text: delivered.retryText }, delivered.detail);
+        this.#retryLater(schedule, { ...run, retry, text: delivered.retryText }, delivered.detail);
         return false;
     }
   }
 
+  /** Reserve the attempt before publication. A crash can lose the acknowledgement but cannot restore the budget. */
+  #reserveRetry(schedule: Schedule, run: ScheduledRun, now: number) {
+    const attempt = run.retry?.attempt ?? 0;
+    const extended =
+      schedule.timing.kind === "at" && (run.reason === "due" || run.reason === "check_failing");
+    const delay =
+      this.#retryDelaysMs[attempt] ?? (extended ? this.#retryDelaysMs.at(-1) : undefined);
+    const startedAt = run.text === null ? now : (run.retry?.startedAt ?? run.dueAt);
+    return { attempt: attempt + 1, at: delay === undefined ? null : now + delay, startedAt };
+  }
+
   #retryLater(schedule: Schedule, run: ScheduledRun, detail: string): void {
-    const attempt = this.#retries.get(run.wakeId)?.attempt ?? 0;
-    const leftMs = retriesUntil(schedule, run) - this.#now();
-    const delayMs =
-      this.#retryDelaysMs[attempt] ??
-      (leftMs > 0 ? Math.min(leftMs, this.#retryDelaysMs.at(-1) ?? leftMs) : undefined);
+    const willRetry = run.retry?.at !== null && this.#now() < deliveryDeadline(schedule, run);
     logger.warn("schedule run could not start", {
       scheduleId: schedule.scheduleId,
       sessionId: schedule.sessionId,
       wakeId: run.wakeId,
-      attempt,
-      willRetry: delayMs !== undefined,
+      attempt: run.retry?.attempt,
+      willRetry,
       detail,
     });
-    if (delayMs === undefined) {
-      this.#retries.delete(run.wakeId);
-      this.#settleRun(schedule, run, { lastError: detail });
+    if (!willRetry) {
+      this.#miss(
+        schedule,
+        run,
+        "The conversation could not take the run within its delivery budget.",
+      );
       return;
     }
-    this.#retries.set(run.wakeId, { attempt: attempt + 1, at: this.#now() + delayMs });
     this.#settleRun(schedule, run, { lastError: detail, pendingRun: run });
   }
 
+  #miss(schedule: Schedule, run: ScheduledRun, detail: string): void {
+    const text = formatMissedRun(schedule, run, this.#now(), detail);
+    if (!isHeartbeatDiscovery(schedule)) {
+      const recorded = this.#port?.recordMissed?.(schedule, run.wakeId, text);
+      if (recorded?.isErr()) {
+        logger.warn("could not record missed schedule", { scheduleId: schedule.scheduleId });
+        return;
+      }
+    }
+    this.#settleRun(schedule, run, { lastError: text });
+  }
+
   #settleRun(schedule: Schedule, run: ScheduledRun, outcome: RunOutcome): void {
+    const now = this.#now();
     const changed = this.#store.change(schedule.scheduleId, (current) => {
       if (current.pendingRun?.wakeId !== run.wakeId) return Result.ok(null);
       const lastCheck = checkAfterDelivery(current, run, outcome);
-      return Result.ok({ ...current, pendingRun: null, ...outcome, lastCheck });
+      const expired =
+        outcome.lastError !== null &&
+        current.endReason === "completed" &&
+        now >= deliveryDeadline(current, run);
+      const missedReminder =
+        run.reason === "expired" &&
+        current.timing.kind === "at" &&
+        !(lastCheck?.outcome === "waiting" && lastCheck.at >= current.timing.at)
+          ? `Missed reminder due ${new Date(current.timing.at).toISOString()}. Only the expiry notice was delivered.`
+          : null;
+      const settled = {
+        ...current,
+        pendingRun: null,
+        ...outcome,
+        lastError: outcome.lastError ?? missedReminder,
+        lastCheck,
+        updatedAt: now,
+        endReason: expired ? ("expired" as const) : current.endReason,
+      };
+      if (
+        settled.pendingRun ||
+        run.reason === "requested" ||
+        current.nextRunAt === null ||
+        current.nextRunAt > now
+      )
+        return Result.ok(settled);
+      // Delivery may have waited across more ticks. Those belong to the same catch-up.
+      return nextRunAfter(current, now, current.nextRunAt).map((nextRunAt) => ({
+        ...settled,
+        nextRunAt,
+      }));
     });
     this.#logFailure("settle-run", changed, schedule);
   }
@@ -899,21 +1013,38 @@ function lastRunAfterExpiry(schedule: Schedule, run: ScheduledRun, now: number) 
     nextRunAt: null,
     runRequestedAt: null,
     updatedAt: now,
-    pendingRun: { ...run, reason: "expired" as const, dueAt: expiresAt },
+    pendingRun: {
+      wakeId: deriveRequestDeliveryId(
+        "schedule-run",
+        schedule.scheduleId,
+        "expired",
+        String(expiresAt),
+      ),
+      reason: "expired" as const,
+      dueAt: expiresAt,
+      checkOutput: run.checkOutput,
+      text: null,
+    },
   };
 }
 
-/**
- * How long a run is worth more tries than usual. Only that of a one-time schedule is, because no other run makes up for
- * it. It cannot wait for ever, because a deleted Discord channel only looks unavailable.
- */
-function retriesUntil(
-  { timing, nextRunAt, expiresAt }: Schedule,
-  { reason, dueAt }: ScheduledRun,
+function deliveryDeadline(
+  { timing, expiresAt }: Schedule,
+  {
+    reason,
+    dueAt,
+    text,
+    retry,
+  }: Pick<ScheduledRun, "reason" | "dueAt"> & Partial<Pick<ScheduledRun, "text" | "retry">>,
 ): number {
-  if (timing.kind !== "at" || nextRunAt !== null) return 0;
-  if (reason === "requested" || reason === "expired") return 0;
-  return expiresAt ?? dueAt + SCHEDULE_LIMITS.endedRetentionMs;
+  // An unconfirmed effect can outlive its deduplication receipt. Older rows only have the due time.
+  const deduplication = text
+    ? (retry?.startedAt ?? dueAt) + SCHEDULE_LIMITS.reminderGraceMs
+    : Infinity;
+  if (reason === "expired") return deduplication;
+  const expiry = Math.min(expiresAt ?? Infinity, deduplication);
+  if (timing.kind !== "at" && reason !== "requested") return expiry;
+  return Math.min(expiry, dueAt + SCHEDULE_LIMITS.reminderGraceMs);
 }
 
 /** Commands such as `grep` exit with 1 when they find nothing, and with another code when they fail. */

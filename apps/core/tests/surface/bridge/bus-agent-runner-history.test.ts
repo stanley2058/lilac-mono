@@ -279,7 +279,8 @@ describe("a job wake that says nothing", () => {
 
   it("does not get news of a job that its history has", async () => {
     const { prompts } = await runWake({ isRestarted: false });
-    expect(prompts[0]?.split("LILAC_GENERATED:v1>\\n")).toHaveLength(2);
+    const marker = String.raw`<LILAC_GENERATED:v1>\n{\"kind\":\"job_event\"`;
+    expect(prompts[0]?.split(marker)).toHaveLength(2);
   });
 });
 

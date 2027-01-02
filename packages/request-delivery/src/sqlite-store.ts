@@ -563,6 +563,58 @@ export class SqliteRequestDeliveryStore<TEnvelope, TWork, TOutputMetadata> {
     );
   }
 
+  /** Preparation orders an input and its cancel even when the transport delivers them in reverse. */
+  unfinishedPeers(
+    requestDeliveryId: string,
+    direction: "before" | "after",
+  ): ResultType<readonly RequestDeliveryRecord<TEnvelope, TWork>[], RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "unfinished-peers",
+      (): ResultType<
+        readonly RequestDeliveryRecord<TEnvelope, TWork>[],
+        RequestDeliveryStoreError
+      > => {
+        const rows = this.#database
+          .query<RequestDeliveryRow, [string, string]>(
+            `SELECT peer.* FROM request_delivery_records owner
+             JOIN request_delivery_records peer ON peer.request_id = owner.request_id
+             WHERE owner.request_delivery_id = ? AND peer.state IN ('prepared', 'accepted')
+             AND CASE WHEN ? = 'before' THEN peer.rowid < owner.rowid ELSE peer.rowid > owner.rowid END
+             ORDER BY peer.rowid`,
+          )
+          .all(requestDeliveryId, direction);
+        const records: RequestDeliveryRecord<TEnvelope, TWork>[] = [];
+        for (const row of rows) {
+          const decoded = this.#decodeRow(row);
+          if (decoded.isErr()) return Result.err(decoded.error);
+          records.push(decoded.value);
+        }
+        return Result.ok(records);
+      },
+    );
+  }
+
+  hasRequestOutcome(
+    requestId: string,
+    code: string,
+  ): ResultType<boolean, RequestDeliveryStoreError> {
+    return transaction(
+      this.#database,
+      "has-request-outcome",
+      (): ResultType<boolean, RequestDeliveryStoreError> =>
+        Result.ok(
+          this.#database
+            .query<{ found: number }, [string, string]>(
+              `SELECT 1 AS found FROM request_delivery_records
+               WHERE request_id = ? AND state = 'terminal'
+                 AND json_extract(terminal_outcome_json, '$.code') = ? LIMIT 1`,
+            )
+            .get(requestId, code) !== null,
+        ),
+    );
+  }
+
   hasUnfinishedRequest(requestId: string): ResultType<boolean, RequestDeliveryStoreError> {
     return transaction(
       this.#database,

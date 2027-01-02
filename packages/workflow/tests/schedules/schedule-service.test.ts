@@ -41,7 +41,9 @@ describe("schedule service", () => {
   let mustWaitAfterCheck: boolean;
   let closed: boolean;
   let delivery: ScheduleDelivery | Error;
-  let allowsCheck: boolean;
+  let allowsCheck: boolean | undefined;
+  let previous: "damaged" | "accepted" | "unavailable" | undefined;
+  let notices: string[];
   let checkResult: ScheduleCheckOutput;
   let checks: string[];
   let delivered: { wakeId: string; text: string; scheduleId: string }[];
@@ -64,6 +66,11 @@ describe("schedule service", () => {
       mustWait: () => mustWait,
       isClosed: () => closed,
       allowsCheck: () => allowsCheck,
+      previousDelivery: () => previous,
+      recordMissed: (_schedule, _wakeId, text) => {
+        notices.push(text);
+        return Result.ok(undefined);
+      },
       deliver: async ({ schedule, wakeId, text }) => {
         delivered.push({ wakeId, text, scheduleId: schedule.scheduleId });
         return delivery instanceof Error ? Result.err(delivery) : Result.ok(delivery);
@@ -81,6 +88,8 @@ describe("schedule service", () => {
     closed = false;
     delivery = "accepted";
     allowsCheck = true;
+    previous = undefined;
+    notices = [];
     checkResult = { exitCode: 0, output: "" };
     checks = [];
     delivered = [];
@@ -286,6 +295,179 @@ describe("schedule service", () => {
     expect(delivered[0]?.text).toContain("page changed");
   });
 
+  it("leaves a check due until its conversation can be read", async () => {
+    const { scheduleId } = create({ check: { command: "changed", cwd: "/work" } });
+    allowsCheck = undefined;
+    await tick(15 * MINUTE);
+    expect(checks).toEqual([]);
+    expect(read(scheduleId)).toMatchObject({ lastCheck: null, checkFailures: 0, nextRunAt: now });
+    allowsCheck = true;
+    await tick();
+    expect(checks).toEqual(["changed"]);
+  });
+
+  it("coalesces the times that pass while a decided run waits", async () => {
+    const { scheduleId } = create();
+    mustWait = true;
+    await tick(15 * MINUTE);
+    mustWait = false;
+    await tick(HOUR + MINUTE);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.text).toContain("4 later occurrences");
+    expect(read(scheduleId).nextRunAt).toBe(START + 90 * MINUTE);
+  });
+
+  it.each([-1, 0, 1])(
+    "bounds a late one-time check by its original due time plus a week (%d ms)",
+    async (offset) => {
+      const due = START + HOUR;
+      const { scheduleId } = create({
+        timing: { kind: "at", at: due },
+        check: { command: "changed", cwd: "/work" },
+        expiresAt: due + 12 * 24 * HOUR,
+      });
+      await tick(HOUR + 7 * 24 * HOUR + offset);
+      expect(checks).toHaveLength(offset < 0 ? 1 : 0);
+      expect(delivered).toHaveLength(offset < 0 ? 1 : 0);
+      if (offset < 0) return;
+      expect(read(scheduleId)).toMatchObject({
+        state: "ended",
+        pendingRun: null,
+        lastError: expect.stringContaining("Missed"),
+      });
+      expect(notices[0]).toContain(new Date(due).toISOString());
+    },
+  );
+
+  it("expires while waiting for a conversation, even if the first retry is later", async () => {
+    const { scheduleId } = create({
+      timing: { kind: "at", at: START + HOUR },
+      expiresAt: START + HOUR + 1000,
+    });
+    delivery = new Error("connection lost");
+    await tick(HOUR);
+    mustWait = true;
+    await tick(1000);
+    expect(delivered).toHaveLength(1);
+    expect(read(scheduleId)).toMatchObject({
+      pendingRun: null,
+      lastError: expect.stringContaining("uncertain"),
+    });
+    expect(notices[0]).toContain("Verify");
+  });
+
+  it("leaves an uncertain run pending when its receipt cannot be read", async () => {
+    const { scheduleId } = create();
+    delivery = new Error("connection lost");
+    await tick(15 * MINUTE);
+    previous = "unavailable";
+    await tick(MINUTE);
+    expect(read(scheduleId).pendingRun?.retry?.attempt).toBe(1);
+    previous = "accepted";
+    await tick();
+    expect(delivered).toHaveLength(1);
+    expect(read(scheduleId).pendingRun).toBeNull();
+    expect(notices).toHaveLength(0);
+  });
+
+  it("does not republish an old uncertain run after its receipt may have expired", async () => {
+    const { scheduleId } = create();
+    delivery = new Error("connection lost");
+    await tick(15 * MINUTE);
+    await service.stop();
+    const database = new Database(path.join(dir, "schedules.db"));
+    database.run(
+      "UPDATE schedules SET pending_run_json = json_remove(pending_run_json, '$.retry')",
+    );
+    database.close();
+    now += 7 * 24 * HOUR;
+    service = open();
+    await tick();
+    expect(delivered).toHaveLength(1);
+    expect(notices[0]).toContain("uncertain");
+    expect(read(scheduleId)).toMatchObject({
+      state: "active",
+      nextRunAt: now + 15 * MINUTE,
+      pendingRun: null,
+    });
+  });
+
+  it("reports an expiry separately from the instruction that can no longer run", async () => {
+    const expiresAt = START + HOUR + MINUTE;
+    const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR }, expiresAt });
+    await tick(expiresAt - START);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]?.text).toContain("Do not execute the expired instructions");
+    expect(delivered[0]?.text).toContain("60 seconds late");
+    expect(read(scheduleId).lastError).toContain("Missed reminder");
+    expect(read(scheduleId)).toMatchObject({
+      state: "ended",
+      endReason: "expired",
+      pendingRun: null,
+    });
+  });
+
+  it("does not spend a new set of attempts after each restart", async () => {
+    const { scheduleId } = create();
+    delivery = "unavailable";
+    await tick(15 * MINUTE);
+    for (let i = 0; i < 3; i++) {
+      await service.stop();
+      service = open();
+      await tick();
+      await tick(MINUTE);
+    }
+    expect(delivered).toHaveLength(3);
+    expect(read(scheduleId).pendingRun).toBeNull();
+  });
+
+  it.each(["damaged", "accepted"] as const)(
+    "reconciles a %s delivery after a lost acknowledgement",
+    async (state) => {
+      const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR } });
+      delivery = new Error("connection lost");
+      await tick(HOUR);
+      previous = state;
+      await service.stop();
+      now += MINUTE;
+      service = open();
+      await tick();
+      expect(delivered).toHaveLength(1);
+      expect(read(scheduleId)).toMatchObject({
+        pendingRun: null,
+        lastError: state === "damaged" ? expect.stringContaining("damaged") : null,
+      });
+      expect(notices).toHaveLength(state === "damaged" ? 1 : 0);
+    },
+  );
+
+  it("skips missed discovery times but preserves explicit heartbeat reminders", async () => {
+    service.syncHeartbeatDiscovery("0 * * * *").unwrap();
+    const { scheduleId } = create({
+      owner: HEARTBEAT_OWNER,
+      timing: { kind: "at", at: START + HOUR },
+    });
+    await tick(2 * HOUR + MINUTE);
+    expect(delivered.map((run) => run.scheduleId)).toEqual([scheduleId]);
+    await tick(HOUR - MINUTE);
+    expect(delivered.at(-1)?.scheduleId).toBe(HEARTBEAT_DISCOVERY_ID);
+  });
+
+  it("does not revive a previously attempted discovery after restart", async () => {
+    service.syncHeartbeatDiscovery("0 * * * *").unwrap();
+    delivery = new Error("connection lost");
+    await tick(HOUR);
+    await service.stop();
+    now += 3 * HOUR + MINUTE;
+    service = open();
+    await tick();
+    expect(delivered).toHaveLength(1);
+    expect(store.get(HEARTBEAT_DISCOVERY_ID).unwrap()).toMatchObject({
+      pendingRun: null,
+      nextRunAt: START + 5 * HOUR,
+    });
+  });
+
   it("keeps the due time of a check whose run could not start", async () => {
     const { scheduleId } = create({
       timing: { kind: "at", at: START + MINUTE },
@@ -402,7 +584,7 @@ describe("schedule service", () => {
     expect(read(scheduleId)).toMatchObject({
       state: "active",
       pendingRun: null,
-      lastError: "The conversation cannot start a turn",
+      lastError: expect.stringContaining("Missed"),
     });
     delivery = "accepted";
     await tick(HOUR);
@@ -437,11 +619,11 @@ describe("schedule service", () => {
     await tick(MINUTE);
     expect(read(scheduleId)).toMatchObject({
       pendingRun: null,
-      lastError: "The conversation cannot start a turn",
+      lastError: expect.stringContaining("Missed"),
     });
   });
 
-  it("tries the only run of a schedule for the last time when it expires", async () => {
+  it("does not make a last attempt at the expiry", async () => {
     const expiresAt = START + HOUR + 2.5 * MINUTE;
     const { scheduleId } = create({ timing: { kind: "at", at: START + HOUR }, expiresAt });
     delivery = "unavailable";
@@ -450,7 +632,7 @@ describe("schedule service", () => {
     await tick(MINUTE);
     expect(delivered).toHaveLength(3);
     await tick(MINUTE / 2);
-    expect(delivered).toHaveLength(4);
+    expect(delivered).toHaveLength(3);
     expect(read(scheduleId)).toMatchObject({ pendingRun: null });
   });
 
@@ -740,7 +922,7 @@ describe("schedule service", () => {
     expect(service.listAll().unwrap()).toEqual([]);
     expect(service.find(HEARTBEAT_DISCOVERY_ID).unwrap()).toBeNull();
 
-    await tick(HOUR);
+    await tick(HOUR - 10 * MINUTE);
     expect(delivered.map(({ scheduleId }) => scheduleId)).toEqual([HEARTBEAT_DISCOVERY_ID]);
     service.syncHeartbeatDiscovery(null).unwrap();
     expect(stored()).toBeNull();

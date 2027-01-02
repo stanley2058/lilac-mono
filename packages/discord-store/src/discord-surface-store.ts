@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 
 import { createLogger } from "@stanley2058/lilac-utils";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
@@ -55,6 +56,7 @@ export type DbDiscordRelayMessage = {
   discord_user_id: string;
   mode: string;
   created_ts: number;
+  post_hash: string | null;
 };
 
 export type DbDiscordRelaySource = {
@@ -79,6 +81,19 @@ type RelayRef = {
   kind: "relay" | "output";
   ts: number;
 };
+
+type RelayPost = {
+  readonly content: string;
+  readonly replyToMessageId?: string;
+};
+
+function relayPostHash({ content, replyToMessageId }: RelayPost): string {
+  return createHash("sha256")
+    .update(JSON.stringify([content, replyToMessageId]))
+    .digest("hex");
+}
+
+const RELAY_SEND_WINDOW_MS = 5 * 60_000;
 
 export class DiscordSurfaceStore {
   private readonly db: Database;
@@ -222,8 +237,20 @@ export class DiscordSurfaceStore {
         source_user_id TEXT NOT NULL,
         discord_user_id TEXT NOT NULL,
         mode TEXT NOT NULL,
-        created_ts INTEGER NOT NULL
+        created_ts INTEGER NOT NULL,
+        post_hash TEXT
       );
+    `);
+
+    const hasPostHash = this.db
+      .query("SELECT 1 FROM pragma_table_info('discord_relay_messages') WHERE name = 'post_hash'")
+      .get();
+    if (!hasPostHash) this.db.run("ALTER TABLE discord_relay_messages ADD COLUMN post_hash TEXT");
+
+    this.db.run(`
+      CREATE INDEX IF NOT EXISTS idx_discord_relay_messages_pending
+      ON discord_relay_messages(channel_id, post_hash, created_ts)
+      WHERE message_id IS NULL;
     `);
 
     this.db.run(`
@@ -255,13 +282,14 @@ export class DiscordSurfaceStore {
     discordUserId: string;
     mode: string;
     createdTs: number;
+    post?: RelayPost;
   }): void {
     this.db.run(
       `
       INSERT INTO discord_relay_messages (
         nonce, channel_id, message_id, source_platform, source_thread_id, source_user_id,
-        discord_user_id, mode, created_ts
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?);
+        discord_user_id, mode, created_ts, post_hash
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?);
       `,
       [
         input.nonce,
@@ -272,8 +300,25 @@ export class DiscordSurfaceStore {
         input.discordUserId,
         input.mode,
         input.createdTs,
+        input.post ? relayPostHash(input.post) : null,
       ],
     );
+  }
+
+  findPendingRelayForHistory(
+    channelId: string,
+    messageTs: number,
+    post: RelayPost,
+  ): DbDiscordRelayMessage | null {
+    const matches = this.db
+      .query<DbDiscordRelayMessage, [string, string, number, number]>(
+        `SELECT * FROM discord_relay_messages
+         WHERE message_id IS NULL AND channel_id = ? AND post_hash = ?
+           AND created_ts BETWEEN ? AND ?
+         LIMIT 2`,
+      )
+      .all(channelId, relayPostHash(post), messageTs - RELAY_SEND_WINDOW_MS, messageTs);
+    return matches.length === 1 ? matches[0]! : null;
   }
 
   getRelayMessageByNonce(nonce: string): DbDiscordRelayMessage | null {

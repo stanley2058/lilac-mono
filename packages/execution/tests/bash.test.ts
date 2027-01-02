@@ -986,15 +986,16 @@ describe("executeRestrictedBash", () => {
     expect(JSON.parse(stdout)).toMatchObject({ stdout: "inputoutput", stderr: "", exitCode: 0 });
   });
 
-  it("preserves writable primary-profile behavior through the Bash tool", async () => {
+  it("discards restricted primary workspace changes through the Bash tool", async () => {
     const workspace = await fs.mkdtemp(
       path.join(await fs.realpath(tmpdir()), "lilac-restricted-primary-workspace-"),
     );
     const sessionId = "restricted-primary-profile";
+    await fs.writeFile(path.join(workspace, "existing.txt"), "original");
     try {
       const result = await executeTool(
         bashToolWithCwd(workspace, { environmentProvider }).bash,
-        { command: "printf written > primary.txt" },
+        { command: "printf written > primary.txt; rm existing.txt; cat primary.txt" },
         {
           requestId: "restricted-primary-profile",
           sessionId,
@@ -1003,8 +1004,9 @@ describe("executeRestrictedBash", () => {
         },
       );
 
-      expect(result).toMatchObject({ exitCode: 0 });
-      expect(await fs.readFile(path.join(workspace, "primary.txt"), "utf8")).toBe("written");
+      expect(result).toMatchObject({ exitCode: 0, stdout: "written" });
+      expect(await fs.exists(path.join(workspace, "primary.txt"))).toBe(false);
+      expect(await fs.readFile(path.join(workspace, "existing.txt"), "utf8")).toBe("original");
     } finally {
       await fs.rm(workspace, { recursive: true, force: true });
       await fs.rm(resolveRestrictedSessionTmpDir(sessionId), { recursive: true, force: true });

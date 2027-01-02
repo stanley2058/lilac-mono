@@ -893,6 +893,7 @@ export type TranscriptStore = {
   }): ResultType<{ readonly finalText: string | null } | null, TranscriptStoreReadError>;
 
   unlinkSurfaceMessage?(input: {
+    requestId?: string;
     platform: AdapterPlatform;
     channelId: string;
     messageId: string;
@@ -3257,6 +3258,7 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
   }
 
   unlinkSurfaceMessage(input: {
+    requestId?: string;
     platform: AdapterPlatform;
     channelId: string;
     messageId: string;
@@ -3273,7 +3275,8 @@ export class SqliteTranscriptStore implements TranscriptStore, ResourceStore {
             "SELECT request_id FROM surface_message_to_request WHERE platform = ? AND channel_id = ? AND message_id = ? AND deleted_ts IS NULL",
           )
           .get(input.platform, input.channelId, input.messageId);
-        if (!mapping) return Result.ok({ checkpointDeleted: false });
+        if (!mapping || (input.requestId !== undefined && input.requestId !== mapping.request_id))
+          return Result.ok({ checkpointDeleted: false });
 
         this.db.run(
           "UPDATE surface_message_to_request SET deleted_ts = ? WHERE platform = ? AND channel_id = ? AND message_id = ?",

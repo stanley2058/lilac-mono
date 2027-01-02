@@ -297,6 +297,25 @@ function resetAttempt(
   };
 }
 
+/** A schedule card arrives with the first output and leaves when that output is withdrawn. */
+function removeLoneScheduleCard(output: ProjectedTurn): ProjectedTurn {
+  const { slot, changes } = output;
+  const [card] = slot.messages;
+  if (
+    slot.messages.length !== 1 ||
+    card?.role !== "system" ||
+    card.parts[0]?.type !== "data-schedule"
+  )
+    return output;
+  return {
+    slot: { ...slot, messages: [] },
+    changes: [
+      ...changes,
+      { kind: "remove-message", turnId: slot.turnId, position: slot.position, messageId: card.id },
+    ],
+  };
+}
+
 function settleTurn(
   slot: ReadyTurnSlot,
   event: NativeOutputEvent,
@@ -314,7 +333,7 @@ function settleTurn(
 function projectEvent(slot: ReadyTurnSlot, event: NativeOutputEvent): ProjectedTurn {
   const payload = event.payload;
   if (payload.type === "model") return { slot, changes: [] };
-  if (payload.type === "reset") return resetAttempt(slot, event, payload);
+  if (payload.type === "reset") return removeLoneScheduleCard(resetAttempt(slot, event, payload));
   if (payload.type === "terminal") return settleTurn(slot, event, payload.state);
   const startedAt = slot.startedAt ?? Math.floor(event.occurredAt);
   let projection: ProjectedTurn =
@@ -648,6 +667,7 @@ function rollbackToFrontier(
         : {}),
     });
   }
+  output = removeLoneScheduleCard(output);
   if (requestCanceled) {
     const { turnId, position, settledAt } = slot;
     return {

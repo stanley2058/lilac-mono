@@ -65,6 +65,7 @@ import {
   cursorBefore,
   type SettleUnroutedEvent,
 } from "../src/discord-request-router/dead-letters";
+import { composeSingleMessageWithLineage } from "../src/request-composition";
 import * as requestPublish from "../src/discord-request-router/publish";
 import {
   createDiscordRequestDelivery,
@@ -615,6 +616,8 @@ function routingConfig(
 function discordUnavailable(operation: "read-message" | "list-messages" | "send-message") {
   return new SurfaceUnavailable({ platform: "discord", operation, message: "unavailable" });
 }
+
+const messageEpoch = Date.now() - 10_000;
 
 function discordMessage(
   channelId: string,
@@ -2031,6 +2034,27 @@ describe("startBusRequestRouter", () => {
       await stop();
     });
 
+    it("keeps the missing history notice when a previous attempt saved the user text", async () => {
+      using transcriptStore = new TemporaryTranscriptStore();
+      const { adapter, received, publishMessage, settle, stop } = await start({ transcriptStore });
+      (
+        await composeSingleMessageWithLineage(adapter, {
+          platform: "discord",
+          botUserId: "bot",
+          botName: "lilac",
+          msgRef: mention.ref,
+          ingressMessages: [mention],
+          transcriptStore,
+        })
+      ).unwrap();
+      const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
+      (await settle(event.cursor)).unwrap();
+      expect(collectUserText(received[0].data.messages)).toContain(
+        "The messages before this one could not be read",
+      );
+      await stop();
+    });
+
     it("joins the request that runs", async () => {
       const { bus, received, publishMessage, settle, stop } = await start();
       const event = (await publishMessage("m1", { mentionsBot: true })).unwrap();
@@ -2521,7 +2545,7 @@ describe("startBusRequestRouter", () => {
         userId: "ux",
         userName: "other",
         text: `filler ${index + 1}`,
-        ts: (index + 1) * 100,
+        ts: messageEpoch + (index + 1) * 100,
       }),
     );
     const { received, publishMessage, stop } = await startRouting({
@@ -2530,16 +2554,16 @@ describe("startBusRequestRouter", () => {
           userId: "u0",
           userName: "rooter",
           text: "Root",
-          ts: 0,
+          ts: messageEpoch,
         }),
         ...filler,
         discordMessage(sessionId, "m1", {
           text: "user msg 1",
-          ts: 1000,
+          ts: messageEpoch + 1000,
           raw: { reference: { messageId: "root", channelId: sessionId } },
         }),
-        discordMessage(sessionId, "m2", { text: "user msg 2", ts: 1100 }),
-        discordMessage(sessionId, "m3", { text: "<@bot> user msg 3", ts: 1200 }),
+        discordMessage(sessionId, "m2", { text: "user msg 2", ts: messageEpoch + 1100 }),
+        discordMessage(sessionId, "m3", { text: "<@bot> user msg 3", ts: messageEpoch + 1200 }),
       ],
     });
 
@@ -2630,6 +2654,67 @@ describe("startBusRequestRouter", () => {
     expect(received[0].data.messages[0].role).toBe("assistant");
     expect(received[0].data.messages[1].role).toBe("user");
 
+    await stop();
+  });
+
+  it.each([-1, 0, 1])("expires a message at one day plus %i ms", async (offset) => {
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const messages = [
+        discordMessage("chan", "m1", { text: "<@bot> hi", ts: now - 86_400_000 - offset }),
+      ];
+      const adapter = new FakeAdapter(messagesByRef(messages));
+      const { received, publishMessage, stop } = await startRouting({ messages, adapter });
+      await publishMessage("m1", { mentionsBot: true });
+      expect(received).toHaveLength(offset < 0 ? 1 : 0);
+      expect(adapter.sent.map(({ replyTo }) => replyTo)).toEqual(offset < 0 ? [] : ["m1"]);
+      await stop();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("retries an unconfirmed expiry notice and withdraws the old event once", async () => {
+    const messages = [
+      discordMessage("chan", "m1", { text: "<@bot> hi", ts: Date.now() - 8 * 86_400_000 }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    adapter.loseNextSendAnswer = true;
+    const { raw, received, publishMessage, stop } = await startRouting({ messages, adapter });
+    await publishMessage("m1", { mentionsBot: true });
+    await publishMessage("m1", { mentionsBot: true });
+    await publishMessage("m1", { mentionsBot: true });
+    expect(
+      raw.deliveryActions
+        .filter(({ topic }) => topic === "evt.adapter")
+        .map(({ action }) => action.disposition),
+    ).toEqual(["retry", "commit", "commit"]);
+    expect(received).toEqual([]);
+    expect(adapter.sent).toHaveLength(2);
+    expect(adapter.posted).toHaveLength(1);
+    expect(adapter.posted[0]?.text).toContain("24 hours");
+    await stop();
+  });
+
+  it("gives a still waiting workflow the answer before checking the age of a new prompt", async () => {
+    const messages = [
+      discordMessage("chan", "m1", { text: "ok", ts: Date.now() - 8 * 86_400_000 }),
+    ];
+    const adapter = new FakeAdapter(messagesByRef(messages));
+    const consumed: string[] = [];
+    const { received, publishMessage, stop } = await startRouting({
+      messages,
+      adapter,
+      shouldSuppressAdapterEvent: async ({ evt }) => {
+        consumed.push(evt.messageId);
+        return { suppress: true };
+      },
+    });
+    await publishMessage("m1", { replyToBot: true });
+    expect(consumed).toEqual(["m1"]);
+    expect(adapter.sent).toEqual([]);
+    expect(received).toEqual([]);
     await stop();
   });
 
@@ -3594,7 +3679,10 @@ describe("startBusRequestRouter", () => {
     const sessionId = "dm";
     const { bus, router, received, reanchors, publishMessage, stop } = await startRouting({
       messages: ["start", "mention", "steer"].map((messageId, index) =>
-        discordMessage(sessionId, messageId, { text: `<@bot> ${messageId}`, ts: 1_000 + index }),
+        discordMessage(sessionId, messageId, {
+          text: `<@bot> ${messageId}`,
+          ts: messageEpoch + 1_000 + index,
+        }),
       ),
     });
     const requestId = `discord:${sessionId}:start`;
@@ -4533,6 +4621,37 @@ describe("messages that wait for their debounce", () => {
   const now = Date.now();
   const reply = { reference: { messageId: "answer" }, discord: { attachments: [] } };
 
+  it.each([false, true])(
+    "drops expired input before flushing with a fresh mention=%s",
+    async (mentionsBot) => {
+      const clock = spyOn(Date, "now").mockReturnValue(now);
+      try {
+        const messages = [
+          discordMessage("chan", "old", { text: "please check", ts: now }),
+          discordMessage("chan", "fresh", { text: "another request", ts: now + 86_400_000 }),
+        ];
+        const adapter = new FakeAdapter(messagesByRef(messages));
+        const delivery = rememberingDelivery();
+        const { publishMessage, stop } = await startRouting({
+          messages,
+          adapter,
+          requestDelivery: delivery.port,
+          config: routingConfig({ gate: false, activeDebounceMs: 60_000 }),
+        });
+        await publishMessage("old");
+        clock.mockReturnValue(now + 86_400_000);
+        await publishMessage("fresh", { mentionsBot });
+        await stop();
+        expect(adapter.sent.map(({ replyTo }) => replyTo)).toEqual(["old"]);
+        expect(delivery.requests.flatMap(({ inputMessageKeys }) => inputMessageKeys)).toEqual([
+          "discord:chan:fresh",
+        ]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
   it("keeps a message that the prompt of a reply does not contain", async () => {
     const { received, waitForRequest, publishMessage, stop } = await startRouting({
       messages: [
@@ -4905,6 +5024,25 @@ describe("messages that wait for their debounce", () => {
       return { ...routing, mentioned, resume: resumed.resolve };
     }
 
+    it("does not acknowledge a redelivery before the first publication succeeds", async () => {
+      const { router, raw, publishMessage, mentioned, resume } = await composing({
+        requestDelivery: {
+          prepareAndPublish: async () =>
+            Result.err(new DiscordRequestDeliveryFailed({ message: "disk I/O error" })),
+        },
+      });
+      const repeated = publishMessage("m2", { mentionsBot: true });
+      resume();
+      await Promise.all([repeated, mentioned]);
+      expect(
+        raw.deliveryActions
+          .filter(({ topic }) => topic === "evt.adapter")
+          .slice(-2)
+          .map(({ action }) => action.disposition),
+      ).toEqual(["retry", "retry"]);
+      await router.stop();
+    });
+
     it("are left to the next router at a stop", async () => {
       const { bus, router, mentioned, resume } = await composing();
       const left = Promise.withResolvers<string>();
@@ -5006,13 +5144,17 @@ describe("messages that wait for their debounce", () => {
     });
     await publishMessage("m1");
 
-    const requested = waitForRequest();
-    const stopped = router.stop();
-    await requested;
-    released.resolve();
-    await stopped;
-
-    expect(received).toHaveLength(1);
+    jest.useFakeTimers();
+    try {
+      const requested = waitForRequest();
+      const stopped = router.stop();
+      await requested;
+      released.resolve();
+      await stopped;
+      expect(received).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("does not wait for a slow gate when the router stops", async () => {
@@ -5180,8 +5322,8 @@ describe("messages whose request was stored by a publication that failed", () =>
 
 describe("a message whose event is handled twice", () => {
   const messages = [
-    discordMessage("chan", "m1", { text: "<@bot> hi", ts: 1 }),
-    discordMessage("chan", "m2", { text: "<@bot> next", ts: 2 }),
+    discordMessage("chan", "m1", { text: "<@bot> hi", ts: messageEpoch + 1 }),
+    discordMessage("chan", "m2", { text: "<@bot> next", ts: messageEpoch + 2 }),
   ];
 
   it.each([
@@ -5405,8 +5547,8 @@ describe("a message whose event is handled twice", () => {
   it("waits once for the debounce", async () => {
     const { received, waitForRequest, publishMessage, stop } = await startRouting({
       messages: [
-        discordMessage("chan", "m1", { text: "first part", ts: 1 }),
-        discordMessage("chan", "m2", { text: "second part", ts: 2 }),
+        discordMessage("chan", "m1", { text: "first part", ts: messageEpoch + 1 }),
+        discordMessage("chan", "m2", { text: "second part", ts: messageEpoch + 2 }),
       ],
       config: routingConfig({ gate: false }),
     });
@@ -5424,9 +5566,9 @@ describe("a message whose event is handled twice", () => {
     const gated: string[][] = [];
     const { bus, received, waitForRequest, publishMessage, stop } = await startRouting({
       messages: [
-        discordMessage("chan", "m1", { text: "<@bot> start", ts: 1 }),
-        discordMessage("chan", "m2", { text: "plain", ts: 2 }),
-        discordMessage("chan", "m3", { text: "later", ts: 3 }),
+        discordMessage("chan", "m1", { text: "<@bot> start", ts: messageEpoch + 1 }),
+        discordMessage("chan", "m2", { text: "plain", ts: messageEpoch + 2 }),
+        discordMessage("chan", "m3", { text: "later", ts: messageEpoch + 3 }),
       ],
       config: routingConfig({ gate: true }),
       routerGate: async ({ messages: batch }) => {
@@ -5459,15 +5601,23 @@ describe("an input that its request never read", () => {
     isWaiting: () => true,
   };
   const messages = (text: string, raw: unknown = { reference: {} }) => [
-    discordMessage("chan", "answer", { userId: "bot", text: "earlier answer", ts: 1 }),
-    discordMessage("chan", "m1", { text: "<@bot> start", ts: 2 }),
-    discordMessage("chan", "m2", { text, ts: 3, raw }),
+    discordMessage("chan", "answer", {
+      userId: "bot",
+      text: "earlier answer",
+      ts: messageEpoch + 1,
+    }),
+    discordMessage("chan", "m1", { text: "<@bot> start", ts: messageEpoch + 2 }),
+    discordMessage("chan", "m2", { text, ts: messageEpoch + 3, raw }),
   ];
   const reply = { reference: { messageId: "answer" }, discord: { attachments: [] } };
 
   const startAndSteer = [
-    discordMessage("chan", "m1", { text: "<@bot> start", ts: 2 }),
-    discordMessage("chan", "m2", { text: "<@bot> also this", ts: 3, raw: { reference: {} } }),
+    discordMessage("chan", "m1", { text: "<@bot> start", ts: messageEpoch + 2 }),
+    discordMessage("chan", "m2", {
+      text: "<@bot> also this",
+      ts: messageEpoch + 3,
+      raw: { reference: {} },
+    }),
   ];
 
   it.each(["active", "mention"] as const)(
@@ -5501,7 +5651,7 @@ describe("an input that its request never read", () => {
     const { router, received, publishMessage, stop } = await startRouting({
       messages: [
         ...messages("<@bot> also this"),
-        discordMessage("chan", "m0", { text: "<@bot> other work", ts: 0 }),
+        discordMessage("chan", "m0", { text: "<@bot> other work", ts: messageEpoch }),
       ],
     });
     await publishMessage("m0", { mentionsBot: true });
@@ -5520,7 +5670,7 @@ describe("an input that its request never read", () => {
     const { router, received, publishMessage, stop } = await startRouting({
       messages: [
         ...messages("<@bot> also this"),
-        discordMessage("chan", "m3", { text: "<@bot> other work", ts: 4 }),
+        discordMessage("chan", "m3", { text: "<@bot> other work", ts: messageEpoch + 4 }),
       ],
     });
     await publishMessage("m3", { mentionsBot: true });
@@ -5538,7 +5688,7 @@ describe("an input that its request never read", () => {
     const { router, publishMessage, stop } = await startRouting({
       messages: [
         ...messages("<@bot> also this"),
-        discordMessage("chan", "m0", { text: "<@bot> other work", ts: 0 }),
+        discordMessage("chan", "m0", { text: "<@bot> other work", ts: messageEpoch }),
       ],
       requestDelivery: {
         prepareAndPublish: async (input) => {
@@ -5621,8 +5771,12 @@ describe("an input that its request never read", () => {
   it("brings along the messages that it had absorbed", async () => {
     const { router, received, stop } = await startRouting({
       messages: [
-        discordMessage("chan", "early", { text: "far above", ts: 0 }),
-        discordMessage("chan", "parent", { userId: "u2", text: "a question", ts: 1 }),
+        discordMessage("chan", "early", { text: "far above", ts: messageEpoch }),
+        discordMessage("chan", "parent", {
+          userId: "u2",
+          text: "a question",
+          ts: messageEpoch + 1,
+        }),
         ...messages("<@bot> also this", {
           reference: { messageId: "parent" },
           discord: { attachments: [] },
@@ -5654,12 +5808,12 @@ describe("an input that its request never read", () => {
   ])("brings along an absorbed message when %s", async (_, isOpen) => {
     const { router, received, publishMessage, stop } = await startRouting({
       messages: [
-        discordMessage("chan", "early", { text: "far above", ts: 0 }),
+        discordMessage("chan", "early", { text: "far above", ts: messageEpoch }),
         ...Array.from({ length: 9 }, (_, index) =>
-          discordMessage("chan", `filler${index}`, { text: "filler", ts: 1 }),
+          discordMessage("chan", `filler${index}`, { text: "filler", ts: messageEpoch + 1 }),
         ),
         ...(isOpen ? messages("<@bot> also this") : []),
-        discordMessage("chan", "m3", { text: "<@bot> next", ts: 4 }),
+        discordMessage("chan", "m3", { text: "<@bot> next", ts: messageEpoch + 4 }),
       ],
     });
     if (isOpen) await publishMessage("m3", { mentionsBot: true });
@@ -5744,11 +5898,15 @@ describe("an input that its request never read", () => {
     const delivery = rememberingDelivery();
     const { publishMessage, stop } = await startRouting({
       messages: [
-        discordMessage("chan", "m1", { text: "<@bot> start", ts: 1 }),
-        discordMessage("chan", "m2", { text: "still waiting", ts: 2 }),
-        discordMessage("chan", "m3", { text: "joined", ts: 3 }),
-        discordMessage("chan", "m4", { userId: "bot", text: "the summarized answer", ts: 4 }),
-        discordMessage("chan", "m5", { text: "<@bot> next", ts: 5 }),
+        discordMessage("chan", "m1", { text: "<@bot> start", ts: messageEpoch + 1 }),
+        discordMessage("chan", "m2", { text: "still waiting", ts: messageEpoch + 2 }),
+        discordMessage("chan", "m3", { text: "joined", ts: messageEpoch + 3 }),
+        discordMessage("chan", "m4", {
+          userId: "bot",
+          text: "the summarized answer",
+          ts: messageEpoch + 4,
+        }),
+        discordMessage("chan", "m5", { text: "<@bot> next", ts: messageEpoch + 5 }),
       ],
       config: routingConfig({ defaultMode: "active" }),
       transcriptStore,
@@ -5781,7 +5939,10 @@ describe("an input that its request never read", () => {
     const { router, received, stop } = await startRouting({
       messages: [
         ...messages("<@bot> !int stop and check"),
-        discordMessage("chan", "m3", { text: "<@bot> !m:other/model compare", ts: 4 }),
+        discordMessage("chan", "m3", {
+          text: "<@bot> !m:other/model compare",
+          ts: messageEpoch + 4,
+        }),
       ],
       config: {
         ...routingConfig(),

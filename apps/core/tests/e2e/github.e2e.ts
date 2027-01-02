@@ -143,7 +143,9 @@ test("a mention on an issue runs the agent and replies once on the issue", async
   expect(prompt).toContain(`GitHub thread: ${github.url}/${REPO}/issues/7`);
   expect(prompt).toContain("Title: Widget crashes on resize");
   expect(prompt).toContain("Resizing the widget below 10px throws.");
-  expect(prompt).toContain(`@octo-maintainer: ${tag} please look at this crash`);
+  expect(prompt).toContain(
+    `@octo-maintainer: @${github.botLogin} ${tag} please look at this crash`,
+  );
 
   const body = (reply.body as { body: string }).body;
   expect(body.split("\n")[0]).toBe("<!-- lilac:agent-comment -->");

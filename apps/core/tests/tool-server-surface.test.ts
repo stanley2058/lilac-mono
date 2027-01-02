@@ -2316,6 +2316,58 @@ describe("tool-server surface", () => {
     });
   });
 
+  it("requires verification before repeating an unconfirmed Discord send", async () => {
+    const adapter: SurfaceAdapter = new FakeAdapter([], {});
+    const channelId = "123456789012345678";
+    adapter.sendMsg = async () =>
+      Result.err(
+        new SurfaceUnavailable({
+          platform: "discord",
+          operation: "finish-output",
+          message: "503",
+        }),
+      );
+    const tool = new Surface({ adapter, config: discordConfig([channelId]) });
+    const result = await tool.callResult("surface.messages.send", {
+      client: "discord",
+      sessionId: channelId,
+      text: "hello",
+    });
+    expect(result).toMatchObject({
+      status: "error",
+      error: {
+        kind: "unavailable",
+        code: "surface_unavailable",
+        retryable: false,
+        message: expect.stringMatching(/may have.*check.*before/i),
+      },
+    });
+  });
+
+  it("preserves Discord's retry delay when the send is explicitly rate limited", async () => {
+    const adapter: SurfaceAdapter = new FakeAdapter([], {});
+    const channelId = "123456789012345678";
+    adapter.sendMsg = async () =>
+      Result.err(
+        new SurfaceRateLimited({
+          platform: "discord",
+          operation: "send-message",
+          message: "Slow down",
+          retryAfterMs: 1_000,
+        }),
+      );
+    const tool = new Surface({ adapter, config: discordConfig([channelId]) });
+    const result = await tool.callResult("surface.messages.send", {
+      client: "discord",
+      sessionId: channelId,
+      text: "hello",
+    });
+    expect(result).toMatchObject({
+      status: "error",
+      error: { code: "surface_rate_limited", retryable: true, details: { retryAfterMs: 1_000 } },
+    });
+  });
+
   it("preserves a safely projected created ref after partial completion", async () => {
     const adapter: SurfaceAdapter = new FakeAdapter([], {});
     const channelId = "123456789012345678";

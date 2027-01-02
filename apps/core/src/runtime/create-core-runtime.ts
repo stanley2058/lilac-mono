@@ -864,10 +864,10 @@ export async function createCoreRuntime(
       logger,
       reportFatalError,
       postCommitObserver: requestDeliveryPostCommitObserver,
-      settleDeadLetter: (record) =>
+      settleDeadLetter: (record, entry) =>
         record.source.topic === "evt.adapter"
           ? discordEventDeadLetters.settle(record)
-          : requestDeadLetters.settle(record),
+          : requestDeadLetters.settle(record, entry),
       ...(opts.stopSignal ? { stopSignal: opts.stopSignal } : {}),
     });
   }
@@ -2042,6 +2042,8 @@ export async function createCoreRuntime(
                 dataDir: env.dataDir,
                 blobStore: activeBlobStore,
                 subscriptionId: subId(subscriptionPrefix, "workflow-engine"),
+                recordDisruption: (sessionId, key, text) =>
+                  activeRequestDeliveryStore.answers.recordDisruption(sessionId, key, text),
                 reportFatalError,
                 validateAgentSelection: async ({ profile, model, reasoning, options }) => {
                   const cfg = await getCoreConfig();
@@ -2087,6 +2089,7 @@ export async function createCoreRuntime(
               ),
             schedulePort: () =>
               createSchedulePort({
+                requests: activeRequestDeliveryStore,
                 runner: () => pipeline.agentRunner ?? null,
                 isBashDisabled: () =>
                   currentCoreConfig.plugins.disabled.includes(LOCAL_TOOLS_PLUGIN_ID),

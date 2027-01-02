@@ -95,7 +95,7 @@ describe("startBusAgentRunner production path", () => {
           raw: { cancel: true, cancelQueued: true, messageId: "cancel-target" },
         });
 
-        expect(requestMessageCache.snapshot(cancellationRequestId)?.parkedEventIds).toHaveLength(1);
+        expect(requestMessageCache.snapshot(cancellationRequestId)).toBeUndefined();
         expect(
           targetRequestIds.map(
             (requestId) => requestMessageCache.snapshot(requestId)?.ownerCount ?? 0,

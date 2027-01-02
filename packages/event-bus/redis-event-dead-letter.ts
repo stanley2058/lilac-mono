@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 
 import type Redis from "ioredis";
+import type { RawMessageDecodeOutcome } from "./types";
 import SuperJSON from "superjson";
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { settleSyncResult } from "@stanley2058/lilac-utils";
@@ -830,7 +831,10 @@ export class RedisEventDeadLetter implements EventDeadLetter {
     return decoded.value.seconds * 1000 + Math.floor(decoded.value.microseconds / 1000);
   }
 
-  async prepare(record: EventDeadLetterRecord): Promise<PreparedRedisEventDeadLetter> {
+  async prepare(
+    record: EventDeadLetterRecord,
+    _entry?: RawMessageDecodeOutcome,
+  ): Promise<PreparedRedisEventDeadLetter> {
     const decodedRecord = decodeEventDeadLetterRecord(record);
     if (decodedRecord.status === "error") throw new Error(decodedRecord.message);
     record = decodedRecord.value;

@@ -140,11 +140,11 @@ function addStreamingIndicator(chunk: string): string {
 }
 
 /** What ends a message that an earlier process was still writing, or null when it is not such a message. */
-export function lostRestEdit({
-  content,
-  embeds,
-}: Message): Pick<MessageEditOptions, "content" | "embeds"> | null {
-  if (content === REPLYING_PLACEHOLDER) return { content: LOST_REST_NOTE };
+export function endStreamingEdit(
+  { content, embeds }: Message,
+  end: "complete" | "lost",
+): Pick<MessageEditOptions, "content" | "embeds"> | null {
+  if (content === REPLYING_PLACEHOLDER && end === "lost") return { content: LOST_REST_NOTE };
   const unfinished = embeds.find(({ color }) => color === EMBED_COLOR_INCOMPLETE);
   if (!unfinished) return null;
   const shown = unfinished.description ?? "";
@@ -153,6 +153,7 @@ export function lostRestEdit({
     : shown;
   const hasText = text !== "" && text !== EMPTY_DESCRIPTION;
   const embed = new EmbedBuilder().setColor(EMBED_COLOR_COMPLETE);
+  if (end === "complete") return hasText ? { embeds: [embed.setDescription(text)] } : null;
   if (!hasText) return { embeds: [embed.setDescription(LOST_REST_NOTE)] };
   // A field has room below the longest text, and stands outside its code blocks.
   return { embeds: [embed.setDescription(text).addFields({ name: " ", value: LOST_REST_NOTE })] };
@@ -167,6 +168,7 @@ type EmbedPusherParams = {
   ) => Promise<ResultType<Message, Error>>;
   /** True when the next create can return the message of an earlier attempt, with its content. */
   repeatsCreate?: (index: number) => boolean;
+  replaceBeforeEnd?: (message: Message, index: number) => boolean;
   getContent: (isStreaming: boolean) => string;
   getProgressTitle?: () => string | null;
   getReasoningValue?: () => string | null;
@@ -175,6 +177,7 @@ type EmbedPusherParams = {
   getStatsLine?: () => string | null;
   getMaxLength: (isStreaming: boolean) => number;
   streamDone: Promise<void>;
+  startFinished?: boolean;
   editMessage: EditEmbedMessage;
   /** With this, a failure before the stream is done only costs its tick. */
   onFailedTick?: (error: DiscordEmbedSyncFailed) => void;
@@ -197,7 +200,7 @@ export type EmbedPusher = {
 };
 
 export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
-  let streaming = true;
+  let streaming = !params.startFinished;
   void params.streamDone.then(() => {
     streaming = false;
   });
@@ -317,7 +320,10 @@ export function createEmbedPusher(params: EmbedPusherParams): EmbedPusher {
           );
       };
 
-      if (i >= chunkMessages.length) {
+      if (
+        i >= chunkMessages.length ||
+        (!showStreamIndicator && params.replaceBeforeEnd?.(chunkMessages[i]!, i))
+      ) {
         const created = await createChunkMessage();
         if (created.isErr()) return Result.err(created.error);
         continue;

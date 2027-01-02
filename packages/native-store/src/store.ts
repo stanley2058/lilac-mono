@@ -1,3 +1,4 @@
+import type { ScheduledWake } from "@stanley2058/lilac-surface-contracts/events";
 import {
   MAX_REPLAY_TEXT_LENGTH,
   OUTLINE_PAGE_TURNS,
@@ -361,6 +362,7 @@ type NativeAcceptInputOptions = {
   readonly activeRunId?: string;
   readonly authorId?: string;
   readonly scheduledRun?: ScheduledRunCard;
+  readonly scheduledWake?: ScheduledWake;
 };
 
 export class NativeStore {
@@ -406,6 +408,14 @@ export class NativeStore {
     if (runs.size) this.activeWorkflows.set(threadId, runs);
     else this.activeWorkflows.delete(threadId);
     this.notify(threadId);
+  }
+
+  clearEndedWorkflows(active: ReadonlySet<string>): void {
+    for (const [threadId, runs] of this.activeWorkflows) {
+      for (const runId of runs) {
+        if (!active.has(runId)) this.setWorkflowActive(threadId, runId, false);
+      }
+    }
   }
 
   setScheduleActive(threadId: string, active: boolean): void {
@@ -803,6 +813,20 @@ export class NativeStore {
     );
   }
 
+  unsettledAgentStreams(): NativeStoreResult<NativeAgentStreamRecord[]> {
+    return nativeStoreTransaction(this.db, () =>
+      this.readableRows(
+        `SELECT * FROM native_records AS stream
+         WHERE kind='agent-stream' AND json_valid(data_json) AND json_extract(data_json,'$.value.deleted')=0
+           AND NOT EXISTS (SELECT 1 FROM native_projection_receipts
+             WHERE event_id='agent_state_' || stream.id || '_' || json_extract(stream.data_json,'$.value.state'))`,
+        [],
+      ).map((records) =>
+        records.flatMap((record) => (record.kind === "agent-stream" ? [record.value] : [])),
+      ),
+    );
+  }
+
   findAgentStream(runId: string): NativeStoreResult<NativeAgentStreamRecord | null> {
     const id = `agent_${fingerprint({ runId }).slice(0, 48)}`;
     return nativeStoreTransaction(this.db, () =>
@@ -904,12 +928,26 @@ export class NativeStore {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
         const turn = yield* this.readRecord("turn", stream.turnId);
-        if (turn?.kind !== "turn" || turn.value.state === state) return Result.ok(undefined);
+        if (turn?.kind !== "turn") return Result.ok(undefined);
+        const eventId = `agent_state_${stream.id}_${state}`;
+        // An agreeing end still confirms that the request no longer owns the stream's state.
+        if (turn.value.state === state) {
+          this.db
+            .query(
+              "INSERT OR IGNORE INTO native_projection_receipts(event_id,thread_id,generation) VALUES(?,?,?)",
+            )
+            .run(eventId, stream.id, stream.historyGeneration);
+          return Result.ok(undefined);
+        }
+        // Older versions let late request output undo a workflow end while keeping its receipt.
+        this.db
+          .query("DELETE FROM native_projection_receipts WHERE event_id=? AND thread_id=?")
+          .run(eventId, stream.id);
         const settledAt = this.now();
         return this.projectTurn(
           stream.id,
           stream.historyGeneration,
-          `agent_state_${stream.id}_${state}`,
+          eventId,
           stream.turnId,
           (slot) =>
             Result.ok({
@@ -2584,6 +2622,7 @@ export class NativeStore {
         command: input.command,
         createdAt: this.now(),
         scheduledRun: options.scheduledRun,
+        scheduledWake: options.scheduledWake,
       };
       if (question) {
         yield* this.updateQuestion(actorId, thread.id, {
@@ -3963,6 +4002,22 @@ export class NativeStore {
           return Result.err(nativeFailure("forbidden", "Turn belongs to another thread"));
         const thread = output ? yield* this.recordProjectedRun(conversation, output) : conversation;
         const projected = yield* transform(record.value, record.projection);
+        // The request may finish first, but later output cannot overwrite the workflow's end.
+        if (
+          output &&
+          "parentThreadId" in thread &&
+          projected.slot.state !== record.value.state &&
+          this.db
+            .query("SELECT 1 FROM native_projection_receipts WHERE event_id=?")
+            .get(`agent_state_${thread.id}_${thread.state}`)
+        ) {
+          projected.slot = {
+            ...projected.slot,
+            state: record.value.state,
+            settledAt: record.value.settledAt,
+          };
+          projected.changes = projected.changes.filter((change) => change.kind !== "turn-state");
+        }
         if (projected.slot.turnId !== turnId || projected.slot.position !== record.value.position)
           return Result.err(nativeFailure("invalid", "Projection cannot change turn identity"));
         const opensTurn = record.value.messages.length === 0 && projected.slot.messages.length > 0;
@@ -4330,6 +4385,7 @@ export class NativeStore {
     message?: DisplayMessage,
     resolvedModelRequest?: DurableResolvedModelRequest,
     scheduledRun?: ScheduledRunCard,
+    scheduledWake?: ScheduledWake,
   ): NativeStoreResult<NativeInputReceipt> {
     return nativeStoreTransaction(this.db, () =>
       Result.gen(function* () {
@@ -4337,6 +4393,7 @@ export class NativeStore {
           authorId,
           resolvedModelRequest,
           scheduledRun,
+          scheduledWake,
         });
         const accepted = yield* this.getInput(receipt.inputId);
         // A queued input has no turn until it is admitted, and a steer joins the active turn as

@@ -150,6 +150,25 @@ function mockFetch(run: (...args: Parameters<typeof fetch>) => Promise<Response>
 }
 
 describe("web tool direct fetch", () => {
+  it("returns a retryable web failure when the connection is refused", async () => {
+    const direct = createDirectHttpPageAcquisition({
+      pageContent: new PageContent(),
+      fetch: mockFetch(async () => {
+        throw new TypeError("Connection refused");
+      }),
+    });
+    const tool = createTool({ mode: "fetch", direct: direct.acquire.bind(direct) });
+    expect(await tool.call("fetch", { url: "https://example.test/" })).toMatchObject({
+      status: "error",
+      error: {
+        kind: "unavailable",
+        code: "web_unavailable",
+        retryable: true,
+        message: expect.stringContaining("Could not connect to the web server"),
+      },
+    });
+  });
+
   it("propagates abort signals through fetch mode", async () => {
     const started = Promise.withResolvers<void>();
     const direct = createDirectHttpPageAcquisition({

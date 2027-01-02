@@ -135,7 +135,19 @@ export async function resolveMergeBlockEndingAt(
       );
 
       if (allResolved && list.length > 0) {
-        return Result.ok(list);
+        // After a restart the cached block can miss a bot post between a reply and a mention.
+        if (list.length === 1) return Result.ok(list);
+        const reply = await findEarliestEffectiveReplyAnchor(adapter, list);
+        if (!reply || reply.ref.messageId === triggerMsg.ref.messageId) return Result.ok(list);
+        const previous = await adapter.listMsg(triggerMsg.session, {
+          beforeMessageId: triggerMsg.ref.messageId,
+          limit: list.length - 1,
+        });
+        if (previous.isErr()) return previous;
+        const before = new Set(previous.value.map(({ ref }) => ref.messageId));
+        const consecutive = list.slice(0, -1).every(({ ref }) => before.has(ref.messageId));
+        if (consecutive) return Result.ok(list);
+        return Result.ok([triggerMsg]);
       }
     }
   }

@@ -1202,3 +1202,54 @@ test("a stream's previews stay readable from messages in its earlier exchanges",
     .unwrap();
   expect(preview.turnId).toBe(stream.turnId);
 });
+
+function runningStream(f: ReturnType<typeof fixture>) {
+  return f.service
+    .prepareOutput({
+      runId: f.run.runId,
+      requestId: f.executionRequestId,
+      sessionId: f.target.childSessionId,
+      prompt: "Research",
+    })
+    .unwrap()!;
+}
+
+test("a missed workflow cancellation owns the stream even after the request fails", () => {
+  const f = fixture();
+  const stream = runningStream(f);
+  const failRequest = (id: string) =>
+    f.native
+      .projectTurn(
+        stream.id,
+        0,
+        id,
+        stream.turnId,
+        (slot) => Result.ok({ slot: { ...slot, state: "failed" }, changes: [] }),
+        { requestId: f.executionRequestId, attemptId: id },
+      )
+      .unwrap();
+  failRequest("first");
+  expect(f.native.findAgentStream(f.run.runId).unwrap()?.state).toBe("failed");
+  expect(f.native.unsettledAgentStreams().unwrap()).toHaveLength(1);
+  f.run.state = "cancelled";
+  f.service.reconcileUnsettled().unwrap();
+  failRequest("late");
+  expect(f.native.findAgentStream(f.run.runId).unwrap()?.state).toBe("canceled");
+  expect(f.native.unsettledAgentStreams().unwrap()).toEqual([]);
+});
+
+test("a workflow receipt can repair a stream overwritten before request ends became provisional", () => {
+  const f = fixture();
+  const stream = runningStream(f);
+  f.run.state = "cancelled";
+  f.service.reconcile(f.run.runId).unwrap();
+  expect(f.native.findAgentStream(f.run.runId).unwrap()?.state).toBe("canceled");
+  f.native
+    .projectTurn(stream.id, 0, "old-request", stream.turnId, (slot) =>
+      Result.ok({ slot: { ...slot, state: "failed" }, changes: [] }),
+    )
+    .unwrap();
+  f.service.reconcileUnsettled().unwrap();
+  expect(f.native.findAgentStream(f.run.runId).unwrap()?.state).toBe("canceled");
+  expect(f.native.unsettledAgentStreams().unwrap()).toEqual([]);
+});

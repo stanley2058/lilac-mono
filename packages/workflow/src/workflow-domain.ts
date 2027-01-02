@@ -261,6 +261,7 @@ export const workflowCompletionTargetSchema = z.discriminatedUnion("kind", [
     title: z.string().max(80).optional(),
     stableNamedContinuation: z.literal(true).optional(),
     depth: z.number().int().positive(),
+    model: z.string().min(1).max(200).optional(),
     reasoning: z.enum(MODEL_REASONING_EFFORTS).nullable(),
     fallbackToSurface: z.boolean(),
     fallbackProgressTarget: workflowProgressTargetSchema.nullable(),

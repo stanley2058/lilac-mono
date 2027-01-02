@@ -1,4 +1,15 @@
+import { z } from "zod";
 import type { MsgRef, SurfaceMessage, SurfacePlatform } from "./types";
+
+/** The original delivery window stays with a scheduled input through surface requeues. */
+export const scheduledWakeSchema = z.strictObject({
+  scheduleId: z.string().min(1),
+  dueAt: z.number().int(),
+  composedAt: z.number().int(),
+  deadline: z.number().int().optional(),
+  intervalMs: z.number().int().positive().optional(),
+});
+export type ScheduledWake = z.output<typeof scheduledWakeSchema>;
 
 export type AdapterEventBase = {
   platform: SurfacePlatform;

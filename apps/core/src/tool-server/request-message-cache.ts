@@ -13,6 +13,11 @@ import {
 import { getBuiltinSurfaceProtocol } from "@stanley2058/lilac-surface-contracts/builtin-surface-protocols";
 import type { AuthenticatedSurfaceOrigin } from "@stanley2058/lilac-surface-contracts/types";
 
+import {
+  parseRequestControlFromRaw,
+  preserveAgentRunnerRaw,
+} from "../surface/bridge/bus-agent-runner/raw";
+
 export type AuthenticatedRequestOrigin = AuthenticatedRequestProjection;
 
 export function projectCachedRequestMessageLineage(
@@ -201,6 +206,9 @@ export function createRequestMessageCache(
     if (projected.isErr()) return Result.err(projected.error);
     const projection = projected.value;
     if (!projection) return Result.ok(undefined);
+    // A cancel names its target request; its sender must not become that request's identity.
+    if (parseRequestControlFromRaw(preserveAgentRunnerRaw(msg)).cancel)
+      return Result.ok(projection);
 
     pruneExpired();
     const at = now();

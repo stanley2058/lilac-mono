@@ -567,6 +567,30 @@ describe("adaptSurfaceOperationToRelay", () => {
 });
 
 describe("bridgeBusToAdapter", () => {
+  it("observes subscription rejection during shutdown without leaking a rejected promise", async () => {
+    const raw = createInMemoryRawBus();
+    const bus = createLilacBus({
+      ...raw,
+      subscribe: async (...input) => {
+        const sub = await raw.subscribe(...input);
+        if (input[0] !== "evt.request") return sub;
+        return sub.map((value) => ({
+          ...value,
+          done: value.done.then(() => Promise.reject(new Error("disconnected"))),
+        }));
+      },
+    });
+    const bridge = await bridgeBusToAdapter({
+      bus,
+      platform: "discord",
+      subscriptionId: "stopping",
+      adapter: new FakeAdapter(),
+    });
+    using logged = spyOn(Logger.prototype, "error").mockImplementation(() => {});
+    await bridge.stop();
+    expect(JSON.stringify(logged.mock.calls)).toContain("event subscription rejected");
+  });
+
   it("logs why the finished answer could not be linked to its transcript", async () => {
     let finished = false;
     const { transcriptStore } = recordingTranscriptStore({
@@ -653,7 +677,7 @@ describe("bridgeBusToAdapter", () => {
 
   it("unlinks a transient output ref that finish replaces with a final message", async () => {
     const requestId = "discord:chan:msg_preview_recovery";
-    const unlinked: Array<{ platform: string; channelId: string; messageId: string }> = [];
+    const unlinked: Array<Parameters<NonNullable<TranscriptStore["unlinkSurfaceMessage"]>>[0]> = [];
     const { linked, transcriptStore } = recordingTranscriptStore({
       unlinkSurfaceMessage: (input) => {
         unlinked.push(input);
@@ -678,7 +702,9 @@ describe("bridgeBusToAdapter", () => {
 
     await publishFinal("final");
 
-    expect(unlinked).toEqual([{ platform: "discord", channelId: "chan", messageId: "m_out_1" }]);
+    expect(unlinked).toEqual([
+      { requestId, platform: "discord", channelId: "chan", messageId: "m_out_1" },
+    ]);
     expect(linked).toEqual([
       { platform: "discord", channelId: "chan", messageId: "m_out_1" },
       finalRef,
@@ -1155,7 +1181,7 @@ describe("bridgeBusToAdapter", () => {
       > = {},
     ) {
       const { answers, beginRun, setDelivery } = createTestAnswers();
-      const begin = () => beginRun({ requestId, sessionId, delivery: "one" });
+      const begin = () => beginRun({ requestId, sessionId, delivery: "one", now: 1 });
       const { run, firstRun } = begin();
       setDelivery(requestId, "accepted");
       const adapter = new FakeAdapter();
@@ -1185,6 +1211,51 @@ describe("bridgeBusToAdapter", () => {
           ),
       };
     }
+
+    it.each([-1, 0, 1])(
+      "stops repair at the delivery deadline plus %d ms across restart and redelivery",
+      async (offset) => {
+        jest.useFakeTimers();
+        const requestId = "discord:chan:repair_budget";
+        const answer = await startStoredAnswer(requestId);
+        await answer.bridge.stop();
+        await answer.publishUnread("Done.");
+        answer.setDelivery(
+          requestId,
+          "terminal",
+          "completed",
+          "one",
+          Date.now() - 86_400_000 - offset,
+        );
+        const next = new FakeAdapter();
+        const restarted = await answer.startBridge(next);
+        await answer.redeliverRequestEvent(0);
+        if (offset < 0) await next.untilFinished();
+        await restarted.stop();
+        expect(answer.settledRun()).toBe(1);
+        expect(next.starts).toHaveLength(offset < 0 ? 1 : 0);
+        expect(next.sentTexts).toEqual([]);
+        const notices = answer.answers.pendingDisruptions(sessionId).unwrap();
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.text).toContain(requestId);
+        expect(notices[0]?.text).toContain(offset < 0 ? "verification" : "Automatic repair");
+      },
+    );
+
+    it("stops a live relay after suspension without changing its last message", async () => {
+      jest.useFakeTimers();
+      const requestId = "discord:chan:live_suspension";
+      const answer = await startStoredAnswer(requestId);
+      const { adapter, run } = answer;
+      await answer.publishOutput(EvtAgentOutputDeltaText, { run, delta: "Before." });
+      answer.endRequest();
+      jest.setSystemTime(Date.now() + 86_400_000);
+      await answer.publishOutput(EvtAgentOutputDeltaText, { run, delta: "After." });
+      await answer.bridge.stop();
+      expect(adapter.stream!.parts).toEqual([{ type: "text.delta", delta: "Before." }]);
+      expect(adapter.stream!.aborted).toBeUndefined();
+      expect(answer.settledRun()).toBe(run);
+    });
 
     it("posts all of a steered answer under the steer when the output shows a preview", async () => {
       const { adapter, bridge, run, publishOutput, publishReanchor } = await startStoredAnswer(
@@ -1566,6 +1637,10 @@ describe("bridgeBusToAdapter", () => {
         it.each<{ shown: string; messages: Record<string, string> }>([
           { shown: "the end", messages: { "text:0:0": end } },
           {
+            shown: "the end followed by a stale Discord status",
+            messages: { "text:0:0": end + " ⚪" },
+          },
+          {
             shown: "the end in two messages below other text",
             messages: {
               "final:0": "I look at it. Error: The model is",
@@ -1607,7 +1682,10 @@ describe("bridgeBusToAdapter", () => {
         it.each<{ shown: string; messages: Record<string, string> }>([
           { shown: "only the text above", messages: { "text:0:0": "I look at it." } },
           { shown: "a part of the end", messages: { "text:0:0": "Error: The model is" } },
-          { shown: "the end as it streams", messages: { "text:0:0": `${end} ⚪` } },
+          {
+            shown: "part of the end as it streams",
+            messages: { "text:0:0": "Error: The model is ⚪" },
+          },
           { shown: "the end in a preview", messages: { "preview:0:0": end } },
         ])("says that the rest is lost when the chat shows $shown", async ({ shown, messages }) => {
           const requestId = `discord:chan:failed_cut_${shown.replaceAll(" ", "_")}`;
@@ -1704,6 +1782,31 @@ describe("bridgeBusToAdapter", () => {
           answer.answers.saveMessage(other, record).unwrap();
 
           expect(noticesOf(await restartOn(answer))).toEqual(["m_other", "m_sent_2"]);
+        });
+
+        it("leaves the reply to the continuation while the notice lookup is unavailable", async () => {
+          const answer = await loseNotice("discord:chan:lookup_unavailable");
+          const next = new FakeAdapter();
+          next.posted = answer.adapter.posted;
+          next.searchFailure = new SurfaceUnavailable({
+            platform: "discord",
+            operation: "list-messages",
+            message: "unavailable",
+          });
+          const restarted = await answer.startBridge(next);
+          expect(await answer.redeliverRequestEvent(0)).toMatchObject({ disposition: "commit" });
+          expect(next.starts).toEqual([]);
+          next.searchFailure = null;
+          using refused = spyOn(answer.answers, "requestOfMessage").mockImplementationOnce(() =>
+            Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk" })),
+          );
+          expect(await answer.redeliverRequestEvent(0)).toMatchObject({ disposition: "commit" });
+          expect(refused).toHaveBeenCalled();
+          expect(next.starts).toEqual([]);
+          await answer.redeliverRequestEvent(0);
+          expect(next.starts).toHaveLength(1);
+          expect(noticesOf(next)).toEqual(["m_sent_1"]);
+          await restarted.stop();
         });
 
         it("the next Core goes on when it may not search the chat", async () => {
@@ -2162,21 +2265,40 @@ describe("bridgeBusToAdapter", () => {
           messageId,
         });
       expect(["m_other", "m_own", "m_unknown"].map(isOfOther)).toEqual([true, false, false]);
+      const owner = (messageId: string) =>
+        adapter.lastStart?.opts?.messageOwnership?.({
+          platform: "discord",
+          channelId: sessionId,
+          messageId,
+        });
+      expect(["m_other", "m_own", "m_unknown"].map(owner)).toEqual(["other", "own", "unknown"]);
+      using refused = spyOn(answers, "requestOfMessage").mockImplementation(() =>
+        Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk" })),
+      );
+      expect(owner("m_other")).toBe("unread");
+      expect(isOfOther("m_other")).toBe(true);
+      expect(refused).toHaveBeenCalled();
       await bridge.stop();
     });
 
-    it("tells the output when the store cannot say what an earlier relay has posted", async () => {
+    it("waits to recover existing messages while the answer store cannot be read", async () => {
       const { answers, beginRun } = createTestAnswers();
       const { run, firstRun } = beginRun({ requestId: "discord:chan:unread", sessionId });
       using _failed = spyOn(answers, "get").mockImplementation(() =>
         Result.err(new AnswerStoreFailed({ code: "SQLITE_IOERR_READ", message: "disk I/O error" })),
       );
-      const { adapter, bridge, publishReply } = await startRelay("discord:chan:unread", {
-        answers,
-      });
+      const { adapter, bridge, publishReply, redeliverRequestEvent } = await startRelay(
+        "discord:chan:unread",
+        {
+          answers,
+        },
+      );
       await publishReply({ run, firstRun });
 
-      expect(adapter.lastStart?.opts?.mayBePosted).toBe(true);
+      expect(adapter.lastStart).toBeNull();
+      _failed.mockRestore();
+      await redeliverRequestEvent(0);
+      expect(adapter.starts).toHaveLength(1);
       await bridge.stop();
     });
 
@@ -2409,6 +2531,24 @@ describe("bridgeBusToAdapter", () => {
       await restartedBridge.stop();
     });
 
+    it("polling for a live run does not consume the retry budget for its answer", async () => {
+      const answer = await startStoredAnswer("discord:chan:still_running");
+      await answer.bridge.stop();
+      await answer.publishUnread("Done.");
+      jest.useFakeTimers();
+      const next = new FakeAdapter();
+      const restarted = await answer.startBridge(next);
+      jest.advanceTimersByTime(12 * 60_000);
+      expect(next.starts).toEqual([]);
+      answer.endRequest();
+      using started = spyOn(next, "startOutput");
+      jest.advanceTimersByTime(60_000);
+      await next.untilFinished();
+      await restarted.stop();
+      expect(started).toHaveBeenCalledTimes(1);
+      expect(finishedAnswers(next)).toEqual(["Done."]);
+    });
+
     it.each([
       ["for a moment", "listUnsettled", 1_000, 60_000],
       ["for a moment", "get", 1_000, 60_000],
@@ -2525,6 +2665,86 @@ describe("bridgeBusToAdapter", () => {
       expect(answer.settledRun()).toBe(1);
     });
 
+    it.each(["", "Kept. "])(
+      "does not replay retracted text above a move after a reset to %s",
+      async (kept) => {
+        const requestId = "discord:chan:moved_reset";
+        const answer = await startStoredAnswer(requestId);
+        const { run, publishOutput, publishReanchor } = answer;
+        await publishOutput(EvtAgentOutputDeltaText, { run, delta: kept + "Said again." });
+        await publishReanchor();
+        await publishOutput(EvtAgentOutputTextReset, { run, text: kept });
+        await answer.bridge.stop();
+        await answer.publishUnread(kept + "Said again.");
+        const { restarted, restartedBridge } = await answer.restartEnded();
+        await restarted.untilFinished();
+        await restartedBridge.stop();
+        const before = restarted.streams[0]!.parts.flatMap((part) =>
+          part.type === "text.delta" ? [part.delta] : [],
+        );
+        expect(before.join("")).toBe(kept);
+        expect(finishedAnswers(restarted)).toEqual(["Said again."]);
+      },
+    );
+
+    it("applies a move with no cursor as soon as the move before it is due", async () => {
+      const requestId = "discord:chan:second_move";
+      const answer = await startStoredAnswer(requestId);
+      const { run, publishOutput, publishReanchor } = answer;
+      await publishOutput(lilacEventTypes.EvtAgentOutputActivity, { run, source: "model" });
+      await publishReanchor();
+      await answer.bridge.stop();
+      answer.answers
+        .recordMove({ requestId, lane: 2, replyTo: "later", afterCursor: null })
+        .unwrap();
+      await publishOutput(EvtAgentOutputDeltaText, { run, delta: "Done." });
+      await answer.publishUnread("Done.");
+      const { restarted, restartedBridge } = await answer.restartEnded();
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+      expect(restarted.streams[1]?.parts).toEqual([]);
+      expect(restarted.lastStart?.opts?.replyTo?.messageId).toBe("later");
+      expect(finishedAnswers(restarted)).toEqual(["Done."]);
+    });
+
+    it("replays the stored move before a live cancellation reaches its cursor", async () => {
+      const requestId = "discord:chan:cancel_before_move";
+      const answer = await startStoredAnswer(requestId);
+      await answer.bridge.stop();
+      answer.answers
+        .recordMove({ requestId, lane: 1, replyTo: "steer", afterCursor: "10-1" })
+        .unwrap();
+      const next = new FakeAdapter();
+      const restarted = await answer.startBridge(next);
+      await answer.redeliverRequestEvent(0);
+      await answer.bus.publish(
+        lilacEventTypes.CmdRequestMessage,
+        interruptRequest({ cancel: true }),
+        {
+          headers: discordHeaders(requestId),
+        },
+      );
+      expect(next.streams.map(({ aborted }) => aborted)).toEqual(["reanchor", "cancel"]);
+      expect(next.lastStart?.opts?.replyTo?.messageId).toBe("steer");
+      await restarted.stop();
+    });
+
+    it("honors cancellation when the recovered final would append text", async () => {
+      const requestId = "discord:chan:cancel_adds";
+      const answer = await startStoredAnswer(requestId);
+      await answer.bridge.stop();
+      await answer.bus.publish(
+        EvtAgentOutputResponseText,
+        { run: answer.run, finalText: "Cancelled.", adds: true },
+        { headers: discordHeaders(requestId) },
+      );
+      const { restarted, restartedBridge } = await answer.restartEnded("cancelled");
+      await restarted.untilFinished();
+      await restartedBridge.stop();
+      expect(restarted.stream?.aborted).toBe("cancel");
+      expect(finishedAnswers(restarted)).toEqual([]);
+    });
+
     it("ends an answer that a user has cancelled as a cancel", async () => {
       const answer = await startStoredAnswer("discord:chan:cancelled_unseen");
       await answer.bridge.stop();
@@ -2618,6 +2838,22 @@ describe("bridgeBusToAdapter", () => {
         adapter
           .lastStart!.opts!.messages!.list()
           .map(({ part, ref }) => [ref?.messageId, part ?? "discarded"]);
+
+      it("discards only the current preview while a replacement answer is pending", async () => {
+        const answer = await startStoredAnswer("discord:chan:reset_keeps_final", {
+          postsWholeText: true,
+        });
+        const { adapter, bridge, run, publishOutput } = answer;
+        const messages = adapter.lastStart!.opts!.messages!;
+        messages.adopt("preview:0:0", refOf("m_1"));
+        messages.adopt("final:0", refOf("m_2"));
+        await publishOutput(EvtAgentOutputTextReset, { run, text: "", discardPreview: true });
+        expect(partsOf(adapter)).toEqual([
+          ["m_1", "discarded"],
+          ["m_2", "final:0"],
+        ]);
+        await bridge.stop();
+      });
 
       it("keeps it when old output takes back a reply from before the answer", async () => {
         const answer = await startStoredAnswer("discord:chan:repeated_skip");
@@ -3685,7 +3921,7 @@ describe("bridgeBusToAdapter", () => {
       ),
     ],
   ])("finishes skip cleanup when checkpoint candidate deletion %s", async (_outcome, deletion) => {
-    const unlinked: Array<{ platform: string; channelId: string; messageId: string }> = [];
+    const unlinked: Array<Parameters<NonNullable<TranscriptStore["unlinkSurfaceMessage"]>>[0]> = [];
     const deletedCandidates: string[] = [];
     const requestId = "discord:chan:msg_skip";
     const { linked, transcriptStore } = recordingTranscriptStore({
@@ -3720,7 +3956,7 @@ describe("bridgeBusToAdapter", () => {
     });
     expect(adapter.stream?.parts).toEqual([{ type: "text.delta", delta: "working" }]);
     expect(linked).toEqual([{ platform: "discord", channelId: "chan", messageId: "m_out_1" }]);
-    expect(unlinked).toEqual(linked);
+    expect(unlinked).toEqual(linked.map((ref) => ({ ...ref, requestId })));
     expect(deletedCandidates).toEqual([requestId]);
     expect(adapter.typingStops).toBe(1);
 

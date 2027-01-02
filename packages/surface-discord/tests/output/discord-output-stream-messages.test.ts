@@ -103,6 +103,257 @@ async function show(out: DiscordOutputStream, ...parts: readonly SurfaceOutputPa
 }
 
 describe.concurrent("the messages of a Discord answer", () => {
+  it("keeps the complete inline answer while replay catches up", async () => {
+    const started = answer("inline");
+    const first = started.output();
+    await show(first, text("The full answer. An error occurred."));
+    (await first.finish()).unwrap();
+
+    started.restartIn("inline");
+    const again = started.output();
+    await show(again, text("The full ans"));
+    expect(started.shown()).toEqual(["The full answer. An error occurred."]);
+    expect(started.messagesWithButton()).toEqual([]);
+    await show(again, text("The full answer. An error occurred."));
+    (await again.finish()).unwrap();
+    expect(started.shown()).toEqual(["The full answer. An error occurred."]);
+  });
+
+  it("keeps a completed inline reply when a late cancel sees stale cached progress", async () => {
+    const started = answer("inline");
+    const first = started.output();
+    await show(first, text("Done."));
+    const cachedEmbeds = started.embedsOf("m_1");
+    (await first.finish()).unwrap();
+
+    started.restartIn("inline");
+    const again = started.output();
+    await show(again, text("Done."));
+    started.failures.cachedEmbeds = cachedEmbeds;
+    (await again.abort("cancel")).unwrap();
+
+    expect(started.createdMessageIds).toEqual(["m_1"]);
+    expect(started.deletedMessageIds).toEqual([]);
+    expect(started.shown()).toEqual(["Done."]);
+  });
+
+  it("does not send progress-only edits over recovered inline text", async () => {
+    const started = answer("inline");
+    await show(started.output(), text("Already visible"));
+    const writes = started.operations.length;
+    started.restartIn("inline");
+    const again = started.output();
+    await show(again, {
+      type: "tool.status",
+      update: { toolCallId: "1", status: "start", display: "read" },
+    });
+    expect(started.operations).toHaveLength(writes);
+    await show(again, text("Already visible and complete."));
+    const { last } = (await again.finish()).unwrap();
+    // A delayed edit from the previous process can still reach the old ID.
+    expect(last.messageId).not.toBe("m_1");
+    expect(started.deletedMessageIds).toEqual(["m_1"]);
+    expect(started.shown()).toEqual(["Already visible and complete."]);
+  });
+
+  it("clears the stale progress marker when the stored end is already visible", async () => {
+    const started = answer("inline");
+    await show(started.output(), text("Cancelled."));
+    expect(started.shown()).toEqual(["Cancelled. ⚪"]);
+    started.restartIn("inline");
+    (await started.output().abort("skip")).unwrap();
+    expect(started.shown()).toEqual(["Cancelled."]);
+    expect(started.messagesWithButton()).toEqual([]);
+  });
+
+  it("keeps recovered inline text until the new message can be posted", async () => {
+    const started = answer("inline");
+    await show(started.output(), text("Partial"));
+    started.restartIn("inline");
+    started.failures.sendFailure = Object.assign(new Error("refused"), { status: 403 });
+    const failed = started.output();
+    await show(failed, text("Partial and complete"));
+    expect((await failed.finish()).isErr()).toBe(true);
+    (await failed.abort("failed")).unwrap();
+    expect(started.shown()).toEqual(["Partial ⚪"]);
+    expect(started.recheckDelayMs()).not.toBeNull();
+
+    started.failures.sendFailure = undefined;
+    started.restartIn("inline");
+    const again = started.output();
+    await show(again, text("Partial and complete"));
+    (await again.finish()).unwrap();
+    expect(started.shown()).toEqual(["Partial and complete"]);
+  });
+
+  it("reclaims a replacement reply after the stored ID was deleted and restores its files", async () => {
+    const started = answer("preview");
+    const replyTo: MsgRef = { platform: "discord", channelId: "chan", messageId: "question" };
+    started.hidePreviews();
+    const first = started.output(0, replyTo);
+    await show(first, text("Done."), { type: "attachment.add", attachment: makeAttachment(1) });
+    const posted = (await first.finish()).unwrap().last;
+    const messages = new AnswerMessages();
+    messages.adopt("final:0", { ...replyTo, messageId: "deleted" });
+    const again = createTestOutput(started.client, {
+      outputMode: "preview",
+      outputPreviewModeFinalStyle: "plain",
+      opts: { messages, replyTo, withoutPreview: true, mayBePosted: true },
+    });
+    await show(again, text("Done."), { type: "attachment.add", attachment: makeAttachment(2) });
+    expect((await again.finish()).unwrap().last).toEqual(posted);
+    expect(started.createdMessageIds).toEqual([posted.messageId]);
+    expect(uploadedFileNames(started.operations.at(-1)!.options)).toEqual(["image-2.png"]);
+  });
+
+  it("keeps a discarded record until ownership can be checked", async () => {
+    const started = answer("preview");
+    started.hidePreviews();
+    const first = started.output();
+    await show(first, text("Done."));
+    const posted = (await first.finish()).unwrap().last;
+    const messages = new AnswerMessages();
+    messages.discardUnrecorded([posted]);
+    const discard = async (owner: "unread" | "other") => {
+      const output = createTestOutput(started.client, {
+        outputMode: "preview",
+        opts: { messages, messageOwnership: () => owner },
+      });
+      (await output.abort("skip")).unwrap();
+    };
+    await discard("unread");
+    expect(messages.list()).toHaveLength(1);
+    expect(started.shown()).toEqual(["Done."]);
+    await discard("other");
+    expect(messages.list()).toHaveLength(0);
+    expect(started.shown()).toEqual(["Done."]);
+  });
+
+  it("takes back a kept reply without posting a replacement", async () => {
+    const started = answer("preview");
+    const first = started.output();
+    await show(first, text("Done."));
+    const posted = (await first.finish()).unwrap().last;
+    started.restartIn("preview");
+    (await started.output().abort("cancel")).unwrap();
+    started.restartIn("preview");
+    started.hidePreviews();
+    const again = started.output();
+    await show(again, text("Done."));
+    expect((await again.finish()).unwrap().last).toEqual(posted);
+    expect(started.shown()).toEqual(["Done."]);
+  });
+
+  it.each(["nonce", "preview"] as const)(
+    "keeps a final message when a discarded %s resolves to the same ID",
+    async (source) => {
+      const started = answer("preview");
+      started.hidePreviews();
+      const first = started.output();
+      await show(first, text("Done."));
+      const posted = (await first.finish()).unwrap().last;
+      const { nonce: key } = started.sendAttempts[0] as { nonce: string };
+      const messages = new AnswerMessages([
+        source === "nonce"
+          ? { key, part: null, createdAt: Date.now() }
+          : { key, part: "final:0", createdAt: Date.now(), ref: posted },
+      ]);
+      const again = createTestOutput(started.client, {
+        outputMode: "preview",
+        outputPreviewModeFinalStyle: "plain",
+        opts: {
+          messages,
+          mayBePosted: true,
+          withoutPreview: true,
+          resumeAt: source === "preview" ? posted : undefined,
+        },
+      });
+      await show(again, text("Done."));
+      expect((await again.finish()).unwrap().last).toEqual(posted);
+      expect(started.shown()).toEqual(["Done."]);
+      expect(messages.wasRemoved(posted)).toBe(false);
+      expect(messages.recheckDelayMs()).toBeNull();
+    },
+  );
+
+  it("finds a cleanup probe whose send response and nonce were both lost", async () => {
+    const started = answer("preview", { loseSendAnswerAt: 2 });
+    const deliver = async (messages: AnswerMessages) => {
+      const output = createTestOutput(started.client, {
+        outputMode: "preview",
+        outputPreviewModeFinalStyle: "plain",
+        opts: { requestId: "discord:chan:request", withoutPreview: true, messages },
+      });
+      await show(output, text("Done."));
+      (await output.finish()).unwrap();
+    };
+    const messages = new AnswerMessages([{ key: "lost", part: null, createdAt: Date.now() }]);
+    await deliver(messages);
+    expect(messages.recheckDelayMs()).not.toBeNull();
+    started.forgetNonces();
+    const again = new AnswerMessages(
+      messages.list().map((row) => ({ ...row, createdAt: row.createdAt - 600_000 })),
+    );
+    await deliver(again);
+    expect(started.shown()).toEqual(["Done."]);
+    expect(again.recheckDelayMs()).toBeNull();
+  });
+
+  it("never turns a completed reply into a preview when Discord repeats its ID", async () => {
+    const started = answer("preview");
+    started.hidePreviews();
+    const first = started.output();
+    await show(first, text("Done."));
+    const posted = (await first.finish()).unwrap().last;
+    const { nonce: key } = started.sendAttempts[0] as { nonce: string };
+    const messages = new AnswerMessages([
+      { key, part: "preview:0:0", createdAt: Date.now() },
+      { key: "found", part: "final:0", ref: posted, createdAt: Date.now() },
+    ]);
+    const again = createTestOutput(started.client, {
+      outputMode: "preview",
+      outputPreviewModeFinalStyle: "plain",
+      opts: { messages, requestId: "discord:chan:request" },
+    });
+    await show(again, text("Partial"));
+    expect(started.shown()).toEqual(["Done.", "Partial ⚪"]);
+    await show(again, text("Done."));
+    expect((await again.finish()).unwrap().last).toEqual(posted);
+    expect(started.shown()).toEqual(["Done."]);
+  });
+
+  it("does not share a flat continuation between answers with the same middle text", async () => {
+    const started = answer("preview");
+    const deliver = async (name: string, mayBePosted: boolean, own: readonly MsgRef[] = []) => {
+      const out = createTestOutput(started.client, {
+        outputMode: "preview",
+        outputPreviewModeFinalStyle: "plain",
+        outputPreviewModeFinalText: "flat",
+        opts: {
+          requestId: `discord:chan:${name}`,
+          replyTo: { platform: "discord", channelId: "chan", messageId: name },
+          withoutPreview: true,
+          mayBePosted,
+          messageOwnership: ({ messageId }) =>
+            own.some((ref) => ref.messageId === messageId) ? "own" : "unknown",
+        },
+      });
+      await show(
+        out,
+        text([`${name} `.repeat(300), "same ".repeat(900), `${name} `.repeat(90)].join("\n\n")),
+      );
+      return (await out.finish()).unwrap().created;
+    };
+    const first = await deliver("first", false);
+    const second = await deliver("other", true);
+    expect(first.length).toBeGreaterThanOrEqual(3);
+    expect(second).toHaveLength(first.length);
+    expect(new Set([...first, ...second].map(({ messageId }) => messageId)).size).toBe(
+      first.length * 2,
+    );
+    expect(await deliver("other", true, second)).toEqual(second);
+  });
+
   it("replaces every preview of an ended start with the answer", async () => {
     const { output, restart, shown, recheckDelayMs } = answer("preview");
     const first = output(0);
@@ -856,6 +1107,52 @@ describe.concurrent("the messages of a Discord answer", () => {
     expect(shown()).toHaveLength(2);
   });
 
+  it("reclaims inline continuations when only the first chunk has a stored part", async () => {
+    const started = answer("inline");
+    const first = started.output();
+    const content = "word ".repeat(2_000);
+    await show(first, text(content));
+    const { created } = (await first.finish()).unwrap();
+    expect(created.length).toBeGreaterThan(2);
+    const messages = new AnswerMessages();
+    messages.adopt("text:0:0", created[0]!);
+    messages.discardUnrecorded(created.slice(1));
+    const again = createTestOutput(started.client, {
+      outputMode: "inline",
+      opts: { messages, requestId: "discord:chan:request", mayBePosted: true },
+    });
+    await show(again, text(content));
+    expect((await again.finish()).unwrap().created).toEqual(created);
+    expect(started.deletedMessageIds).toEqual([]);
+  });
+
+  it.each([true, false])(
+    "keeps a long reply in order across replay, stale edit on its middle chunk: %p",
+    async (stale) => {
+      const started = answer("inline");
+      const words = Array.from({ length: 1_200 }, (_, index) => `word${index}`);
+      const content = words.join(" ");
+      const first = started.output();
+      await show(first, text(content));
+      const { created } = (await first.finish()).unwrap();
+      expect(created).toHaveLength(3);
+      if (stale) {
+        const middle = started.embedsOf(created[1]!.messageId)[0]!;
+        middle.color = Colors.Yellow;
+        middle.description = "Partial ⚪";
+      }
+
+      started.restartIn("inline");
+      const again = started.output();
+      const before = started.operations.length;
+      await show(again, text(words.slice(0, 650).join(" ")));
+      if (!stale) expect(started.operations).toHaveLength(before);
+      await show(again, text(content));
+      expect((await again.finish()).unwrap().created).toEqual(created);
+      expect(started.shown().join(" ").split(/\s+/u)).toEqual(words);
+    },
+  );
+
   it.each(["finishes", "is cancelled"])(
     "removes the rest of an inline answer that is ahead of the text when the answer %s",
     async (end) => {
@@ -1235,6 +1532,52 @@ describe.concurrent("the messages of a Discord answer", () => {
 
 describe("a creation that Discord does not answer for minutes", () => {
   afterEach(() => setSystemTime());
+
+  it("protects a finished inline answer after repeated progress edits time out", async () => {
+    const edited = Promise.withResolvers<void>();
+    const repeated = Promise.withResolvers<void>();
+    const pending = [edited, repeated];
+    const started = answer("inline", {
+      onEdit: () => {
+        const attempt = pending.shift();
+        if (!attempt) return;
+        setSystemTime(Date.now() + 20_000);
+        attempt.resolve();
+      },
+    });
+    const out = started.output();
+    await show(out, text("Half"), text("Half an"));
+    await edited.promise;
+    await show(out, text("Half an answer"));
+    await repeated.promise;
+    await show(out, text("Half an answer."));
+    const result = (await out.finish()).unwrap();
+    expect(result.last.messageId).not.toBe("m_1");
+    expect(result.created).toEqual([result.last]);
+    expect(started.deletedMessageIds).toEqual(["m_1"]);
+    expect(started.shown()).toEqual(["Half an answer."]);
+  });
+
+  it("stops a retry whose wait outlasted the repair deadline", async () => {
+    const started = answer("preview", { failSendAt: 1 });
+    const deadline = Date.now() + 86_400_000;
+    const clock = instantClock();
+    const out = createTestOutput(started.client, {
+      outputMode: "preview",
+      opts: { repairDeadlineMs: deadline, withoutPreview: true },
+      retryClock: {
+        now: clock.now,
+        sleep: async (duration) => {
+          setSystemTime(deadline);
+          await clock.sleep(duration);
+        },
+      },
+    });
+    await show(out, text("Done."));
+    expect((await out.finish()).isErr()).toBe(true);
+    expect(started.sendAttempts).toHaveLength(1);
+    expect(started.shown()).toEqual([]);
+  });
 
   it("makes the relay come back for a second message after it has deleted the first", async () => {
     const { output, shown, recheckDelayMs } = answer("preview", {

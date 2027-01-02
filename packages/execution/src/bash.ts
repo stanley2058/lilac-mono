@@ -145,11 +145,16 @@ export function bashToolWithCwd(
       "cwd" in bashInput && typeof bashInput.cwd === "string" ? bashInput.cwd : undefined;
     const payload = { ...bashInput, cwd: suppliedCwd ?? defaultCwd };
     const restricted =
-      context?.safetyMode === "restricted" || opts.nativeProfile?.execution === "restricted";
+      opts.restricted === true ||
+      context?.safetyMode === "restricted" ||
+      opts.nativeProfile?.execution === "restricted";
     const restrictedContext = {
       ...context,
       controlCapability: opts.controlCapability,
-      workspaceWritable: opts.nativeProfile?.workspaceWrites ?? true,
+      workspaceWritable:
+        context?.safetyMode !== "restricted" &&
+        opts.restricted !== true &&
+        (opts.nativeProfile?.workspaceWrites ?? false),
       subagentProfile: opts.nativeProfile?.name,
     };
     if (background && opts.background) {

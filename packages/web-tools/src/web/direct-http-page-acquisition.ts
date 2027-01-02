@@ -11,7 +11,10 @@ import {
 import { Panic, Result, TaggedError, type Result as ResultType } from "better-result";
 import { captureError } from "@stanley2058/lilac-utils/error-capture";
 import { fetchPublicUrl } from "@stanley2058/lilac-utils/public-resource";
-import { adaptToolResultToHost } from "@stanley2058/lilac-utils/tool-result-adapters";
+import {
+  adaptToolResultToHost,
+  captureToolPromise,
+} from "@stanley2058/lilac-utils/tool-result-adapters";
 
 const PUBLIC_PAGE_UNAVAILABLE =
   "The page is unreachable, or it redirects to an address that restricted requests cannot fetch";
@@ -240,14 +243,20 @@ export function createDirectHttpPageAcquisition(params: {
       const timeoutSignal = AbortSignal.timeout(timeout);
       const signal = AbortSignal.any([timeoutSignal, ...(requestSignal ? [requestSignal] : [])]);
       const fetched = opts?.publicOnly
-        ? await fetchPublic(url, { accept: acceptHeader(format), signal })
-        : Result.ok(await fetchPage(url, { headers: { Accept: acceptHeader(format) }, signal }));
+        ? (await fetchPublic(url, { accept: acceptHeader(format), signal })).mapError(
+            () => PUBLIC_PAGE_UNAVAILABLE,
+          )
+        : await captureToolPromise({
+            run: () => fetchPage(url, { headers: { Accept: acceptHeader(format) }, signal }),
+            fallback: "Page request failed",
+            mapError: () => "Could not connect to the web server",
+          });
 
       if (timeoutSignal.aborted && !requestSignal?.aborted) {
         return { isError: true, error: "timeout fetching page" };
       }
       checkPageSignal(requestSignal);
-      if (fetched.isErr()) return { isError: true, error: PUBLIC_PAGE_UNAVAILABLE };
+      if (fetched.isErr()) return { isError: true, error: fetched.error };
       const res = fetched.value;
       const readBody = async (maxBytes: number): Promise<BoundedResponseText> => {
         const read = await Result.tryPromise({

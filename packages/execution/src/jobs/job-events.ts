@@ -25,6 +25,14 @@ export function buildJobEventMessage(event: JobEvent): ModelMessage {
       mode: job.mode,
       status: job.status,
       outcome: describeJobOutcome(job),
+      ...(job.status === "lost"
+        ? {
+            createdAt: job.createdAt,
+            recordedLostAt: job.endedAt,
+            recovery:
+              "The command's outcome is unknown. Captured output may be incomplete. Verify its effects before running it again.",
+          }
+        : {}),
       exitCode: job.exitCode,
       stopReason: job.stopReason,
       outputTail: event.outputTail,

@@ -297,6 +297,17 @@ describe("orchestrate tool", () => {
     expect(launches.map((launch) => launch.task)).toEqual(["More", "Faster"]);
   });
 
+  it("inherits the selected model before a queued child gets its dispatch policy", async () => {
+    const model = "claude-code/claude-opus-5-5";
+    const child = seedRun({
+      id: "queued",
+      subagent: { parentSessionId: PARENT_SESSION, model },
+      queued: true,
+    });
+    await call(build(), { action: "send", ref: child.runId, message: "Continue" });
+    expect(launches[0]?.modelOverride).toBe(model);
+  });
+
   it("carries, replaces, and clears model settings across follow-ups", async () => {
     const child = seedRun({
       id: "settings",

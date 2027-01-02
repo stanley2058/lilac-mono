@@ -269,6 +269,7 @@ export class SupervisedBlobStore implements BlobStore {
         Result.err(
           new BlobInvalidInput({
             message: "Staging deadline must be a safe integer in the future",
+            ...(deadline.success ? { expiredStagingDeadline: deadline.data } : {}),
           }),
         ),
       );

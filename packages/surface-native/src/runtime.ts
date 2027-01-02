@@ -1,3 +1,4 @@
+import type { ScheduledWake } from "@stanley2058/lilac-surface-contracts/events";
 import { NATIVE_JOB_WAKE_COMMAND_PREFIX } from "@stanley2058/lilac-native-store/store";
 import type { JobService, JobWakeDelivery } from "@stanley2058/lilac-execution/jobs/job-service";
 import type { ScheduleService } from "@stanley2058/lilac-workflow/schedules/schedule-service";
@@ -790,6 +791,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       }
       const workflowHandle = yield* workflowStarted;
       yield* workflows.seedActive();
+      yield* subagents.reconcileUnsettled();
       workflowOutput = workflowHandle;
       observeOutput(workflowHandle);
       const sendStarted = await subscribeNativeDeferredSends({
@@ -1059,6 +1061,9 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
       // Retries an input whose publication failed before its delivery was stored.
       yield* Result.await(execution.kick());
       yield* recovered;
+      // A tail reader can fall behind the last event that Redis has trimmed.
+      yield* workflows.seedActive();
+      yield* subagents.reconcileUnsettled();
       const config = options.getConfig();
       const maxAge = (yield* store.getDeployment()).settings.storageRetentionMaxAgeMs;
       if (maxAge !== null) {
@@ -1103,7 +1108,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     });
   }
   /** A thread runs with the tool access of its starter, and `userId` must still be able to use it. */
-  function canRunCommands(input: { threadId: string; userId: string | null }): boolean {
+  function canRunCommands(input: { threadId: string; userId: string | null }): boolean | undefined {
     return store
       .getThreadRecord(input.threadId)
       .andThen((thread) =>
@@ -1111,7 +1116,14 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
           .authorizeThread(input.userId ?? thread.starterId, thread.id, true)
           .andThen(() => store.getUser(thread.starterId)),
       )
-      .match({ ok: (starter) => starter.toolMode === "full", err: () => false });
+      .match({
+        ok: (starter) => starter.toolMode === "full",
+        err: (error) =>
+          error._tag === "NativeStoreFailure" &&
+          (error.code === "not-found" || error.code === "forbidden")
+            ? false
+            : undefined,
+      });
   }
   /**
    * The turn stays hidden unless the agent writes a reply. A scheduled run then also shows its
@@ -1123,6 +1135,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
     readonly userId: string | null;
     readonly text: string;
     readonly scheduledRun?: ScheduledRunCard;
+    readonly scheduledWake?: ScheduledWake;
   }): ResultType<JobWakeDelivery, Error> {
     const found = store.getThreadRecord(input.threadId);
     if (found.isErr()) return wakeLookupFailure(found.error);
@@ -1159,6 +1172,7 @@ export async function createNativeRuntime(options: NativeRuntimeOptions) {
         undefined,
         model,
         input.scheduledRun,
+        input.scheduledWake,
       )
       .map((): JobWakeDelivery => {
         kick(thread.id);

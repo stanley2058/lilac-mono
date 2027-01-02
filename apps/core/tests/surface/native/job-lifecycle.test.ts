@@ -523,6 +523,12 @@ describe("native scheduled runs", () => {
     const allowed = (userId: string | null) =>
       h.fixture.runtime.canRunCommands({ threadId: h.thread.id, userId });
     try {
+      for (const method of ["getThreadRecord", "authorizeThread", "getUser"] as const) {
+        using _lookup = spyOn(h.fixture.store, method).mockReturnValueOnce(
+          Result.err(nativeFailure("sqlite", "SQLITE_BUSY")),
+        );
+        expect(allowed(starter)).toBeUndefined();
+      }
       expect(allowed(starter)).toBe(true);
       expect(allowed(null)).toBe(true);
       expect(allowed("stranger")).toBe(false);

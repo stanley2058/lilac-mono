@@ -400,6 +400,7 @@ export class WorkflowLiveParentBridge {
 
   registerParent(input: {
     parentRequestId: string;
+    interruptedCall?: (toolCallId: string) => boolean;
     onActivity?: () => void;
     publishToolStatus?: ParentSignal["publishToolStatus"];
   }) {
@@ -432,7 +433,12 @@ export class WorkflowLiveParentBridge {
       [...runsById.values()].filter(isAwaitedRun).map((run) => run.runId),
     );
     const listPendingRuns = () =>
-      listUnreadRuns().filter((run) => !isAwaitedRun(run) || awaitedEarlier.has(run.runId));
+      listUnreadRuns().filter((run) => {
+        if (!isAwaitedRun(run) || awaitedEarlier.has(run.runId)) return true;
+        // An interrupted synchronous call no longer carries its child's result.
+        const target = run.completionTarget;
+        return target.kind === "live_parent" && input.interruptedCall?.(target.parentToolCallId);
+      });
     this.parents.set(input.parentRequestId, signal);
     let closed = false;
     const close = async (): Promise<void> => {

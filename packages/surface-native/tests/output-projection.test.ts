@@ -855,3 +855,32 @@ test("rollback keeps only the file snapshots in the retained paragraphs", () => 
   expect(reset.projection.messages[0]?.linkedUploads).toEqual([{ id: "a", ordinal: 1 }]);
   expect(outputText(reset.slot)).not.toContain("/api/resources/b");
 });
+
+test("a scheduled run loses its opening card when a retry or recovery removes its entire reply", () => {
+  const first = projectNativeOutput({ ...slot(), messages: [] }, event(text(0, "Tentative")));
+  const shown: ReadyTurnSlot = {
+    ...first.slot,
+    messages: [
+      {
+        id: "card",
+        role: "system",
+        parts: [{ type: "data-schedule", id: "card", data: { title: "Daily", note: "" } }],
+      },
+      ...first.slot.messages,
+    ],
+  };
+  for (const reset of [{ stepId: "step" }, { retainThroughOrdinal: 0 }]) {
+    const after = projectNativeOutput(
+      shown,
+      event({ type: "reset", previousAttemptId: "attempt", ...reset }, "next", 2),
+      first.projection,
+    );
+    expect(after.slot.messages).toEqual([]);
+    expect(after.changes).toContainEqual({
+      kind: "remove-message",
+      turnId: "turn",
+      position: 0,
+      messageId: "card",
+    });
+  }
+});

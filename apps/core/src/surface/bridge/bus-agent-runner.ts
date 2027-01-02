@@ -1,3 +1,13 @@
+import { skipScheduledWake } from "./bus-agent-runner/scheduled-wake";
+import {
+  EXPIRED_INPUT_TEXT,
+  INTERRUPTED_TURN_TEXT,
+  interactiveExpired,
+  originalInputTime,
+  interruption,
+  runDisruptions,
+  type DisruptionStore,
+} from "./bus-agent-runner/downtime";
 import {
   discordInputKeys,
   discordInputMessageIds,
@@ -271,11 +281,11 @@ import {
 import { debugJsonStringify, sanitizeFilenameToken } from "./bus-agent-runner/formatting";
 
 import {
-  controlsDispatchOf,
   parseCustomCommandFromRaw,
   parseDiscordInputRefFromRaw,
   getParticipantUserIdsFromRaw,
   isJobWakeRequestRaw,
+  scheduledWakeFrom,
   parseRequestControlFromRaw,
   parseRequestModelOverrideFromRaw,
   parseParentChannelIdFromRaw,
@@ -291,6 +301,7 @@ import {
   type AgentRunnerRaw,
   type ParsedSubagentMeta,
 } from "./bus-agent-runner/raw";
+import { recordFailedChildInput, recordInterruptedWork } from "./bus-agent-runner/interrupted-work";
 import { messageOfDamagedRequest } from "./bus-agent-runner/damaged-requests";
 import { createRequestEnds, type RequestEnd } from "./bus-agent-runner/request-ends";
 import {
@@ -421,6 +432,7 @@ import {
 } from "./bus-agent-runner/session-queue";
 import {
   applyToRunningAgent,
+  cancelRunningAgent,
   hasFiles,
   type RunningAgentControlTarget,
   userInputText,
@@ -527,17 +539,6 @@ export async function projectTranscriptMessagesForPersistence(input: {
   });
   const projection = unwrapOrSignalHostFailure(projected);
   return projection.messages;
-}
-
-function buildResumePrompt(partialText = ""): ModelMessage {
-  const base =
-    "System notice: the server restarted during your previous turn. Continue from the last stable boundary. If a tool was interrupted, treat it as failed with error: server restarted, and proceed safely.";
-  const content =
-    partialText.trim().length > 0
-      ? `${base}\n\nThe user already sees what you wrote before the restart. Continue from there without duplicating already visible text.`
-      : `${base}\n\nNo visible partial response was persisted.`;
-
-  return buildGeneratedMessage({ kind: "restart_notice", id: crypto.randomUUID(), content });
 }
 
 function getSubagentOkFromResult(event: { readonly result: unknown }): boolean | null {
@@ -900,7 +901,13 @@ export type BusAgentRunnerRequestDelivery = Pick<
     CoreAcceptedRequestWork,
     CoreRequestOutputMetadata
   >,
-  "handleDelivery" | "hasEnded" | "loadAccepted" | "replaceAcceptedWork" | "terminalize"
+  | "handleDelivery"
+  | "hasEnded"
+  | "loadAccepted"
+  | "replaceAcceptedWork"
+  | "terminalize"
+  | "unfinishedPeers"
+  | "hasRequestOutcome"
 >;
 
 const AGENT_TIMEOUT_ABORT_GRACE_MS = 5_000;
@@ -1332,7 +1339,8 @@ export async function startBusAgentRunner(params: {
   resourceAccess?: Pick<ResourceAccess, "describe" | "open">;
   requestDelivery?: BusAgentRunnerRequestDelivery;
   /** Numbers the runs whose answers a relay posts. Without it, the relay tells them apart by time. */
-  answers?: Pick<SqliteAnswerStore, "get" | "beginRun" | "numberUnstoredRun" | "beginUnstoredRun">;
+  answers?: DisruptionStore &
+    Pick<SqliteAnswerStore, "get" | "beginRun" | "numberUnstoredRun" | "beginUnstoredRun">;
   onRequestSettled?: (requestDeliveryId: string) => void;
   /** Without it, an input that missed its request stays accepted until a start that has it. */
   resubmitMissedInput?: DiscordRequestRouter["resubmitMissedInput"];
@@ -1436,6 +1444,7 @@ export async function startBusAgentRunner(params: {
   reportFatalPanic: (panic: Panic) => void;
 }) {
   const { bus, subscriptionId } = params;
+  const runnerStartedAt = Date.now();
 
   const logger = createLogger({
     module: "bus-agent-runner",
@@ -1488,6 +1497,8 @@ export async function startBusAgentRunner(params: {
   const reservedQueueEntries = new Set<Enqueued>();
   /** Deliveries that a handler of the bus works on now. */
   const intakes = new Set<string>();
+  type IntakeEnd = Promise<ResultType<void, BusAgentRunnerDeliveryError>>;
+  const endingIntakes = new Map<string, IntakeEnd>();
   const queueLifecycleAttempts = new Map<string, QueueLifecycleAttempt>();
   const shutdownAbortRequestIds = new Set<string>();
   const requestMessageCache = params.requestMessageCache ?? createRequestMessageCache();
@@ -1785,6 +1796,8 @@ export async function startBusAgentRunner(params: {
         }),
       );
     }
+    const ending = endingIntakes.get(msg.data.requestDeliveryId);
+    if (ending) return ending;
     using intake = new DisposableStack();
     intakes.add(msg.data.requestDeliveryId);
     intake.defer(() => intakes.delete(msg.data.requestDeliveryId));
@@ -1861,6 +1874,7 @@ export async function startBusAgentRunner(params: {
       );
     }
     const acceptedRecord = pendingRecord ?? acceptedDecision?.record ?? null;
+    const clockOffset = Date.now() - performance.now();
     const reconcileAcceptedProjectionFailure = async (
       error: BusAgentRunnerDeliveryError,
     ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> => {
@@ -2040,7 +2054,9 @@ export async function startBusAgentRunner(params: {
               ...(acceptedRecord
                 ? {
                     requestDeliveryId: acceptedRecord.requestDeliveryId,
+                    acceptedWork: acceptedRecord.work,
                     promptComposedTs: acceptedRecord.createdAt,
+                    clockOffset,
                   }
                 : {}),
               requestId,
@@ -2136,7 +2152,7 @@ export async function startBusAgentRunner(params: {
               code: string,
             ): Promise<boolean> => {
               const followUp =
-                kind === "abandoned" && requestControl.autoFollowUp
+                kind === "abandoned" && code !== "target-expired" && requestControl.autoFollowUp
                   ? await followUpMissedSteer(entry)
                   : "skipped";
               if (followUp === "unstored") {
@@ -2271,6 +2287,12 @@ export async function startBusAgentRunner(params: {
             }
 
             const dropCancelNoTarget = async (reason: string) => {
+              const target = pendingCancellationPeer(entry, state);
+              if (target.isErr()) {
+                intakeError = target.error;
+                return;
+              }
+              if (target.value) return;
               logger.debug(
                 "dropping cancel request with no target",
                 formatBridgeLogContext({
@@ -2418,6 +2440,55 @@ export async function startBusAgentRunner(params: {
               };
             };
 
+            if (isTargetedInput(entry)) {
+              const skipped = skipScheduledWake(entry, runnerStartedAt, Date.now(), params.answers);
+              if (skipped.isErr()) {
+                intakeError = skipped.error;
+                return;
+              }
+              if (skipped.value) {
+                await terminalizeProjectedDelivery("abandoned", "schedule-expired");
+                return;
+              }
+            }
+            const expired = controlTargetExpired(state, entry);
+            if (expired.isErr()) {
+              intakeError = expired.error;
+              return;
+            }
+            if (expired.value) {
+              const recorded = rememberExpiredChildInput(entry);
+              if (recorded.isErr()) {
+                intakeError = recorded.error;
+                return;
+              }
+              await terminalizeProjectedDelivery("abandoned", "target-expired");
+              return;
+            }
+            const stopsDequeued =
+              requestControl.cancel &&
+              state.dequeued &&
+              isEndedBy({ requestId, control: requestControl }, state.dequeued, state.queue);
+            if (stopsDequeued && !state.activeRun) {
+              // The request owns this session while its files load, before an agent exists.
+              state.queue.push(entry);
+              return;
+            }
+            if (requestControl.cancel && !requestControl.cancelQueued && !stopsDequeued) {
+              const recovering = state.queue.find(
+                (queued) =>
+                  queued.resumed &&
+                  queued.queue === "prompt" &&
+                  !reservedQueueEntries.has(queued) &&
+                  isEndedBy({ requestId, control: requestControl }, queued, state.queue),
+              );
+              if (recovering) {
+                state.queue.push(entry);
+                recovering.postponed = undefined;
+                if (!state.running) startSessionQueueDrain(sessionId, state, requestId);
+                return;
+              }
+            }
             if (requestControl.cancel && requestControl.cancelQueued) {
               const matchedEntries: Enqueued[] = [];
 
@@ -2430,7 +2501,7 @@ export async function startBusAgentRunner(params: {
                 }
               }
 
-              if (matchedEntries.length > 0) {
+              if (matchedEntries.length > 0 && !stopsDequeued) {
                 const isMissedInput = (queued: Enqueued) =>
                   missedDiscordInput(queued, state.queue) !== null;
                 for (const queued of matchedEntries) reservedQueueEntries.add(queued);
@@ -2466,71 +2537,33 @@ export async function startBusAgentRunner(params: {
                 return;
               }
 
-              const targetMessageIdForActive = requestControl.targetMessageId;
-              const targetMatchesActive =
-                typeof targetMessageIdForActive === "string" &&
-                isRequestOfMessage(state.activeRun?.raw, targetMessageIdForActive);
-
-              if (
-                !state.running ||
-                !state.activeRequestId ||
-                (!state.agent && !state.activeRun?.cancel)
-              ) {
+              const activeRun = state.activeRun;
+              if (!stopsDequeued || !activeRun) {
                 await dropCancelNoTarget("request not queued or active");
                 return;
               }
 
-              const requestMatchesActive =
-                state.activeRequestId === requestId &&
-                controlsDispatchOf(requestControl, state.activeRun?.raw);
-              if (requestMatchesActive || targetMatchesActive) {
-                const activeCancelEntry: Enqueued = {
-                  ...entry,
-                  requestId: state.activeRequestId,
-                  requestClient: state.activeRun?.requestClient ?? entry.requestClient,
-                };
-                if (state.activeRun?.started === false) {
-                  state.activeRun.cancel();
-                } else if (state.agent) {
-                  await applyToRunningAgent(
-                    state.agent,
-                    activeCancelEntry,
-                    cancelledByRequestId,
-                    state.activeRun,
-                    (checkpoint) =>
-                      retainProjectedDeliveryUntilRunTerminal(
-                        "completed",
-                        "active-cancel-applied",
-                        checkpoint,
-                      ),
-                    (operation) => enqueueSessionControl(sessionId, operation),
-                    controlTargetFor(state.agent),
-                  );
-                }
-                await cancelMissedInputs(
-                  {
-                    eventId: msg.id,
-                    controlRequestId: state.activeRequestId ?? requestId,
-                    controlRequestClient: requestClient,
-                  },
-                  sessionId,
-                  state,
-                );
-                logQueueTransition({
-                  action: "apply_to_active",
-                  queueDepthBefore: state.queue.length,
-                  queueDepthAfter: state.queue.length,
-                  reason: targetMatchesActive
+              retainProjectedDeliveryUntilRunTerminal("completed", "active-cancel-applied");
+              stopActiveRun(activeRun, state.agent);
+              await cancelMissedInputs(
+                {
+                  eventId: msg.id,
+                  controlRequestId: activeRun.requestId,
+                  controlRequestClient: requestClient,
+                },
+                sessionId,
+                state,
+              );
+              const target = requestControl.targetMessageId;
+              logQueueTransition({
+                action: "apply_to_active",
+                queueDepthBefore: state.queue.length,
+                queueDepthAfter: state.queue.length,
+                reason:
+                  target && isRequestOfMessage(activeRun.raw, target)
                     ? "cancel_active_by_message_id"
                     : "cancel_active_by_request_id",
-                });
-                if (state.activeRun?.started === false) {
-                  retainProjectedDeliveryUntilRunTerminal("completed", "active-cancel-applied");
-                }
-                return;
-              }
-
-              await dropCancelNoTarget("request not queued or active");
+              });
               return;
             }
 
@@ -2645,6 +2678,7 @@ export async function startBusAgentRunner(params: {
                       work: projectedWork,
                     });
                     if (replaced.isErr()) return replaced.error;
+                    queuedEntry.acceptedWork = projectedWork;
                     return undefined;
                   };
                   const replaceError = persistAliasProjection();
@@ -3012,10 +3046,14 @@ export async function startBusAgentRunner(params: {
     return subscriptionStop;
   };
 
-  async function beginDrain(opts?: { deadlineMs?: number }) {
+  function stopStorageRetries(): void {
     draining = true;
     requestEnds.stopRepeating();
     storageRetries.cancel();
+  }
+
+  async function beginDrain(opts?: { deadlineMs?: number }) {
+    stopStorageRetries();
     const deadlineMs = Math.max(1, opts?.deadlineMs ?? 3_000);
     const deadlineAtMs = Date.now() + deadlineMs;
     const abortGraceMs = Math.min(SHUTDOWN_ABORT_GRACE_MS, Math.floor(deadlineMs / 4));
@@ -3216,13 +3254,23 @@ export async function startBusAgentRunner(params: {
     }
   }
 
-  function cancelUnconsumedControls(state: SessionQueue, controls: readonly Enqueued[]): void {
-    for (const { requestDeliveryId } of controls) {
+  function endUnconsumedControls(
+    state: SessionQueue,
+    controls: readonly Enqueued[],
+    outcome: RequestDeliveryTerminalOutcome,
+  ): void {
+    for (const entry of controls) {
+      const { requestDeliveryId } = entry;
       if (!requestDeliveryId) continue;
-      state.activeRun?.retainedRequestDeliveries.set(requestDeliveryId, {
-        kind: "cancelled",
-        code: "cancelled-while-queued",
-      });
+      if (outcome.code === "target-expired") {
+        const recorded = rememberExpiredChildInput(entry);
+        if (recorded.isErr()) {
+          state.activeRun?.retainedRequestDeliveries.delete(requestDeliveryId);
+          state.activeRun?.checkpointedRetainedRequestDeliveryIds.delete(requestDeliveryId);
+          continue;
+        }
+      }
+      state.activeRun?.retainedRequestDeliveries.set(requestDeliveryId, outcome);
     }
     releaseControlOwners(controls);
   }
@@ -3246,6 +3294,17 @@ export async function startBusAgentRunner(params: {
     }
   }
 
+  function stopActiveRun(
+    run: NonNullable<SessionQueue["activeRun"]>,
+    agent: SessionQueue["agent"],
+  ): void {
+    if (!run.started || !agent) return run.cancel();
+    run.flushOutput();
+    cancelRunningAgent(agent, run.requestId, cancelledByRequestId, run, (operation) =>
+      enqueueSessionControl(run.sessionId, operation),
+    );
+  }
+
   /** Resolves to false when no input of the request waits for another one. */
   async function cancelMissedInputs(
     control: Pick<QueueLifecycleAttempt, "eventId" | "controlRequestId" | "controlRequestClient">,
@@ -3256,7 +3315,8 @@ export async function startBusAgentRunner(params: {
       (entry) =>
         entry.requestId === control.controlRequestId &&
         !reservedQueueEntries.has(entry) &&
-        missedDiscordInput(entry, state.queue) !== null,
+        (missedDiscordInput(entry, state.queue) !== null ||
+          (state.activeRequestId === control.controlRequestId && isTargetedInput(entry))),
     );
     if (missed.length === 0) return false;
     for (const entry of missed) reservedQueueEntries.add(entry);
@@ -3322,6 +3382,9 @@ export async function startBusAgentRunner(params: {
     const { requestDeliveryId } = entry;
     const isWaiting = () => state.queue.includes(entry) && !reservedQueueEntries.has(entry);
     if (requestDeliveryId && isJobWakeRequestRaw(entry.raw)) {
+      const skipped = skipScheduledWake(entry, runnerStartedAt, Date.now(), params.answers);
+      if (skipped.isErr()) return "deferred";
+      if (skipped.value) return "settled";
       const [userId = null] = getParticipantUserIdsFromRaw(entry.raw);
       const resubmitted = await captureBusAgentRunnerOperation(
         "missed scheduled run resubmission",
@@ -3331,6 +3394,7 @@ export async function startBusAgentRunner(params: {
             endedRequestId,
             sessionId: entry.sessionId,
             origins: [{ messageId: messageRef?.messageId ?? null, userId }],
+            scheduledWake: scheduledWakeFrom(entry.raw),
             promptText: entry.storedMessages
               .flatMap(({ content }) => (typeof content === "string" ? [content] : []))
               .join("\n\n"),
@@ -3397,11 +3461,124 @@ export async function startBusAgentRunner(params: {
     return resubmitted.unwrapOr(undefined) ?? "deferred";
   }
 
+  function isTargetedInput(entry: Enqueued): boolean {
+    return entry.queue !== "prompt" && !entry.journalHandle && !isCancelControlEntry(entry);
+  }
+
+  function controlTargetExpired(
+    state: SessionQueue,
+    entry: Enqueued,
+  ): ResultType<boolean, BusAgentRunnerOperationFailed> {
+    if (!isTargetedInput(entry)) return Result.ok(false);
+    if (state.dequeued?.requestId === entry.requestId)
+      return Result.ok(state.dequeued.expired === true);
+    if (
+      state.queue.some(
+        (queued) => queued.requestId === entry.requestId && queued.queue === "prompt",
+      )
+    )
+      return Result.ok(false);
+    // The target's terminal record may already have aged out.
+    if (
+      entry.promptComposedTs !== undefined &&
+      interactiveExpired(entry.promptComposedTs, Date.now()) &&
+      !isJobWakeRequestRaw(entry.raw) &&
+      !parseWorkflowRequestHintFromRaw(entry.raw)
+    )
+      return Result.ok(true);
+    const expired = params.requestDelivery?.hasRequestOutcome?.(
+      entry.requestId,
+      "interactive-expired",
+    );
+    if (!expired) return Result.ok(false);
+    return expired.mapError(
+      (cause) =>
+        new BusAgentRunnerOperationFailed({
+          cause,
+          failureKind: "other",
+          displayMessage: cause.message,
+          message: "Could not check the target of a control",
+        }),
+    );
+  }
+
+  async function expireQueuedControls(state: SessionQueue, target: Enqueued): Promise<void> {
+    const expired = state.queue.filter(
+      (entry) =>
+        !reservedQueueEntries.has(entry) &&
+        entry.requestId === target.requestId &&
+        isTargetedInput(entry),
+    );
+    removeQueuedEntriesByReference(state.queue, expired);
+    releaseControlOwners(expired);
+    for (const entry of expired) {
+      const recorded = rememberExpiredChildInput(entry);
+      if (recorded.isErr()) continue;
+      await requestEnds.end(endOfQueuedEntry(entry, { kind: "abandoned", code: "target-expired" }));
+    }
+  }
+
+  /** A lost read reply can leave the older prompt in Redis while the runner takes its cancel. */
+  function pendingCancellationPeer(
+    entry: Enqueued,
+    state: SessionQueue,
+  ): ResultType<
+    | PreparedRequestDelivery<CorePreparedRequestEnvelope>
+    | AcceptedRequestDelivery<CoreAcceptedRequestWork>
+    | null,
+    BusAgentRunnerOperationFailed
+  > {
+    if (!entry.requestDeliveryId || !params.requestDelivery?.unfinishedPeers)
+      return Result.ok(null);
+    const incoming = parseRequestControlFromRaw(entry.raw);
+    const peers = params.requestDelivery.unfinishedPeers(
+      entry.requestDeliveryId,
+      incoming.cancel ? "before" : "after",
+    );
+    if (peers.isErr()) {
+      return Result.err(
+        new BusAgentRunnerOperationFailed({
+          cause: peers.error,
+          failureKind: "other",
+          displayMessage: peers.error.message,
+          message: "Could not check pending request cancellation",
+        }),
+      );
+    }
+    const candidates = peers.value.flatMap((peer) => {
+      if (peer.state === "terminal") return [];
+      const message = peer.state === "accepted" ? peer.work : peer.envelope;
+      if (message.headers.session_id !== entry.sessionId) return [];
+      return [{ peer, queue: message.data.queue, raw: preserveAgentRunnerRaw(message) }];
+    });
+    const inputs = [...state.queue, ...candidates];
+    for (const { peer, raw } of candidates) {
+      if (holdsRequestDelivery(peer.requestDeliveryId)) continue;
+      const other = parseRequestControlFromRaw(raw);
+      if (incoming.cancel === other.cancel) continue;
+      const control = incoming.cancel ? incoming : other;
+      if (!control.cancelQueued && (incoming.cancel ? peer.state === "prepared" : !entry.resumed))
+        continue;
+      const target = incoming.cancel ? { requestId: peer.requestId, raw } : entry;
+      if (isEndedBy({ requestId: entry.requestId, control }, target, inputs))
+        return Result.ok(peer);
+    }
+    return Result.ok(null);
+  }
+
   async function drainSessionQueue(sessionId: string, state: SessionQueue) {
     rethrowBusAgentRunnerPanic(terminalPanic);
     const queueDepthBefore = state.queue.length;
     const next = nextDequeueableEntry(state);
     if (!next) return;
+    const targetExpired = controlTargetExpired(state, next);
+    if (targetExpired.isErr()) return postpone(state, next);
+    if (targetExpired.value) {
+      state.running = true;
+      await expireQueuedControls(state, next);
+      state.running = false;
+      return startSessionQueueDrain(sessionId, state);
+    }
     const missed = missedDiscordInput(next, state.queue);
     if (missed) return handOverMissedInput(state, next, missed);
     removeQueuedEntriesByReference(state.queue, [next]);
@@ -3444,12 +3621,24 @@ export async function startBusAgentRunner(params: {
       releaseControlOwners([next]);
       startSessionQueueDrain(sessionId, state);
     };
+    const pending = pendingCancellationPeer(next, state);
+    if (pending.isErr()) return tryAgainLater(pending.error);
     if (isCancelControlEntry(next)) {
-      // Only a restart queues a cancel, and the run that it stops would have taken it.
-      await dropRecoveredCancel(next);
+      // Leave the cancel accepted for the target to take when its original delivery is reclaimed.
+      if (pending.value) releaseControlOwners([next]);
+      else await dropRecoveredCancel(next);
       releaseDequeuedSession();
       startSessionQueueDrain(sessionId, state);
       return;
+    }
+    if (pending.value) {
+      if (pending.value.state === "prepared" || intakes.has(pending.value.requestDeliveryId)) {
+        keepForNextStart();
+        postpone(state, next);
+        return;
+      }
+      const resumed = await resumeAcceptedDelivery(pending.value);
+      if (resumed.isErr()) return tryAgainLater(resumed.error);
     }
     if (next.queue !== "prompt" && parseRequestControlFromRaw(next.raw).autoFollowUp) {
       // A restart queues a steer, and the run that it is for would have taken it.
@@ -3470,9 +3659,29 @@ export async function startBusAgentRunner(params: {
     if (next.requestClient === "native") {
       const validated = validateQueuedNativeRequest(next);
       if (validated.isErr()) return endInvalidNativeEntry(validated.error);
-      next.restoredSafetyMode = validated.value.safetyMode;
+      next.restoredSafetyMode =
+        next.restoredSafetyMode === "restricted" ? "restricted" : validated.value.safetyMode;
       next.nativeHistoryProviderState = validated.value.historyProviderState;
       next.nativeResolvedModelRequest = validated.value.resolvedModelRequest;
+    }
+    const workflowHint = parseWorkflowRequestHintFromRaw(next.raw);
+    const interactive = Boolean(
+      next.requestDeliveryId &&
+      next.queue === "prompt" &&
+      !workflowHint &&
+      !isHeartbeatSessionId(sessionId) &&
+      !isJobWakeRequestRaw(next.raw) &&
+      parseSubagentMetaFromRaw(next.raw).profile === "primary" &&
+      !next.recovery?.finishedReply,
+    );
+    const inputAt = interactive ? originalInputTime(next) : next.promptComposedTs;
+    const staleInput = (): boolean => {
+      const at = next.lastProgressAt ?? inputAt;
+      return interactive && at !== undefined && interactiveExpired(at, Date.now());
+    };
+    // A request can expire during a blob read. Missing attachments must not prolong recovery.
+    function recoverExpiredRead<E>(error: E) {
+      return staleInput() ? Result.ok([]) : Result.err(error);
     }
     const mcpImages = new McpImageCheckpointRegistry();
     let recoveredQueuedControlStoredMessages: StoredMessageV1[] = [];
@@ -3481,13 +3690,14 @@ export async function startBusAgentRunner(params: {
 
     if (next.recovery && next.storedRecoveryCheckpoint) {
       const retainedByCheckpoint = next.retainedRequestDeliveries ?? [];
-      const materialized = await materializeMcpImageCheckpoint({
+      const checkpointRead = await materializeMcpImageCheckpoint({
         imageRegistry: mcpImages,
         mcpImages: next.recoveryMcpImages,
         messages: next.storedRecoveryCheckpoint,
         blobStore: params.blobStore,
         identityProjection: storedMessageIdentity,
       });
+      const materialized = checkpointRead.tryRecover(recoverExpiredRead);
       if (materialized.isErr()) {
         const { error } = materialized;
         if (isTemporaryMaterializationFailure(error)) return tryAgainLater(error);
@@ -3533,12 +3743,13 @@ export async function startBusAgentRunner(params: {
       next.messages = [];
       next.corePrimaryLineage = repairedHistory.corePrimaryLineage;
     }
-    if (next.messages.length === 0 && next.storedMessages.length > 0) {
-      const materialized = await materializeStoredMessagesV1({
+    if (next.messages.length === 0 && next.storedMessages.length > 0 && !staleInput()) {
+      const inputRead = await materializeStoredMessagesV1({
         messages: next.storedMessages,
         blobStore: params.blobStore,
         identityProjection: storedMessageIdentity,
       });
+      const materialized = inputRead.tryRecover(recoverExpiredRead);
       if (materialized.isErr()) return failDequeuedEntry(materialized.error);
       next.messages = materialized.value;
     }
@@ -3553,7 +3764,22 @@ export async function startBusAgentRunner(params: {
     }
     let runSafetyMode: SessionSafetyMode | undefined;
     const recoveredReply = next.recovery?.finishedReply;
-    const workflowHint = parseWorkflowRequestHintFromRaw(next.raw);
+    if (
+      (isHeartbeatSessionId(sessionId) || isJobWakeRequestRaw(next.raw)) &&
+      !takeRecoveredCancel(next, [...state.queue], reservedQueueEntries)
+    ) {
+      const skipped = skipScheduledWake(next, runnerStartedAt, Date.now(), params.answers);
+      if (skipped.isErr()) return tryAgainLater(skipped.error);
+      if (skipped.value) {
+        await requestEnds.end(
+          endOfQueuedEntry(next, { kind: "cancelled", code: "schedule-expired" }),
+        );
+        releaseDequeuedSession();
+        releaseControlOwners([next]);
+        startSessionQueueDrain(sessionId, state);
+        return;
+      }
+    }
     // Another attempt does not find what this one takes from the queue, so nothing below may postpone the request.
     const openedNativeOutput = Result.try({
       try: () =>
@@ -3581,7 +3807,10 @@ export async function startBusAgentRunner(params: {
     const nativeOutput = openedNativeOutput.value;
     const recoveredCancel = takeRecoveredCancel(next, state.queue, reservedQueueEntries);
     if (recoveredCancel) retainRecoveredCancel(next, recoveredCancel);
-    if (next.recovery && !recoveredCancel) {
+    else retainCancelledInputs(next, state);
+    const queuedAt = next.lastProgressAt ?? inputAt;
+    if (!recoveredCancel && staleInput()) next.expired = true;
+    if (next.recovery && !recoveredCancel && !next.expired) {
       const mergedControls = mergeQueuedControlsForRecovery(
         next,
         state.queue,
@@ -3760,7 +3989,7 @@ export async function startBusAgentRunner(params: {
       onError: reportOutputPublisherError,
       reportFatalPanic,
     });
-    const nativeToolSteps = new Map<string, string>();
+    const nativeToolSteps = new Map<string, { stepId: string; ended: boolean }>();
     const publishNativeToolActivity = (
       toolCallId: string,
       status: "start" | "update" | "end",
@@ -3768,8 +3997,11 @@ export async function startBusAgentRunner(params: {
       ok?: boolean,
       outcome?: NativeToolActivityResult & { durationMs?: number },
     ): void => {
-      const stepId = nativeToolSteps.get(toolCallId) ?? nativeStepId();
-      nativeToolSteps.set(toolCallId, stepId);
+      const prior = nativeToolSteps.get(toolCallId);
+      // The workflow bridge can replay child progress after the parent tool has ended.
+      if (status === "update" && prior?.ended) return;
+      const stepId = prior?.stepId ?? nativeStepId();
+      nativeToolSteps.set(toolCallId, { stepId, ended: status === "end" });
       const terminalState = ok === false ? "failed" : "complete";
       nativeOutput?.activity({
         activityId: toolCallId,
@@ -3919,12 +4151,25 @@ export async function startBusAgentRunner(params: {
       },
       onError: reportAgentActivityError,
     });
+    const disruptions = runDisruptions(next, params.answers);
+    const interactiveHasExpired = (): boolean => {
+      if (!interactive || cancelledByRequestId.has(next.requestId) || recoveredCancel) return false;
+      const at = state.activeRun?.lastProgressAt ?? queuedAt;
+      if (at !== undefined && interactiveExpired(at, Date.now())) next.expired = true;
+      return next.expired === true;
+    };
+    const requireCurrentInput = (): void => {
+      if (interactiveHasExpired())
+        signalBusAgentRunnerHostFailure(new Error(INTERRUPTED_TURN_TEXT));
+      if (state.activeRun) disruptions.observeClock(state.activeRun.lastProgressAt);
+    };
     const idleRetryBudget = createRetryBackoffBudget(cfg.agent.retry);
     let idleRecoveryPromise: ReturnType<AiSdkPiAgent<ToolSet>["requestIdleRecovery"]> | null = null;
     const decideIdleRecovery = async (
       _idleError: unknown,
       { abortSignal }: { readonly abortSignal: AbortSignal },
     ) => {
+      if (interactiveHasExpired()) return "fail" as const;
       await liveParentSession?.cancelAll("parent idle timeout recovery");
 
       await retireProviderForRetry();
@@ -4006,6 +4251,7 @@ export async function startBusAgentRunner(params: {
     };
     const waitForRunAtHost = async <T>(promise: Promise<T>): Promise<T> => {
       const waited = await waitForRun(promise);
+      requireCurrentInput();
       return unwrapOrSignalHostFailure(waited);
     };
     const getActiveRunOperation = (): Promise<unknown> | null => activeRunOperation;
@@ -4046,6 +4292,7 @@ export async function startBusAgentRunner(params: {
     const stopJobNotifications = params.jobs?.subscribe(notifyContinuationWaiters);
     const news = new RunNews({ liveParent: () => liveParentSession, jobs: params.jobs, logger });
     const jobEventReader = { requestId: next.requestId, read: news.readJobs };
+    let awaitJobRetries: RetryBudget | undefined;
     const hasPendingJobEvents = () =>
       params.jobs?.hasPendingEvents(next.sessionId, jobEventReader) ?? false;
     const deferredQuestions = () =>
@@ -4092,6 +4339,7 @@ export async function startBusAgentRunner(params: {
       currentTurnUserId: next.currentTurnUserId,
       anthropicThinkingRepaired: next.recovery?.anthropicThinkingRepaired,
       finishedReply: undefined,
+      lastProgressAt: queuedAt ?? runStartedAt,
       raw: next.raw,
       resolvedModelSpec: null,
       resolvedReasoning: undefined,
@@ -4186,11 +4434,6 @@ export async function startBusAgentRunner(params: {
     const runSpeed = createRunSpeedTracker();
     let completedCompactionCount = recoveredResponse?.compactionCount ?? 0;
     const streamWarnings: CallWarning[] = [];
-    const modelCapabilityConfig = cfg.models.capability;
-    const modelCapability = new ModelCapability({
-      forceUnknownProviders: modelCapabilityConfig?.forceUnknownProviders ?? ["openai-compatible"],
-      overrides: modelCapabilityConfig?.overrides ?? {},
-    });
     let modelCapabilityInfo: ModelCapabilityInfo | null = null;
     let costEstimateStatus: "estimated" | "unavailable" = "unavailable";
     let costEstimateReason: string | undefined;
@@ -4311,7 +4554,10 @@ export async function startBusAgentRunner(params: {
       const run = state.activeRun;
       if (!run || run.checkpointWriter.abandoned) return;
       terminalMarkerAttempted = true;
-      const outcome = { kind: requestTerminalKind } as const;
+      const outcome = {
+        kind: requestTerminalKind,
+        ...(next.expired ? { code: "interactive-expired" } : {}),
+      } as const;
       terminalMarkerOperation = (async () => {
         await flushRunCheckpointWriter(run);
         if (terminalPanic || run.checkpointWriter.abandoned) return;
@@ -4478,7 +4724,7 @@ export async function startBusAgentRunner(params: {
       markActiveRunTerminal();
       await terminalMarkerOperation;
     };
-    const leaveAccepted = (failure: BusAgentRunnerOperationFailed) => {
+    const leaveAccepted = (failure: Error) => {
       shouldTerminalizeRequest = false;
       preserveWorkflowClaim = true;
       logger.error(
@@ -4506,6 +4752,17 @@ export async function startBusAgentRunner(params: {
         async () => {
           liveParentSession = params.workflowLiveParentBridge?.registerParent({
             parentRequestId: next.requestId,
+            interruptedCall: (toolCallId) =>
+              getActiveAgent()?.state.messages.some(
+                (message) =>
+                  message.role === "tool" &&
+                  message.content.some(
+                    (part) =>
+                      part.type === "tool-result" &&
+                      part.toolCallId === toolCallId &&
+                      part.output.type.startsWith("error-"),
+                  ),
+              ) ?? false,
             onActivity: () => markRunActivity("subagent"),
             publishToolStatus: publishNonAgentToolStatus,
           });
@@ -4529,6 +4786,7 @@ export async function startBusAgentRunner(params: {
                 : []),
           );
           if (state.activeRun) state.activeRun.journalHandle = runJournalHandle;
+          requireCurrentInput();
           const looksLikeWorkflowRequest =
             next.requestId.startsWith("wfr:") || next.sessionId.startsWith("workflow:");
           if (workflowHint || looksLikeWorkflowRequest) {
@@ -4652,6 +4910,7 @@ export async function startBusAgentRunner(params: {
             detail: lifecycleDetail,
           });
           await announceReply();
+          requireCurrentInput();
 
           if (parsedCustomCommand) {
             if (runProfile === "primary" && next.requestClient === "discord") {
@@ -4854,6 +5113,14 @@ export async function startBusAgentRunner(params: {
               new Error("Workflow request model does not match the approved operation policy"),
             );
           }
+          // Another delivery can reload cfg while this run awaits preparation.
+          const modelCapabilityConfig = cfg.models.capability;
+          const modelCapability = new ModelCapability({
+            forceUnknownProviders: modelCapabilityConfig?.forceUnknownProviders ?? [
+              "openai-compatible",
+            ],
+            overrides: modelCapabilityConfig?.overrides ?? {},
+          });
           const resolvedModelPlan = resolveAgentRunModelResult({
             cfg,
             runProfile,
@@ -4975,6 +5242,27 @@ export async function startBusAgentRunner(params: {
                 userId: issuedControl.authenticatedOrigin.userId,
               };
             }
+          }
+          const { requestDelivery } = params;
+          if (next.acceptedWork && requestDelivery) {
+            const work = { ...next.acceptedWork, safetyMode };
+            const savedMode = await retryTemporary(
+              storageRetries.fork(),
+              async () =>
+                requestDelivery.replaceAcceptedWork({
+                  requestDeliveryId: work.requestDeliveryId,
+                  requestId: work.requestId,
+                  work,
+                }),
+              (error) => (error._tag === "RequestDeliverySqliteFailure" ? 0 : null),
+            );
+            if (savedMode.isErr()) {
+              // A restart can reuse the provisional answer number while this write is outstanding.
+              resultUnstored = savedMode.error._tag === "RequestDeliverySqliteFailure";
+              return signalBusAgentRunnerHostFailure(savedMode.error);
+            }
+            next.acceptedWork = work;
+            requireCurrentInput();
           }
           runSafetyMode = safetyMode;
 
@@ -5652,6 +5940,12 @@ export async function startBusAgentRunner(params: {
             {
               system: activeBinding.agentSystem,
               model: activeBinding.resolved.model,
+              beforeProviderRetry: (messages) => {
+                requireCurrentInput();
+                const notices = disruptions.initialNotices(messages);
+                disruptions.requestSent();
+                return notices;
+              },
               modelSpecifier: activeBinding.resolved.spec,
               messages: next.recovery
                 ? buildSafeRecoveryCheckpoint(next.recovery.checkpointMessages)
@@ -5825,6 +6119,14 @@ export async function startBusAgentRunner(params: {
             attachAutoCompaction(agent, {
               model: activeBinding.resolved.spec,
               ...agentComposition.compaction,
+              decorateRequestPayload: (messages, context) => {
+                requireCurrentInput();
+                const decorated = disruptions.decorate(messages);
+                return (
+                  agentComposition.compaction.decorateRequestPayload?.(decorated, context) ??
+                  decorated
+                );
+              },
               ...(isHeartbeatRun ? { thresholdTokens: HEARTBEAT_COMPACTION_TOKENS } : {}),
               compactOnStart:
                 next.requestClient === "native" &&
@@ -6103,10 +6405,8 @@ export async function startBusAgentRunner(params: {
 
               completions.push({
                 ...identity,
-                status: "failed",
-                ok: false,
                 finalText: "",
-                detail: `subagent result delivery failed after ${attempts} attempts: ${errorMessage}`,
+                detail: `Subagent result unavailable after ${attempts} attempts. Check the child's history before repeating work. ${errorMessage}`,
               });
             }
 
@@ -6126,7 +6426,7 @@ export async function startBusAgentRunner(params: {
               const published = await captureBusAgentRunnerOperation(
                 "workflow subagent completion publish",
                 () =>
-                  outputPublisher.publishToolCall({
+                  publishNonAgentToolStatus({
                     toolCallId: completion.parentToolCallId,
                     status: "end",
                     display: buildDeferredSubagentDisplay(completion),
@@ -6177,7 +6477,17 @@ export async function startBusAgentRunner(params: {
             if (!jobs || !hasPendingJobEvents()) {
               return { append: [], forceNextTurn: false };
             }
-            const events = await jobs.pendingEvents(next.sessionId, jobEventReader);
+            const pending = await retryTemporary(
+              storageRetries.fork(),
+              async () => {
+                const events = await jobs.pendingEvents(next.sessionId, jobEventReader);
+                return events
+                  ? Result.ok(events)
+                  : Result.err(new Error("Could not read pending background job results"));
+              },
+              () => 0,
+            );
+            const events = unwrapOrSignalHostFailure(pending);
             const plan = planJobEventBoundary({
               canonicalMessages: unsentMessages,
               modelInputMessages,
@@ -6484,6 +6794,21 @@ export async function startBusAgentRunner(params: {
           };
 
           unsubscribe = agent.subscribe((event: AiSdkPiAgentEvent<ToolSet>) => {
+            if (interactiveHasExpired()) {
+              if (event.type !== "agent_end" && event.type !== "turn_abort") agent.abort();
+              return;
+            }
+            if (event.type === "turn_end") {
+              if (state.activeRun) disruptions.observeClock(state.activeRun.lastProgressAt);
+              disruptions.consumed();
+            }
+            if (
+              state.activeRun &&
+              (event.type === "turn_end" ||
+                (event.type === "tool_execution_end" && event.outcome === "success"))
+            ) {
+              state.activeRun.lastProgressAt = Date.now();
+            }
             markRunActivity(
               event.type === "tool_execution_start" ||
                 event.type === "tool_execution_update" ||
@@ -6534,6 +6859,7 @@ export async function startBusAgentRunner(params: {
             }
 
             if (event.type === "model_request_sent") {
+              disruptions.requestSent();
               runSpeed.requestSent();
               if (state.activeRun?.requestId === next.requestId) {
                 state.activeRun.unreadControls = [];
@@ -6671,16 +6997,18 @@ export async function startBusAgentRunner(params: {
               event.type === "turn_retry" ||
               (event.type === "messages_reset" && event.reason === "recovery")
             ) {
-              nativeOutput?.reset(crypto.randomUUID(), nativeStepId());
-              if (event.type === "messages_reset") {
-                const retainedToolCallIds = toolCallIdsFromMessages(event.messages);
-                const retainsCurrentTurn = [...currentTurnToolCallIds].some((toolCallId) =>
-                  retainedToolCallIds.has(toolCallId),
-                );
-                if (!retainsCurrentTurn) {
-                  stableFinalText = attemptStartFinalText;
-                  stablePartialText = attemptStartPartialText;
-                }
+              const retainedToolCallIds =
+                event.type === "messages_reset"
+                  ? toolCallIdsFromMessages(event.messages)
+                  : undefined;
+              const retainsCurrentTurn = [...currentTurnToolCallIds].some((toolCallId) =>
+                retainedToolCallIds?.has(toolCallId),
+              );
+              const textOnly = retainsCurrentTurn || undefined;
+              nativeOutput?.reset(crypto.randomUUID(), nativeStepId(), textOnly);
+              if (event.type === "messages_reset" && !retainsCurrentTurn) {
+                stableFinalText = attemptStartFinalText;
+                stablePartialText = attemptStartPartialText;
               }
               outputPublisher.flush();
               assistantTextPartBoundaryState.lastTextPartId = null;
@@ -6957,7 +7285,7 @@ export async function startBusAgentRunner(params: {
                   ok = toolFailure.ok;
                   break;
               }
-              if (nativeOutput)
+              if (nativeOutput && !deferredAccepted)
                 publishNativeToolActivity(
                   event.toolCallId,
                   "end",
@@ -7069,7 +7397,6 @@ export async function startBusAgentRunner(params: {
                     ...(interruptedText
                       ? [{ role: "assistant" as const, content: interruptedText }]
                       : []),
-                    buildResumePrompt(next.recovery.partialText),
                     ...recoveredQueuedControls,
                   ]
                 : recoveredQueuedControls;
@@ -7253,7 +7580,10 @@ export async function startBusAgentRunner(params: {
           }
 
           const heartbeatAgent = agent;
-          const recordHeartbeatLineage = (message: ModelMessage) => {
+          const recordContextLineage = (
+            messages: ModelMessage[],
+            source: "heartbeat-context" | "restart-context",
+          ) => {
             if (runProfile !== "primary" || next.requestClient !== "discord") return;
             next.corePrimaryLineage = appendGeneratedContextLineage({
               lineage: next.corePrimaryLineage,
@@ -7261,8 +7591,8 @@ export async function startBusAgentRunner(params: {
                 ...heartbeatAgent.state.messages,
                 ...initialMessages,
               ]),
-              injectedMessages: [message],
-              source: "heartbeat-context",
+              injectedMessages: messages,
+              source,
             });
             if (state.activeRun) state.activeRun.corePrimaryLineage = next.corePrimaryLineage;
           };
@@ -7286,7 +7616,8 @@ export async function startBusAgentRunner(params: {
             );
             if (alreadyPresent) return refreshHeartbeatContext();
             if (!asksModel) return;
-            if (recoveredInputEnd === undefined) recordHeartbeatLineage(heartbeatContext);
+            if (recoveredInputEnd === undefined)
+              recordContextLineage([heartbeatContext], "heartbeat-context");
             initialMessages = [...initialMessages, heartbeatContext];
             initialMessagesEndWithGeneratedContext = true;
             if (recoveredResponseStart === undefined && settledReplyStart === undefined)
@@ -7298,23 +7629,46 @@ export async function startBusAgentRunner(params: {
           lastBoundaryModelInputMessages =
             settledReplyStart === undefined ? [] : [...agent.state.messages];
           // Events waiting since the last run reach the model with this run's first turn.
+          const startingChildren =
+            (next.resumed || next.recovery) && liveParentSession
+              ? (
+                  await drainDeferredCompletions({
+                    modelInputMessages: lastBoundaryModelInputMessages,
+                  })
+                ).unwrapOr({ append: [], forceNextTurn: false }).append
+              : [];
           const startingJobEvents = (
             await drainJobEvents(lastBoundaryModelInputMessages, [
               ...agent.state.messages,
               ...initialMessages,
             ])
           ).append;
-          appendHeartbeatContextForRun(
+          const asksModel =
             settledReplyStart === undefined ||
-              initialMessages.length > 0 ||
-              startingJobEvents.length > 0,
-          );
-          if (startingJobEvents.length > 0) {
+            initialMessages.length > 0 ||
+            startingChildren.length > 0 ||
+            startingJobEvents.length > 0;
+          appendHeartbeatContextForRun(asksModel);
+          const notices = asksModel
+            ? disruptions.initialNotices([...agent.state.messages, ...initialMessages])
+            : [];
+          if (
+            notices.length &&
+            !parsedCustomCommand &&
+            !next.recovery &&
+            next.corePrimaryLineage?.state === "complete"
+          ) {
+            recordContextLineage(notices, "restart-context");
+          }
+          if (recoveredResponseStart === undefined && settledReplyStart === undefined)
+            responseStartIndex += notices.length;
+          const startingEvents = [...notices, ...startingChildren, ...startingJobEvents];
+          if (startingEvents.length > 0) {
             if (parsedCustomCommand) {
-              agent.appendMessages(startingJobEvents);
+              agent.appendMessages(startingEvents);
               responseStartIndex = agent.state.messages.length;
             } else {
-              initialMessages = [...initialMessages, ...startingJobEvents];
+              initialMessages = [...initialMessages, ...startingEvents];
               initialMessagesEndWithGeneratedContext = true;
             }
           }
@@ -7396,7 +7750,18 @@ export async function startBusAgentRunner(params: {
               if (cancelledByRequestId.has(headers.request_id)) break;
               continue;
             }
-            if (params.jobs?.hasActiveAwait(next.requestId)) {
+            const awaitingJob = params.jobs?.hasActiveAwait(next.requestId);
+            if (awaitingJob === null) {
+              awaitJobRetries ??= storageRetries.fork();
+              if (!(await awaitJobRetries.wait(0)))
+                return signalBusAgentRunnerHostFailure(
+                  new Error("Could not confirm whether an awaited job ended"),
+                );
+              // The command can finish during the wait. Drain its event before checking again.
+              continue;
+            }
+            awaitJobRetries = undefined;
+            if (awaitingJob) {
               runWait.enterIdleWait();
               runSpeed.enterIdleWait();
               runIdleWatchdog?.pause();
@@ -7990,7 +8355,30 @@ export async function startBusAgentRunner(params: {
           return { status: "return", value: undefined } as const;
         }
 
-        const rawMsg = failure.displayMessage;
+        if (interactiveHasExpired()) {
+          await expireQueuedControls(state, next);
+          const interrupted = recordInterruptedWork({
+            requestId: next.requestId,
+            sessionId,
+            answers: params.answers,
+            store: params.durableWorkflowStore,
+            jobs: params.jobs,
+            read: liveParentSession?.listRead() ?? [],
+          });
+          if (interrupted.isErr()) return leaveAccepted(interrupted.error);
+          await liveParentSession?.cancelAll("parent request expired");
+          const recorded = params.answers?.recordDisruption?.(
+            sessionId,
+            `expired:${next.requestDeliveryId}`,
+            interruption(next, state.activeRun?.lastProgressAt ?? queuedAt),
+          );
+          if (recorded?.isErr()) return leaveAccepted(recorded.error);
+        }
+        const expiryText =
+          next.journalHandle || state.activeRun?.started
+            ? INTERRUPTED_TURN_TEXT
+            : EXPIRED_INPUT_TEXT;
+        const rawMsg = next.expired ? expiryText : failure.displayMessage;
         const msg = maybeAppendWarningSummaryToUnclearError(
           rawMsg,
           summarizeCallWarnings(streamWarnings),
@@ -8293,6 +8681,7 @@ export async function startBusAgentRunner(params: {
           terminalPanic: terminalPanic !== null,
           terminalized: endsRequest(),
           cancelled: cancelledByRequestId.has(headers.request_id),
+          expired: next.expired,
           workflowRequest: workflowHint !== null,
         })
       ) {
@@ -8303,7 +8692,16 @@ export async function startBusAgentRunner(params: {
           await abandonUnconsumedControls(state, unconsumedControls);
           break;
         case "cancel":
-          cancelUnconsumedControls(state, unconsumedControls);
+          endUnconsumedControls(state, unconsumedControls, {
+            kind: "cancelled",
+            code: "cancelled-while-queued",
+          });
+          break;
+        case "expire":
+          endUnconsumedControls(state, unconsumedControls, {
+            kind: "abandoned",
+            code: "target-expired",
+          });
           break;
         case "release":
           releaseControlOwners(unconsumedControls);
@@ -8336,7 +8734,10 @@ export async function startBusAgentRunner(params: {
           requestId: next.requestId,
           sessionId,
           requestDeliveryId,
-          outcome: { kind: requestTerminalKind },
+          outcome: {
+            kind: requestTerminalKind,
+            ...(next.expired ? { code: "interactive-expired" } : {}),
+          },
           retained,
           finalReplayDeadline: finalReplayDeadline(),
           onStored: rememberNews,
@@ -8503,6 +8904,7 @@ export async function startBusAgentRunner(params: {
     );
     return accepted.flatMap(({ requestDeliveryId, sessionId }) =>
       intakes.has(requestDeliveryId) ||
+      endingIntakes.has(requestDeliveryId) ||
       attempted.has(requestDeliveryId) ||
       holdsRequestDelivery(requestDeliveryId) ||
       isSessionInTransition(sessionId)
@@ -8519,23 +8921,84 @@ export async function startBusAgentRunner(params: {
     });
   }
 
+  /** A lease can be redelivered while maintenance is reporting the same damaged request. */
+  function shareIntakeEnd(requestDeliveryId: string, finish: () => IntakeEnd): IntakeEnd {
+    const current = endingIntakes.get(requestDeliveryId);
+    if (current) return current;
+    const ending = checkAndEndIntake(requestDeliveryId, finish).finally(() =>
+      endingIntakes.delete(requestDeliveryId),
+    );
+    endingIntakes.set(requestDeliveryId, ending);
+    return ending;
+  }
+
+  async function checkAndEndIntake(requestDeliveryId: string, finish: () => IntakeEnd): IntakeEnd {
+    const { requestDelivery } = params;
+    const ended = await retryTemporary(
+      storageRetries.fork(),
+      async () => {
+        if (!requestDelivery) return Result.ok(false);
+        // Only terminal rows have an outcome to decode. A missing row cannot be ended either.
+        return requestDelivery
+          .hasEnded(requestDeliveryId)
+          .tryRecover((error) =>
+            error._tag === "RequestDeliveryNotFound" || error._tag === "RequestDeliveryCodecFailure"
+              ? Result.ok(true)
+              : Result.err(error),
+          );
+      },
+      () => 0,
+    );
+    if (ended.isErr())
+      return Result.err(
+        new BusAgentRunnerIntakeFailed({
+          cause: ended.error,
+          message: "Could not check whether the request already ended",
+        }),
+      );
+    if (ended.value) return Result.ok(undefined);
+    // A stop can hold a native request before it has ever been accepted.
+    if (requestEnds.holds(requestDeliveryId))
+      return Result.err(
+        new BusAgentRunnerIntakeFailed({
+          cause: undefined,
+          message: "The request end has not been stored yet",
+        }),
+      );
+    if (holdsRequestDelivery(requestDeliveryId)) return Result.ok(undefined);
+    if (draining)
+      return Result.err(
+        new BusAgentRunnerRecoveryStopped({
+          message: "The agent runner stopped before it could end a failed intake",
+        }),
+      );
+    return finish();
+  }
+
   /** Ends a request that intake could not take in and that the bus will not deliver again. */
-  async function endFailedIntake(
+  function endFailedIntake(
     msg: CmdRequestMessage,
     error: BusAgentRunnerIntakeFailed,
     options?: { readonly lastDelivery: boolean },
-  ): Promise<ResultType<void, BusAgentRunnerDeliveryError>> {
+  ): IntakeEnd {
+    abandonQueueLifecycleAttempt(msg.id);
+    const requestId = msg.headers?.request_id;
+    if (requestId)
+      requestMessageCache.finishDelivery({ requestId, eventId: msg.id, disposition: "release" });
+    return shareIntakeEnd(msg.data.requestDeliveryId, () =>
+      finishFailedIntake(msg, error, options),
+    );
+  }
+
+  async function finishFailedIntake(
+    msg: CmdRequestMessage,
+    error: BusAgentRunnerIntakeFailed,
+    options?: { readonly lastDelivery: boolean },
+  ): IntakeEnd {
     const requestId = msg.headers?.request_id;
     const sessionId = msg.headers?.session_id;
     if (!requestId || !sessionId) return Result.err(error);
     const requestDeliveryId = msg.data.requestDeliveryId;
-    abandonQueueLifecycleAttempt(msg.id);
-    requestMessageCache.finishDelivery({ requestId, eventId: msg.id, disposition: "release" });
-    if (holdsRequestDelivery(requestDeliveryId)) return Result.ok(undefined);
-    // Its user can have stopped it between the attempts.
-    if (params.requestDelivery?.hasEnded(requestDeliveryId).unwrapOr(false))
-      return Result.ok(undefined);
-
     const context = { requestId, sessionId, requestDeliveryId };
     const kind = failedIntakeKind(msg, requestId, sessionId);
     const native = msg.headers?.request_client === "native";
@@ -8564,8 +9027,20 @@ export async function startBusAgentRunner(params: {
         }),
       );
     }
+    const notice = await retryTemporary(
+      storageRetries.fork(),
+      async () => prepareIntakeNotice(msg, headers, kind),
+      () => 0,
+    );
+    if (notice.isErr())
+      return Result.err(
+        new BusAgentRunnerIntakeFailed({
+          cause: notice.error,
+          message: "Could not store the request intake failure notice",
+        }),
+      );
     const announced = await captureBusAgentRunnerOperation("request intake failure notice", () =>
-      announceFailedIntake(msg, headers, kind),
+      announceFailedIntake(msg, headers, kind, notice.value),
     );
     const announceError = announced.match({ ok: () => null, err: (failure) => failure });
     if (announceError) {
@@ -8583,25 +9058,49 @@ export async function startBusAgentRunner(params: {
       if (!options?.lastDelivery || draining) return Result.err(error);
     }
 
+    if (!parseWorkflowRequestHintFromRaw(nativeRequest.raw)) {
+      const saved = await rememberFailedChildInput(requestId, requestDeliveryId);
+      if (saved.isErr()) return saved;
+    }
+
     // An abandoned native steer continues as a follow-up when its run ends.
     const settleNative =
       native && kind === "request"
         ? async () =>
             (await params.nativeExecution?.settled(nativeRequest, "failed")) ?? Result.ok(undefined)
         : undefined;
-    const isStored = await requestEnds.end({
+    return storeIntakeEnd({
       ...context,
       outcome: { kind: kind === "request" ? "failed" : "abandoned", code: "intake-failed" },
       settleNative,
     });
-    return isStored ? Result.ok(undefined) : Result.err(error);
+  }
+
+  /** Before admission there is no accepted work to resume after a crash. The bus still owns this request. */
+  async function storeIntakeEnd(
+    end: RequestEnd & { readonly requestDeliveryId: string },
+  ): IntakeEnd {
+    const stored = await retryTemporary(
+      storageRetries.fork(),
+      () => requestEnds.store(end),
+      () => 0,
+    );
+    return stored
+      .map(() => onRequestSettled(end.requestDeliveryId))
+      .mapError(
+        (cause) =>
+          new BusAgentRunnerIntakeFailed({
+            cause,
+            message: "Could not store the end of a failed intake",
+          }),
+      );
   }
 
   /** Ends a request that the bus gave up on while Core could not end it, for example after repeated crashes. */
   async function endDeadLetteredRequest(
     record: PreparedRequestDelivery<CorePreparedRequestEnvelope>,
     streamId: string,
-  ): Promise<ResultType<void, BusAgentRunnerRecoveryStopped>> {
+  ): IntakeEnd {
     // Resumed runs come first. Without them, input for one of them would look like a request of its own.
     if ((await runnerActivation) === "stopped") {
       return Result.err(
@@ -8619,7 +9118,7 @@ export async function startBusAgentRunner(params: {
       headers: record.envelope.headers,
       data: record.envelope.data,
     };
-    const ended = await endFailedIntake(
+    return endFailedIntake(
       message,
       new BusAgentRunnerIntakeFailed({
         cause: undefined,
@@ -8627,25 +9126,13 @@ export async function startBusAgentRunner(params: {
       }),
       { lastDelivery: true },
     );
-    return ended.match<ResultType<void, BusAgentRunnerRecoveryStopped>>({
-      ok: () => Result.ok(undefined),
-      err: (failure) => {
-        if (BusAgentRunnerRecoveryStopped.is(failure)) return Result.err(failure);
-        if (!draining) return Result.ok(undefined);
-        return Result.err(
-          new BusAgentRunnerRecoveryStopped({
-            message: "The agent runner stopped before it could end a dead-lettered request",
-          }),
-        );
-      },
-    });
   }
 
   /** Ends a request that no attempt can read again, and tells whoever the record, the ID or the workflow names. */
   async function endDamagedRequest(
     request: DamagedRequestDelivery,
   ): Promise<ResultType<void, Error>> {
-    const { requestDeliveryId, requestId } = request;
+    const { requestDeliveryId } = request;
     const dispatch =
       params.durableWorkflowStore?.getWorkflowRequestDispatchOfPrompt(request) ?? Result.ok(null);
     // Once the request has ended, nothing would tell the workflow any more.
@@ -8663,19 +9150,68 @@ export async function startBusAgentRunner(params: {
         }),
       );
     }
+    return shareIntakeEnd(requestDeliveryId, () => endUnroutableRequest(request));
+  }
+
+  function rememberExpiredChildInput(
+    entry: Pick<Enqueued, "requestId" | "requestDeliveryId" | "raw">,
+  ): ResultType<void, BusAgentRunnerOperationFailed> {
+    const { durableWorkflowStore, answers } = params;
+    if (!entry.requestDeliveryId || !durableWorkflowStore || !answers?.recordDisruption)
+      return Result.ok(undefined);
+    if (!parseRequestControlFromRaw(entry.raw).autoFollowUp) return Result.ok(undefined);
+    return recordFailedChildInput(
+      durableWorkflowStore,
+      answers,
+      entry.requestId,
+      entry.requestDeliveryId,
+      "expired",
+    ).mapError(
+      (cause) =>
+        new BusAgentRunnerOperationFailed({
+          cause,
+          failureKind: "storage-unavailable",
+          displayMessage: cause.message,
+          message: "Could not store the expired child input notice",
+        }),
+    );
+  }
+
+  async function rememberFailedChildInput(requestId: string, deliveryId: string): IntakeEnd {
+    const { durableWorkflowStore, answers } = params;
+    if (!requestId.startsWith("wfr:") || !durableWorkflowStore || !answers?.recordDisruption)
+      return Result.ok(undefined);
+    const recorded = await retryTemporary(
+      storageRetries.fork(),
+      async () =>
+        recordFailedChildInput(durableWorkflowStore, answers, requestId, deliveryId, "intake"),
+      () => 0,
+    );
+    return recorded.mapError(
+      (cause) =>
+        new BusAgentRunnerIntakeFailed({
+          cause,
+          message: "Could not store the failed child input notice",
+        }),
+    );
+  }
+
+  async function endUnroutableRequest(request: DamagedRequestDelivery): IntakeEnd {
+    const { requestDeliveryId, requestId } = request;
     logger.error(
       "damaged request ended without a notice, because nothing names its user",
       formatBridgeTaggedErrorForLog(request.error, { requestId, requestDeliveryId }),
     );
+    const saved = await rememberFailedChildInput(requestId, requestDeliveryId);
+    if (saved.isErr()) return saved;
     const settleNative = params.nativeExecution?.rejected;
-    const stored = await requestEnds.store({
+    return storeIntakeEnd({
       requestId,
       sessionId: "",
       requestDeliveryId,
       outcome: { kind: "failed", code: "record-damaged" },
       ...(settleNative ? { settleNative: () => settleNative(requestDeliveryId) } : {}),
     });
-    return stored.map(() => onRequestSettled(requestDeliveryId));
   }
 
   function failedIntakeKind(
@@ -8692,18 +9228,59 @@ export async function startBusAgentRunner(params: {
     return control.requiresActive || control.cancel ? "unmatched-control" : "request";
   }
 
+  type IntakeNotice = { readonly headers: AgentOutputHeaders; readonly run?: AnswerRun };
+
+  /** A repeated attempt reports the same failure, even after losing the process that began it. */
+  function prepareIntakeNotice(
+    msg: CmdRequestMessage,
+    headers: AgentOutputHeaders,
+    kind: FailedIntakeKind,
+  ): ResultType<IntakeNotice | null, Error> {
+    const discord = headers.request_client === "discord";
+    if (kind === "unmatched-control" || (kind === "joining-input" && !discord))
+      return Result.ok({ headers });
+    const { answers } = params;
+    const own = kind === "joining-input" ? ownNoticeHeaders(msg, headers) : headers;
+    if (!answers || (!discord && headers.request_client !== "github"))
+      return Result.ok({ headers: own });
+    const { requestDeliveryId } = msg.data;
+    return Result.gen(function* () {
+      const current = yield* answers.get(own.request_id);
+      // A steer shares its request's ID. Its notice must leave the original answer intact.
+      const separate = discord && current && current.requestDeliveryId !== requestDeliveryId;
+      const target = separate ? ownNoticeHeaders(msg, own) : own;
+      const prior = separate ? yield* answers.get(target.request_id) : current;
+      if (prior?.requestDeliveryId === requestDeliveryId) {
+        if (prior.settledRun >= prior.run) return Result.ok(null);
+        return Result.ok({ headers: target, run: { run: prior.run, firstRun: prior.firstRun } });
+      }
+      const run = yield* answers.beginRun({
+        requestId: target.request_id,
+        platform: target.request_client,
+        sessionId: target.session_id,
+        requestDeliveryId,
+        recovers: false,
+        resumes: false,
+        now: Date.now(),
+      });
+      return Result.ok({ headers: target, run });
+    });
+  }
+
   async function announceFailedIntake(
     msg: CmdRequestMessage,
     headers: AgentOutputHeaders,
     kind: FailedIntakeKind,
+    prepared: IntakeNotice | null,
   ): Promise<void> {
+    if (!prepared) return;
     switch (kind) {
       case "unmatched-control":
         return;
       case "joining-input": {
         // A failed state or a final text would end the request that this input joins.
         if (headers.request_client === "discord") {
-          const notice = await beginFailedIntakeNotice(msg, ownNoticeHeaders(msg, headers));
+          const notice = await beginFailedIntakeNotice(prepared);
           return notice.publishResponseText({ finalText: `Error: ${INTAKE_FAILED_TEXT}` });
         }
         const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
@@ -8716,11 +9293,7 @@ export async function startBusAgentRunner(params: {
         });
       }
       case "request": {
-        const isApart = headers.request_client === "discord" && hasAnswerOfAnother(msg, headers);
-        const notice = await beginFailedIntakeNotice(
-          msg,
-          isApart ? ownNoticeHeaders(msg, headers) : headers,
-        );
+        const notice = await beginFailedIntakeNotice(prepared);
         await recordUnclaimedWorkflowEnd(
           {
             requestId: headers.request_id,
@@ -8737,23 +9310,10 @@ export async function startBusAgentRunner(params: {
     }
   }
 
-  async function beginFailedIntakeNotice(msg: CmdRequestMessage, headers: AgentOutputHeaders) {
+  async function beginFailedIntakeNotice({ headers, run }: IntakeNotice) {
     const output = createAgentOutputPublisher({ bus, headers, reportFatalPanic });
-    const entry = {
-      requestId: headers.request_id,
-      sessionId: headers.session_id,
-      requestClient: headers.request_client,
-      requestDeliveryId: msg.data.requestDeliveryId,
-    };
-    await announceNumberedRun(entry, output, headers);
+    await announceNumberedRun(run, output, headers);
     return output;
-  }
-
-  /** Input that came for a request has its ID. A new run would replace an answer that the relay still has to show. */
-  function hasAnswerOfAnother(msg: CmdRequestMessage, headers: AgentOutputHeaders): boolean {
-    const requestId = headers.request_id;
-    const answer = answerValueOr(params.answers?.get(requestId), null, logger, requestId);
-    return answer != null && answer.requestDeliveryId !== msg.data.requestDeliveryId;
   }
 
   function ownNoticeHeaders(msg: CmdRequestMessage, headers: AgentOutputHeaders) {
@@ -8853,11 +9413,10 @@ export async function startBusAgentRunner(params: {
 
   /** The relay shows nothing of an output before this. */
   async function announceNumberedRun(
-    entry: AnsweredEntry,
+    answerRun: AnswerRun | undefined,
     output: ReturnType<typeof createAgentOutputPublisher>,
     headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
   ): Promise<void> {
-    const answerRun = beginAnswerRun(entry);
     if (answerRun) output.beginRun(answerRun.run);
     const replied = await bus.publish(
       lilacEventTypes.EvtRequestReply,
@@ -8872,11 +9431,11 @@ export async function startBusAgentRunner(params: {
     output: ReturnType<typeof createAgentOutputPublisher>,
     headers: Parameters<typeof createAgentOutputPublisher>[0]["headers"],
   ): Promise<void> {
-    await announceNumberedRun(entry, output, headers);
+    await announceNumberedRun(beginAnswerRun(entry), output, headers);
     const { recovery } = entry;
     // The output still has what the ended process published after its last checkpoint, and this run
     // writes that part again. A checkpoint of an older version does not tell how much it covers.
-    if (!entry.resumed || (recovery && recovery.partialText === undefined)) return;
+    if (entry.expired || !entry.resumed || (recovery && recovery.partialText === undefined)) return;
     const phase = recoveredTextPhase(entry);
     await output.publishTextReset({
       text: recovery?.partialText ?? "",
@@ -8924,16 +9483,44 @@ export async function startBusAgentRunner(params: {
     return failure;
   }
 
-  /** Lets the session queue continue. */
+  /** A message-specific cancel can withdraw a follow-up without stopping the run that would read it. */
+  function retainCancelledInputs(entry: Enqueued, state: SessionQueue): void {
+    for (const cancel of state.queue.filter(isCancelControlEntry)) {
+      const control = parseRequestControlFromRaw(cancel.raw);
+      if (!control.cancelQueued || !control.targetMessageId || reservedQueueEntries.has(cancel))
+        continue;
+      const target = control.targetMessageId;
+      const cancelledInput = state.queue.filter(
+        (input) =>
+          input.requestId === entry.requestId &&
+          isTargetedInput(input) &&
+          !reservedQueueEntries.has(input) &&
+          isRequestOfMessage(input.raw, target),
+      );
+      if (cancelledInput.length === 0) continue;
+      removeQueuedEntriesByReference(state.queue, [cancel, ...cancelledInput]);
+      retainRecoveredCancel(
+        entry,
+        { cancel, cancelledInput },
+        state.activeRun ?? undefined,
+        "queued-cancel-applied",
+      );
+    }
+  }
+
   function retainRecoveredCancel(
     entry: Enqueued,
     { cancel, cancelledInput }: NonNullable<ReturnType<typeof takeRecoveredCancel>>,
+    activeRun?: NonNullable<SessionQueue["activeRun"]>,
+    code = "active-cancel-applied",
   ): void {
-    const retained = new Map(
-      entry.retainedRequestDeliveries?.map(
-        ({ requestDeliveryId, outcome }) => [requestDeliveryId, outcome] as const,
-      ),
-    );
+    const retained =
+      activeRun?.retainedRequestDeliveries ??
+      new Map(
+        entry.retainedRequestDeliveries?.map(
+          ({ requestDeliveryId, outcome }) => [requestDeliveryId, outcome] as const,
+        ),
+      );
     const retain = (
       requestDeliveryId: string | undefined,
       outcome: RequestDeliveryTerminalOutcome,
@@ -8941,14 +9528,15 @@ export async function startBusAgentRunner(params: {
       if (requestDeliveryId && !retained.has(requestDeliveryId))
         retained.set(requestDeliveryId, outcome);
     };
-    retain(cancel.requestDeliveryId, { kind: "completed", code: "active-cancel-applied" });
+    retain(cancel.requestDeliveryId, { kind: "completed", code });
     for (const input of cancelledInput)
       retain(input.requestDeliveryId, { kind: "cancelled", code: "cancelled-while-queued" });
+    releaseControlOwners([cancel, ...cancelledInput]);
+    if (activeRun) return;
     entry.retainedRequestDeliveries = [...retained].map(([requestDeliveryId, outcome]) => ({
       requestDeliveryId,
       outcome,
     }));
-    releaseControlOwners([cancel, ...cancelledInput]);
   }
 
   async function dropRecoveredCancel(entry: Enqueued): Promise<void> {
@@ -9043,13 +9631,17 @@ export async function startBusAgentRunner(params: {
       releaseControlOwners([entry]);
       reservedQueueEntries.delete(entry);
     }
+    const parent = state.activeRun?.liveParent;
     if (state.activeRun) {
       state.activeRun.cancel();
       state.agent?.cancel();
     }
+    const stoppedChildren = await captureBusAgentRunnerOperation("cancel native subagents", () =>
+      parent?.cancelAll("parent request aborted"),
+    );
     await Promise.allSettled(sessionDrainOperations.get(sessionId) ?? []);
     nativeBlockedSessions.delete(sessionId);
-    return Result.ok(undefined);
+    return stoppedChildren;
   }
 
   function discardPausedRecoveredDelivery(requestDeliveryId: string): ResultType<void, Error> {
@@ -9112,6 +9704,8 @@ export async function startBusAgentRunner(params: {
       }
     | undefined {
     const work = record.work;
+    if (parseRequestControlFromRaw(preserveAgentRunnerRaw({ data: work.data })).cancel)
+      return undefined;
     const message = acceptedRequestMessage(record);
     const eventId = message.id;
     const projected = (params.projectAuthenticatedRequest ?? projectAuthenticatedRequest)(message);
@@ -9226,6 +9820,8 @@ export async function startBusAgentRunner(params: {
     record: AcceptedRequestDelivery<CoreAcceptedRequestWork>,
     recoveryHead?: AgentRunRecoveryHead,
   ): Promise<ResultType<void, Error>> {
+    const ending = endingIntakes.get(record.requestDeliveryId);
+    if (ending) return ending;
     const work = record.work;
     if (
       work.requestDeliveryId !== record.requestDeliveryId ||
@@ -9294,7 +9890,12 @@ export async function startBusAgentRunner(params: {
     });
     const entry: Enqueued = {
       requestDeliveryId: record.requestDeliveryId,
+      acceptedWork: work,
+      restoredSafetyMode: restoredIdentity
+        ? (work.safetyMode ?? (work.requestClient === "native" ? undefined : "restricted"))
+        : "restricted",
       promptComposedTs: record.createdAt,
+      clockOffset: Date.now() - performance.now(),
       promptMessageIds: getPromptMessageIdsFromRaw(raw),
       requestId: work.requestId,
       sessionId: work.sessionId,
@@ -9326,9 +9927,10 @@ export async function startBusAgentRunner(params: {
               : {}),
             verifiedIngress: restoredIdentity.projection.verifiedIngress,
           }
-        : { restoredSafetyMode: "restricted" as const }),
+        : {}),
       ...(recoveryHead?.checkpoint
         ? {
+            lastProgressAt: recoveryHead.checkpoint.lastProgressAt ?? recoveryHead.updatedAt,
             recovery: {
               checkpointMessages: [],
               partialText: recoveryHead.checkpoint.publishedText,
@@ -9346,7 +9948,10 @@ export async function startBusAgentRunner(params: {
                 }
               : {}),
             ...(recoveryHead.previousCheckpoint
-              ? { previousRecoveryCheckpoint: recoveryHead.previousCheckpoint }
+              ? {
+                  previousRecoveryCheckpoint: recoveryHead.previousCheckpoint,
+                  previousRecoveryCheckpointAt: recoveryHead.previousCheckpointAt,
+                }
               : {}),
             retainedRequestDeliveries: recoveryHead.checkpoint.retainedRequestDeliveries,
           }
@@ -9366,6 +9971,17 @@ export async function startBusAgentRunner(params: {
     const state = bySession.get(work.sessionId) ?? createSessionQueue(work.sessionId);
     enqueueResumed(state.queue, entry);
     bySession.set(work.sessionId, state);
+    if (state.activeRun && state.dequeued && isCancelControlEntry(entry)) {
+      const recovered = takeRecoveredCancel(state.dequeued, state.queue, reservedQueueEntries);
+      if (!recovered) {
+        retainCancelledInputs(state.dequeued, state);
+        return Result.ok(undefined);
+      }
+      const run = state.activeRun;
+      retainRecoveredCancel(state.dequeued, recovered, run);
+      stopActiveRun(run, state.agent);
+      return Result.ok(undefined);
+    }
     if (runnerActivated && !state.running) {
       startSessionQueueDrain(work.sessionId, state, work.requestId);
     }
@@ -9436,7 +10052,7 @@ export async function startBusAgentRunner(params: {
     stop: async (opts?: { readonly deadlineAtMs?: number }) => {
       stopped = true;
       // The drain can have been left out, or have run out of time before it broke off its runs.
-      draining = true;
+      stopStorageRetries();
       breakOffRuns();
       const deadlineAtMs = opts?.deadlineAtMs ?? Date.now() + TERMINAL_CLEANUP_SHUTDOWN_WAIT_MS;
       stopRunnerAdmission();

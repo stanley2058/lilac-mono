@@ -233,6 +233,7 @@ function isDiscordConnectionFailure(error: Error): boolean {
 
 /** What the adapter reads of a new message before discord.js does. */
 type RawMessage = {
+  readonly id?: string;
   readonly channel_id?: string;
   readonly guild_id?: string;
   readonly author?: { readonly id: string };
@@ -409,6 +410,7 @@ import {
   DISCORD_RELAY_MAX_MESSAGE_CHARS,
   discordRelayBody,
   discordRelayFromRow,
+  unconfirmedDiscordSend,
   type DiscordRelayOrigin,
   type DiscordRelayPort,
   type DiscordRelayOutputRecorder,
@@ -1158,7 +1160,15 @@ export class DiscordAdapter
       if (t === "READY") this.heardBeforeSession = this.heardUntil;
       this.noteGatewayEvent("raw");
       this.refreshGatewayPing(client);
-      if (t === "MESSAGE_CREATE" && d) knowDirectChannel(client, d);
+      if (t !== "MESSAGE_CREATE" || !d) return;
+      knowDirectChannel(client, d);
+      const { id, channel_id, author } = d;
+      if (!id || !channel_id || author?.id === client.user?.id || this.receivedMessageIds.has(id))
+        return;
+      // discord.js caches the target of a reply even with cache: false on a history read.
+      // It would then suppress the target's first messageCreate.
+      const channel = client.channels.cache.get(channel_id);
+      if (channel?.isTextBased()) channel.messages.cache.delete(id);
     });
 
     client.on("messageCreate", (msg) => {
@@ -1757,6 +1767,7 @@ export class DiscordAdapter
           discordUserId: input.origin.discordUserId,
           mode: input.origin.mode,
           createdTs: Date.now(),
+          post: { content, replyToMessageId: input.replyToMessageId },
         }),
       catch: captureError,
     });
@@ -1788,7 +1799,15 @@ export class DiscordAdapter
       });
       return message.id;
     });
-    return sent.map((messageId) => {
+    const told = sent.mapError((error) => {
+      if (error._tag !== "SurfaceUnavailable") return error;
+      return new SurfaceUnavailable({
+        platform: "discord",
+        operation: "send-message",
+        message: unconfirmedDiscordSend(input.channelId),
+      });
+    });
+    return told.map((messageId) => {
       store.bindRelayMessage({
         nonce: input.origin.nonce,
         channelId: input.channelId,
@@ -2786,7 +2805,7 @@ export class DiscordAdapter
    * A gateway event may arrive before the send returned the message id, so an unbound row is
    * matched by its nonce here.
    */
-  private relayFor(msg: Message): DiscordRelayRaw | undefined {
+  private relayFor(msg: Message, forHistory = false): DiscordRelayRaw | undefined {
     const store = this.store;
     const botUserId = this.client?.user?.id;
     if (!store || !botUserId || msg.author.id !== botUserId) return undefined;
@@ -2796,6 +2815,20 @@ export class DiscordAdapter
     };
     const bound = store.getRelayMessageByMessageId(msg.channelId, msg.id);
     if (bound) return discordRelayFromRow(bound, bot);
+    // REST omits the nonce. A matching post can explain history but cannot admit a request
+    // or grant access to its source thread. Only a nonce or a send receipt binds the row.
+    if (
+      forHistory &&
+      msg.nonce == null &&
+      getMessageEditedTs(msg) === undefined &&
+      discordRelayBody(msg.content) !== msg.content
+    ) {
+      const post = store.findPendingRelayForHistory(msg.channelId, getMessageTs(msg), {
+        content: msg.content,
+        replyToMessageId: getReplyReference(msg)?.messageId,
+      });
+      return post ? discordRelayFromRow(post, bot) : undefined;
+    }
     if (typeof msg.nonce !== "string") return undefined;
     const pending = store.getRelayMessageByNonce(msg.nonce);
     if (pending?.channel_id !== msg.channelId || pending.message_id !== null) return undefined;
@@ -2859,7 +2892,10 @@ export class DiscordAdapter
    * late for a stop that has to say what it leaves behind, so the limit includes that time.
    */
   private async settleIngress(closing: Promise<unknown>, availableMs: number): Promise<void> {
-    if (availableMs <= 0) return this.reportOpenIngress();
+    // A caller with a deadline can stop waiting before even the first timer gets CPU time.
+    const reported = new Set(Number.isFinite(availableMs) ? this.ingress.keys() : []);
+    if (reported.size > 0) this.reportOpenIngress();
+    if (availableMs <= 0) return;
     const limit = Promise.withResolvers<void>();
     const timer = setTimeout(limit.resolve, Math.min(INGRESS_SETTLE_LIMIT_MS, availableMs));
     const settle = async () => {
@@ -2868,7 +2904,7 @@ export class DiscordAdapter
     };
     await Promise.race([settle(), limit.promise]);
     clearTimeout(timer);
-    this.reportOpenIngress();
+    if ([...this.ingress.keys()].some((work) => !reported.has(work))) this.reportOpenIngress();
   }
 
   private reportOpenIngress(): void {
@@ -4156,7 +4192,7 @@ export class DiscordAdapter
       sessionId: channelId,
       parentChannelId,
     });
-    const relay = this.relayFor(msg);
+    const relay = this.relayFor(msg, true);
     const author = this.surfaceAuthor(msg, relay);
 
     return {

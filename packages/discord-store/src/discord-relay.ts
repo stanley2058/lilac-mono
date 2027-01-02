@@ -50,6 +50,10 @@ export type DiscordRelayOutputRecorder = {
 /** Discord limits a message to 2000 characters. */
 export const DISCORD_RELAY_MAX_MESSAGE_CHARS = 2000;
 
+export function unconfirmedDiscordSend(channelId: string): string {
+  return `Discord may have received the message. Check channel ${channelId} before sending it again.`;
+}
+
 /** 24 characters; Discord accepts at most 25. */
 export function newDiscordRelayNonce(): string {
   return randomBytes(18).toString("base64url");

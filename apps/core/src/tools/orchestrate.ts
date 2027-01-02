@@ -313,6 +313,7 @@ export function createOrchestrateTool(options: OrchestrateToolOptions) {
         : null;
       const settings = followUpRunSettings({
         policy,
+        targetModel: target.model,
         targetReasoning: target.reasoning,
         requested: {
           ...(input.model !== undefined ? { model: input.model } : {}),

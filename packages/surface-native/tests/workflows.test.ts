@@ -419,3 +419,20 @@ test("seeding restores the flag for an old run behind more than one page of newe
   service.seedActive().unwrap();
   expect(store.getThread("alice", old.id).unwrap().hasActiveWorkflow).toBe(true);
 });
+
+test("refresh catches a missing workflow start and a missed end", () => {
+  const thread = store.createThread("alice", { commandId: "refresh" }).unwrap();
+  const flag = () => store.getThread("alice", thread.id).unwrap().hasActiveWorkflow;
+  const run = seedNativeWorkflowRun(workflows, {
+    id: "refresh",
+    name: "refresh",
+    state: "running",
+    threadId: thread.id,
+    createdAt: 1,
+  });
+  service.seedActive().unwrap();
+  expect(flag()).toBe(true);
+  workflows.transitionRun({ runId: run.runId, from: "running", to: "succeeded", now: 2 });
+  service.seedActive().unwrap();
+  expect(flag()).toBeUndefined();
+});

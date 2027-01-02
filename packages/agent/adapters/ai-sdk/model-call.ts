@@ -1,5 +1,7 @@
 import {
   streamText,
+  wrapLanguageModel,
+  type UserModelMessage,
   NoSuchToolError,
   type AssistantContent,
   type AssistantModelMessage,
@@ -18,6 +20,7 @@ import {
   normalizeToolCallInputValue,
 } from "@stanley2058/lilac-utils/tool-call-input-normalization";
 import {
+  type AiSdkPiAgentOptions,
   canonicalToolName,
   projectAiSdkTextStreamPart,
   extractToolCallsFromMessages,
@@ -46,6 +49,7 @@ export interface AiSdkModelCallInput {
   providerOptions?: Parameters<typeof streamText>[0]["providerOptions"];
   download?: DownloadFunction;
   maxRetries?: number;
+  beforeProviderRetry?: AiSdkPiAgentOptions["beforeProviderRetry"];
   abortSignal?: AbortSignal;
   host: {
     emit(event: AgentEvent<ToolSet>): void;
@@ -137,11 +141,42 @@ function normalizeMessageProviderOptions<T extends ModelMessage>(message: T): T 
   };
 }
 
+// The SDK retries the prepared prompt internally, without another agent step.
+function withRetryNotices(input: AiSdkModelCallInput, notices: UserModelMessage[]): LanguageModel {
+  const { model, beforeProviderRetry } = input;
+  if (!beforeProviderRetry || input.maxRetries === 0 || typeof model === "string") return model;
+  let first = true;
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: "v4",
+      transformParams: async ({ params }) => {
+        if (first) {
+          first = false;
+          return params;
+        }
+        notices.push(...beforeProviderRetry([...input.messages, ...notices]));
+        if (!notices.length) return params;
+        const additions = notices.map(({ content, providerOptions }) => ({
+          role: "user" as const,
+          content:
+            typeof content === "string"
+              ? [{ type: "text" as const, text: content }]
+              : content.filter((part) => part.type === "text"),
+          providerOptions,
+        }));
+        return { ...params, prompt: [...params.prompt, ...additions] };
+      },
+    },
+  });
+}
+
 export async function executeAiSdkModelCall(
   input: AiSdkModelCallInput,
 ): Promise<AiSdkModelCallResult> {
+  const notices: UserModelMessage[] = [];
   const result = streamText({
-    model: input.model,
+    model: withRetryNotices(input, notices),
     instructions: input.system,
     messages: input.messages,
     ...(input.tools === undefined ? {} : { tools: input.tools }),
@@ -480,6 +515,6 @@ export async function executeAiSdkModelCall(
     toolCalls,
     usage,
     totalUsage,
-    modelInputMessages: input.messages.map(cloneMessage),
+    modelInputMessages: [...input.messages, ...notices].map(cloneMessage),
   };
 }

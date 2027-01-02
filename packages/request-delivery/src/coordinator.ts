@@ -634,6 +634,20 @@ export class RequestDeliveryCoordinator<
       .map((record) => (record.state === "accepted" ? record : null));
   }
 
+  unfinishedPeers(
+    requestDeliveryId: string,
+    direction: "before" | "after",
+  ): ResultType<readonly RequestDeliveryRecord<TEnvelope, TWork>[], RequestDeliveryStoreError> {
+    return this.#store.unfinishedPeers(requestDeliveryId, direction);
+  }
+
+  hasRequestOutcome(
+    requestId: string,
+    code: string,
+  ): ResultType<boolean, RequestDeliveryStoreError> {
+    return this.#store.hasRequestOutcome(requestId, code);
+  }
+
   hasEnded(requestDeliveryId: string): ResultType<boolean, RequestDeliveryStoreError> {
     return this.#store.state(requestDeliveryId).map(({ state }) => state === "terminal");
   }

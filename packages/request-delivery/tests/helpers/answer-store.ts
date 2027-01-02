@@ -30,7 +30,7 @@ export function createTestAnswers() {
         requestDeliveryId: input.delivery,
         recovers: input.recovers ?? false,
         resumes: input.resumes ?? false,
-        now: input.now ?? 1,
+        now: input.now ?? Date.now(),
       })
       .unwrap();
   /** Replaces the only delivery of the request. */
@@ -39,15 +39,16 @@ export function createTestAnswers() {
     state: "accepted" | "terminal",
     outcome?: string,
     delivery = "one",
+    now = Date.now(),
   ) => {
     database.run("DELETE FROM request_delivery_records WHERE request_id = ?", [requestId]);
     database.run("INSERT INTO request_delivery_records VALUES (?, ?, ?, 1, ?, ?)", [
       delivery,
       requestId,
       state,
-      state === "terminal" ? 1 : null,
+      state === "terminal" ? now : null,
       outcome ? JSON.stringify({ kind: outcome }) : null,
     ]);
   };
-  return { answers, beginRun, setDelivery };
+  return { answers, beginRun, setDelivery, database };
 }

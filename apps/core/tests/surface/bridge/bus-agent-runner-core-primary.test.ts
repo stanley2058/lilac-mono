@@ -807,7 +807,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       userId: "user-1",
       userName: "User One",
       text: `<@bot> ${firstText}`,
-      ts: 1_000,
+      ts: Date.now() - 19_000,
       raw: {
         reference: {},
         discord: {
@@ -920,7 +920,7 @@ describe("startBusAgentRunner Core-primary Claude production path", () => {
       userId: "user-1",
       userName: "User One",
       text: "next",
-      ts: 20_000,
+      ts: Date.now(),
       raw: {
         reference: { messageId: firstOutput.messageId, channelId: sessionId },
         discord: {

@@ -1,3 +1,4 @@
+import { scheduledWakeSchema } from "@stanley2058/lilac-surface-contracts/events";
 import { z } from "zod";
 import type { MsgRefFor } from "@stanley2058/lilac-surface-contracts/runtime-descriptor";
 import {
@@ -92,6 +93,7 @@ const modelReasoningEffortSchema = z.preprocess(
 
 const routerRawSchema = z
   .object({
+    scheduledWake: scheduledWakeSchema.optional(),
     sessionMode: sessionModeSchema,
     sessionConfigId: optionalNonEmptyStringSchema,
     parentChannelId: optionalNonEmptyStringSchema,
@@ -167,6 +169,10 @@ export function parseWorkflowRequestHintFromRaw(raw: unknown): WorkflowRequestHi
 function parseRouterRaw(raw: unknown): z.infer<typeof routerRawSchema> | null {
   const parsed = routerRawSchema.safeParse(raw);
   return parsed.success ? parsed.data : null;
+}
+
+export function scheduledWakeFrom(raw: AgentRunnerRaw | undefined) {
+  return parseRouterRaw(raw)?.scheduledWake;
 }
 
 export function parseRouterSessionModeFromRaw(raw: unknown): "mention" | "active" | null {

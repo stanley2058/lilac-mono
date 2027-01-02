@@ -59,6 +59,20 @@ describe("buildJobEventMessage", () => {
     expect(text).toContain('"cwd":"/tmp"');
   });
 
+  it("preserves captured output without implying a lost command failed", () => {
+    const message = buildJobEventMessage({
+      ...event,
+      job: { ...job, status: "lost", stopReason: "core_restart", exitCode: null },
+    });
+    const text = textOf(message);
+    expect(text).toContain("was lost when Core restarted");
+    expect(text).toContain('"createdAt":1,"recordedLostAt":2');
+    expect(text).toContain("outcome is unknown");
+    expect(text).toContain("Verify its effects before running it again");
+    expect(text).toContain("boom");
+    expect(textOf(buildJobEventMessage(event))).not.toContain('"recovery"');
+  });
+
   it("tells the model when an await job hit its deadline", () => {
     const message = buildJobEventMessage({
       ...event,

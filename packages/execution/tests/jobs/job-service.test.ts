@@ -236,7 +236,7 @@ describe("JobService", () => {
     expect(ended.status).toBe("exited");
     expect(ended.exitCode).toBe(3);
     expect(service.hasActiveAwait(owner.requestId)).toBe(false);
-    const events = await service.pendingEvents(owner.sessionId);
+    const events = (await service.pendingEvents(owner.sessionId))!;
     expect(events.map((event) => event.job.jobId)).toEqual([job.jobId]);
     expect(events[0]?.outputTail).toContain("done");
   });
@@ -323,7 +323,7 @@ describe("JobService", () => {
       expect(log.byteLength).toBeLessThanOrEqual(
         maxOutputBytes + note.length + 2 * JOB_LIMITS.outputEndBytes,
       );
-      const [event] = (await capped.pendingEvents(owner.sessionId)).filter(
+      const [event] = (await capped.pendingEvents(owner.sessionId))!.filter(
         (pending) => pending.job.jobId === job.jobId,
       );
       expect(event?.outputTail).toEndWith(last);
@@ -404,7 +404,7 @@ describe("JobService", () => {
       expect(output).not.toContain("\ufffd");
       expect(text).toEndWith(output);
     }
-    const [event] = await service.pendingEvents(owner.sessionId);
+    const [event] = (await service.pendingEvents(owner.sessionId))!;
     expect(event?.outputTail).not.toContain("\ufffd");
   });
 
@@ -744,6 +744,21 @@ describe("JobService", () => {
   });
 
   describe("when the store refuses a write or a read once", () => {
+    it("keeps a failed await lookup distinct from a confirmed end", () => {
+      using _read = spyOn(store, "hasActiveAwait").mockReturnValueOnce(Result.err(diskFull()));
+      expect(service.hasActiveAwait(owner.requestId)).toBeNull();
+      expect(service.hasActiveAwait(owner.requestId)).toBe(false);
+    });
+
+    it("distinguishes a failed pending event lookup from an empty list", async () => {
+      using _read = spyOn(store, "listPending")
+        .mockReturnValueOnce(Result.err(diskFull()))
+        .mockReturnValueOnce(Result.err(diskFull()));
+      expect(service.hasPendingEvents(owner.sessionId)).toBe(true);
+      expect(await service.pendingEvents(owner.sessionId)).toBeNull();
+      expect(await service.pendingEvents(owner.sessionId)).toEqual([]);
+    });
+
     it("stores the end of an await job later, so that its request goes on", async () => {
       using finish = spyOn(store, "finish").mockReturnValueOnce(Result.err(diskFull()));
       const job = (await start(service, "exit 3")).unwrap();
@@ -790,14 +805,14 @@ describe("JobService", () => {
     const own = { requestId: owner.requestId, read: new Set<string>() };
     const other = { requestId: "request-2", read: new Set<string>() };
     const heardBy = async (reader: typeof own) =>
-      (await shared.pendingEvents(owner.sessionId, reader)).map((event) => event.job.jobId);
+      (await shared.pendingEvents(owner.sessionId, reader))?.map((event) => event.job.jobId);
 
     expect(await heardBy(own)).toEqual([job.jobId]);
     expect(await heardBy(other)).toEqual([]);
     expect(shared.hasPendingEvents(owner.sessionId, other)).toBe(false);
 
     unfinished = Result.err(new Error("disk I/O error"));
-    expect(await heardBy(other)).toEqual([]);
+    expect(await shared.pendingEvents(owner.sessionId, other)).toBeNull();
 
     unfinished = Result.ok([]);
     expect(await heardBy(other)).toEqual([job.jobId]);
@@ -1095,12 +1110,16 @@ describe("JobService", () => {
       await checked.promise;
       expect(wakes.delivered).toHaveLength(1);
       expect(store.get(first.jobId).unwrap()?.delivery).toBe("pending");
+      const ordinaryTurn = { requestId: "next-prompt", read: new Set<string>() };
+      expect(await wakes.service.pendingEvents(owner.sessionId, ordinaryTurn)).toMatchObject([
+        { job: { jobId: first.jobId } },
+      ]);
       const next = wakes.next();
       const second = (await start(wakes.service, "true", { mode: "service" })).unwrap();
       const later = await next;
       expect(later.wakeId).not.toBe(original.wakeId);
       expect(later.jobIds).toEqual([second.jobId]);
-      const events = await wakes.service.pendingEvents(owner.sessionId);
+      const events = (await wakes.service.pendingEvents(owner.sessionId))!;
       expect(new Set(events.map(({ job }) => job.jobId))).toEqual(
         new Set([first.jobId, second.jobId]),
       );

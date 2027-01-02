@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import {
+  SqliteRequestDeliveryStore,
+  coreRequestDeliveryCodecs,
+} from "@stanley2058/lilac-request-delivery";
 import type { MockLanguageModelV4 } from "ai/test";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
 import { HEARTBEAT_SESSION_ID } from "@stanley2058/lilac-surface-contracts/heartbeat-session";
@@ -74,6 +78,75 @@ async function startHeartbeat(
 }
 
 describe("the transcript of the heartbeat", () => {
+  it("skips queued discovery and expired reminders but tells the next valid wake exactly once", async () => {
+    const deliveries = new SqliteRequestDeliveryStore({
+      dbPath: ":memory:",
+      codecs: coreRequestDeliveryCodecs,
+    });
+    const prompts: string[] = [];
+    try {
+      await using harness = await startScriptedRunner({
+        answers: deliveries.answers,
+        issueHeartbeatCapability: () => "heartbeat-capability",
+        doStream: async ({ prompt }) => {
+          prompts.push(JSON.stringify(prompt));
+          return quiet();
+        },
+      });
+      const resume = async (name: string, discovery: boolean) => {
+        const past = Date.now() - 10_000;
+        const record = acceptedRunnerDelivery({
+          requestDeliveryId: crypto.randomUUID(),
+          requestId: wakeId(name),
+          sessionId: HEARTBEAT_SESSION_ID,
+          queue: "prompt",
+          messages: [{ role: "user", content: "stale work" }],
+          raw: discovery
+            ? undefined
+            : {
+                scheduledWake: {
+                  scheduleId: name,
+                  dueAt: past,
+                  composedAt: past,
+                  deadline: past + 1,
+                },
+              },
+        });
+        const data = {
+          ...record.work.data,
+          ...(discovery ? { runPolicy: "idle_only_global" as const } : {}),
+        };
+        (
+          await harness.runner.resumeAcceptedDelivery({
+            ...record,
+            createdAt: past,
+            work: { ...record.work, data },
+          })
+        ).unwrap();
+        await harness.runner.waitForIdle();
+      };
+      await resume("discovery", true);
+      await resume("expired-reminder", false);
+      expect(prompts).toHaveLength(0);
+      expect(deliveries.answers.pendingDisruptions(HEARTBEAT_SESSION_ID).unwrap()).toHaveLength(1);
+      for (const name of ["first", "second"]) {
+        await harness.publish({
+          requestId: wakeId(name),
+          sessionId: HEARTBEAT_SESSION_ID,
+          requestClient: "unknown",
+          text: name,
+        });
+        await harness.runner.waitForIdle();
+      }
+      expect(prompts).toHaveLength(2);
+      expect(prompts[0]).toContain("expired-reminder");
+      expect(prompts[0]).not.toContain("stale work");
+      expect(deliveries.answers.pendingDisruptions(HEARTBEAT_SESSION_ID).unwrap()).toEqual([]);
+    } finally {
+      deliveries.close();
+    }
+  });
+
   it("does a follow-up that joined a wake which failed before reading it", async () => {
     const started = Promise.withResolvers<void>();
     const failed = Promise.withResolvers<Answer>();

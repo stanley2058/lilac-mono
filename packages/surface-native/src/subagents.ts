@@ -426,6 +426,7 @@ export class NativeSubagents {
         | "getInputByRequestId"
         | "ensureAgentStream"
         | "findAgentStream"
+        | "unsettledAgentStreams"
         | "settleAgentStream"
         | "agentStreamMessages"
         | "rewriteAgentStream"
@@ -548,6 +549,21 @@ export class NativeSubagents {
         startedAt: run.startedAt ?? run.createdAt,
         messages: yield* this.unstreamedMessages(root.threadId, run, requestId),
       });
+    }, this);
+  }
+
+  reconcileUnsettled() {
+    return Result.gen(function* () {
+      const streams = yield* this.options.native.unsettledAgentStreams();
+      for (const stream of streams) {
+        const run = yield* this.options.workflows
+          .getRun(stream.runId)
+          .mapError(workflowReadFailure("Subagent is unavailable"));
+        if (!run || workflowDisplayState(run.state) === "running") continue;
+        yield* this.settle(run, stream);
+        this.options.native.notifyDisplayChanged(stream.parentThreadId);
+      }
+      return Result.ok(undefined);
     }, this);
   }
 

@@ -402,6 +402,7 @@ export class WorkflowSubagentDispatcher {
         title: registration.title,
         stableNamedContinuation: registration.stableNamedContinuation,
         depth: registration.depth,
+        ...(registration.modelOverride ? { model: registration.modelOverride } : {}),
         reasoning: registration.reasoningOverride ?? null,
         fallbackToSurface: false,
         fallbackProgressTarget: null,

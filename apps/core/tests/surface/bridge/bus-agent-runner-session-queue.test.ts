@@ -118,9 +118,7 @@ function recordingDelivery(
     },
     hasEnded: (requestDeliveryId: string) =>
       Result.ok(terminalized.some((ended) => ended.requestDeliveryId === requestDeliveryId)),
-    replaceAcceptedWork: () => {
-      throw new Error("replaceAcceptedWork is not used here");
-    },
+    replaceAcceptedWork: () => Result.ok(undefined),
     terminalize: async (input: {
       requestDeliveryId: string;
       outcome: { kind: string; code?: string };
@@ -388,6 +386,43 @@ describe("session queue admission", () => {
       blobs.gate.resolve(undefined);
     }
   });
+  it("honors a live stop while a recovered request is still loading its files", async () => {
+    const blobs = gatedBlobStore();
+    let calls = 0;
+    await using harness = await startScriptedRunner({
+      blobStore: blobs.store,
+      startPaused: true,
+      doStream: async () => {
+        calls++;
+        return level1TextStep("unexpected");
+      },
+    });
+    const request = { sessionId: "loading", requestId: "github:loading:first" };
+    const accepted = acceptedRunnerDelivery({
+      ...request,
+      requestDeliveryId: crypto.randomUUID(),
+      queue: "prompt",
+      messages: [await uploadedBlobMessage("recovered work")],
+    });
+    const lifecycle = await harness.observe(request.requestId);
+    (await harness.runner.resumeAcceptedDelivery(accepted)).unwrap();
+    harness.runner.activate();
+    try {
+      await blobs.opened.promise;
+      await harness.publish({
+        ...request,
+        queue: "interrupt",
+        raw: { cancel: true, requiresActive: true },
+        text: "",
+      });
+    } finally {
+      blobs.gate.resolve(undefined);
+    }
+    await expect(lifecycle.terminal).resolves.toBe("cancelled");
+    await harness.runner.waitForIdle();
+    expect(calls).toBe(0);
+  });
+
   it("keeps recovered work queued when its materialization outlives the drain deadline", async () => {
     const bus = createLilacBus(createInMemoryRawBus({ waitForActiveHandlersOnStop: true }));
     const blobs = gatedBlobStore();
@@ -426,6 +461,42 @@ describe("session queue admission", () => {
       blobs.gate.resolve(undefined);
     }
   });
+  it("drains a job that ended while the await lookup was unavailable", async () => {
+    let checks = 0;
+    let waiting = false;
+    let now = 0;
+    const prompts: string[] = [];
+    await using harness = await startScriptedRunner({
+      retryClock: {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+          waiting = true;
+        },
+      },
+      jobs: idleJobs({
+        hasActiveAwait: () => (++checks === 1 ? null : false),
+        hasPendingEvents: () => waiting,
+        pendingEvents: async () => [{ job: { jobId: "awaited", status: "exited", exitCode: 0 } }],
+        acknowledgeEvents: () => {
+          waiting = false;
+          return true;
+        },
+      }),
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return level1TextStep("done");
+      },
+    });
+    const requestId = "github:job:recheck";
+    const lifecycle = await harness.observe(requestId);
+    await harness.publish({ requestId, sessionId: "job", queue: "prompt", text: "run" });
+    await expect(lifecycle.terminal).resolves.toBe("resolved");
+    expect(checks).toBe(2);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("awaited");
+  });
+
   it.each([
     ["before its first turn", 1],
     ["between two turns", 3],
@@ -1300,8 +1371,8 @@ describe("session queue admission", () => {
           sequence: 1,
         },
         state: "active",
-        createdAt: 1,
-        updatedAt: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
         checkpoint: {
           version: 1,
           messages: [attached, { role: "assistant", content: "earlier work" }],
@@ -1451,8 +1522,8 @@ describe("session queue admission", () => {
       {
         handle: { ...run, runId: "run", sequence: 1 },
         state: "active",
-        createdAt: 1,
-        updatedAt: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
         checkpoint: {
           version: 1,
           messages,
@@ -2350,6 +2421,76 @@ describe("session queue admission", () => {
     }
   });
 
+  it.each([
+    ["first request", "cancelled"],
+    ["queued input", "completed"],
+  ])(
+    "applies a live cancel at %s with a queued follow-up sharing the request ID",
+    async (messageId, kind) => {
+      const harness = await startUnconsumedControlRunner({ firstCallSucceeds: true });
+      try {
+        const first = await harness.publish({ queue: "prompt", text: "first request" });
+        await harness.firstStarted.promise;
+        const followUp = acceptedRunnerDelivery({
+          requestDeliveryId: crypto.randomUUID(),
+          requestId: "discord:unconsumed-controls:request",
+          sessionId: "unconsumed-controls",
+          requestClient: "discord",
+          queue: "followUp",
+          messages: [{ role: "user", content: "queued input" }],
+          raw: fromDiscordMessage("queued input", "unconsumed-controls"),
+        });
+        (await harness.runner.resumeAcceptedDelivery(followUp)).unwrap();
+        await harness.cancel({ cancelQueued: true, messageId });
+        harness.releaseFirst.resolve(undefined);
+        await harness.runner.waitForIdle();
+        expect(harness.terminalized).toContainEqual({
+          requestDeliveryId: first,
+          kind,
+          code: undefined,
+        });
+        expect(harness.terminalized).toContainEqual({
+          requestDeliveryId: followUp.requestDeliveryId,
+          kind: "cancelled",
+          code: "cancelled-while-queued",
+        });
+        expect(harness.resubmitted).toEqual([]);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+
+  it("stops an active run when maintenance recovers an unheld cancel", async () => {
+    const harness = await startUnconsumedControlRunner({ firstCallSucceeds: true });
+    try {
+      const first = await harness.publish({ queue: "prompt", text: "first request" });
+      await harness.firstStarted.promise;
+      const cancel = acceptedRunnerDelivery({
+        requestDeliveryId: crypto.randomUUID(),
+        requestId: "discord:unconsumed-controls:request",
+        sessionId: "unconsumed-controls",
+        requestClient: "discord",
+        queue: "interrupt",
+        messages: [],
+        raw: { cancel: true, cancelQueued: true },
+      });
+      (await harness.runner.resumeAcceptedDelivery(cancel)).unwrap();
+      harness.releaseFirst.resolve(undefined);
+      await harness.runner.waitForIdle();
+      expect(harness.terminalized).toEqual([
+        { requestDeliveryId: first, kind: "cancelled", code: undefined },
+        {
+          requestDeliveryId: cancel.requestDeliveryId,
+          kind: "completed",
+          code: "active-cancel-applied",
+        },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it("hands over a message that comes after the cancel of its request", async () => {
     const harness = await startUnconsumedControlRunner({});
     try {
@@ -2721,6 +2862,7 @@ describe("controls that a restart recovers", () => {
     }[];
     readonly firstRaw?: unknown;
     readonly firstText?: string;
+    readonly firstCreatedAt?: number;
     readonly failFirstRun?: boolean;
     readonly failFirstOutput?: boolean;
     readonly runComesLast?: boolean;
@@ -2783,13 +2925,13 @@ describe("controls that a restart recovers", () => {
     const lifecycle = await harness.observe(requestId);
     const resumeRun = () =>
       harness.runner.resumeAcceptedDelivery(
-        first,
+        input.firstCreatedAt === undefined ? first : { ...first, createdAt: input.firstCreatedAt },
         input.checkpointed
           ? {
               handle: { runId: "first", requestId, sessionId, sequence: 1 },
               state: "active",
-              createdAt: 1,
-              updatedAt: 1,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
               checkpoint: {
                 version: 1,
                 messages: [{ role: "user", content: input.firstText ?? "first request" }],
@@ -2965,6 +3107,64 @@ describe("controls that a restart recovers", () => {
       "control-0": "abandoned target-ended",
       "control-1": "abandoned target-ended",
       "control-2": "completed",
+    });
+  });
+
+  it.each([true, false])(
+    "excludes a cancelled follow-up from recovery (checkpoint %s)",
+    async (checkpointed) => {
+      const recovered = await recover({
+        checkpointed,
+        controls: [
+          { queue: "followUp", text: "withdrawn input" },
+          { queue: "interrupt", raw: { cancel: true, cancelQueued: true, messageId: "message-0" } },
+        ],
+      });
+      expect(recovered.prompts).toHaveLength(1);
+      expect(recovered.prompts[0]).not.toContain("withdrawn input");
+      expect(recovered.outcomes).toEqual({
+        first: "completed",
+        "control-0": "cancelled cancelled-while-queued",
+        "control-1": "completed queued-cancel-applied",
+      });
+    },
+  );
+
+  it("expires earlier-listed controls with their prompt and runs an independent prompt", async () => {
+    const recovered = await recover({
+      checkpointed: false,
+      firstCreatedAt: Date.now() - 86_400_000,
+      runComesLast: true,
+      controls: [
+        { queue: "steer", text: "old steer" },
+        { queue: "interrupt", text: "old interrupt" },
+        { queue: "followUp", text: "old follow-up" },
+        { queue: "prompt", requestId: "discord:recovered-controls:next", text: "next request" },
+      ],
+    });
+    expect(recovered.prompts).toHaveLength(1);
+    expect(recovered.prompts[0]).toContain("next request");
+    expect(recovered.resubmitted).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "failed interactive-expired",
+      "control-0": "abandoned target-expired",
+      "control-1": "abandoned target-expired",
+      "control-2": "abandoned target-expired",
+      "control-3": "completed",
+    });
+  });
+
+  it("honors a recovered cancel listed before a prompt even at expiry", async () => {
+    const recovered = await recover({
+      checkpointed: false,
+      firstCreatedAt: Date.now() - 86_400_000,
+      runComesLast: true,
+      controls: [{ queue: "interrupt", raw: { cancel: true, cancelQueued: true } }],
+    });
+    expect(recovered.prompts).toEqual([]);
+    expect(recovered.outcomes).toEqual({
+      first: "cancelled",
+      "control-0": "completed active-cancel-applied",
     });
   });
 
@@ -3308,6 +3508,12 @@ describe("unconsumedControlDisposition", () => {
   });
 
   const ended = { terminalPanic: false, terminalized: true, cancelled: false };
+
+  it("ends unconsumed controls with an expired run unless a cancellation won", () => {
+    const expired = { ...ended, expired: true, workflowRequest: false };
+    expect(unconsumedControlDisposition(expired)).toBe("expire");
+    expect(unconsumedControlDisposition({ ...expired, cancelled: true })).toBe("cancel");
+  });
 
   it("ends a workflow request's unconsumed controls with it", () => {
     expect(unconsumedControlDisposition({ ...ended, workflowRequest: true })).toBe("abandon");

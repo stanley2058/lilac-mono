@@ -1,3 +1,4 @@
+import type { ScheduledWake } from "@stanley2058/lilac-surface-contracts/events";
 import { OperationAndCleanupFailed } from "@stanley2058/lilac-utils/error-capture";
 import { holdsEarlierConversation, holdsSummary } from "./request-composition/checkpoint-selection";
 import { discordInputMessageIds, joinPromptMessageIds } from "./discord-input";
@@ -370,6 +371,7 @@ export type DiscordJobWakeInput = {
    * time to keep, so it joins a request that is at work.
    */
   readonly isScheduled?: boolean;
+  readonly scheduledWake?: ScheduledWake;
 };
 
 /** An input that its request accepted but never read, or that arrived after the request ended. */
@@ -390,7 +392,7 @@ export type DiscordMissedInput = {
 /** A scheduled run that joined a request which ended without reading it. */
 export type DiscordMissedScheduledRun = Pick<
   DiscordJobWakeInput,
-  "sessionId" | "origins" | "promptText"
+  "sessionId" | "origins" | "promptText" | "scheduledWake"
 > &
   Pick<DiscordMissedInput, "requestDeliveryId" | "endedRequestId" | "isWaiting">;
 
@@ -515,6 +517,9 @@ function routingDeliveryPolicy(error: BusRequestRouterRoutingError): DeliveryDis
   return error.retryable ? "retry" : "park-pending";
 }
 
+const INTERACTIVE_MESSAGE_LIMIT_MS = 24 * 60 * 60_000;
+const EXPIRED_NOTICE =
+  "I could not start on this message. It is at least 24 hours old. Please send it again if you still want me to handle it.";
 const MISSING_CONTEXT_NOTICE =
   "System notice: The messages before this one could not be read. If you have the surface.messages.list tool, you can read them with it.";
 const UNANSWERED_NOTICE =
@@ -522,7 +527,6 @@ const UNANSWERED_NOTICE =
 /** About as long as the repeated deliveries of a message that is not part of a batch. */
 const BATCH_RETRY_LIMIT_MS = 30_000;
 /** These limits follow each other, up to the one of the store. Core gives a stopping router 2 s. */
-const STOP_SUBSCRIPTIONS_LIMIT_MS = 100;
 const STOP_FLUSH_LIMIT_MS = 900;
 const STOP_LEAVE_LIMIT_MS = 600;
 const STOP_STORE_LIMIT_MS = 300;
@@ -1062,7 +1066,10 @@ export async function startDiscordRequestRouter(
   // The event of a batched message is acknowledged before its request exists, so only this list
   // tells that a second copy of the event was handled.
   const batchedMessageIds = new Set<string>();
-  const messagesInRouting = new Set<string>();
+  const messagesInRouting = new Map<
+    string,
+    Promise<ResultType<void, BusRequestRouterRoutingError>>
+  >();
   const batchRetries = new RetryBudget(params.retryClock, BATCH_RETRY_LIMIT_MS);
   const stopGate = Promise.withResolvers<RouterGateDecision>();
   let stopping = false;
@@ -1568,10 +1575,14 @@ export async function startDiscordRequestRouter(
     { messageId }: EvtAdapterMessageCreatedData,
     route: () => Promise<ResultType<void, BusRequestRouterRoutingError> | undefined>,
   ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
-    messagesInRouting.add(messageId);
-    return captureRouterRouting(async () => (await route()) ?? Result.ok(undefined)).finally(() =>
-      messagesInRouting.delete(messageId),
-    );
+    // A lease can expire during composition. A provisional session claim does not own the message yet.
+    const pending = messagesInRouting.get(messageId);
+    if (pending) return pending;
+    const routing = captureRouterRouting(
+      async () => (await route()) ?? Result.ok(undefined),
+    ).finally(() => messagesInRouting.delete(messageId));
+    messagesInRouting.set(messageId, routing);
+    return routing;
   }
 
   /** The bus delivers the event no more. An error keeps it for another try. */
@@ -1657,8 +1668,10 @@ export async function startDiscordRequestRouter(
     const message = await describeMessage(event);
     const { sessionId, msgRef, flags, mode, botMentionNames } = message;
     if (mode === "mention" && !flags.mentionsBot && !flags.replyToBot) return;
+    if (isExpired(event)) return expireMessage(msgRef);
 
     const request = {
+      contextNotice: MISSING_CONTEXT_NOTICE,
       sessionId,
       sessionConfigId: message.sessionConfigId,
       parentChannelId: message.parentChannelId,
@@ -1683,8 +1696,7 @@ export async function startDiscordRequestRouter(
         cfg,
         queue: "prompt",
         requestId,
-        transformUserText: (text) =>
-          `${transformUserText?.(text) ?? text}\n\n${MISSING_CONTEXT_NOTICE}`,
+        transformUserText,
       }),
     );
     return published.map(() => undefined);
@@ -1733,6 +1745,16 @@ export async function startDiscordRequestRouter(
       sessionConfigId,
       mode,
     } = await describeMessage(event);
+    if (isExpired(event)) {
+      const addressed =
+        mode === "active" ||
+        flags.mentionsBot ||
+        flags.replyToBot ||
+        isDiscordContextTextCommand(event.text) ||
+        customCommands?.peekTextName(event.text);
+      if (!addressed) return;
+      return expireMessage(msgRef);
+    }
     sessionModeBySession.set(sessionId, mode);
     rememberRelayRequest({
       sessionId,
@@ -2001,11 +2023,30 @@ export async function startDiscordRequestRouter(
     });
   }
 
+  function isExpired({ ts }: { ts: number }): boolean {
+    return Date.now() - ts >= INTERACTIVE_MESSAGE_LIMIT_MS;
+  }
+
+  async function expireMessage(
+    msgRef: MsgRef,
+  ): Promise<ResultType<void, BusRequestRouterRoutingError>> {
+    if (!(await sendUnansweredNotice(msgRef, EXPIRED_NOTICE))) {
+      return Result.err(
+        new BusRequestRouterRoutingError({
+          cause: null,
+          retryable: true,
+          message: "Could not report an expired Discord message",
+        }),
+      );
+    }
+    return params.requestDelivery.withdrawMessage(msgRef).mapError(messageLookupRoutingError);
+  }
+
   /** Resolves to true when the user was asked to send the message again. */
-  async function sendUnansweredNotice(msgRef: MsgRef): Promise<boolean> {
+  async function sendUnansweredNotice(msgRef: MsgRef, text = UNANSWERED_NOTICE): Promise<boolean> {
     const sent = await adapter.sendMsg(
       { platform: "discord", channelId: msgRef.channelId },
-      { text: UNANSWERED_NOTICE, style: "plain" },
+      { text, style: "plain" },
       { replyTo: msgRef, cardKey: JSON.stringify(["unanswered", msgRef.messageId]) },
     );
     if (sent.isErr()) {
@@ -2042,9 +2083,9 @@ export async function startDiscordRequestRouter(
     const message = batch?.messages.find(({ msgRef }) => msgRef.messageId === event.messageId);
     if (!batch || !message) return;
     message.text = event.text;
-    message.event = event;
+    message.event = { ...event, ts: message.ts };
     message.ingressMessage = surfaceMessageFromIngress({
-      event,
+      event: message.event,
       raw: normalizeDiscordRaw(event.raw),
       parentChannelId: batch.parentChannelId,
       guildId: batch.guildId,
@@ -2113,6 +2154,19 @@ export async function startDiscordRequestRouter(
     return Result.ok(undefined);
   }
 
+  async function expireWaitingMessages(batch: DebounceBuffer): Promise<void> {
+    const expired = batch.messages.filter(isExpired);
+    batch.messages = batch.messages.filter((message) => !expired.includes(message));
+    for (const message of expired) {
+      const reported = await retryTemporary(
+        batchRetries.fork(),
+        () => expireMessage(message.msgRef),
+        (error) => (error.retryable ? 0 : null),
+      );
+      if (reported.isErr()) await giveUpWaiting([message], reported.error);
+    }
+  }
+
   /** The messages that the prompt does not contain keep waiting. */
   async function publishInsteadOfWaiting(
     sessionId: string,
@@ -2133,9 +2187,14 @@ export async function startDiscordRequestRouter(
       joiningBatches.add(batch);
     }
     clearDebounceBuffer(sessionId);
-    const waitingMessageIds = waiting.flatMap(({ messages }) =>
-      messages.map(({ msgRef }) => msgRef.messageId),
-    );
+    const publishWithWaitingMessages = async () => {
+      for (const batch of waiting) {
+        if (batch.messages.some(isExpired)) await expireWaitingMessages(batch);
+      }
+      return publish(
+        waiting.flatMap(({ messages }) => messages.map(({ msgRef }) => msgRef.messageId)),
+      );
+    };
 
     let contained: ReadonlySet<string> = new Set();
     const keepWaiting = (): void => {
@@ -2148,7 +2207,7 @@ export async function startDiscordRequestRouter(
         }
       }
     };
-    return publishAndClaimSession(sessionId, requestId, () => publish(waitingMessageIds))
+    return publishAndClaimSession(sessionId, requestId, publishWithWaitingMessages)
       .then((published) =>
         published.map((publication) => {
           if (!publication.alreadyHandled) contained = new Set(publication.messageIds);
@@ -2210,6 +2269,7 @@ export async function startDiscordRequestRouter(
             origins,
             promptText,
             isScheduled: true,
+            scheduledWake: input.scheduledWake,
           },
           { requestDeliveryId, endedRequestId },
         ),
@@ -2461,6 +2521,7 @@ export async function startDiscordRequestRouter(
       originMessage: origin,
     } as const;
     const wakeRaw = {
+      ...(input.scheduledWake ? { scheduledWake: input.scheduledWake } : {}),
       triggerType: "reply",
       jobWake: true,
       participantUserIds: [userId],
@@ -2833,6 +2894,7 @@ export async function startDiscordRequestRouter(
       | "ingressMessage"
       | "modelOverride"
       | "transformUserText"
+      | "contextNotice"
     >,
   ) {
     return publishSingleMessage({
@@ -2876,6 +2938,7 @@ export async function startDiscordRequestRouter(
       }, cfg.surface.router.activeDebounceMs);
 
       buffers.set(sessionId, buffer);
+      if (stopping) void runDebounceTimer(sessionId);
       return;
     }
 
@@ -2981,6 +3044,8 @@ export async function startDiscordRequestRouter(
     );
     if (superseded() || b.messages.length === 0) return;
     if (checked.isErr()) return giveUpWaiting(b.messages, checked.error);
+    if (b.messages.some(isExpired)) await expireWaitingMessages(b);
+    if (superseded() || b.messages.length === 0) return;
 
     const gateEnabled = resolveSessionGateEnabled(cfg, b.sessionId, b.parentChannelId, b.guildId);
     const decided: ResultType<RouterGateDecision, BusRequestRouterActiveBatchGateFailed> =
@@ -3043,6 +3108,8 @@ export async function startDiscordRequestRouter(
       }),
     );
 
+    if (b.messages.some(isExpired)) await expireWaitingMessages(b);
+    if (superseded() || b.messages.length === 0) return;
     const active = activeRequestIn(sessionId);
     if (active) return publishBatchBehindActiveRequest(active.requestId, b);
 
@@ -3569,10 +3636,10 @@ export async function startDiscordRequestRouter(
         stopping = true;
         batchRetries.cancel();
         const stopped = adaptRouterSubscriptionsStop(subscriptions);
-        const settled = Promise.allSettled([stopped]).then(() => undefined);
-        // Without Redis, a subscription takes longer to stop than the router has.
-        await settlesWithin(STOP_SUBSCRIPTIONS_LIMIT_MS, [settled]);
+        // A delayed timer or a stalled subscription must not consume the time to flush the batch.
+        const settled = Promise.allSettled([stopped]);
         await publishWaitingMessages();
+        await settled;
         // An event that was still being handled can have added a message.
         await stopped.finally(publishWaitingMessages);
       },

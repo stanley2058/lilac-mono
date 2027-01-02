@@ -73,6 +73,7 @@ export const agentRunCheckpointV1Schema = z
     currentTurnUserId: z.string().optional(),
     anthropicThinkingRepaired: z.boolean().optional(),
     finishedReply: finishedReplySchema.optional(),
+    lastProgressAt: z.number().int().nonnegative().optional(),
     publishedText: z.string().optional(),
     response: runResponseSchema.optional(),
     retainedRequestDeliveries: z.array(retainedDeliverySchema),
@@ -96,6 +97,7 @@ const agentRunCheckpointDeltaSchema = z.strictObject({
   currentTurnUserId: z.string().optional(),
   anthropicThinkingRepaired: z.boolean().optional(),
   finishedReply: finishedReplySchema.optional(),
+  lastProgressAt: z.number().int().nonnegative().optional(),
   publishedText: z.string().optional(),
   response: runResponseSchema.optional(),
   retainedRequestDeliveries: z.array(retainedDeliverySchema),
@@ -113,6 +115,7 @@ type LatestCheckpointState = {
 };
 
 type JournalCheckpointEventRow = {
+  created_at: number;
   sequence: number;
   delta: number;
   payload_json: string;
@@ -173,6 +176,7 @@ export type AgentRunRecoveryHead = {
   readonly state: "active" | "terminal";
   readonly checkpoint?: AgentRunCheckpointV1;
   readonly previousCheckpoint?: AgentRunCheckpointV1;
+  readonly previousCheckpointAt?: number;
   readonly terminalOutcome?: RequestDeliveryTerminalOutcome;
   readonly finalReplayDeadline?: number;
   readonly createdAt: number;
@@ -539,6 +543,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     {
       readonly latest?: AgentRunCheckpointV1;
       readonly previous?: AgentRunCheckpointV1;
+      readonly previousAt?: number;
       readonly deltasSinceSnapshot: number;
     },
     AgentRunJournalCodecFailure
@@ -547,7 +552,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     const runId = row.request_delivery_id;
     const events = this.#database
       .query<JournalCheckpointEventRow, [string]>(
-        `SELECT sequence, delta, payload_json
+        `SELECT sequence, delta, payload_json, created_at
          FROM agent_run_wal_events
          WHERE request_delivery_id = ? AND event_kind = 'checkpoint'
          ORDER BY sequence`,
@@ -578,7 +583,7 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
     }
     return Result.ok({
       ...(latest ? { latest } : {}),
-      ...(previous ? { previous } : {}),
+      ...(previous ? { previous, previousAt: events.at(-2)?.created_at } : {}),
       deltasSinceSnapshot,
     });
   }
@@ -789,15 +794,16 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
             );
           }
           const sequence = handle.sequence + 1;
-          const observedNow = this.#now();
-          if (!nonnegativeSafeInteger(observedNow)) {
-            return Result.err(
-              new AgentRunJournalCodecFailure({
-                message: "Agent run journal clock returned an invalid timestamp",
-              }),
-            );
+          // Older checkpoints use their write time as the last evidence of progress.
+          const checkpointAt = chain.value.previousAt;
+          if (
+            checkpointAt === undefined ||
+            !nonnegativeSafeInteger(checkpointAt) ||
+            checkpointAt < current.created_at ||
+            checkpointAt > current.updated_at
+          ) {
+            return Result.err(invalidHead("Agent run predecessor has an invalid timestamp"));
           }
-          const now = Math.max(observedNow, current.updated_at);
           this.#database.run(
             `DELETE FROM agent_run_wal_events
              WHERE request_delivery_id = ? AND event_kind = 'checkpoint'`,
@@ -807,13 +813,13 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
             `INSERT INTO agent_run_wal_events (
                request_delivery_id, sequence, event_kind, payload_json, created_at, delta
              ) VALUES (?, ?, 'checkpoint', ?, ?, 0)`,
-            [handle.runId, sequence, payload, now],
+            [handle.runId, sequence, payload, checkpointAt],
           );
           this.#database.run(
             `UPDATE agent_run_wal_heads
              SET latest_sequence = ?, checkpoint_sequence = ?, checkpoint_json = NULL, updated_at = ?
              WHERE request_delivery_id = ?`,
-            [sequence, sequence, now, handle.runId],
+            [sequence, sequence, checkpointAt, handle.runId],
           );
           this.#latestCheckpoints.set(handle.runId, {
             sequence,
@@ -915,11 +921,11 @@ export class SqliteAgentRunJournal implements AgentRunJournal {
         );
       }
       return this.#validateHeadEvents(row).andThen(() =>
-        this.#decodeCheckpointChain(row).map(({ latest, previous }) => ({
+        this.#decodeCheckpointChain(row).map(({ latest, previous, previousAt }) => ({
           handle,
           state: "active" as const,
           ...(latest ? { checkpoint: latest } : {}),
-          ...(previous ? { previousCheckpoint: previous } : {}),
+          ...(previous ? { previousCheckpoint: previous, previousCheckpointAt: previousAt } : {}),
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         })),
@@ -1112,6 +1118,7 @@ export function createAgentRunCheckpoint(input: {
   readonly currentTurnUserId?: string;
   readonly anthropicThinkingRepaired?: boolean;
   readonly finishedReply?: FinishedReply;
+  readonly lastProgressAt?: number;
   /** Reply text that the run had published when it reached this checkpoint. */
   readonly publishedText?: string;
   readonly response?: RunResponse;
@@ -1130,6 +1137,7 @@ export function createAgentRunCheckpoint(input: {
     ...(input.questionResultIds ? { questionResultIds: [...input.questionResultIds] } : {}),
     ...(input.anthropicThinkingRepaired ? { anthropicThinkingRepaired: true } : {}),
     ...(input.finishedReply ? { finishedReply: input.finishedReply } : {}),
+    ...(input.lastProgressAt === undefined ? {} : { lastProgressAt: input.lastProgressAt }),
     ...(input.publishedText === undefined ? {} : { publishedText: input.publishedText }),
     ...(input.response ? { response: input.response } : {}),
     ...(input.currentTurnUserId ? { currentTurnUserId: input.currentTurnUserId } : {}),

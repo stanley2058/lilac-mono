@@ -1,3 +1,8 @@
+import { Result } from "better-result";
+import {
+  SurfaceUnavailable,
+  type SurfaceOperationResult,
+} from "@stanley2058/lilac-surface-contracts/adapter";
 import { createLogger } from "@stanley2058/lilac-utils";
 import { isCompactionSummaryMessage } from "@stanley2058/lilac-agent";
 import type { StoredMessageV1 } from "@stanley2058/lilac-event-bus";
@@ -38,9 +43,9 @@ export function resolveSurfaceSnapshots(input: {
   transcriptStore?: TranscriptStore;
   /** What an earlier look found. It is not read again. */
   known?: SurfaceSnapshots;
-}): Map<string, TranscriptSnapshot | null> {
+}): SurfaceOperationResult<Map<string, TranscriptSnapshot | null>> {
   const snapshots = new Map<string, TranscriptSnapshot | null>();
-  if (!input.transcriptStore) return snapshots;
+  if (!input.transcriptStore) return Result.ok(snapshots);
   for (const messageId of input.messageIds) {
     const known = input.known?.get(messageId);
     if (known !== undefined) {
@@ -53,6 +58,15 @@ export function resolveSurfaceSnapshots(input: {
       messageId,
     });
     if (resolved.isErr()) {
+      if (resolved.error._tag === "TranscriptStoreSqliteDriverFailure") {
+        return Result.err(
+          new SurfaceUnavailable({
+            platform: "discord",
+            operation: "read-message",
+            message: "The Discord message transcript could not be read",
+          }),
+        );
+      }
       logger.warn(
         "compaction checkpoint transcript read failed",
         formatBridgeTaggedErrorForLog(resolved.error),
@@ -63,7 +77,7 @@ export function resolveSurfaceSnapshots(input: {
       snapshot?.requestClient === input.platform && snapshot.sessionId === input.channelId;
     snapshots.set(messageId, isOwn ? snapshot : null);
   }
-  return snapshots;
+  return Result.ok(snapshots);
 }
 
 /** Whether the row has the conversation before its request too, as a summary. */

@@ -54,6 +54,47 @@ output.
 
 ## Changes
 
+### Interrupted work and request mode
+
+Core creates `conversation_disruptions` in `request-delivery.db` at startup. The table stores unread
+facts by conversation and event key. After a model step consumes them, only the keys and read times
+remain until retention cleanup. Older versions ignore the table. No offline migration is required.
+
+Accepted work can include `safetyMode`. Core saves the resolved mode before running the model or
+tools. On recovery, older non-native requests without a mode default to restricted. Native requests
+can use validated conversation authority. Missing or invalid identity still restricts the request.
+Restricted primary Bash runs discard workspace mutations. The shared conversation policy is unchanged.
+
+A stored workflow completion target for a subagent can include its selected `model`. Older targets
+use the existing model selection rules. Older readers can reject either new field. Drain accepted
+work and active delegations before downgrading, or restore the coordinated pre-upgrade backup.
+
+### Progress of interrupted turns
+
+Run checkpoints can now store `lastProgressAt`, the time of the last confirmed progress in milliseconds
+since the Unix epoch. Core uses the checkpoint write time for older checkpoints, and the original input
+time when no checkpoint exists. A restart or a retry does not renew the 24-hour limit for interrupted
+interactive work. Older builds reject checkpoints with the new field and can repeat the accepted request.
+Let active runs finish before a rollback.
+
+### Scheduled wake recovery
+
+The optional `retry` field in `schedules.pending_run_json` tracks the original attempt time, attempt count
+and next retry time. A null retry time means that the last attempt started. Existing rows keep their
+wake ID and due time. When a sent wake has no recorded attempt time, Core uses its due time to bound
+uncertain retries. Native input records and the bus request's `raw` object can include `scheduledWake`
+with the original schedule ID, due time, prompt time, deadline and interval where known. An older queued
+input cannot recover a deadline it never stored. Discovery uses the heartbeat session and idle policy.
+No SQL migration is required. Restore the pre-upgrade backup for rollback because older strict readers
+reject the new schedule and native fields.
+
+### Discord relay attribution
+
+Core adds a nullable `post_hash` column to `discord_relay_messages` in `discord-surface.db`.
+For new relays it stores a fingerprint of the outgoing text and reply target. When Discord omits the
+nonce and Core lost the send response, a unique match can restore the author in history. Older rows
+still need a message ID or nonce. Older versions ignore the extra column on rollback.
+
 ### Subagent depth
 
 All configuration versions accept `agent.subagents.maxDepth` above 2. The default stays at 2.

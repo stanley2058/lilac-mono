@@ -953,6 +953,7 @@ describe.concurrent("output operation failures", () => {
     const result = (await out.finish()).unwrap();
 
     expect(createdMessageIds.length).toBeGreaterThan(1);
+    expect(operations.filter((op) => op.kind === "edit" && op.messageId === "m_1")).toHaveLength(1);
     expect(result.last.messageId).toBe(createdMessageIds.at(-1)!);
     const last = operations.filter((op) => op.messageId === result.last.messageId).at(-1);
     expect(embedDescriptionsFromOptions(last?.options)).toEqual(["hello"]);

@@ -600,20 +600,23 @@ export class JobService {
     );
   }
 
-  /** The request cannot finish while this holds, so the runner parks it. */
-  hasActiveAwait(requestId: string): boolean {
+  /** Only a confirmed false lets the runner finish. A null lookup must be retried. */
+  hasActiveAwait(requestId: string): boolean | null {
     return this.#store.hasActiveAwait(requestId).match({
       ok: (value) => value,
-      err: (error) => (logStoreFailure("has-active-await", error), false),
+      err: (error) => (logStoreFailure("has-active-await", error), null),
     });
   }
 
   hasPendingEvents(sessionId: string, reader?: JobEventReader): boolean {
-    return this.#listUnread(sessionId, reader).length > 0;
+    const pending = this.#listUnread(sessionId, reader);
+    return pending === null || pending.length > 0;
   }
 
-  async pendingEvents(sessionId: string, reader?: JobEventReader): Promise<JobEvent[]> {
+  /** Null means a store could not yet say what this model needs to hear. */
+  async pendingEvents(sessionId: string, reader?: JobEventReader): Promise<JobEvent[] | null> {
     const pending = this.#listUnread(sessionId, reader);
+    if (!pending) return null;
     const events: JobEvent[] = [];
     for (const job of pending) {
       const read = await this.#readOutput(job, { tailBytes: JOB_LIMITS.eventTailBytes });
@@ -663,17 +666,21 @@ export class JobService {
     return () => this.#listeners.delete(listener);
   }
 
+  activeAwaitJobs(requestId: string): ResultType<JobRecord[], JobStoreError> {
+    return this.#store
+      .listActiveForRequest(requestId)
+      .map((jobs) => jobs.filter((job) => job.mode === "await"));
+  }
+
   async stopAwaitJobs(requestId: string, stopReason: JobStopReason): Promise<void> {
-    const jobs = this.#store.listActiveForRequest(requestId).match({
+    const jobs = this.activeAwaitJobs(requestId).match({
       ok: (values) => values,
       err: (error) => (logStoreFailure("list-request", error), []),
     });
     await Promise.all(
-      jobs
-        .filter((job) => job.mode === "await")
-        .map((job) =>
-          this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
-        ),
+      jobs.map((job) =>
+        this.#stopRunning(job.jobId, { status: "stopped", stopReason, delivery: "suppressed" }),
+      ),
     );
   }
 
@@ -709,10 +716,13 @@ export class JobService {
   }
 
   /** An unfinished request waits for its await jobs, so no other one hears of them before. */
-  #listUnread(sessionId: string, reader?: JobEventReader): JobRecord[] {
-    const pending = this.#listPending(sessionId, "list-pending").filter(
-      (job) => !reader?.read.has(job.jobId),
-    );
+  #listUnread(sessionId: string, reader?: JobEventReader): JobRecord[] | null {
+    if (this.#hasUnreadLosses) return null;
+    for (const { job, ending } of this.#unstoredEnds.values())
+      if (job.sessionId === sessionId && ending.delivery === "pending") return null;
+    const stored = this.#readPending(sessionId, "list-pending");
+    if (!stored) return null;
+    const pending = stored.filter((job) => !reader?.read.has(job.jobId));
     const isOfOther = (job: JobRecord) =>
       job.mode === "await" && job.requestId !== reader?.requestId;
     if (!pending.some(isOfOther)) return pending;
@@ -723,7 +733,8 @@ export class JobService {
         return null;
       },
     });
-    return pending.filter((job) => !isOfOther(job) || unfinished?.has(job.requestId) === false);
+    if (!unfinished) return null;
+    return pending.filter((job) => !isOfOther(job) || !unfinished.has(job.requestId));
   }
 
   /** Discards undelivered events without telling the agent. After an error, some jobs can still run or be heard of. */
@@ -784,10 +795,6 @@ export class JobService {
     const starting = [...this.#starting.values()];
     for (const job of starting) job.controller.abort();
     await Promise.all([...running, ...starting].map((job) => job.done));
-  }
-
-  #listPending(sessionId: string, operation: string): JobRecord[] {
-    return this.#readPending(sessionId, operation) ?? [];
   }
 
   #readPending(sessionId: string, operation: string): JobRecord[] | null {

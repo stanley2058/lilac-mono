@@ -65,7 +65,9 @@ export function formatHeartbeatWakeText(input: {
     ? discoveryLines()
     : [
         ...scheduledRunLines(schedule, run, nowMs),
-        "Do only this follow-up now. If it arrives while you work on something else, finish that work after it. If its goal is met or no longer matters, delete the schedule, by the rule for deletions below.",
+        run.reason === "expired"
+          ? "Handle only the expiry notice."
+          : "Do only this follow-up now. If it arrives while you work on something else, finish that work after it. If its goal is met or no longer matters, delete the schedule, by the rule for deletions below.",
         ...(schedule.state === "ended"
           ? ["It has no later run. To check again, give it a new time with action 'update'."]
           : []),

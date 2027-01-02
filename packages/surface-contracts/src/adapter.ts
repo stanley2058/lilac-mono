@@ -196,6 +196,10 @@ export type StartOutputOpts = {
   mayLackFiles?: boolean;
   /** Whether a message on the surface is known to belong to another request. */
   isOfOtherRequest?: (msgRef: MsgRef) => boolean;
+  /** An unlinked message can need positive proof that this request owns it. */
+  messageOwnership?: (msgRef: MsgRef) => "own" | "other" | "unknown" | "unread";
+  /** Absolute time after which even a retry already in progress must stop writing. */
+  repairDeadlineMs?: number;
   /** Counts how often the answer has moved to another message to reply to. */
   lane?: number;
   /** Shows nothing before the end that would go again at once. */

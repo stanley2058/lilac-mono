@@ -53,6 +53,8 @@ export type StoredAnswer = AnswerRun & {
   readonly messages: readonly StoredAnswerMessage[];
   /** Whether no run is going to write more of it. */
   readonly ended: boolean;
+  /** The original end of the delivery whose answer may still need repair. */
+  readonly terminalAt: number | null;
   readonly cancelled: boolean;
   /** Whether the delivery with the latest run has ended with an answer. */
   readonly completed: boolean;
@@ -98,6 +100,13 @@ export class SqliteAnswerStore {
   constructor(database: Database) {
     this.#database = database;
     this.#database.run(`
+      CREATE TABLE IF NOT EXISTS conversation_disruptions (
+        session_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        text TEXT NOT NULL,
+        read_at INTEGER,
+        PRIMARY KEY (session_id, key)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS answer_runs (
         request_id TEXT PRIMARY KEY NOT NULL,
         platform TEXT NOT NULL,
@@ -125,6 +134,50 @@ export class SqliteAnswerStore {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS answer_messages_request_idx ON answer_messages(request_id);
     `);
+  }
+
+  recordDisruption(
+    sessionId: string,
+    key: string,
+    text: string,
+  ): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "record-disruption", () => {
+      this.#database.run(
+        "INSERT INTO conversation_disruptions(session_id, key, text) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        [sessionId, key, text],
+      );
+      return Result.ok(undefined);
+    });
+  }
+
+  pendingDisruptions(
+    sessionId: string,
+  ): ResultType<{ key: string; text: string }[], AnswerStoreFailed> {
+    return transaction(this.#database, "pending-disruptions", () =>
+      Result.ok(
+        this.#database
+          .query<{ key: string; text: string }, [string]>(
+            "SELECT key, text FROM conversation_disruptions WHERE session_id = ? AND read_at IS NULL ORDER BY rowid",
+          )
+          .all(sessionId),
+      ),
+    );
+  }
+
+  acknowledgeDisruptions(
+    sessionId: string,
+    keys: readonly string[],
+  ): ResultType<void, AnswerStoreFailed> {
+    return transaction(this.#database, "acknowledge-disruptions", () => {
+      const readAt = Date.now();
+      for (const key of keys) {
+        this.#database.run(
+          "UPDATE conversation_disruptions SET read_at = ?, text = '' WHERE session_id = ? AND key = ? AND read_at IS NULL",
+          [readAt, sessionId, key],
+        );
+      }
+      return Result.ok(undefined);
+    });
   }
 
   beginRun(input: NewAnswerRun): ResultType<AnswerRun, AnswerStoreFailed> {
@@ -173,13 +226,14 @@ export class SqliteAnswerStore {
    */
   beginUnstoredRun(input: {
     readonly requestId: string;
+    readonly requestDeliveryId?: string;
     readonly platform: string;
     readonly sessionId: string;
     readonly now: number;
   }): ResultType<AnswerRun | undefined, AnswerStoreFailed> {
     return transaction(this.#database, "begin-unstored-run", () => {
       const { requestId, platform, sessionId, now } = input;
-      const deliveryId = this.#lastDeliveryOf(requestId);
+      const deliveryId = input.requestDeliveryId ?? this.#lastDeliveryOf(requestId);
       const stored = this.#select(requestId);
       if (stored) {
         const goesOn = stored.settled_run < stored.run && stored.request_delivery_id === deliveryId;
@@ -274,14 +328,15 @@ export class SqliteAnswerStore {
   requestOfMessage(
     platform: string,
     messageId: string,
+    requesting?: string,
   ): ResultType<string | null, AnswerStoreFailed> {
     return transaction(this.#database, "request-of-message", () => {
       const owner = this.#database
-        .query<{ id: string }, [string, string]>(
+        .query<{ id: string }, [string, string, string | null]>(
           `SELECT request_id AS id FROM answer_messages JOIN answer_runs USING (request_id)
-           WHERE platform = ? AND message_id = ? LIMIT 1`,
+           WHERE platform = ? AND message_id = ? ORDER BY request_id = ? LIMIT 1`,
         )
-        .get(platform, messageId);
+        .get(platform, messageId, requesting ?? null);
       return Result.ok(owner?.id ?? null);
     });
   }
@@ -296,6 +351,9 @@ export class SqliteAnswerStore {
   /** Keeps an answer whose end the surface may not show, because somebody still has to come back to it. */
   deleteExpired(input: { readonly startedBefore: number }): ResultType<number, AnswerStoreFailed> {
     return transaction(this.#database, "delete-expired", () => {
+      this.#database.run("DELETE FROM conversation_disruptions WHERE read_at < ?", [
+        input.startedBefore,
+      ]);
       const expired = this.#database
         .query<AnswerRow, [number]>(
           `SELECT * FROM answer_runs WHERE started_at < ? AND settled_run >= run
@@ -329,7 +387,7 @@ export class SqliteAnswerStore {
     const last = this.#database
       .query<{ id: string }, [string]>(
         `SELECT request_delivery_id AS id FROM request_delivery_records
-         WHERE request_id = ? ORDER BY created_at DESC LIMIT 1`,
+         WHERE request_id = ? ORDER BY state = 'accepted' DESC, state = 'prepared', created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(requestId);
     return last?.id ?? null;
@@ -356,19 +414,14 @@ export class SqliteAnswerStore {
     return last?.kind === "cancelled";
   }
 
-  #isCompleted({ request_delivery_id: deliveryId }: AnswerRow): boolean {
-    const completed = this.#database
-      .query<{ id: string }, [string | null]>(
-        `SELECT request_delivery_id AS id FROM request_delivery_records
-         WHERE request_delivery_id = ? AND state = 'terminal'
-           AND json_extract(terminal_outcome_json, '$.kind') = 'completed'`,
-      )
-      .get(deliveryId);
-    return completed !== null;
-  }
-
   #read(row: AnswerRow): StoredAnswer {
     const requestId = row.request_id;
+    const terminal = this.#database
+      .query<{ kind: string | null; terminal_at: number }, [string | null]>(
+        `SELECT json_extract(terminal_outcome_json, '$.kind') AS kind, terminal_at
+         FROM request_delivery_records WHERE request_delivery_id = ? AND state = 'terminal'`,
+      )
+      .get(row.request_delivery_id);
     return {
       requestId,
       platform: row.platform,
@@ -391,7 +444,8 @@ export class SqliteAnswerStore {
         .all(requestId),
       ended: this.#hasEnded(requestId),
       cancelled: this.#wasCancelled(row),
-      completed: this.#isCompleted(row),
+      terminalAt: terminal?.terminal_at ?? null,
+      completed: terminal?.kind === "completed",
       startedAt: row.started_at,
     };
   }

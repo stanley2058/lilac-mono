@@ -139,6 +139,14 @@ function ioFailure(
   operation: WorkflowArtifactIoOperation,
   error: BlobFailure,
 ): WorkflowArtifactIoFailed {
+  if (error._tag === "BlobInvalidInput" && error.expiredStagingDeadline !== undefined) {
+    const deadline = new Date(error.expiredStagingDeadline).toISOString();
+    return new WorkflowArtifactIoFailed({
+      code: "WORKFLOW_UPLOAD_DEADLINE",
+      temporary: false,
+      message: `Workflow artifact upload expired at ${deadline} before storage began. The output was produced but could not be saved. Check completed steps and their effects before recreating the artifact.`,
+    });
+  }
   return new WorkflowArtifactIoFailed({
     code: error._tag,
     temporary: isTemporaryIoFailure(operation, error),

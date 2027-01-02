@@ -3,6 +3,10 @@ import * as utils from "@stanley2058/lilac-utils";
 import type { CoreConfig } from "@stanley2058/lilac-utils";
 import { Logger } from "@stanley2058/simple-module-logger";
 import { Panic, Result } from "better-result";
+import {
+  SqliteRequestDeliveryStore,
+  coreRequestDeliveryCodecs,
+} from "@stanley2058/lilac-request-delivery";
 
 import {
   createLilacBus,
@@ -15,6 +19,7 @@ import {
 
 import {
   HEARTBEAT_OWNER,
+  SCHEDULE_LIMITS,
   type ScheduleCheck,
   type ScheduleTiming,
 } from "@stanley2058/lilac-workflow/schedules/schedule-domain";
@@ -137,6 +142,7 @@ const WAKE_MS = 30 * 60_000;
 async function startHeartbeatWithRequests(
   params: Partial<Omit<Parameters<typeof startHeartbeatServiceResult>[0], "schedules" | "now">> & {
     isSessionBusy?: (sessionId: string) => boolean;
+    deliveries?: Parameters<typeof createSchedulePort>[0]["requests"];
     runCheck?: RunScheduleCheck;
     reportPanic?: (panic: Panic) => void;
   } = {},
@@ -191,6 +197,7 @@ async function startHeartbeatWithRequests(
     );
   schedules.start(
     createSchedulePort({
+      requests: params.deliveries,
       runner: () => ({ isSessionBusy: params.isSessionBusy ?? (() => false) }),
       isBashDisabled: () => false,
       safetyMode: () => "trusted",
@@ -207,6 +214,14 @@ async function startHeartbeatWithRequests(
     requests,
     schedules,
     texts: () => requests.map(({ data }) => String(data.messages[0]?.content)),
+    /** Keep polling while a busy session finishes or its quiet period passes. */
+    async poll(ms: number) {
+      const end = clock.now + ms;
+      while (clock.now < end) {
+        clock.now = Math.min(end, clock.now + SCHEDULE_LIMITS.pollMs);
+        await schedules.tick();
+      }
+    },
     /** Moves the time and does what is due then. */
     async pass(ms: number) {
       clock.now += ms;
@@ -397,7 +412,7 @@ describe("heartbeat service", () => {
   });
 
   it("runs a follow-up at its time while other conversations work, but not the look for work", async () => {
-    const { clock, followUp, lifecycle, pass, requests, stop, texts } =
+    const { clock, followUp, lifecycle, pass, poll, requests, stop, texts } =
       await startHeartbeatWithRequests();
     await lifecycle("req:1", "running");
     followUp({ kind: "at", at: START + WAKE_MS });
@@ -410,9 +425,9 @@ describe("heartbeat service", () => {
 
     await lifecycle("req:1", "resolved");
     const endedAt = new Date(clock.now).toISOString();
-    await pass(299_000);
+    await poll(299_000);
     expect(requests).toHaveLength(1);
-    await pass(60_000);
+    await poll(60_000);
     expect(requests).toHaveLength(2);
     expect(texts()[1]).toContain(`Last activity in other conversations: ${endedAt}.`);
     await stop();
@@ -460,6 +475,49 @@ describe("heartbeat service", () => {
     await stop();
   });
 
+  it("releases a wake with a damaged delivery ID and reports only the lost explicit reminder", async () => {
+    const rawOptions: { publishFailure: Error | null } = {
+      publishFailure: new Error("acknowledgement lost"),
+    };
+    const store = new SqliteRequestDeliveryStore({
+      dbPath: ":memory:",
+      codecs: coreRequestDeliveryCodecs,
+    });
+    const { followUp, schedules, pass, requests, stop } = await startHeartbeatWithRequests({
+      bus: createLilacBus(createHeartbeatRawBus(rawOptions)),
+      deliveries: {
+        answers: store.answers,
+        state: () =>
+          Result.ok({ state: "terminal", outcome: { kind: "failed", code: "record-damaged" } }),
+      },
+    });
+    try {
+      const reminder = followUp({ kind: "at", at: START + WAKE_MS });
+      await pass(WAKE_MS);
+      expect(requests).toHaveLength(0);
+      expect(schedules.find(reminder.scheduleId).unwrap()?.pendingRun).not.toBeNull();
+      rawOptions.publishFailure = null;
+      await pass(SCHEDULE_LIMITS.pollMs);
+      expect(requests).toHaveLength(0);
+      expect(schedules.find(reminder.scheduleId).unwrap()).toMatchObject({
+        pendingRun: null,
+        lastError: expect.stringContaining("damaged"),
+      });
+      expect(store.answers.pendingDisruptions(HEARTBEAT_OWNER.sessionId).unwrap()).toEqual([
+        {
+          key: expect.stringContaining("schedule:"),
+          text: expect.stringContaining(reminder.scheduleId),
+        },
+      ]);
+      await pass(WAKE_MS - SCHEDULE_LIMITS.pollMs);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.data.runPolicy).toBe("idle_only_global");
+    } finally {
+      await stop();
+      store.close();
+    }
+  });
+
   it("sends a wake again after the bus refused it, and reports a Panic", async () => {
     const rawOptions: { publishFailure: Error | null } = {
       publishFailure: new Error("heartbeat transport unavailable"),
@@ -498,14 +556,14 @@ describe("heartbeat service", () => {
   });
 
   it("treats restored active external requests as busy until lifecycle settles", async () => {
-    const { lifecycle, pass, requests, stop } = await startHeartbeatWithRequests({
+    const { lifecycle, pass, poll, requests, stop } = await startHeartbeatWithRequests({
       initialExternalState: { activeRequestIds: ["restored:req"] },
       hasUnfinishedRequest: () => Result.ok(true),
     });
     await pass(WAKE_MS);
     expect(requests).toHaveLength(0);
     await lifecycle("restored:req", "resolved");
-    await pass(300_001);
+    await poll(300_001);
     expect(requests).toHaveLength(1);
     await stop();
   });
@@ -514,7 +572,7 @@ describe("heartbeat service", () => {
     "does not wait for an ended request of %s whose start Redis delivers late",
     async (sessionId) => {
       const open = new Set(["late"]);
-      const { lifecycle, pass, requests, stop } = await startHeartbeatWithRequests({
+      const { lifecycle, pass, poll, requests, stop } = await startHeartbeatWithRequests({
         hasUnfinishedRequest: (requestId) => Result.ok(open.has(requestId)),
       });
       await lifecycle("late", "running", sessionId);
@@ -522,7 +580,7 @@ describe("heartbeat service", () => {
       expect(requests).toHaveLength(0);
 
       open.clear();
-      await pass(60_000);
+      await poll(60_000);
       expect(requests).toHaveLength(1);
       await stop();
     },

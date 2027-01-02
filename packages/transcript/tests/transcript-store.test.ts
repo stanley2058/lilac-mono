@@ -1222,6 +1222,18 @@ describe("SqliteTranscriptStore", () => {
     },
   );
 
+  it("preserves another answer's mapping when a stale relay discards its reference", async () => {
+    await using temp = await temporaryTranscripts();
+    const store = temp.openStore();
+    saveTranscript(store, "owner", "chan", assistantReply("retained"), {
+      contextMeta: compactionMeta,
+    });
+    linkDiscordOutputs(store, "owner", "chan", "shared");
+    const ref = discordRef("chan", "shared");
+    store.unlinkSurfaceMessage({ ...ref, requestId: "stale" }).unwrap();
+    expect(store.getTranscriptBySurfaceMessage(ref).unwrap()?.requestId).toBe("owner");
+  });
+
   it("preserves split-output checkpoints until the final mapping is unlinked", async () => {
     await using temp = await temporaryTranscripts();
     const store = temp.openStore();

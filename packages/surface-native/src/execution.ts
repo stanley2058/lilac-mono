@@ -12,6 +12,7 @@ import {
 import type { BlobStore } from "@stanley2058/lilac-blob-storage";
 import {
   EventPublishContractInvalid,
+  EventPublishTransportFailed,
   lilacEventTypes,
   type LilacBus,
   type StoredMessageV1,
@@ -131,6 +132,7 @@ export function createNativeExecution(options: {
       const requestId = input.mode === "steer" ? input.runId : input.requestId;
       if (
         input.state !== "admitted" ||
+        input.completedAt !== undefined ||
         thread.deleted ||
         thread.mutationPending ||
         input.historyGeneration !== thread.historyGeneration ||
@@ -701,6 +703,7 @@ export function createNativeExecution(options: {
           messages: prepared.messages,
           ...(input.mode !== "steer" && input.modelId ? { modelOverride: input.modelId } : {}),
           raw: {
+            ...(input.scheduledWake ? { scheduledWake: input.scheduledWake } : {}),
             native: {
               threadId: input.threadId,
               authorUserId: input.authorId,
@@ -840,6 +843,12 @@ export function createNativeExecution(options: {
     return published.match<ResultType<Error | null, Error>>({
       ok: () => Result.ok(null),
       err: (error) => {
+        // Stop can end the delivery while its publisher waits for the claim.
+        if (EventPublishTransportFailed.is(error) && error.pending) {
+          const end = storedEnd(admitted.deliveryId);
+          if (end.isErr()) return Result.err(end.error);
+          if (end.value) return completeInput(admitted, end.value).map(() => null);
+        }
         options.metrics?.handoffFailure("admission", admitted.threadId, admitted.requestId);
         if (!isPermanentPublishFailure(error)) return Result.ok(error);
         options.warn?.("Native input failed before it reached the runner", error);

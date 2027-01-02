@@ -328,7 +328,7 @@ describe("Discord relay messages", () => {
       reloadCoreConfigIfNeeded: async () => {},
     });
     store.upsertUserName({ userId: "d-owner", displayName: "Stanley", updatedTs: 1 });
-    return { adapter, store, sends };
+    return { adapter, store, sends, channel };
   }
 
   const origin = {
@@ -385,6 +385,68 @@ describe("Discord relay messages", () => {
     expect(sends.at(-1)).toMatchObject({
       reply: { messageReference: "settled", failIfNotExists: false },
     });
+    store.close();
+  });
+
+  it("tells the sender to check Discord when the relay response is lost", async () => {
+    const { adapter, store, channel } = relayAdapter();
+    channel.send = async () => {
+      throw Object.assign(new Error("500"), { status: 500 });
+    };
+    const sent = await adapter.sendRelayMessage({ channelId: "c1", text: "hi", origin });
+    expect(sent).toMatchObject({
+      status: "error",
+      error: {
+        _tag: "SurfaceUnavailable",
+        message: expect.stringMatching(/may have.*check.*before/i),
+      },
+    });
+    expect(store.getRelayMessageByNonce(origin.nonce)?.message_id).toBeNull();
+    store.close();
+  });
+
+  it("attributes a relay in history after losing both the send response and gateway nonce", async () => {
+    const { adapter, store, channel } = relayAdapter();
+    const content = "<@bot>\n-# ↪ Sent from Lilac web for <@d-owner>\nquestion";
+    channel.send = async () => {
+      throw Object.assign(new Error("500"), { status: 500 });
+    };
+    const send = (nonce: string) =>
+      adapter.sendRelayMessage({ channelId: "c1", text: content, origin: { ...origin, nonce } });
+    await send(origin.nonce);
+    const sentAt = store.getRelayMessageByNonce(origin.nonce)!.created_ts;
+    type HistoryPost = Pick<
+      Message,
+      "nonce" | "channelId" | "content" | "editedTimestamp" | "createdTimestamp"
+    >;
+    const read = async (overrides: Partial<HistoryPost> = {}) => {
+      const posted = {
+        ...botMessage({ id: "relay-1", content }),
+        createdTimestamp: sentAt,
+        ...overrides,
+      };
+      Object.assign(adapter, { fetchRequestScopedDiscordMessage: async () => posted });
+      return (
+        await adapter.readMsg({
+          platform: "discord",
+          channelId: posted.channelId,
+          messageId: posted.id,
+        })
+      ).unwrap();
+    };
+    expect(await read()).toMatchObject({ userId: "d-owner", text: "question" });
+    expect(store.getRelayMessageByMessageId("c1", "relay-1")).toBeNull();
+    expect(adapter.relaySourcesForChannel("c1")).toEqual([]);
+    expect((await read({ nonce: "another" }))?.userId).toBe("bot");
+    expect((await read({ channelId: "c2" }))?.userId).toBe("bot");
+    expect((await read({ content: content + "?" }))?.userId).toBe("bot");
+    expect((await read({ editedTimestamp: sentAt + 100 }))?.userId).toBe("bot");
+    expect((await read({ createdTimestamp: sentAt - 1 }))?.userId).toBe("bot");
+    expect((await read({ createdTimestamp: sentAt + 299_999 }))?.userId).toBe("d-owner");
+    expect((await read({ createdTimestamp: sentAt + 300_000 }))?.userId).toBe("d-owner");
+    expect((await read({ createdTimestamp: sentAt + 300_001 }))?.userId).toBe("bot");
+    await send("nonce-2");
+    expect((await read({ createdTimestamp: Date.now() }))?.userId).toBe("bot");
     store.close();
   });
 
@@ -2931,33 +2993,63 @@ describe("DiscordAdapter failure reasons", () => {
       });
     });
 
+    function directMessage(channel_id: string, content: string) {
+      return {
+        id: SnowflakeUtil.generate().toString(),
+        channel_id,
+        author: { id: "user", username: "user", discriminator: "0", avatar: null },
+        content,
+        timestamp: new Date().toISOString(),
+        edited_timestamp: null,
+        type: MessageType.Default,
+        attachments: [],
+        embeds: [],
+        mentions: [],
+        mention_roles: [],
+      };
+    }
+
+    function deliver(client: Client, d: ReturnType<typeof directMessage>): void {
+      const { actions } = client as unknown as {
+        actions: { MessageCreate: { handle(data: object): void } };
+      };
+      // As discord.js handles what the gateway sends.
+      client.emit("raw", { t: "MESSAGE_CREATE", d }, 0);
+      actions.MessageCreate.handle(d);
+    }
+
     it("receives direct messages before it knows their channel", async () => {
       await withGateway(async ({ client, heard, settle }) => {
-        const { actions } = client as unknown as {
-          actions: { MessageCreate: { handle(data: object): void } };
-        };
         for (const channel_id of ["direct", "direct-unlisted"]) {
           for (const content of ["first", "second"]) {
-            const d = {
-              id: SnowflakeUtil.generate().toString(),
-              channel_id,
-              author: { id: "user", username: "user", discriminator: "0", avatar: null },
-              content: `${content} to ${channel_id}`,
-              timestamp: new Date().toISOString(),
-              edited_timestamp: null,
-              type: MessageType.Default,
-              attachments: [],
-              embeds: [],
-              mentions: [],
-              mention_roles: [],
-            };
-            // As discord.js handles what the gateway sends.
-            client.emit("raw", { t: "MESSAGE_CREATE", d }, 0);
-            actions.MessageCreate.handle(d);
+            deliver(client, directMessage(channel_id, `${content} to ${channel_id}`));
           }
         }
         await settle();
         expect(heard).toEqual(["first to direct", "second to direct"]);
+      });
+    });
+
+    it("receives a gateway message once when a history reply already cached it", async () => {
+      await withGateway(async ({ client, heard, settle }) => {
+        deliver(client, directMessage("direct", "first"));
+        await settle();
+        const channel = client.channels.cache.get("direct") as DMChannel;
+        const message = directMessage("direct", "from the gateway");
+        const reply = {
+          ...directMessage("direct", "a reply"),
+          type: MessageType.Reply,
+          message_reference: { channel_id: channel.id, message_id: message.id },
+          referenced_message: { ...message, content: "from history" },
+        };
+        spyOn(client.rest, "get").mockResolvedValueOnce([reply]);
+        await channel.messages.fetch({ limit: 1, cache: false });
+        expect(channel.messages.cache.get(message.id)?.content).toBe("from history");
+        deliver(client, message);
+        await settle();
+        deliver(client, message);
+        await settle();
+        expect(heard).toEqual(["first", "from the gateway"]);
       });
     });
 
@@ -3084,8 +3176,7 @@ describe("DiscordAdapter failure reasons", () => {
       async (deadlineMs) => {
         await withGateway(async ({ adapter, client, write }) => {
           const { logger } = adapter as unknown as { logger: Logger };
-          const named = Promise.withResolvers<unknown>();
-          spyOn(logger, "warn").mockImplementation((_, context) => named.resolve(context));
+          const logged = spyOn(logger, "warn").mockImplementation(() => undefined);
           const released = Promise.withResolvers<void>();
           await adapter.subscribe(() => released.promise);
           const message = write("told");
@@ -3094,8 +3185,10 @@ describe("DiscordAdapter failure reasons", () => {
           jest.useFakeTimers();
           try {
             const disconnected = adapter.disconnect({ deadlineMs });
-            jest.advanceTimersByTime(Math.max(0, deadlineMs - 1));
-            expect(await named.promise).toEqual({ openCount: 1, messageIds: [message.id] });
+            expect(logged).toHaveBeenCalledWith(
+              "disconnecting before every Discord event was published",
+              { openCount: 1, messageIds: [message.id] },
+            );
             released.resolve();
             await disconnected;
           } finally {

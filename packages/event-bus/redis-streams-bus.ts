@@ -1925,6 +1925,8 @@ export class RedisStreamsBus implements RawBus {
       failure.kind === "failure" &&
       isRedisUnavailable(failure.restoreCause()) &&
       ![this.redis, subRedis, managedRedisClient].some((client) => client?.status === "end");
+    const needsGroupRestored = (failure: RedisStreamsFailure): boolean =>
+      !ephemeral && isMissingGroupFailure(failure);
     const restoreGroup = async (): Promise<void> => {
       if (group === null) return;
       const lostGroup = group;
@@ -1954,7 +1956,7 @@ export class RedisStreamsBus implements RawBus {
           return outcome;
         }
         if (signal.aborted) return outcome;
-        const hasLostGroup = !ephemeral && isMissingGroupFailure(outcome);
+        const hasLostGroup = needsGroupRestored(outcome);
         if (!isTemporary(outcome) && !hasLostGroup) return outcome;
         if (hasLostGroup) await restoreGroup();
         setInterrupted(true, outcome);
@@ -1962,11 +1964,13 @@ export class RedisStreamsBus implements RawBus {
         if (signal.aborted) return outcome;
       }
     };
-    /** Whether a stop has cut the command short. It ends the client, which does not make a failure lasting here. */
+    /** A stop can interrupt a group restoration as well as close the connection. */
     const isEndOfDelivery = (failure: RedisStreamsFailure): boolean =>
       abortController.signal.aborted &&
       failure.kind === "failure" &&
-      (isClosedRedisConnectionFailure(failure) || isRedisUnavailable(failure.restoreCause()));
+      (isClosedRedisConnectionFailure(failure) ||
+        isRedisUnavailable(failure.restoreCause()) ||
+        needsGroupRestored(failure));
 
     type ActiveAttempt = { shutdown(): void };
     let activeAttempt: ActiveAttempt | null = null;
@@ -2197,7 +2201,7 @@ export class RedisStreamsBus implements RawBus {
             reason,
             evidence: entry.evidence,
           });
-          return await deadLetter!.prepare(record);
+          return await deadLetter!.prepare(record, entry.message);
         };
         const preparation: Promise<CapturedSettlement<ManagedTerminalMaterial>> = deadLetter
           ? captureLastingCommand(prepareDeadLetter, scope.signal)

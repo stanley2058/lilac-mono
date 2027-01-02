@@ -174,8 +174,8 @@ describe("the row of a run that did not finish", () => {
       (
         await harness.runner.resumeAcceptedDelivery(accepted, {
           state: "active",
-          createdAt: 1,
-          updatedAt: 2,
+          createdAt: accepted.createdAt,
+          updatedAt: accepted.acceptedAt,
           handle: {
             runId: accepted.requestDeliveryId,
             requestId: request.requestId,

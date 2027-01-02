@@ -75,6 +75,7 @@ export const coreAcceptedRequestWorkSchema = z.strictObject({
   requestId: z.string().min(1),
   sessionId: z.string().min(1),
   requestClient: adapterPlatformSchema,
+  safetyMode: z.enum(["trusted", "restricted"]).optional(),
   headers: coreRequestHeadersSchema,
   data: coreAcceptedRequestDataSchema,
 });

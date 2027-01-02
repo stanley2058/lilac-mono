@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { EventPublishTransportFailed, lilacEventTypes } from "@stanley2058/lilac-event-bus";
 import { nativeFailure } from "@stanley2058/lilac-native-store/errors";
 import { TranscriptStoreSqliteDriverFailure } from "@stanley2058/lilac-transcript/transcript-store";
 import { Result } from "better-result";
@@ -398,4 +399,45 @@ test("a stop leaves a finished answer finished, and a stopped message is not com
     expect(reply.slots.at(-1)).toMatchObject({ state: isShown ? "complete" : "canceled" });
     f.close();
   }
+});
+
+test("redelivery cannot mark a completed steer as too late", async () => {
+  const f = deliveries();
+  const first = f.submit("first");
+  await f.kick();
+  f.set(first.inputId, "owned");
+  const steer = f.submit("steer", "steer");
+  await f.kick();
+  const redelivery = f.request();
+  f.set(steer.inputId, "completed");
+  f.set(first.inputId, "completed");
+  await f.kick();
+
+  expect(f.store.getInput(steer.inputId).unwrap().completedAt).toBeDefined();
+  expect(f.execution.runnerLifecycle.validate(redelivery).isErr()).toBe(true);
+  expect(f.store.getInput(steer.inputId).unwrap().state).toBe("admitted");
+  f.close();
+});
+
+test("a delivery canceled during publication no longer waits for admission", async () => {
+  const f = deliveries();
+  const first = f.submit("first");
+  await f.kick();
+  f.set(first.inputId, "owned");
+  const steer = f.submit("steer", "steer");
+  f.waitForPublication(async () => {
+    f.set(steer.inputId, "cancelled");
+  });
+  f.failPublication(
+    new EventPublishTransportFailed({
+      eventType: lilacEventTypes.CmdRequestMessage,
+      cause: new Error("stopped"),
+      message: "outcome ambiguous",
+      pending: true,
+    }),
+  );
+  await f.kick();
+  expect(f.store.getInput(steer.inputId).unwrap().state).toBe("canceled");
+  expect(f.warnings).toEqual([]);
+  f.close();
 });

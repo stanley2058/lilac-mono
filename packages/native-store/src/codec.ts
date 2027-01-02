@@ -1,3 +1,4 @@
+import { scheduledWakeSchema } from "@stanley2058/lilac-surface-contracts/events";
 import {
   modelReasoningSchema,
   nativeDeploymentSettingsSchema,
@@ -102,6 +103,7 @@ export const nativeInputRecordSchema = z.strictObject({
   resolvedModelRequest: workflowResolvedModelRequestSchema.optional(),
   pinnedToolMode: z.enum(["restricted", "full"]).optional(),
   scheduledRun: scheduledRunCardSchema.optional(),
+  scheduledWake: scheduledWakeSchema.optional(),
 });
 export const nativeUploadRecordSchema = z.strictObject({
   id,

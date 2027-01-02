@@ -175,11 +175,14 @@ type AcceptedInput = {
   readonly raw?: unknown;
 };
 
+const firstDeliveryAt = Date.now() - 1_000;
+
 function acceptWork(
   store: SqliteRequestDeliveryStore<unknown, CoreAcceptedRequestWork, unknown>,
   input: AcceptedInput,
-  acceptedAt: number,
+  order: number,
 ): AcceptedRequestDelivery<CoreAcceptedRequestWork> {
+  const acceptedAt = firstDeliveryAt + order;
   const requestDeliveryId = crypto.randomUUID();
   const requestId = input.requestId ?? `github:crash:${input.label}`;
   const sessionId = input.sessionId ?? `session-${input.label}`;
@@ -692,7 +695,7 @@ describe("agent run hard-crash recovery", () => {
     ["until the maintenance takes the request up again", Number.POSITIVE_INFINITY],
   ])("answers once when the storage refuses the transcript %s", async (_name, refusals) => {
     const initial = await fixture();
-    const accepted = acceptWork(initial.store, { label: "transcript-save-failure" }, Date.now());
+    const accepted = acceptWork(initial.store, { label: "transcript-save-failure" }, 1);
     initial.store.close();
     initial.journal.close();
     const transcripts = new TemporaryTranscriptStore();
@@ -783,7 +786,7 @@ describe("agent run hard-crash recovery", () => {
 
   it("keeps a failed request accepted when Core has to end before its user hears of the failure", async () => {
     const initial = await fixture();
-    const accepted = acceptWork(initial.store, { label: "failure-ends-core" }, Date.now());
+    const accepted = acceptWork(initial.store, { label: "failure-ends-core" }, 1);
     initial.store.close();
     initial.journal.close();
     const transcripts = new TemporaryTranscriptStore();
@@ -1028,7 +1031,7 @@ describe("agent run hard-crash recovery", () => {
           requestDeliveryId: owner.requestDeliveryId,
           handle: { version: 1, objectId: "b1_11111111111111111111111111111111" },
           metadata: { mimeType: "text/plain" },
-          createdAt: 3,
+          createdAt: firstDeliveryAt + 3,
         })
         .unwrap();
       first.journal.close();
@@ -1096,7 +1099,7 @@ describe("agent run hard-crash recovery", () => {
       .terminalize({
         requestDeliveryId: owner.requestDeliveryId,
         outcome: { kind: "cancelled", code: "cancelled-while-queued" },
-        terminalAt: 3,
+        terminalAt: firstDeliveryAt + 3,
         transportCommitRequired: false,
       })
       .unwrap();
@@ -1423,16 +1426,16 @@ describe("agent run hard-crash recovery", () => {
       first.journal
         .markTerminal(handle, {
           outcome: { kind: "completed", code: "owner-completed" },
-          finalReplayDeadline: 99,
+          finalReplayDeadline: firstDeliveryAt + 99,
         })
         .unwrap();
       first.store
         .terminalize({
           requestDeliveryId: owner.requestDeliveryId,
           outcome: { kind: "completed", code: "owner-completed" },
-          terminalAt: 20,
+          terminalAt: firstDeliveryAt + 20,
           transportCommitRequired: false,
-          finalReplayDeadline: 99,
+          finalReplayDeadline: firstDeliveryAt + 99,
         })
         .unwrap();
       for (const control of controls.slice(0, terminalizedControlCount)) {
@@ -1440,7 +1443,7 @@ describe("agent run hard-crash recovery", () => {
           .terminalize({
             requestDeliveryId: control.requestDeliveryId,
             outcome: { kind: "completed", code: "retained-control-applied" },
-            terminalAt: 21,
+            terminalAt: firstDeliveryAt + 21,
             transportCommitRequired: false,
           })
           .unwrap();

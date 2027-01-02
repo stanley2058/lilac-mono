@@ -20,7 +20,15 @@ export type RelayAnswerStore = Pick<
   | "recordMove"
   | "saveMessage"
   | "removeMessage"
->;
+> &
+  Partial<Pick<SqliteAnswerStore, "recordDisruption">>;
+
+export const ANSWER_REPAIR_MS = 24 * 60 * 60_000;
+
+/** Older answers can outlive their delivery receipt. A restart cannot give them another day. */
+export function repairDeadline(answer: StoredAnswer): number {
+  return answer.ended ? (answer.terminalAt ?? answer.startedAt) + ANSWER_REPAIR_MS : Infinity;
+}
 
 /** A failure costs only what a later start of Core knows, so it does not end the relay. */
 export function answerValueOr<T>(
