@@ -1,0 +1,29 @@
+{
+  "simulator": 4,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "redis": "blips",
+    "server": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "conduct": "varied",
+    "extra": "schedules",
+    "actions": 1
+  },
+  "decisions": {
+    "uses:ask-1/tool-1/1": "create",
+    "schedule:goal(schedule-1)": 2,
+    "hears:run/3": "skip_reply",
+    "speech:core#1>model-3": "says so"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "silent-run-leaves-no-trace",
+      "operation": "card",
+      "detail": "schedule-1 has a card without a word"
+    },
+    "traceHash": "acf599e0bb8a3b08"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "simulator": 4,
+  "scenario": "surfaces",
+  "parameters": {
+    "links": "owner",
+    "people": 1,
+    "channels": 2,
+    "mode": "direct",
+    "messages": 3,
+    "turns": 0,
+    "actions": 5,
+    "redis": "outages",
+    "server": "steady",
+    "chat": "steady",
+    "provider": "outages",
+    "stops": "anytime",
+    "clock": "steady",
+    "heartbeat": "off"
+  },
+  "decisions": {
+    "send:core#1>redis/12.xgroup-create(evt.surface)": 61000,
+    "wait:action-2": 40000,
+    "crash:other@core#1>redis/2.xreadgroup(evt.native.output)~39 answered": 26000,
+    "tools:message-2": 1,
+    "gap:message-2": 3000,
+    "time:core#1>model-1": 8000,
+    "time:core#1>model-3": 20000,
+    "act:message-3": "cancel",
+    "time:core#1>model-5": 70000,
+    "reply:core#1<gateway/1.update(reply-1)": 29999,
+    "tool:ask-5/tool-1": "steers",
+    "reply:core#1<discord/create(channel-1).response": 61000,
+    "cut:core#1!discord-surface.db INSERT discord_user_ids_by_username~9": "before/100"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "context-is-complete",
+      "operation": "latest",
+      "detail": "The prompt for channel-1/message-102 does not have channel-1/message-101, but channel-1/message-2 channel-1/message-102"
+    },
+    "traceHash": "3fb6c53861656acb"
+  }
+}

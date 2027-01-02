@@ -1,0 +1,35 @@
+{
+  "simulator": 4,
+  "scenario": "surfaces",
+  "parameters": {
+    "links": "owner",
+    "people": 2,
+    "channels": 1,
+    "mode": "active",
+    "messages": 3,
+    "turns": 0,
+    "actions": 5,
+    "redis": "blips",
+    "server": "steady",
+    "chat": "steady",
+    "provider": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "heartbeat": "off"
+  },
+  "decisions": {
+    "what:action-4": "share",
+    "who:action-5": "other",
+    "what:action-5": "prompt",
+    "tool:ask-5/tool-1": "stops-discord"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "only-linked-users-reach-discord",
+      "operation": "orchestrate",
+      "detail": "ask-5/tool-1/11 reaches channel-1 for guest, who has no account there"
+    },
+    "traceHash": "7bee95b0484b4ba"
+  }
+}

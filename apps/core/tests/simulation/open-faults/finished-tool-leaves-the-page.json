@@ -1,0 +1,27 @@
+{
+  "simulator": 4,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "actions": 2,
+    "redis": "blips",
+    "server": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "extra": "secrets",
+    "conduct": "slow"
+  },
+  "decisions": {
+    "tool:ask-2/tool-1": "asks-beside-its-work",
+    "secret:ask-2/tool-1/5+1": "waits"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "complete-turn-shows-its-tools",
+      "operation": "bash",
+      "detail": "Turn 1 shows ask-2/tool-1/5 0 times, which its agent used"
+    },
+    "traceHash": "7a8b38e555cbbed7"
+  }
+}

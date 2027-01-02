@@ -1,0 +1,42 @@
+{
+  "simulator": 4,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "inline",
+    "extra": "tools",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "anchors",
+    "safety": "mixed"
+  },
+  "decisions": {
+    "wants:message-2": 2,
+    "tool:channel-1/message-2/tool-2 restricted": "writes-the-workspace"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "failed-change-leaves-nothing",
+      "operation": "bash writes-the-workspace",
+      "detail": "channel-1/message-2/tool-2/3 says {\"type\":\"json\",\"value\":{\"stdout\":\"channel-1/message-2/tool-2/3\\n\",\"stderr\":\"\",\"exitCode\":0}}, and notes and log have it 1 and 1 times"
+    },
+    "traceHash": "a9f37a112f7bb4e2"
+  }
+}

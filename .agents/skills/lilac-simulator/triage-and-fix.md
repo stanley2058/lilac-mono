@@ -15,12 +15,13 @@ The input handle defines the complete scope of this run.
 
 Inspect **every** finding in the handle, including entries auto-marked `harness` or `infrastructure` (the runner assigns those automatically for `defect`, `nondeterministic`, and `host` failures).
 
-1. **Inventory and dedupe.** Read `report.md` (or run `bun run fuzz:report <campaign>`). Match against `apps/core/tests/simulation/KNOWN-LIMITS.md` by root cause, not merely by failed check name.
+1. **Inventory and dedupe.** Read `report.md` (or run `bun run fuzz:report <campaign>`). Match against `KNOWN-LIMITS.md` and `OPEN-FAULTS.md` in `apps/core/tests/simulation` by root cause, not merely by failed check name.
 2. **Reproduce on the original build** with `bun run fuzz:replay <case.json> --strict` (for a handle from another machine, pass `--root <local-checkout-of-revision>` instead of relying on `settings.root` in `campaign.json`):
    - Exit `1` with a `FAILS` line: reproduced. Without one, the recording is from another `SIMULATOR_VERSION` and was refused: replay it with `--root` on a checkout of its commit.
    - Exit `2`: recorded faults never occurred; proves nothing.
    - Exit `3`: simulator defect, limit exhaustion, or host failure.
    - Exit `4`: trace diverged on the original build (nondeterminism fault).
+   - A revision that ends in `+changes`, as in `open-faults/`, has no build to go back to: replay it on HEAD without `--strict`, with the allowance that `OPEN-FAULTS.md` names turned off.
 3. **Check the current branch.** Replay on HEAD. If a case passes with every recorded condition (exit `0`), name the commit that fixed it.
 4. **Examine all causes and variants** under `findings/<ID>` — one finding groups a failed check and can hold multiple root causes. Keep a working record keyed by **root cause** (referencing campaign ID, finding ID, and variant files); `fuzz:report --mark` holds only one status and note per finding, so use it at most as a coarse summary.
 5. **Find the first wrong step.** Compare the failed check against the owning module's contract; the check, settle condition, or service model can be wrong (question this first on long pauses, skipped days, and work started before a fault).

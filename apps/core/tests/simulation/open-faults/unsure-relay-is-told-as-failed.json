@@ -1,0 +1,36 @@
+{
+  "simulator": 4,
+  "scenario": "surfaces",
+  "parameters": {
+    "links": "owner",
+    "people": 1,
+    "channels": 1,
+    "mode": "mention",
+    "messages": 1,
+    "turns": 0,
+    "actions": 1,
+    "redis": "blips",
+    "server": "steady",
+    "chat": "outages",
+    "provider": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "heartbeat": "off"
+  },
+  "decisions": {
+    "tool:ask-1/tool-1": "relays",
+    "post:core#1>discord/create(channel-1)~2": "reply-lost",
+    "post:core#1>discord/create(channel-1)~3": "reply-lost",
+    "post:core#1>discord/create(channel-1)~4": "reply-lost",
+    "post:core#1>discord/create(channel-1)~5": "reply-lost"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "unsure-relay-is-told-as-unsure",
+      "operation": "auto",
+      "detail": "channel-1/message-101 is in the chat, but ask-1/tool-1/3 is told: The socket connection was closed unexpectedly"
+    },
+    "traceHash": ""
+  }
+}

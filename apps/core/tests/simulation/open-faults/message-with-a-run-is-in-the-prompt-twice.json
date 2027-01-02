@@ -1,0 +1,47 @@
+{
+  "simulator": 4,
+  "scenario": "core",
+  "parameters": {
+    "channels": 1,
+    "mode": "direct",
+    "messages": 4,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "steady",
+    "model": "steady",
+    "output": "default",
+    "extra": "schedules",
+    "editing": "patch",
+    "lookups": "steady",
+    "talk": "none",
+    "gate": "off",
+    "stops": "at the end",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole"
+  },
+  "decisions": {
+    "wants:message-1": 1,
+    "gap:message-2": 40000,
+    "uses:channel-1/message-1/tool-1/1": "create",
+    "schedule:kind(schedule-1)": "every",
+    "gap:message-3": 3000,
+    "time:core#1>model-3": 70000,
+    "gap:message-4": 40000
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "prompt-has-no-repetition",
+      "operation": "input",
+      "detail": "One prompt has channel-1/message-4 twice: channel-1/message-1, channel-1/message-2, channel-1/message-4, channel-1/message-3, channel-1/message-4, channel-1/message-5"
+    },
+    "traceHash": "6b6a7181384e9a3"
+  }
+}

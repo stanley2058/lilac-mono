@@ -20,6 +20,7 @@ Pick the mode from the request and read its file:
 - **Root cause:** what one fix changes. One finding can hold several root causes, and several findings can share one.
 - **Red:** a small regression test or minimal case that fails for a root cause before the fix and passes after.
 - **Known limit:** a real fault accepted by the user and recorded in `apps/core/tests/simulation/KNOWN-LIMITS.md` with its conditions and reason.
+- **Open fault:** a real fault that waits for a fix, recorded in `apps/core/tests/simulation/OPEN-FAULTS.md` with its cause, allowance and case. Remove all three with the fix.
 
 ## Shared rules
 
@@ -27,4 +28,4 @@ Pick the mode from the request and read its file:
 - **Stay in the mode.** Campaign searches and hands back a handle; triage and fix resolves only the given handle and saves unrelated failures as handles for a future run.
 - **Propagate limits to subagents.** Include the mode, the closed handle, and the deferred-handle rule in every subagent brief.
 
-CLI flags, scenarios, exit codes, and plants live in `DEVELOPMENT.md` under "Deterministic simulation".
+CLI flags, scenarios, tool kits, exit codes, plants, and how to test one part while you build it live in `DEVELOPMENT.md` under "Deterministic simulation".

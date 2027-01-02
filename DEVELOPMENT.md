@@ -438,7 +438,8 @@ It leaves out GitHub, plugins, MCP, the search and summary workers, title genera
 
 To run a campaign, or to triage and fix its findings, follow the `lilac-simulator` skill in
 [.agents/skills/lilac-simulator](.agents/skills/lilac-simulator/SKILL.md). Real faults that are accepted are in
-[KNOWN-LIMITS.md](apps/core/tests/simulation/KNOWN-LIMITS.md).
+[KNOWN-LIMITS.md](apps/core/tests/simulation/KNOWN-LIMITS.md), and those that wait for a fix are in
+[OPEN-FAULTS.md](apps/core/tests/simulation/OPEN-FAULTS.md).
 
 `fuzz:replay` exits with 0 for a pass, 1 for a failure, 2 for a case whose recorded faults never came up, and 3 for a case
 that ran out of its limits or broke the simulator. With `--strict`, 4 is a run that differs from the recorded one. A 2 is

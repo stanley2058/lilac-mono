@@ -1,0 +1,39 @@
+{
+  "simulator": 4,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "actions": 4,
+    "redis": "blips",
+    "server": "steady",
+    "stops": "anytime",
+    "clock": "jumps",
+    "extra": "subagents",
+    "conduct": "plain"
+  },
+  "decisions": {
+    "skew:redis": 2000,
+    "random:variant": 1843,
+    "file:core#1!handle.read~7": 700,
+    "wait:action-2": 1000,
+    "what:action-1": "unplug",
+    "crash:tab-2@core#1>redis/12.xread(evt.request)~8 answered": 100,
+    "wait:action-3": 40000,
+    "what:action-2": "create",
+    "pause:tab-1@core#1>redis.confirm(a request) executed": 61000,
+    "uses:ask-2/tool-1/1": "deferred",
+    "regret:child-1": "archives",
+    "quit:child-1": 30000,
+    "uses:wait/2": "answer",
+    "crash:tab-2@core#1>redis.xadd(evt.request)~4 executed": 61000
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "complete-turn-shows-its-tools",
+      "operation": "tool",
+      "detail": "Turn 0 is complete, but shows that subagent (full; simulated; resolved) still works"
+    },
+    "traceHash": "86e95effd40757e8"
+  }
+}

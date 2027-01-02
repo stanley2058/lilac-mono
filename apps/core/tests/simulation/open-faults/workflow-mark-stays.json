@@ -1,0 +1,27 @@
+{
+  "simulator": 4,
+  "scenario": "native",
+  "parameters": {
+    "turns": 0,
+    "actions": 1,
+    "redis": "blips",
+    "server": "steady",
+    "stops": "never",
+    "clock": "steady",
+    "extra": "runs",
+    "conduct": "plain"
+  },
+  "decisions": {
+    "plan:runs": "pair",
+    "reply:core#1>redis/4.xread(evt.workflow)~25": 700
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "mark-of-a-workflow-is-true",
+      "operation": "stays",
+      "detail": "The mark of an active workflow stays for tab-1#1 256dec52-3910-493c-8779-8c889d0ae40b"
+    },
+    "traceHash": "fbd8cd30ca9ac96c"
+  }
+}

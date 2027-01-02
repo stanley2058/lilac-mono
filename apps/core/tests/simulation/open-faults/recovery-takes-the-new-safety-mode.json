@@ -1,0 +1,44 @@
+{
+  "simulator": 4,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 1,
+    "mode": "mention",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "blips",
+    "chat": "outages",
+    "model": "steady",
+    "output": "default",
+    "extra": "tools",
+    "talk": "none",
+    "gate": "on",
+    "stops": "anytime",
+    "users": "patient",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "patch",
+    "safety": "changes"
+  },
+  "decisions": {
+    "gap:message-2": 10,
+    "time:core#1>model-1": 1000,
+    "tune:message-3": "safety",
+    "crash:core@core#1>redis/19.xread(evt.request)~13 answered": 100
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "restricted-request-stays-restricted",
+      "operation": "recovery",
+      "detail": "discord:1456074443980800004:1588346014924800000 began restricted, and goes on with all tools"
+    },
+    "traceHash": "15ad57f0bf390e42"
+  }
+}

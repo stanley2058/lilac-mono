@@ -1,0 +1,49 @@
+{
+  "simulator": 4,
+  "scenario": "tools",
+  "parameters": {
+    "channels": 1,
+    "mode": "direct",
+    "messages": 5,
+    "workflow": "none",
+    "shutdown": "kill",
+    "redis": "steady",
+    "chat": "outages",
+    "model": "steady",
+    "output": "preview",
+    "extra": "tools",
+    "talk": "none",
+    "gate": "on",
+    "stops": "at the end",
+    "users": "anytime",
+    "watchdog": "off",
+    "heartbeat": "off",
+    "settings": "fixed",
+    "clock": "steady",
+    "server": "steady",
+    "conduct": "plain",
+    "stored": "whole",
+    "editing": "edit",
+    "kit": "surface"
+  },
+  "decisions": {
+    "net:core#1>discord/create(channel-1)": "429",
+    "net:core#1>discord/create(channel-1)~2": "reply-lost",
+    "net:core#1>discord/create(channel-1)~6": "500-done",
+    "net:core#1>discord/create(channel-1)~7": "429",
+    "reply:core#1<discord/create(channel-1)~8.response": 29999,
+    "net:core#1>redis/19.xread(evt.request)~54": "resent",
+    "net:core#1>redis/9.xreadgroup(evt.adapter)~18": "resent",
+    "net:core#1>discord/create(channel-1)~9": "down-150000",
+    "net:core#1>discord/create(channel-1)~10": "down-150000"
+  },
+  "observed": {
+    "revision": "cae2f6ac535fab2743c2acd29e8f35b4cc916939+changes",
+    "violation": {
+      "invariant": "core-keeps-the-answer",
+      "operation": "chat",
+      "detail": "Core has deleted reply-4, and with it the last whole answer of discord:channel-1:message-4"
+    },
+    "traceHash": "bf6f221f3bc33f65"
+  }
+}
